@@ -403,6 +403,13 @@ _ESCALATE_HOLD_TICKS = 12
 # the retry resumes next tick from the decayed seed if it doesn't converge here.
 _STOP_RETRY_ITERS = 6
 
+# I-INSTALL-1 seed-at-the-wire-horizon (emit-lead P3): seed attempts for one
+# stop. A re-seed happens only when an emitter tick sampled (or the stream plan
+# swapped) between the seed and the install, a window of one stop build (a few
+# ms of a 25 ms tick), so two attempts are all but certain; the last installs
+# unconditionally (at worst the pre-P3 lead-0 mismatch of one knot).
+_WIRE_SEED_ATTEMPTS = 3
+
 # ── Absolute knot grid (C2FF spec, 2026-09-14) ───────────────────────────────
 # The emitter's deadline sequence (`_emitter_loop`) and every plan-install t0
 # must agree on the SAME phase — t_k = G + k·dt — or a frame's stamped knot
@@ -827,6 +834,13 @@ class TrajectoryNode(Node):
         self._plan_lock = threading.Lock()
         self._active_plan = None          # current TrajectoryPlan (None until seeded)
         self._plan_t0 = None              # perf_counter at install (plan-time origin)
+        # I-INSTALL-1 seed-at-the-wire-horizon (emit-lead P3, 2026-11-25): the
+        # grid tick ``t_k`` of the last emitter tick that took its stream
+        # snapshot, written by `_emit_once` under `_plan_lock` on EVERY tick
+        # (streaming or not). A stop seeded at the wire horizon reads it to
+        # find the first tick that has not sampled yet; None = no tick has
+        # sampled, so nothing is on the wire and a stop is seeded at now.
+        self._emit_claimed_t_k = None
         # I-INSTALL-1 (2026-10-16): the STREAMING view of a future-origin
         # install -- a StreamHandoff(source = what the wire was playing,
         # head = `_active_plan`) while the head's origin is still ahead, else
@@ -1618,6 +1632,9 @@ class TrajectoryNode(Node):
             plan, t0 = self._stream_plan_locked()
             streaming = self._streaming and self._seeded
             mode = self._current_mode
+            # The claim `_install_stop_at_wire_horizon` reads: from here on an
+            # install can only reach the ticks AFTER this one.
+            self._emit_claimed_t_k = now
         if not streaming or plan is None or t0 is None:
             return
 
@@ -1766,9 +1783,11 @@ class TrajectoryNode(Node):
         never-ending keep-last.
         """
         try:
-            stop = planner.build_graceful_stop(
-                self._current_state(), self._limits, self._geom,
-                max_iters=_STOP_RETRY_ITERS)
+            # Seeded and installed at the wire horizon (I-INSTALL-1, P3).
+            self._install_stop_at_wire_horizon(
+                lambda seed: planner.build_graceful_stop(
+                    seed, self._limits, self._geom,
+                    max_iters=_STOP_RETRY_ITERS))
         except TrajectoryInfeasible:
             # Still overshooting / spatially infeasible — keep the gated plan.
             if self._escalation_stop:
@@ -1783,7 +1802,6 @@ class TrajectoryNode(Node):
                         "emitted pose (corrupt-seed backstop)",
                         throttle_duration_sec=1.0)
             return
-        self._install(stop)
         self._pending_stop = False
         self._escalate_stop_fail_count = 0
         # Latch input-loss too so the follower branch below doesn't immediately
@@ -1838,10 +1856,11 @@ class TrajectoryNode(Node):
         decaying live state rather than latching failure (the move keeps running under
         its still-gated plan meanwhile)."""
         try:
-            stop = planner.build_graceful_stop(
-                self._current_state(), self._limits, self._geom,
-                max_iters=_STOP_RETRY_ITERS)
-            self._install(stop)
+            # Seeded and installed at the wire horizon (I-INSTALL-1, P3).
+            self._install_stop_at_wire_horizon(
+                lambda seed: planner.build_graceful_stop(
+                    seed, self._limits, self._geom,
+                    max_iters=_STOP_RETRY_ITERS))
             self.get_logger().info(
                 f"{context} mid-move — installed a graceful stop (move silenced)")
         except TrajectoryInfeasible as e:
@@ -2859,14 +2878,15 @@ class TrajectoryNode(Node):
         # failure — retry from the decaying live state until it converges).
         if not self._follower_input_lost and not self._pending_stop:
             try:
-                stop = planner.build_graceful_stop(
-                    self._current_state(), self._limits, self._geom,
-                    max_iters=_STOP_RETRY_ITERS)
+                # Seeded and installed at the wire horizon (I-INSTALL-1, P3).
+                self._install_stop_at_wire_horizon(
+                    lambda seed: planner.build_graceful_stop(
+                        seed, self._limits, self._geom,
+                        max_iters=_STOP_RETRY_ITERS))
             except TrajectoryInfeasible as e:
                 self._request_pending_stop(str(e))
                 return False
             self._follower_input_lost = True
-            self._install(stop)
             self.get_logger().warning(
                 "follower input loss — installed a graceful stop",
                 throttle_duration_sec=1.0)
@@ -3013,6 +3033,105 @@ class TrajectoryNode(Node):
             return h, self._plan_t0
         return self._active_plan, self._plan_t0
 
+    def _wire_horizon(self):
+        """``(t_next, h)``: the first emitter tick that has NOT yet sampled
+        the stream and the stamp its frame carries (``h = t_next +
+        EMIT_LEAD_KNOTS*dt``), or None when no tick has sampled yet.
+
+        Every frame stamped before ``h`` has already been built from the
+        running record (or is built from it by an overdue tick through the
+        StreamHandoff), so ``h`` is the earliest instant any install can take
+        the wire. ``t_next`` is the tick after the last claim
+        (``_emit_claimed_t_k``) -- which covers an OVERDUE tick (woken late,
+        not yet run) -- floored at ``ceil_to_grid(now) - dt`` so a stale claim
+        (an emitter that overran and will skip forward) never seeds a stop in
+        the past; in that stall the first frame after install samples the stop
+        at ``tau >= 0`` exactly as it does today."""
+        dt = float(self._limits.knot_dt_s)
+        with self._plan_lock:
+            claimed = self._emit_claimed_t_k
+        if claimed is None:
+            return None
+        t_next = max(float(claimed) + dt,
+                     _ceil_to_grid(time.perf_counter(), dt) - dt)
+        # The emitter's own expression (`_emit_once`: knot_time = t_k + lead),
+        # so the first post-install frame samples tau == 0.0 exactly.
+        return t_next, t_next + float(sk_exec.EMIT_LEAD_KNOTS) * dt
+
+    def _install_stop_at_wire_horizon(self, build, **install_kw):
+        """Seed a stop (hold, graceful stop) at the WIRE HORIZON and install it
+        there -- I-INSTALL-1's seed rule for non-handoff installs, its ONE
+        enforcement point (emit-lead P3, 2026-11-25).
+
+        ``build(seed) -> plan`` builds the stop from a ``(pose, twist,
+        accel)`` seed (it may raise ``TrajectoryInfeasible``; the caller
+        handles that exactly as before). ``install_kw`` is passed to
+        ``_install`` (``bump_epoch`` for the hold). Returns the installed plan.
+
+        Frames already sent cannot be recalled, so a stop seeded at ``now``
+        reaches the wire at the first unsampled stamp ``h`` while the running
+        record has played on to ``h``: the promotion carries the jerk
+        difference over ``(0, dt]`` at emit lead 0 and ``(dt, 2dt]`` at lead 1.
+        Here the stop is seeded with the stream view's state AT ``h`` and
+        installed with ``t0 = h`` and a StreamHandoff, so the record plays
+        exactly to ``h`` and the stop starts on its exact state. The stop's
+        first frame is the same tick as before (the first tick to sample after
+        the install), so it is never later on the wire; its rest is reached up
+        to that same interval later because its first part is no longer
+        replaced by a step.
+
+        Kept at ``now`` (the pre-P3 rule, bit-identical) when:
+        * the firmware is not following the stream -- a guard or lane latch the
+          node knows of (``_guard_frozen`` / ``_lane_frozen``): continuity with
+          a stream the firmware does not play buys nothing, and seeding later
+          would end the commanded hold further along the record, i.e. further
+          from where the firmware is holding;
+        * no emitter tick has sampled yet (nothing is on the wire).
+
+        Race: a tick that samples between the seed and the install would play
+        the record at ``h`` and the stop from ``h + dt``. The install's
+        ``precondition`` (under the same ``_plan_lock`` the tick claims under)
+        refuses that, and a swap of the stream plan, and the stop is re-seeded
+        at the next horizon; the last attempt installs unconditionally (the
+        pre-P3 lead-0 worst case, one knot of mismatch). A re-seed whose build
+        is refused installs the previous attempt's stop instead.
+        """
+        dt = float(self._limits.knot_dt_s)
+        prev = None
+        for attempt in range(_WIRE_SEED_ATTEMPTS):
+            horizon = None
+            if not (self._guard_frozen or self._lane_frozen):
+                horizon = self._wire_horizon()
+            if horizon is None:
+                plan = build(self._current_state())
+                self._install(plan, **install_kw)
+                return plan
+            t_next, h = horizon
+            with self._plan_lock:
+                src = self._stream_plan_locked()
+            try:
+                plan = build(self._current_state(at_mono=h))
+            except TrajectoryInfeasible:
+                if prev is None:
+                    raise
+                plan, h = prev
+                self._install(plan, t0=h, stream_handoff=True, **install_kw)
+                return plan
+            last = attempt == _WIRE_SEED_ATTEMPTS - 1
+
+            def unsampled(t_next=t_next, src=src):
+                claimed = self._emit_claimed_t_k
+                cur = self._stream_plan_locked()
+                return ((claimed is None or claimed < t_next - 0.5 * dt)
+                        and cur[0] is src[0] and cur[1] == src[1])
+
+            if self._install(plan, t0=h, stream_handoff=True,
+                             precondition=None if last else unsampled,
+                             **install_kw):
+                return plan
+            prev = (plan, h)
+        return prev[0]
+
     def _install(self, plan, *, t0=None, require_follower_mode=False,
                  require_epoch=None, bump_epoch=False, cycle=_UNSET,
                  cycle_owner=_UNSET, reset_replans=False,
@@ -3064,12 +3183,15 @@ class TrajectoryNode(Node):
         playing what it was playing (``_stream_plan_locked`` before this
         install -- the running record, or a pending handoff a splice re-wraps)
         until ``t0`` and switches to ``plan`` there; ``plan`` is the planning
-        head from now. Only ``_svc_install_segment`` passes it, for its
-        reserved-lead fresh origins and for splices. Every other install
-        (holds, graceful stops, guard descents, go_to_pose, the follower)
-        leaves it False and so RETIRES any pending handoff: a stop seeded from
-        ``_current_state`` -- the stream view, i.e. the moving REST tail --
-        takes the wire from where it really is, and wins.
+        head from now. ``_svc_install_segment`` passes it, for its
+        reserved-lead fresh origins and for splices, and so does
+        ``_install_stop_at_wire_horizon`` (holds, graceful stops; emit-lead
+        P3), whose origin is the first unsampled stamp, so the source plays
+        only frames an overdue tick still has to build. Every other install
+        (guard descents, go_to_pose, go_home, the follower) leaves it False
+        and so RETIRES any pending handoff at once. Either way a stop is the
+        planning head from install, seeded from the stream view (the moving
+        REST tail while a fresh THROW's origin is ahead), and wins.
 
         ``precondition`` (I-CATCH-5 bump, 2026-10-16): a zero-argument callable
         evaluated UNDER the same ``_plan_lock`` acquisition, after the epoch
@@ -3224,9 +3346,23 @@ class TrajectoryNode(Node):
             response.success = False
             response.message = 'not streaming/seeded — cannot hold'
             return response
+        # Seeded and installed at the wire horizon (I-INSTALL-1, emit-lead P3):
+        # the running record plays exactly to the first unsampled stamp and the
+        # hold starts on its state there (seed at now while a guard or lane
+        # latch is known -- see `_install_stop_at_wire_horizon`).
+        #
+        # Cancel any solve that started before this hold, in the SAME lock
+        # acquisition that swaps the plan (`bump_epoch`). A second acquisition
+        # after the install left a window in which a solve already blocked on
+        # the lock could take it, read the OLD epoch, and overwrite the hold
+        # ramp with the release-terminal plan it had been asked to abandon —
+        # the operator's cancel silently undone. Only the hold bumps the epoch:
+        # it is the only callback that can execute during a solve, so it is the
+        # only one whose arrival can invalidate a solve's premise.
         try:
-            plan = planner.build_hold(
-                self._current_state(), self._limits, self._geom)
+            self._install_stop_at_wire_horizon(
+                lambda seed: planner.build_hold(seed, self._limits, self._geom),
+                bump_epoch=True)
         except TrajectoryInfeasible as e:
             self._last_rejection = str(e)
             # skill_node, the only caller, logs the refusal as its END line.
@@ -3234,15 +3370,6 @@ class TrajectoryNode(Node):
             response.success = False
             response.message = str(e)
             return response
-        # Cancel any solve that started before this hold, in the SAME lock
-        # acquisition that swaps the plan. A second acquisition after the install
-        # left a window in which a solve already blocked on the lock could take
-        # it, read the OLD epoch, and overwrite the hold ramp with the
-        # release-terminal plan it had been asked to abandon — the operator's
-        # cancel silently undone. Only the hold bumps the epoch: it is the only
-        # callback that can execute during a solve, so it is the only one whose
-        # arrival can invalidate a solve's premise.
-        self._install(plan, bump_epoch=True)
         response.success = True
         response.message = 'holding at current pose' + self._wire_state_suffix()
         # skill_node (the usual caller) reports its own END line; DEBUG here.

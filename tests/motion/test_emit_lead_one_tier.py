@@ -40,6 +40,8 @@ LEAD_ONE_FILES = [
     'tests/ros/test_install_segment.py',
     'tests/ros/test_trajectory_node.py',
     'tests/ros/test_skills_plan_bench.py',
+    # emit-lead P3: holds and stops seeded at the wire horizon
+    'tests/ros/test_stop_at_wire_horizon.py',
 ]
 
 
