@@ -22,3 +22,7 @@ filed_by: harrison
 This should not happen. The Throw/Catch blue/pink arrows and lines should always be visible on all charts with the appropriate zoom level
 
 Filed from the Robot tab at 2026-11-27T17:39:52+11:00.
+
+## Progress
+
+- 2026-11-28: Night Shift 2026-11-28: held on night-shift/2026-11-28-BUG-150: gate suite red on main's own BUG-154 test plus one load flake, not this change; 0 audit findings open
