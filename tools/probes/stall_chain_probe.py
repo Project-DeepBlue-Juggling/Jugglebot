@@ -330,6 +330,247 @@ def run(j: int, delay_ms: float, lead: int = 0, off_us: int = 0, drain: str = "n
     return (run_native if backend == "native" else run_twin)(ev, plan, hold, end_us, nk=nk, ck=ck, install=install, **kw)
 
 
+# ── closed loop: the forwarder's hold logic (teensy_link.stream_hold, U7 / I-STREAM-2) vs the twin ──
+# The forwarder receives emitter frame k at its stamp + FWD_RX_US (lead 0) and its sends reach the lane
+# LINK_US later, so a frame on time reaches the lane at stamp + L0, as above.  The twin's lane-group
+# edges become STOP_EVENT records (the FW 54 net task's edge detector) delivered EV_US after the ISR
+# tick, with copies at +2 and +5 ms (all three dropped when `lose_events`).
+FWD_RX_US = 1_000
+LINK_US = 1_000
+EV_US = 2_000
+
+
+@dataclasses.dataclass
+class CLResult:
+    stop: bool = False
+    c1: bool = False
+    kind: Optional[str] = None
+    t_stop_us: Optional[int] = None
+    latched: bool = False            # the 10 Hz fault task latched the MAX_DEVIATION E-STOP
+    ever_latched: bool = False       # the Hand group's refusal latch was set at some tick after the STOP
+    exceed_after_stop: int = 0       # hand_dev_over_ticks gained after the STOP
+    dev_max: float = 0.0             # the guard's own worst |deviation| over the run (rev)
+    dev_after_stop: float = 0.0      # worst |deviation| after the STOP (rev)
+    final_p: Optional[float] = None  # the stop's final position (rev)
+    hold_err: Optional[float] = None # |commanded Hand position at the end - final_p|
+    hold_frames: int = 0
+    withheld: int = 0
+    moving_after_event: int = 0      # frames sent after the forwarder knew of the stop whose Hand Knots move
+    ev_to_first_send_ms: Optional[float] = None   # forwarder learns of the stop -> its next datagram
+    first_send_after_event_is_hold: Optional[bool] = None
+    resumed: bool = False
+    end_phase: int = 0
+    sent: list = dataclasses.field(default_factory=list)   # (lane_arrival_us, stamp, P, V) for the native replay
+
+
+def _sp_from_frame(stamp, P, V, nk, ck):
+    from teensy_link.protocol import Setpoint
+    L = lambda x: (0.0,) * 6 + (float(x),)
+    z = (0.0,) * 7
+    kw = {}
+    for k in range(7):
+        kw["u%d" % k] = L(P[k]) if k < nk else z
+        kw["v%d" % k] = L(V[k]) if k < nk else z
+    return Setpoint(flags=0x3F, t_origin_us=int(stamp), frame_knots=nk, committed_knots=ck, **kw)
+
+
+class _EdgeDetector:
+    """The FW 54 net task's per-group edge detector, on the twin's lane state after each tick."""
+
+    def __init__(self, it):
+        self.it = it
+        self.seq = 0
+        self.prev = {g: (it._sg[g].active, it._sg[g].phase, it._sg[g].latched, it._sg[g].tent_refused) for g in (0, 1)}
+
+    def step(self, now):
+        from teensy_link.stop_event import StopEventRecord
+        import udp_protocol as gen
+        K, F = gen.StopEventKind, gen.StopEventFlags
+        out = []
+        for gi in (0, 1):
+            g = self.it._sg[gi]
+            pa, pp, pl, pt = self.prev[gi]
+            kind = None
+            stopped = g.active and g.phase != ti.SCHED_PLAY
+            if stopped and (not pa or pp == ti.SCHED_PLAY):
+                kind = K.TENT_REFUSAL_STOP if g.tent_refused != pt else (K.C1_STOP if g.c1_stop else K.C2_STOP)
+            elif stopped and g.latched and not pl:
+                kind = K.REFUSAL
+            elif pa and pp != ti.SCHED_PLAY and g.active and g.phase == ti.SCHED_PLAY:
+                kind = K.RESUME
+            self.prev[gi] = (g.active, g.phase, g.latched, g.tent_refused)
+            if kind is None:
+                continue
+            axes = range(g.first, g.last)
+            ep, ev_, ea = [0.0] * 7, [0.0] * 7, [0.0] * 7
+            fin = [0.0] * 7
+            in_hold = g.phase == ti.SCHED_HOLD or kind == K.RESUME and pp == ti.SCHED_HOLD
+            D = 0.0 if in_hold else g.stop_D
+            for i in axes:
+                if in_hold or kind == K.RESUME:
+                    ep[i] = fin[i] = g.P[0][i] if kind == K.RESUME else g.ep[i]
+                else:
+                    ep[i], ev_[i], ea[i] = g.ep[i], g.ev[i], g.ea[i]
+                    fin[i] = (ti.hand_c1_stop_eval(ep[i], ev_[i], ti.STREAM_STOP_HAND_ACCEL_RPS2, ti.STREAM_STOP_HAND_JERK_RPS3, D)[0]
+                              if g.c1_stop else ti.stop_eval(ep[i], ev_[i], ea[i], D, D)[0])
+            flags = (F.LATCHED if g.latched else 0) | F.OUTPUT_ENABLED | F.TIME_SYNCED
+            flags |= (F.C1_CURVE if (g.c1_stop and not in_hold) else 0) | (F.IN_HOLD if in_hold else 0)
+            self.seq += 1
+            out.append(StopEventRecord(
+                ev_seq=self.seq, group=gi, kind=kind, flags=int(flags), repeat=0, entry_wall_us=int(g.t0_us),
+                entry_mono_us=int(g.t0_us), isr_mono_us=now, tx_mono_us=now, stop_d_s=float(D),
+                play_t_start_wall_us=None, edge_frame_t_start_wall_us=None, entry_p=tuple(ep), entry_v=tuple(ev_),
+                entry_a=tuple(ea), final_p=tuple(fin), sched_stops=0, sched_hand_c1_stops=0, sched_refused=0,
+                g_stops=0, g_refused=0, g_resumes=0, g_tent_refused=0, ev_overflow=0, dn_port_seq_gaps={}))
+        return out
+
+
+def run_closed_loop(j: int, delay_ms: float, where: str = "forwarder", off_us: int = 0, plan=None,
+                    nk: int = 7, ck: int = 4, install_ms: Optional[float] = None, lose_events: bool = False,
+                    hold_enabled: bool = True, horizon_ms: float = 450.0, post: int = 40,
+                    actions: Optional[Callable] = None) -> CLResult:
+    """One stall, closed loop: emitter -> HoldLogic (the forwarder's decisions) -> twin lane -> edge events
+    -> HoldLogic.  `where` = 'forwarder' (the forwarder process stalls: frames AND events queue, R1 applies at
+    wake) or 'emitter' (the forwarder is alive, emitter frames stop arriving; the newest is delivered at the
+    stall end).  `actions(t_us, logic)` may inject control messages (hold_clear, group_state)."""
+    from teensy_link.stream_hold import HoldLogic
+    plan = plan or QuinticStroke().plan
+    install = make_install(plan, j, 0, off_us, install_ms, ck)
+    logic = HoldLogic(enabled=hold_enabled)
+    it = ti.TeensyLegInterp([-1e9] * 6, [1e9] * 6)
+    det = _EdgeDetector(it)
+    E = lambda k: T0 + k * T_US + FWD_RX_US
+    ts = E(j) + off_us
+    te = ts + int(round(delay_ms * 1000))
+    emitter = []                                   # (avail_us, k)
+    held = []
+    for k in range(max(0, j - 8), j + post):
+        a = E(k)
+        if where == "emitter" and delay_ms > 0 and ts <= a < te:
+            held.append(k)
+        else:
+            emitter.append((a, k))
+    if held:
+        emitter.append((te, held[-1]))
+        emitter.sort()
+    t_end = te + int(horizon_ms * 1000)
+    now = emitter[0][0] - emitter[0][0] % TICK + TICK
+    ei = 0
+    lane_in: List[Tuple[int, object]] = []       # (arrival_us, Setpoint)
+    ev_q: List[Tuple[int, object]] = []          # (arrival_us at the forwarder, record)
+    r = CLResult()
+    fb, fbv = plan(emitter[0][1] * 0.025)[0], 0.0
+    hist: List[Tuple[int, float, float]] = []
+    poll_next = (now // POLL_US + 1) * POLL_US
+    over_at_stop = 0
+    t_known = None
+    pending_frame = None
+    g = it._sg[1]
+    step = 1_000
+    while now < t_end:
+        # ── the forwarder (1 ms resolution; it wakes on its sockets and every 4 ms) ──
+        while ei < len(emitter) and emitter[ei][0] <= now:
+            pending_frame = emitter[ei]               # newest-only (the SUB drain)
+            ei += 1
+        stalled = where == "forwarder" and ts <= now < te
+        if actions is not None:
+            actions(now, logic)
+        if not stalled:
+            sends = []
+            while ev_q and ev_q[0][0] <= now:          # R1: every queued event before any frame
+                _, rec = ev_q.pop(0)
+                logic.on_event(rec, now)
+                if t_known is None and r.stop and rec.group == 1 and not rec.is_resume:
+                    t_known = now
+            if pending_frame is not None:
+                _, k = pending_frame
+                pending_frame = None
+                stamp, P, V = frame_knots(plan, k, nk, ck, install)
+                out = logic.on_frame(_sp_from_frame(stamp, P, V, nk, ck), now)
+                if out is not None:
+                    sends.append(out)
+            out = logic.tick(now)
+            if out is not None:
+                sends.append(out)
+            for sp in sends:
+                lane_in.append((now + LINK_US, sp))
+                Pk = [sp.__dict__["u%d" % k][6] for k in range(nk)]
+                Vk = [sp.__dict__["v%d" % k][6] for k in range(nk)]
+                r.sent.append((now + LINK_US, int(sp.t_origin_us), Pk, Vk))
+                if t_known is not None:
+                    moving = any(abs(v) > 0 for v in Vk) or max(Pk) - min(Pk) > 0
+                    is_hold = not moving
+                    if r.first_send_after_event_is_hold is None:
+                        r.first_send_after_event_is_hold = is_hold
+                        r.ev_to_first_send_ms = (now - t_known) / 1000.0
+                    if moving and logic.stop[1] is not None:
+                        r.moving_after_event += 1
+        # ── the lane (500 Hz) ──
+        if now % TICK == 0:
+            while lane_in and lane_in[0][0] <= now:
+                a, sp = lane_in.pop(0)
+                U = [list(sp.__dict__["u%d" % k]) for k in range(7)]
+                Vv = [list(sp.__dict__["v%d" % k]) for k in range(7)]
+                n = int(sp.frame_knots)
+                it.sched_on_setpoint(int(sp.t_origin_us), a, U[0], U[1], U[2], Vv[0], Vv[1], Vv[2],
+                                     has_hand=bool(sp.flags & 0x4), frame_knots=n, committed_knots=int(sp.committed_knots),
+                                     knots_u=U[3:n], knots_v=Vv[3:n])
+            s0, tr0 = it.sched_stops, g.tent_refused
+            it.tick(now / 1e6, [0.0] * 6)
+            o = it.tick_hand(now / 1e6, fb_rev=fb, fb_vel_rps=fbv, age_s=ENC_AGE_S)
+            for rec in det.step(now):
+                if rec.group == 1 and not r.stop and rec.is_stop:
+                    r.stop, r.t_stop_us, r.c1, r.kind = True, now, rec.c1_curve, rec.kind.name
+                    r.final_p = rec.final_p[6]
+                    over_at_stop = it.hand_dev_over_ticks
+                if not lose_events:
+                    for c, dt in enumerate((0, 2_000, 5_000)):
+                        ev_q.append((now + EV_US + dt, dataclasses.replace(rec, repeat=c)))
+            ev_q.sort(key=lambda e: e[0])
+            if o is not None:
+                hist.append((now, o[0], o[1]))
+                while len(hist) > 1 and hist[1][0] <= now - ENC_LAG_US:
+                    hist.pop(0)
+                fb, fbv = hist[0][1], hist[0][2]
+            if r.stop:
+                if g.latched:
+                    r.ever_latched = True
+                dev = abs(it.hand_base_pos - fb) if g.latched else abs(it.hand_raw_pos - fb)
+                r.dev_after_stop = max(r.dev_after_stop, dev)
+            if now >= poll_next:
+                if it.fault_task_step():
+                    r.latched = True
+                poll_next += POLL_US
+        now += step
+    r.exceed_after_stop = (it.hand_dev_over_ticks - over_at_stop) if r.stop else 0
+    r.dev_max = abs(it.hand_dev_max)
+    r.hold_frames, r.withheld = logic.hold_frames, logic.r2_withheld
+    r.end_phase = it.sched_phase(1)
+    r.resumed = r.stop and not r.latched and not g.latched and r.end_phase == 1 and logic.hold_frames == 0
+    if r.final_p is not None:
+        r.hold_err = abs(it.hand_raw_pos - r.final_p)
+    r.logic = logic
+    return r
+
+
+def run_native_frames(sent, enc0: float, end_us: int, nk: int, ck: int, binary: Optional[str] = None) -> Result:
+    """Replay an explicit frame schedule [(lane_arrival_us, stamp, P[nk], V[nk])] (Hand Knots; the legs 0)
+    into the native build: no host hold (H = -1), the frames exactly as the closed loop sent them."""
+    binary = binary or native_binary()
+    lines = ["%d %.9f %d %d %d" % (-1, enc0, end_us, nk, ck)]
+    for a, stamp, P, V in sent:
+        lines.append("%d %d %s %s" % (a, stamp, " ".join("%.9f" % x for x in P), " ".join("%.9f" % x for x in V)))
+    out = subprocess.run([binary], input="\n".join(lines) + "\n", capture_output=True, text=True, check=True).stdout
+    d = dict(l.split("=") for l in out.split())
+    r = Result(stop=d["stop"] == "1", c1=d["c1"] == "1", v_stop=float(d["v_stop"]), refused=int(d["refused_after_stop"]),
+               dev_max=float(d["dev_max"]), latched=d["latched"] == "1", immediate=d["immediate"] == "1",
+               tent_refused=int(d["tent_refused"]), promo_step=int(d["promo_step"]))
+    r.hold_latched = d["ever_latched"] == "1"
+    r.t_stop_us = int(d["t_stop_us"]) if r.stop else None
+    r.t_exceed_ms = ((int(d["t_exceed_us"]) - r.t_stop_us) / 1000.0) if r.stop and d["exceed"] == "1" else None
+    return r
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--phase", default="peak_up", choices=list(QuinticStroke.PHASES))
