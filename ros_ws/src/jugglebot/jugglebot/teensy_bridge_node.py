@@ -131,7 +131,7 @@ from teensy_link.fault_logic import LinkLossLatch
 from jugglebot import stream_tuning as _tuning
 from teensy_link.gap_monitor import (
     EMPTY_STATS, HAND_C1_COVER_MS, SCHED_COVER_LEG_MS, SCHED_COVER_MS,
-    DownlinkLossTracker, EpisodeLatch, GapTracker)
+    DownlinkLossTracker, EpisodeLatch, GapTracker, StallRing)
 from teensy_link.hand_feedback_watch import HandFeedbackWatch
 from jugglebot import platform_imu_gate as _imu_gate
 from jugglebot.reference_loss import ReferenceLossWatch
@@ -1887,6 +1887,12 @@ class TeensyBridgeNode(Node):
         self._loop_gap = GapTracker(window_s=1.0, idle_s=5.0)
         self._fwd_gap_latch = EpisodeLatch(SCHED_COVER_MS)
         self._gap_snap = (EMPTY_STATS, EMPTY_STATS)   # (forward, loop)
+        # 2026-11-29: loop stalls over setpoint_stall_log_ms are recorded with their
+        # own wall-clock end time by the setpoint thread (no logging there) and
+        # logged by the 10 Hz timer (_drain_stall_ring). Observability only.
+        self.declare_parameter('setpoint_stall_log_ms', 20.0)
+        self._stall_ring = StallRing(
+            threshold_s=float(self.get_parameter('setpoint_stall_log_ms').value) * 1e-3)
         # 2026-11-13 debrief: frames the :5557 drain discarded (newest-only
         # forward). Written ONLY by the setpoint thread (_note_setpoint_drops),
         # read by the 10 Hz timer: the total is an int and the last drop is one
@@ -5626,6 +5632,7 @@ class TeensyBridgeNode(Node):
         # starved-bridge gap (false WARNs, 2026-11-02 S1/S2 debrief).
         self._fwd_gap.reset()
         self._loop_gap.reset()
+        self._stall_ring.reset()
         self._fwd_gap_latch = EpisodeLatch(SCHED_COVER_MS)
         self._sp_stop.clear()
         self._sp_thread = threading.Thread(
@@ -6586,7 +6593,9 @@ class TeensyBridgeNode(Node):
     def _setpoint_loop(self):
         """Dedicated thread: drain the 40 Hz setpoint command → pack Teensy-side knots → gate → send."""
         while not self._sp_stop.is_set():
-            self._loop_gap.record(time.monotonic())
+            _t = time.monotonic()
+            self._loop_gap.record(_t)
+            self._stall_ring.observe(_t, self._fwd_gap.last_unlocked())   # no lock, no I/O
             try:
                 cmd = self._sp_source.recv_latest()
             except Exception as e:  # noqa: BLE001
@@ -7313,9 +7322,24 @@ class TeensyBridgeNode(Node):
         for line in lines:
             self.get_logger().warning('firmware ' + line + '; ' + drop_note)
 
+    def _drain_stall_ring(self) -> None:
+        """Log one INFO line per recorded setpoint-loop stall (10 Hz timer).
+
+        The line carries the stall's own end time (epoch s), not the log time.
+        """
+        events, lost = self._stall_ring.drain()
+        for epoch, gap_ms, fwd_ms in events:
+            fwd = '' if fwd_ms is None else ' (forward gap %.1f ms)' % fwd_ms
+            self.get_logger().info(
+                'setpoint loop stall: gap %.1f ms ending at %.6f%s' % (gap_ms, epoch, fwd))
+        if lost:
+            self.get_logger().info(
+                'setpoint loop stall: %d older event(s) overwritten before they were logged' % lost)
+
     def _update_gap_snapshot(self) -> None:
         """Snapshot the forwarding-gap monitors (10 Hz timer) and WARN once per
         episode when the forward or loop gap exceeds the firmware STOP cover."""
+        self._drain_stall_ring()
         now = time.monotonic()
         fwd = self._fwd_gap.snapshot(now)
         loop = self._loop_gap.snapshot(now, with_p99=False)

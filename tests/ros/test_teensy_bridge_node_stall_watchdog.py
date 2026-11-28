@@ -85,3 +85,28 @@ def test_watchdog_on_during_normal_construction_reports_no_stall(monkeypatch, tm
         assert node._setpoint_loop_age_s() is None
     finally:
         _teardown(teensy, client, node)
+
+
+def test_stall_ring_drain_logs_one_info_line_per_event_with_the_event_time():
+    teensy, client, node = _build_paired_node()
+    try:
+        lines = []
+
+        class _L:
+            def info(self, m, *a, **k): lines.append(m)
+            def warning(self, *a, **k): pass
+            def warn(self, *a, **k): pass
+            def error(self, *a, **k): pass
+            def debug(self, *a, **k): pass
+        node.get_logger = lambda: _L()
+        node._stall_ring._wall = lambda: 1795850001.234567
+        assert node._stall_ring.threshold_s == 0.020
+        node._stall_ring.observe(10.0, None)
+        node._stall_ring.observe(10.047, 9.995)
+        node._drain_stall_ring()
+        assert lines == ['setpoint loop stall: gap 47.0 ms ending at 1795850001.234567 '
+                         '(forward gap 52.0 ms)']
+        node._drain_stall_ring()
+        assert len(lines) == 1
+    finally:
+        _teardown(teensy, client, node)
