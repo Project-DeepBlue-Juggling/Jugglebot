@@ -330,6 +330,8 @@ function onReplayState(s) {
  * holds events up to the playhead (they arrive as it advances and are trimmed by a backward seek), so the span's /balls
  * are read once straight from the recording (replay/span-events.js) into the store's separate span list that only the
  * IMU charts draw. Keyed by capture stem: a seek inside the capture changes nothing; leaving replay or the capture clears it.
+ * With no capture selected it scans the whole recording (`replayRange`, key `\0recording:`), so the ODrive charts still
+ * draw every marker in their visible window (BUG-150, owner answer TKT-108).
  */
 function syncSpanMarkers() {
     const c = mode === 'replay' ? selectedCapture() : null;
