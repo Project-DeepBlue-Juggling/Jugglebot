@@ -113,12 +113,23 @@ def test_setpoint_roundtrip():
 # and fail-closed BY DESIGN (decode_frame hard-rejects on version, both ends).
 
 
-def test_setpoint_v8_size_is_240():
+def test_setpoint_v15_size_is_466():
     # 49 f32 (7 arrays × 7 lanes) + u32 flags + u64 t_origin_us = 208 B.
     # Pinned as a literal: a silent size drift is a memcpy-incompatible board.
     # v8 (2026-09-14): + v2 f32[7] + hand_ff_gain f32 = 240 B.
-    assert p.SETPOINT_SIZE == 240
-    assert len(p.Setpoint().pack()) == 240
+    # v15 (2026-11-29, FW 54): + u3..u6 and v3..v6 (8 arrays × 7 lanes × 4 B =
+    # 224 B) + two u8 depth fields (frame_knots, committed_knots) = 466 B.
+    # The v8 prefix is untouched, the extension is appended after it.
+    assert p.SETPOINT_SIZE == 240 + 8 * 7 * 4 + 2 == 466
+    assert len(p.Setpoint().pack()) == 466
+    sp = p.Setpoint(u3=tuple(range(1, 8)), v6=tuple(range(21, 28)),
+                    frame_knots=7, committed_knots=4)
+    raw = sp.pack()
+    assert raw[240:268] == p.Setpoint(u3=sp.u3).pack()[240:268]   # u3 first
+    assert raw[-2:] == bytes((7, 4))                              # depth last
+    got = p.Setpoint.unpack(raw)
+    assert (got.u3, got.v6, got.frame_knots, got.committed_knots) == (
+        sp.u3, sp.v6, 7, 4)
 
 
 def test_setpoint_arrays_are_seven_wide_legs_then_hand():
@@ -149,7 +160,7 @@ def test_v6_decode_rejects_a_version5_frame():
     # checked before the CRC), and total: EVERY frame from a v5 peer dies here.
     frame = bytearray(p.encode_frame(int(p.MsgType.SETPOINT), 3,
                                      p.Setpoint().pack()))
-    assert frame[2] == p.PROTOCOL_VERSION == 14
+    assert frame[2] == p.PROTOCOL_VERSION == 15    # 14→15: FW 54 deep Setpoint, 240→466 B
     frame[2] = 5
     body = bytes(frame[:-2])
     frame[-2:] = struct.pack('<H', p.crc16_ccitt(body))   # valid CRC, old version
