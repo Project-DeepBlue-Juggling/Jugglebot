@@ -71,6 +71,7 @@ that never sends a stamped frame is the pre-FW-22 twin, bit for bit.
 from __future__ import annotations
 
 import math          # isfinite only — the C++ block's <cmath> backstop
+import struct        # float32 rounding of the span test (FW 54 play_eval_n)
 
 NUM_LEGS = 6
 NUM_AXES = 7
@@ -151,6 +152,17 @@ HAND_C1_STOP_MIN_UP_VEL_RPS = 50.0             # FW 37 hand C1 stop (BUG-55), ca
 HAND_C1_STOP_GRACE_US = 14000                  # FW 39 (was 6000 at FW 37) short grace on the fast upstroke
 HAND_C1_DECIDE_US = SCHED_COVER_US + HAND_C1_STOP_GRACE_US
 HAND_C1_S = 1.0 + HAND_C1_STOP_GRACE_US * 1e-6 / SEGMENT_T_S
+# FW 54 (PROTOCOL 15): a Setpoint frame carries frame_knots = N in [3, 7] Knots, the
+# first committed_knots = C in [2, N] committed (canbridge_config.h SCHED_*_FRAME_KNOTS).
+# The *_US constants above are the 3-knot (FW 53) values; the nk-parameterised
+# functions below shift them by (nk-3) spans and read these module constants, so a
+# test that patches a 3-knot constant still moves every 3-knot instant.
+SCHED_MIN_FRAME_KNOTS = 3
+SCHED_MAX_FRAME_KNOTS = 7
+SCHED_MIN_COMMITTED_KNOTS = 2
+# FW 27 HAND_DEV_FRESH_US: an exceed tick counts toward the MAX_DEVIATION latch only on an
+# encoder anchor at most this old.
+HAND_DEV_FRESH_S = 0.030
 # FW 22 hand acceleration torque feedforward (U2b) — canbridge_config.h / trajectory_op.stream_hand_*
 HAND_TORQUE_FF_CLAMP_NM = 0.234
 HAND_FF_GAIN_SLEW_PER_S = 5.0
@@ -190,10 +202,28 @@ TIME_OFFSET_HOLD_MAX_US = 180_000_000
 LEGACY_REC_MAX_AGE_US = 4 * 2000
 
 
-def sched_exhaust_us(first_or_axis):
+def sched_exhaust_us(first_or_axis, nk=SCHED_MIN_FRAME_KNOTS):
     """The group's cover + grace (leg_interp.cpp sched_exhaust_us): the Hand group
-    owns HAND_AXIS and up."""
-    return SCHED_EXHAUST_HAND_US if first_or_axis >= HAND_AXIS else SCHED_EXHAUST_LEG_US
+    owns HAND_AXIS and up.  FW 54: the playing frame's own cover, (nk-1)T + grace."""
+    base = SCHED_EXHAUST_HAND_US if first_or_axis >= HAND_AXIS else SCHED_EXHAUST_LEG_US
+    return base + (nk - SCHED_MIN_FRAME_KNOTS) * SCHED_SEG_US
+
+
+def sched_cover_us(nk=SCHED_MIN_FRAME_KNOTS):
+    """A frame's cover (nk-1)T (leg_interp.cpp sched_cover_us)."""
+    return SCHED_COVER_US + (nk - SCHED_MIN_FRAME_KNOTS) * SCHED_SEG_US
+
+
+def sched_committed_end_us(first_or_axis, ck):
+    """FW 54 (I-FW-20): the end of the committed region plus the group's grace,
+    (ck-1)T + grace (leg_interp.cpp sched_committed_end_us)."""
+    base = SCHED_GRACE_HAND_US if first_or_axis >= HAND_AXIS else SCHED_GRACE_LEG_US
+    return (ck - 1) * SCHED_SEG_US + base
+
+
+def hand_c1_decide_us(nk=SCHED_MIN_FRAME_KNOTS):
+    """The Hand C1 decision instant, (nk-1)T + the short grace."""
+    return HAND_C1_DECIDE_US + (nk - SCHED_MIN_FRAME_KNOTS) * SCHED_SEG_US
 
 
 def sched_s_max(first_or_axis):
@@ -213,6 +243,36 @@ def play_eval(t0_us, P0, V0, P1, V1, P2, V2, s_max, now_us):
     if s > s_max:
         s = s_max                            # the grace continuation of the same cubic
     return span_eval(P1, V1, P2, V2, s)
+
+
+def _f32(x):
+    """Round to IEEE binary32 (the firmware's float)."""
+    return struct.unpack("f", struct.pack("f", x))[0]
+
+
+_SEG32 = _f32(SEGMENT_T_S)
+
+
+def play_eval_n(t0_us, P, V, nk, i, s_max, now_us):
+    """FW 54: an nk-knot frame's (nk-1)T cover at ``now_us`` for axis ``i``.  Span k
+    is Hermite(P[k],V[k],P[k+1],V[k+1]) over [kT,(k+1)T); only the LAST span
+    continues into the grace (s capped at ``s_max``).  At nk = 3 this is
+    :func:`play_eval` exactly.  leg_interp.cpp play_eval."""
+    t = (now_us - t0_us) * 1e-6
+    if t < 0.0:
+        t = 0.0
+    last = nk - 2
+    k = 0
+    # The span test is the firmware's FLOAT32 compare `t < (float)(k+1) * SEG_T`: a Knot instant that is
+    # an exact multiple of T lands in the upper span there, and the two spans differ in acceleration, so
+    # the twin classifies the boundary in float32 too (a float64 compare flips it on the 1e-6 rounding).
+    t32 = _f32(t)
+    while k < last and not (t32 < _f32((k + 1) * _SEG32)):
+        k += 1
+    s = (t - k * SEGMENT_T_S) / SEGMENT_T_S
+    if k == last and s > s_max:
+        s = s_max
+    return span_eval(P[k][i], V[k][i], P[k + 1][i], V[k + 1][i], s)
 
 
 def stop_peaks(v0, a0, D):
@@ -317,11 +377,17 @@ class SchedGroup:
         self.stop_D = 0.0
         self.c1_stop = False                 # FW 37 hand C1 stop (BUG-55)
         z = [0.0] * NUM_AXES
-        self.p0, self.v0, self.p1, self.v1, self.p2, self.v2 = (list(z) for _ in range(6))
+        # the playing frame's knots (FW 54: up to 7; knot k of axis i is P[k][i] / V[k][i])
+        self.P = [list(z) for _ in range(SCHED_MAX_FRAME_KNOTS)]
+        self.V = [list(z) for _ in range(SCHED_MAX_FRAME_KNOTS)]
+        self.nk = SCHED_MIN_FRAME_KNOTS      # the playing frame's frame_knots / committed_knots
+        self.ck = SCHED_MIN_FRAME_KNOTS
         self.ep, self.ev, self.ea = list(z), list(z), list(z)
         self.hand_ff_gain = 0.0
         self.dp_max = self.dv_max = self.da_max = 0.0
         self.promo_over = 0
+        self.promo_step = 0                  # FW 54 (F2): PLAY promotions accepted beyond the RESUME tolerances
+        self.tent_refused = 0                # FW 54 (I-FW-20): refused in the tentative region
 
 
 class TeensyLegInterp:
@@ -399,6 +465,14 @@ class TeensyLegInterp:
         self.hand_raw_vel = 0.0
         self.hand_dev_max = 0.0
         self.hand_dev_over_ticks = 0
+        self.hand_dev_stale_skips = 0      # FW 27: exceed ticks on an anchor older than HAND_DEV_FRESH_S
+        # The 10 Hz fault task's Hand MAX_DEVIATION rule (fault_machine.cpp): latch when the
+        # exceed-tick counter rose since the last poll, the guard is armed and the lane is
+        # active.  The twin has no E-STOP output of its own: the latch drops sched_out_en
+        # (the output gate the firmware's latched E-STOP closes).
+        self.hand_dev_guard_armed = True
+        self.fault_hand_dev_prev = 0
+        self.estop_hand_dev = False
         self.hand_lead_clamp_ticks = 0
         self.hand_clip_ticks = 0
         self.hand_unseen_skips = 0
@@ -436,6 +510,10 @@ class TeensyLegInterp:
         self.sched_stale = self.sched_stops = self.sched_stop_capped = 0
         self.sched_hand_c1_stops = 0
         self.sched_refused = self.sched_resumes = self.sched_slew_rearms = 0
+        self.sched_depth_drops = 0       # FW 54: frames dropped whole at ingest (bad depth / non-finite deep knot)
+        # FW 54 (I-FW-21): the leg MAX_DEVIATION reference (interp_base_pos): follows the playing frame
+        # with a lag of one span; base_pos stays the promoted u0 (what the legacy ladder reads).
+        self.leg_guard_ref = [0.0] * NUM_LEGS
         self.cmd_acc = [0.0] * NUM_LEGS
         self.hand_raw_acc = 0.0
         self.hand_cmd_acc = 0.0
@@ -870,7 +948,12 @@ class TeensyLegInterp:
         if abs(dev) > abs(self.hand_dev_max):
             self.hand_dev_max = dev
         if abs(dev) > MAX_DEVIATION_HAND_REV:
-            self.hand_dev_over_ticks += 1
+            # FW 27 freshness gate: an exceed counts only on a fresh anchor; the RAW age
+            # (before the staleness cap), as leg_interp.cpp raw_age_us.
+            if float(age_s) <= HAND_DEV_FRESH_S:
+                self.hand_dev_over_ticks += 1
+            else:
+                self.hand_dev_stale_skips += 1
 
         d = dev_cmd
         if d > MAX_LEAD_HAND_REV:
@@ -944,11 +1027,32 @@ class TeensyLegInterp:
     def sched_on_setpoint(self, t_origin_us, recv_us, u0, u1, u2, v0, v1, v2,
                           has_hand=False, torque=None, accel=None,
                           hand_ff_gain=0.0, time_synced=True, full=True,
-                          wall_offset_us=0, anchor_age_us=0):
+                          wall_offset_us=0, anchor_age_us=0,
+                          frame_knots=3, committed_knots=3, knots_u=None, knots_v=None):
         """Ingest one HAS_SCHED frame (7-wide lists).  Returns the verdict:
         ``'sched'`` (queued), ``'demoted'`` (the caller must latch it as legacy),
         or ``'future'`` (refused).  ``full`` = HAS_U1|HAS_U2|HAS_V1|HAS_V2 all set;
-        ``wall_offset_us`` = the bridge's wall − mono offset."""
+        ``wall_offset_us`` = the bridge's wall − mono offset.
+
+        FW 54 (PROTOCOL 15): ``frame_knots`` N in [3, 7] and ``committed_knots`` C in [2, N]
+        are mandatory on the wire (here defaulting to 3/3, FW 53's frame).  Knots 3..N-1 come
+        in ``knots_u`` / ``knots_v``: lists of N-3 7-wide lists.  An out-of-range depth, a deep
+        frame without the full knot set, a missing/short deep array, or a non-finite deep knot
+        is dropped whole (verdict ``'invalid'``, ``sched_depth_drops``), before any lane logic,
+        like leg_interp.cpp's depth gate."""
+        nk, ck = int(frame_knots), int(committed_knots)
+        deep_u = [list(map(float, r)) for r in (knots_u or [])]
+        deep_v = [list(map(float, r)) for r in (knots_v or [])]
+        if (nk < SCHED_MIN_FRAME_KNOTS or nk > SCHED_MAX_FRAME_KNOTS
+                or ck < SCHED_MIN_COMMITTED_KNOTS or ck > nk
+                or (nk > SCHED_MIN_FRAME_KNOTS and not full)
+                or len(deep_u) != nk - SCHED_MIN_FRAME_KNOTS
+                or len(deep_v) != nk - SCHED_MIN_FRAME_KNOTS
+                or any(len(r) != NUM_AXES for r in deep_u + deep_v)
+                or not all(math.isfinite(x) for r in deep_u + deep_v
+                           for x in (r if has_hand else r[:NUM_LEGS]))):
+            self.sched_depth_drops += 1
+            return 'invalid'
         # FW 52 (BUG-99 D3), leg_interp.cpp sched_lane_for: unsynced, a stream whose
         # scheduled group is active with the output enabled keeps the HELD offset
         # until the anchor is TIME_OFFSET_HOLD_MAX_US old, then is dropped; else
@@ -981,10 +1085,9 @@ class TeensyLegInterp:
             return 'future'
         k = float(hand_ff_gain)
         k = 0.0 if k < 0.0 else (HAND_FF_GAIN_MAX if k > HAND_FF_GAIN_MAX else k)
-        f = {'t_start_us': t_start,
-             'p0': [float(x) for x in u0], 'p1': [float(x) for x in u1],
-             'p2': [float(x) for x in u2], 'v0': [float(x) for x in v0],
-             'v1': [float(x) for x in v1], 'v2': [float(x) for x in v2],
+        f = {'t_start_us': t_start, 'nk': nk, 'ck': ck,
+             'P': [[float(x) for x in u] for u in (u0, u1, u2)] + deep_u,
+             'V': [[float(x) for x in v] for v in (v0, v1, v2)] + deep_v,
              'torque': [float(x) for x in torque] if torque is not None else [0.0] * NUM_AXES,
              'accel': [float(x) for x in accel] if accel is not None else [0.0] * NUM_AXES,
              'hand_ff_gain': k, 'has_hand': bool(has_hand)}
@@ -1025,8 +1128,7 @@ class TeensyLegInterp:
 
     def _sched_eval(self, g, i, now_us):
         if g.phase == SCHED_PLAY:
-            return play_eval(g.t0_us, g.p0[i], g.v0[i], g.p1[i], g.v1[i],
-                             g.p2[i], g.v2[i], sched_s_max(i), now_us)
+            return play_eval_n(g.t0_us, g.P, g.V, g.nk, i, sched_s_max(i), now_us)
         if g.phase == SCHED_STOP and g.c1_stop:
             return hand_c1_stop_eval(g.ep[i], g.ev[i], STREAM_STOP_HAND_ACCEL_RPS2,
                                      STREAM_STOP_HAND_JERK_RPS3, (now_us - g.t0_us) * 1e-6)
@@ -1035,31 +1137,44 @@ class TeensyLegInterp:
                              (now_us - g.t0_us) * 1e-6)
         return g.ep[i], 0.0, 0.0
 
+    def _leg_guard_ref_follow(self, g, now_us):
+        """FW 54 (I-FW-21): while span k of the playing frame plays the leg guard reference is
+        knot max(k-1, 0) -- u0 through spans 0-1, so every 3-knot frame keeps FW 53's u0."""
+        el = max(now_us - g.t0_us, 0)
+        span = min(el // SCHED_SEG_US, g.nk - 2)
+        r = span - 1 if span >= 1 else 0
+        for i in range(NUM_LEGS):
+            self.leg_guard_ref[i] = g.P[r][i]
+
     def _sched_advance(self, g, now_us):
-        # FW 37 (BUG-55): the hand group whose continued cubic, at cover end +
+        # FW 37 (BUG-55): the hand group whose continued LAST span, at cover end +
         # HAND_C1_STOP_GRACE_US, moves up faster than the threshold enters the C1
-        # stop there from the continued state (leg_interp.cpp).
+        # stop there from the continued state (leg_interp.cpp).  FW 54: the playing
+        # frame's own cover, and only the last span is judged.
+        L = g.nk - 2
+        if g.first == 0 and g.phase == SCHED_PLAY:
+            self._leg_guard_ref_follow(g, now_us)
         if (g.first == HAND_AXIS and g.phase == SCHED_PLAY
-                and (now_us - g.t0_us) >= HAND_C1_DECIDE_US
-                and all(span_eval(g.p1[i], g.v1[i], g.p2[i], g.v2[i], HAND_C1_S)[1]
+                and (now_us - g.t0_us) >= hand_c1_decide_us(g.nk)
+                and all(span_eval(g.P[L][i], g.V[L][i], g.P[L + 1][i], g.V[L + 1][i], HAND_C1_S)[1]
                         > HAND_C1_STOP_MIN_UP_VEL_RPS for i in range(g.first, g.last))):
             D = 0.0
             for i in range(g.first, g.last):
-                g.ep[i], g.ev[i], g.ea[i] = span_eval(g.p1[i], g.v1[i], g.p2[i], g.v2[i],
-                                                      HAND_C1_S)
+                g.ep[i], g.ev[i], g.ea[i] = span_eval(g.P[L][i], g.V[L][i], g.P[L + 1][i],
+                                                      g.V[L + 1][i], HAND_C1_S)
                 D = max(D, hand_c1_stop_duration(g.ev[i], STREAM_STOP_HAND_ACCEL_RPS2,
                                                  STREAM_STOP_HAND_JERK_RPS3))
             g.stop_D = D
             g.c1_stop = True
-            g.t0_us += HAND_C1_DECIDE_US
+            g.t0_us += hand_c1_decide_us(g.nk)
             g.phase = SCHED_STOP
             self.sched_stops += 1
             self.sched_hand_c1_stops += 1
-        exhaust_us = sched_exhaust_us(g.first)      # FW 44: this group's cover + grace
+        exhaust_us = sched_exhaust_us(g.first, g.nk)   # FW 44 grace; FW 54: this frame's cover
         if g.phase == SCHED_PLAY and (now_us - g.t0_us) >= exhaust_us:
             for i in range(g.first, g.last):
-                g.ep[i], g.ev[i], g.ea[i] = span_eval(g.p1[i], g.v1[i],
-                                                      g.p2[i], g.v2[i], sched_s_max(g.first))
+                g.ep[i], g.ev[i], g.ea[i] = span_eval(g.P[L][i], g.V[L][i], g.P[L + 1][i],
+                                                      g.V[L + 1][i], sched_s_max(g.first))
             g.stop_D, capped = stop_duration(g.ev[g.first:g.last], g.ea[g.first:g.last],
                                              g.accel_limit, g.jerk_limit)
             if capped:
@@ -1077,6 +1192,28 @@ class TeensyLegInterp:
                     p, _, _ = stop_eval(g.ep[i], g.ev[i], g.ea[i], g.stop_D, g.stop_D)
                 g.ep[i], g.ev[i], g.ea[i] = p, 0.0, 0.0
             g.phase = SCHED_HOLD
+
+    def _sched_stop_now(self, g, t_e):
+        """FW 54 (I-FW-20): stop the PLAYING group at once from its own state at ``t_e`` -- the
+        Hand's C1 stop when every hand axis there moves up faster than the C1 threshold, else the
+        C2 stop (leg_interp.cpp sched_stop_now).  Not an exhaustion: sched_stops does not move."""
+        for i in range(g.first, g.last):
+            g.ep[i], g.ev[i], g.ea[i] = self._sched_eval(g, i, t_e)
+        fast_up = (g.first == HAND_AXIS and all(g.ev[i] > HAND_C1_STOP_MIN_UP_VEL_RPS
+                                                for i in range(g.first, g.last)))
+        if fast_up:
+            g.stop_D = max(hand_c1_stop_duration(g.ev[i], STREAM_STOP_HAND_ACCEL_RPS2,
+                                                 STREAM_STOP_HAND_JERK_RPS3)
+                           for i in range(g.first, g.last))
+            g.c1_stop = True
+        else:
+            g.stop_D, capped = stop_duration(g.ev[g.first:g.last], g.ea[g.first:g.last],
+                                             g.accel_limit, g.jerk_limit)
+            if capped:
+                self.sched_stop_capped += 1
+            g.c1_stop = False
+        g.t0_us = t_e
+        g.phase = SCHED_STOP
 
     def _sched_apply(self, g, f, now_us, out_en, counts):
         if g.active and f['t_start_us'] < g.frame_t_start_us:
@@ -1096,9 +1233,8 @@ class TeensyLegInterp:
                 dt = rec_age * 1e-6
                 dp = dv = 0.0
                 for i in range(g.first, g.last):
-                    pn, vn, _ = play_eval(f['t_start_us'], f['p0'][i], f['v0'][i],
-                                          f['p1'][i], f['v1'][i], f['p2'][i],
-                                          f['v2'][i], sched_s_max(g.first), now_us)
+                    pn, vn, _ = play_eval_n(f['t_start_us'], f['P'], f['V'], f['nk'], i,
+                                            sched_s_max(g.first), now_us)
                     dp = max(dp, abs(pn - (self._lg_p[i] + self._lg_v[i] * dt)))
                     dv = max(dv, abs(vn - self._lg_v[i]))
                 if not (dp <= g.rtol[0] and dv <= g.rtol[1]):
@@ -1121,23 +1257,36 @@ class TeensyLegInterp:
                     return
         if g.active and not g.restart:
             # Handover instant: a playing group whose cover ended inside this tick
-            # has not been advanced yet (promotion runs first) — compare at the
-            # cover end (leg_interp.cpp sched_apply t_cmp).
-            exhaust_us = sched_exhaust_us(g.first)  # FW 44: this group's cover + grace
+            # has not been advanced yet (promotion runs first) -- compare at the
+            # cover end (leg_interp.cpp sched_apply t_cmp).  FW 54: the PLAYING
+            # frame's own cover.
+            exhaust_us = sched_exhaust_us(g.first, g.nk)
             t_cmp = (g.t0_us + exhaust_us
                      if g.phase == SCHED_PLAY and (now_us - g.t0_us) > exhaust_us
                      else now_us)
             dp = dv = da = 0.0
             for i in range(g.first, g.last):
                 po, vo, ao = self._sched_eval(g, i, t_cmp)
-                pn, vn, an = play_eval(f['t_start_us'], f['p0'][i], f['v0'][i],
-                                       f['p1'][i], f['v1'][i], f['p2'][i],
-                                       f['v2'][i], sched_s_max(g.first), t_cmp)
+                pn, vn, an = play_eval_n(f['t_start_us'], f['P'], f['V'], f['nk'], i,
+                                         sched_s_max(g.first), t_cmp)
                 dp = max(dp, abs(pn - po))
                 dv = max(dv, abs(vn - vo))
                 da = max(da, abs(an - ao))
             over = dp > g.tol[0] or dv > g.tol[1] or da > g.tol[2]
             resume_ok = dp <= g.rtol[0] and dv <= g.rtol[1] and da <= g.rtol[2]
+            # FW 54 (I-FW-20) PROMOTION RULE: inside the playing frame's committed region plus
+            # grace a successor is promoted as FW 53 promotes one; from (ck-1)T + grace on (the
+            # tentative spans and the final grace) it must pass the RESUME test, else the group
+            # stops at once and latches with the refusal semantics.  ck == nk never enters.
+            tentative = (g.phase == SCHED_PLAY and g.ck < g.nk
+                         and (t_cmp - g.t0_us) >= sched_committed_end_us(g.first, g.ck))
+            if tentative and not resume_ok and out_en:
+                self._sched_stop_now(g, t_cmp)
+                g.latched = True
+                self.sched_refused += 1
+                g.tent_refused += 1
+                self._sched_set_base_pos(g, f)
+                return
             if g.phase != SCHED_PLAY and not resume_ok and out_en:
                 g.latched = True
                 self.sched_refused += 1
@@ -1149,22 +1298,24 @@ class TeensyLegInterp:
                 g.da_max = max(g.da_max, da)
                 if over:
                     g.promo_over += 1
+                if g.phase == SCHED_PLAY and not resume_ok:
+                    g.promo_step += 1
             if g.phase != SCHED_PLAY:
                 self.sched_resumes += 1
         elif g.active and g.restart and g.first == 0 and counts:
             self.sched_slew_rearms += 1      # firmware re-arms the leg recovery slew here
         for i in range(g.first, g.last):
-            g.p0[i], g.v0[i] = f['p0'][i], f['v0'][i]
-            g.p1[i], g.v1[i] = f['p1'][i], f['v1'][i]
-            g.p2[i], g.v2[i] = f['p2'][i], f['v2'][i]
+            for k in range(f['nk']):
+                g.P[k][i], g.V[k][i] = f['P'][k][i], f['V'][k][i]
+        g.nk, g.ck = f['nk'], f['ck']
         self._sched_set_base_pos(g, f)
         if g.first == 0:
             for i in range(NUM_LEGS):
-                self.base_vel[i] = f['v0'][i]
+                self.base_vel[i] = f['V'][0][i]
                 self.base_accel[i] = f['accel'][i]
                 self.base_torque[i] = f['torque'][i]
         else:
-            self.hand_base_vel = f['v0'][HAND_AXIS]
+            self.hand_base_vel = f['V'][0][HAND_AXIS]
             self.hand_base_accel = f['accel'][HAND_AXIS]
             self.hand_base_torque = f['torque'][HAND_AXIS]
             self.hand_active = True
@@ -1179,9 +1330,10 @@ class TeensyLegInterp:
     def _sched_set_base_pos(self, g, f):
         if g.first == 0:
             for i in range(NUM_LEGS):
-                self.base_pos[i] = f['p0'][i]
+                self.base_pos[i] = f['P'][0][i]
+                self.leg_guard_ref[i] = f['P'][0][i]
         else:
-            self.hand_base_pos = f['p0'][HAND_AXIS]
+            self.hand_base_pos = f['P'][0][HAND_AXIS]
 
     def sched_step(self, now_us):
         """leg_interp.cpp sched_tick_begin — once per tick (idempotent per now_us)."""
@@ -1203,7 +1355,7 @@ class TeensyLegInterp:
         cand = None
         k = 0
         while k < len(q) and q[k]['t_start_us'] <= now_us:
-            if now_us - q[k]['t_start_us'] >= SCHED_COVER_US:
+            if now_us - q[k]['t_start_us'] >= sched_cover_us(q[k]['nk']):
                 self.sched_expired += 1
             else:
                 if cand is not None:
@@ -1218,6 +1370,19 @@ class TeensyLegInterp:
         self._sched_apply(self._sg[0], cand, now_us, out_en, counts)
         if cand['has_hand']:
             self._sched_apply(self._sg[1], cand, now_us, out_en, counts)
+
+    def fault_task_step(self):
+        """One 10 Hz fault-task poll of the Hand MAX_DEVIATION rule (fault_machine.cpp): the
+        exceed-tick counter rose (strictly) since the last poll while the guard is armed and the
+        Hand lane is active -> latch an E-STOP, which closes the output gate (sched_out_en).
+        The delta is sampled every poll, before any gate.  Returns True on the poll that latches."""
+        new = self.hand_dev_over_ticks > self.fault_hand_dev_prev
+        self.fault_hand_dev_prev = self.hand_dev_over_ticks
+        if new and not self.estop_hand_dev and self.hand_dev_guard_armed and self.hand_active:
+            self.estop_hand_dev = True
+            self.sched_out_en = False
+            return True
+        return False
 
     def sched_phase(self, group):
         """0 off, 1 play, 2 stop, 3 hold (interp_sched_phase)."""

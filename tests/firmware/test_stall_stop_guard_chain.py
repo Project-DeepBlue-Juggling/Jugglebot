@@ -1,4 +1,4 @@
-"""The Hand delivery-stall chain, reproduced offline on FW 53 (emit lead 0, newest-only drain).
+"""The Hand delivery-stall chain, reproduced offline (FW 53 behaviour = FW 54 at frame_knots 3 / committed 3; emit lead 0, newest-only drain).
 
 THE CHAIN.  One setpoint frame is delivered late -> the bridge's newest-only :5557 drain forwards a
 successor stamped 50 ms on (one stamp skipped) -> the can-bridge Hand lane runs out of cover (50 ms +
@@ -11,8 +11,8 @@ chain (a lead, a hold, a drain change) changes these numbers on purpose and says
 
 TWO BACK ENDS, ONE SCHEDULE (tools/probes/stall_chain_probe.py).  `native` = the REAL leg_interp.cpp +
 fault_machine.cpp host-compiled on one fake clock (tests/firmware/native/stall_chain.cpp) -- ground
-truth; `twin` = the Python twin plus two named model pieces (the 10 Hz fault task, the encoder
-freshness gate).  Every pin runs on both; the native one skips without g++.  `test_twin_equals_native`
+truth; `twin` = the Python twin, which since FW 54 carries the 10 Hz fault-task latch
+(`fault_task_step`) and the 30 ms encoder-freshness gate itself (no probe-side model pieces).  Every pin runs on both; the native one skips without g++.  `test_twin_equals_native`
 pins the 405-cell agreement that justifies using the twin for sweeps.
 
 MEASURED RECIPE (2026-11-29, `python tools/probes/stall_chain_probe.py --backend native --phase <p>
@@ -30,6 +30,12 @@ probe's QuinticStroke: up 1 -> 9 rev in 0.25 s peak ~59 rev/s, dwell, down 9 -> 
       63 ms, down 106 ms -- the hold must land before the first exceed tick, and it is quantised by the
       25 ms frame grid.
   twin == native on every cell of 3 phases x 27 delays x 5 offsets (0 diffs; 2026-11-29).
+
+FW 54 RE-MEASUREMENT (2026-11-29, twin with the FW 54 scheduler and stall_chain.cpp rebuilt on the FW 54
+leg_interp.cpp, frames sent at N = C = 3): smallest STOPping delay 38 / 46 / 46 ms, largest safe hold
+latency 63 (peak_up) / 106 (down) ms, STOP -> first exceed 64 / 106 ms, STOP -> latch 86 / 154 ms, twin ==
+native on the same 405 cells (0 diffs): every number above reproduced unchanged.  What deeper frames do to
+the chain is tests/firmware/test_stream_stall_twin.py (I-STREAM-1).
 
 Thresholds below are the measured numbers with a stated margin (>= 4 ms on the delay edge, >= 16 ms
 on H); none is copied from a brief.
