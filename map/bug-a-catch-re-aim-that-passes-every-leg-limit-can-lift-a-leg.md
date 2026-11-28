@@ -2,10 +2,11 @@
 id: BUG-163
 kind: bug
 title: 'A Catch re-aim that passes every Leg limit can lift a Leg off the Base: the gate checks along-Leg motion, not the load at the Base joint'
-status: inbox
+status: in_progress
 created: '2026-11-29'
-updated: '2026-11-28T14:23:56Z'
-owners: []
+updated: '2026-11-28T18:30:33Z'
+owners:
+- night-shift
 priority: high
 effort: m
 hardware: robot
@@ -61,3 +62,8 @@ A Catch re-aim installed late can lift a Leg off its Base joint although it pass
 - pass: no realized Leg acceleration above 4500 mm/s^2 at any Catch and no Leg base joint moves.
 - record: caught of thrown and the end code per Attempt, anything heard or seen at the Leg base joints.
 - minutes: 15
+- branch: night-shift/2026-11-29-BUG-163
+
+## Progress
+
+- 2026-11-29: Night Shift 2026-11-29: held on night-shift/2026-11-29-BUG-163: authority 15 mm refused above at nomination, Leg acc 4500 in config; (f) config and (c) robot; admissible box not re-swept, no audit or gate; unblocked by a day Session merge, then the Sitting
