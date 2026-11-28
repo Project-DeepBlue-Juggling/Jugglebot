@@ -16,6 +16,9 @@ blocked_by: []
 links: []
 parent: learner-generalisation
 filed_by: claude-e7
+night_skip: too-large
+night_skip_on: '2026-11-29'
+night_skip_note: 'Feasibility noted 2026-11-29: compile_oval on compile_beats is effort l, then a Sitting flying the oval on the shared Memory.'
 ---
 
 Left over from the learner-generalisation plan's P5 item 4 and carried by learner-efficacy E7. The oval is not flown on the one shared Memory under that plan: it needs compile_oval built on compile_beats, which does not exist. BUG-138 (lateral law per release kind) is the precondition and is merged 2026-11-28. Once compile_oval exists, fly the oval on plant jugglebot and check that carried rows no longer move the Columns command.

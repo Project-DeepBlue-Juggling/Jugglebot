@@ -19,6 +19,9 @@ links:
 - bug-two-ball-columns-runs-end-on-a-missed-catch-of-ball-2-with
 parent: learner-generalisation
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-11-29'
+night_skip_note: Its Sitting section refits Ball Butler's static aim table against the calibrated Mocap and checks the Feed with the trim at zero.
 ---
 
 Ball Butler's Feed of Ball 2 in Columns lands about 25 to 29 mm short of the point it announced, so it arrives outward of Ball 2's Site, past the 10 mm outward Catch authority. The owner confirmed this matches what he sees and decided to trim it in software.
