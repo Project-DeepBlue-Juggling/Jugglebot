@@ -251,7 +251,7 @@ def test_protocol_version_frozen(gen, proto):
     Bumping it is an INCOMPATIBLE-wire change that requires reflashing the whole
     fleet — this makes the bump deliberate and keeps all three artifacts in lockstep."""
     spec_ver = _spec_const(gen, "PROTOCOL_VERSION")
-    assert spec_ver == 14, (  # 13→14: 0x6E0 tilt fields become 0.1 mrad counts (can-bridge
+    assert spec_ver == 15, (  # 14→15 (FW 54: 466 B deep Setpoint, STOP_EVENT on PORT_EVENT); 13→14: 0x6E0 tilt fields become 0.1 mrad counts (can-bridge
                               # FW 43, 2026-11-10, BUG-7) — no layout change, darkness
                               # is the lockstep guard against a ten-times-wrong offset.
                               # 12→13: the firmware STOP record (can-bridge FW 42,
@@ -605,7 +605,7 @@ def test_wire_layout_frozen(gen):
     # one new RpcMethod 0x0066. No existing message, arg or MsgType changed, so
     # PROTOCOL_VERSION stays 14 and an FW <= 50 board answers 0x66 ERR_UNKNOWN_METHOD.
     # Previous pin: e5e2803131cbb1be94af13bf7b03cb8bd87cf22bc5562b93c47359f94912f343
-    _EXPECTED = "3e135e8746e9bab977643db9d76146b1c29ab13919957251cd42e9cc921870c7"
+    _EXPECTED = "d2c42f68973f34c7fe3347cecad22f9e3de75948cdb28409d56f3c7667aa4de2"
     assert digest == _EXPECTED, (
         "The UDP wire LAYOUT changed (a message/arg field layout, a framed MsgType "
         "value, or a framing constant). If INCOMPATIBLE, bump PROTOCOL_VERSION. Either "
