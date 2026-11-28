@@ -63,12 +63,61 @@ if EMIT_LEAD_KNOTS not in (0, 1):
         'emit_lead_knots=%d: only 0 and 1 are designed (fresh-REST onset '
         'budget, SCHED_QUEUE_LEN)' % EMIT_LEAD_KNOTS)
 
-#: The can-bridge's 2-knot u1/u2 lookahead plus one knot of install flight (the
-#: emit-lead-0 value of :data:`WIRE_READ_KNOTS`).
-WIRE_READ_BASE_KNOTS = 3
+#: ``trajectory_op.committed_knots`` (C): the leading Knots of every Setpoint
+#: frame the planner guarantees never to change once the frame is published
+#: (INVARIANTS I-WIRE-8 proposed; FW 54 accepts a late successor without a
+#: continuity test while the playing frame is inside its committed cover, so a
+#: committed Knot an install changed would be played and then stepped off).
+#: Read ONCE, here, from the generated constant the emitter also stamps on the
+#: wire (``emitter.COMMITTED_KNOTS``, the same ``JB_TRAJ_COMMITTED_KNOTS``).
+#: Below 3 is refused: f(C) = C would SHORTEN the FW 53 horizon the planner has
+#: always kept, and FW 53 itself plays every Knot of a 3-Knot frame.
+COMMITTED_KNOTS = int(hw.JB_TRAJ_COMMITTED_KNOTS)
+if COMMITTED_KNOTS < 3:
+    raise ValueError(
+        'committed_knots=%d: the planner keeps at least the FW 53 three-knot '
+        'wire read (a shorter committed region would shorten every splice '
+        'horizon)' % COMMITTED_KNOTS)
+
+# ── f(C): the first Knot an install may change (I-WIRE-8 derivation) ─────────
+#
+# Emit lead L, committed depth C, plan origin t0 anywhere (on- or off-grid with
+# respect to the emitter ticks), knot dt.  A splice at plan knot ``k_s`` keeps
+# the head through ``k_s`` (``uc.splice_at``: knot ``k_s`` is the seam, seeded
+# from ``state_at_knot``), so it changes only plan times ``> t0 + k_s*dt``.
+#   * The install is checked at the NODE's clock ``t`` immediately before the
+#     swap (``install_segment``'s fresh clock read in-process, the reply-transit
+#     guard ``_reply_outran_wire`` across the worker pipe: the solve hand-back
+#     is BEFORE the check, so it costs budget, never horizon).  The check
+#     accepts iff ``k_s > floor((t - t0)/dt) + W``, so the first changed time is
+#     ``> t + W*dt``.
+#   * Install flight (check -> swap under ``_plan_lock``, microseconds) is
+#     allowed up to one tick: every frame published before the swap has its
+#     tick ``t_k < t + dt``, whatever the tick phase, and is stamped
+#     ``t_k + L*dt``.  Its committed Knots end at ``t_k + (L + C - 1)*dt
+#     < t + (L + C)*dt``.
+#   * So no committed Knot of any published frame changes iff
+#     ``W >= L + C``; ``W = L + C - 1`` fails at an off-grid origin with the
+#     tick a hair before ``t + dt`` (the committed end lands past the seam).
+# Hence WIRE_READ_BASE_KNOTS = f(C) = C: (C - 1) knots of committed lookahead
+# after the stamp + 1 knot of install flight.  f(3) = 3 is exactly the old
+# literal ("the bridge's 2-knot u1/u2 lookahead + 1 knot of install flight"),
+# so at the default C = 3 every constant below is bit-identical.  The frame's
+# TENTATIVE Knots (C..N-1) and the frame depth N are NOT a horizon: an install
+# may change them (FW 54 resume-tests a promotion there).  The emitter's
+# handoff release (``_emit_once``: ``tau > (N-1)*dt``) is not an install
+# horizon either: it only decides when the StreamHandoff view is dropped, and
+# holding it past ``(C-1)*dt`` keeps it at least as long as any committed Knot
+# that reaches back before a fresh origin.
+
+#: The can-bridge's committed lookahead (C - 1 Knots after the stamp) plus one
+#: knot of install flight: f(C) = C, 3 at the default depth (the emit-lead-0
+#: value of :data:`WIRE_READ_KNOTS`).
+WIRE_READ_BASE_KNOTS = COMMITTED_KNOTS
 
 #: Knots of the plan the WIRE has already read past the install instant: the
-#: can-bridge's 2-knot lookahead plus one knot for the install's own flight time
+#: can-bridge's committed lookahead ((C-1) knots, 2 at the default C = 3; see
+#: the f(C) derivation above) plus one knot for the install's own flight time
 #: (``project_canbridge_facts``: the 500 Hz interpolator consumes the knot pair
 #: bracketing its own clock, so the knot at ``floor(τ/dt)`` is spent and the two
 #: after it are in hand).  A splice at or before ``floor(τ/dt) + 3`` would
@@ -2335,7 +2384,13 @@ FRESH_REST_REBASE_S = REST_RETURN_ONSET_S - (EMIT_LEAD_KNOTS + 1) * float(hw.JB_
 #: A rebased origin's headroom over the first sampled frame is
 #: ``(WIRE_READ_KNOTS - EMIT_LEAD_KNOTS - 1)*dt = 2*dt`` at every lead, so the
 #: fence is 37.5 ms at both leads (NOT ``0.5*WIRE_READ_KNOTS*dt``).
-FRESH_REST_STALL_FENCE_S = 0.5 * WIRE_READ_BASE_KNOTS * float(hw.JB_TRAJ_KNOT_DT_S)
+#: It does NOT follow ``committed_knots`` either (the 3 is FW 53's wire read,
+#: spelled as a literal on purpose): a deeper C grows the headroom to
+#: ``(C-1)*dt`` but the fence is the stall a reply may have suffered after the
+#: worker's clock read, and every knot of stall past the install flight lets a
+#: rebased REST's origin fall inside a frame the wire published meanwhile
+#: (I-WIRE-8).  Keeping it at 37.5 ms never widens that window.
+FRESH_REST_STALL_FENCE_S = 0.5 * 3 * float(hw.JB_TRAJ_KNOT_DT_S)
 
 #: The plan-displacement budget (rev) at :data:`REST_RETURN_ONSET_S`: half of
 #: ``SCHED_RESUME_TOL_POS_HAND_REV`` (0.05 rev, ``canbridge_config.h``,

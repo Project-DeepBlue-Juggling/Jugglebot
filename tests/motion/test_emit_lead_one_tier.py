@@ -55,3 +55,26 @@ def test_the_skill_stack_suites_pass_at_emit_lead_one():
         capture_output=True, text=True, env=env, cwd=_REPO, timeout=7200)
     tail = proc.stdout[-3000:] + proc.stderr[-1000:]
     assert proc.returncode == 0, 'emit lead 1 suites failed:\n' + tail
+
+
+#: The I-WIRE-8 (proposed) depth tier: the same skill-stack suites, plus the
+#: committed-Knot contract and the stop tests, at the design depth N/C = 7/4
+#: through the ``tests/conftest.py`` hook ``JUGGLEBOT_TEST_FRAME_DEPTH``
+#: (U1, 2026-11-29). ``nightly`` on the same content grounds as lead 1: the
+#: configured depth is 3/3 and runs per commit.
+DEPTH_FILES = LEAD_ONE_FILES + [
+    'tests/motion/test_committed_knots_contract.py',
+    'tests/ros/test_stop_at_wire_horizon.py',
+    'tests/ros/test_committed_knots_stops.py',
+]
+
+
+def test_the_skill_stack_suites_pass_at_committed_depth_four():
+    env = dict(os.environ)
+    env['JUGGLEBOT_TEST_FRAME_DEPTH'] = '7/4'
+    proc = subprocess.run(
+        [sys.executable, '-m', 'pytest', '-q', '-n', '3', '-m', 'not nightly',
+         '-p', 'no:cacheprovider'] + DEPTH_FILES,
+        capture_output=True, text=True, env=env, cwd=_REPO, timeout=7200)
+    tail = proc.stdout[-3000:] + proc.stderr[-1000:]
+    assert proc.returncode == 0, 'depth 7/4 suites failed:\n' + tail

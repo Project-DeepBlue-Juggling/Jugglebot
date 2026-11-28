@@ -27,10 +27,15 @@ _SCRIPT = r'''
 import json, sys
 import jugglebot.hardware_config as hw
 hw.JB_TRAJ_EMIT_LEAD_KNOTS = int(sys.argv[1])
+if len(sys.argv) > 2:
+    hw.JB_TRAJ_COMMITTED_KNOTS = int(sys.argv[2])
+    hw.JB_TRAJ_FRAME_KNOTS = max(int(hw.JB_TRAJ_FRAME_KNOTS), int(sys.argv[2]))
 from jugglebot.motion.skills import schedule as sc, executor as ex, bump as bp
 dt = float(hw.JB_TRAJ_KNOT_DT_S)
 print(json.dumps({
     'EMIT_LEAD_KNOTS': sc.EMIT_LEAD_KNOTS,
+    'COMMITTED_KNOTS': sc.COMMITTED_KNOTS,
+    'WIRE_READ_BASE_KNOTS': sc.WIRE_READ_BASE_KNOTS,
     'WIRE_READ_KNOTS': sc.WIRE_READ_KNOTS,
     'ex_WIRE_READ_KNOTS': ex.WIRE_READ_KNOTS,
     'ex_EMIT_LEAD_KNOTS': ex.EMIT_LEAD_KNOTS,
@@ -71,12 +76,32 @@ _TABLE = {
 }
 
 
-def _run(lead: int) -> subprocess.CompletedProcess:
+#: (lead, committed_knots) -> table (I-WIRE-8 proposed, U1): the committed
+#: depth moves the wire read exactly as one knot of lead does, EXCEPT the
+#: fresh-REST rebase threshold, which derives from where u0 lands (the lead)
+#: and stays 75 ms at C = 4.
+_DEPTH_TABLE = {
+    (0, 3): dict(_TABLE[0], WIRE_READ_BASE_KNOTS=3, COMMITTED_KNOTS=3),
+    (0, 4): dict(_TABLE[1], WIRE_READ_BASE_KNOTS=4, COMMITTED_KNOTS=4,
+                 FRESH_REST_REBASE_S=0.075),
+    (1, 4): dict(WIRE_READ_KNOTS=5, LEAD_KNOTS=11, LEAD_S=0.275,
+                 CATCH_FREEZE_S=0.300, HANDOFF_LEAD_KNOTS=19,
+                 HANDOFF_LEAD_S=0.475, FRESH_THROW_LEAD_KNOTS=15,
+                 FRESH_THROW_LEAD_S=0.375, BUMP_LEAD_KNOTS=7,
+                 BUMP_FREEZE_LEAD_S=0.275, RESEND_PINNED_BUDGET_FLOOR_S=0.150,
+                 rest_solve_budget_s_base=0.150, FRESH_REST_REBASE_S=0.050,
+                 FRESH_REST_STALL_FENCE_S=0.0375, REST_RETURN_ONSET_S=0.100,
+                 WIRE_READ_BASE_KNOTS=4, COMMITTED_KNOTS=4),
+}
+
+
+def _run(lead: int, committed=None) -> subprocess.CompletedProcess:
     env = dict(os.environ)
     env['PYTHONPATH'] = os.pathsep.join(
         [_PKG, os.path.join(_REPO, 'config', 'generated'), _REPO]
         + ([env['PYTHONPATH']] if env.get('PYTHONPATH') else []))
-    return subprocess.run([sys.executable, '-c', _SCRIPT, str(lead)],
+    argv = [str(lead)] + ([] if committed is None else [str(committed)])
+    return subprocess.run([sys.executable, '-c', _SCRIPT] + argv,
                           capture_output=True, text=True, env=env,
                           cwd=_REPO, timeout=120)
 
@@ -102,6 +127,33 @@ def test_the_wire_horizon_table_at_each_emit_lead(lead):
         got['WIRE_READ_KNOTS'] * dt, abs=1e-9) or lead == 0
     assert got['FRESH_REST_STALL_FENCE_S'] == pytest.approx(
         0.5 * 3 * dt, abs=1e-12)
+
+
+@pytest.mark.parametrize('lead,committed', sorted(_DEPTH_TABLE))
+def test_the_wire_horizon_follows_the_committed_depth(lead, committed):
+    """WIRE_READ_BASE_KNOTS = f(C) = C (derivation at the constant in
+    ``schedule``): f(3) is the old literal 3, so the default depth is
+    bit-identical, and every splice lead, freeze and cliff fence follows C
+    through WIRE_READ_KNOTS; the rebase threshold and the stall fence do not."""
+    proc = _run(lead, committed)
+    assert proc.returncode == 0, proc.stderr
+    got = json.loads(proc.stdout.strip().splitlines()[-1])
+    for name, want in _DEPTH_TABLE[(lead, committed)].items():
+        assert got[name] == pytest.approx(want, abs=1e-9), (lead, committed, name)
+    dt = got['dt']
+    assert got['WIRE_READ_BASE_KNOTS'] == got['COMMITTED_KNOTS'] == committed
+    assert got['WIRE_READ_KNOTS'] == committed + lead
+    assert got['FRESH_REST_REBASE_S'] == pytest.approx(
+        got['REST_RETURN_ONSET_S'] - (lead + 1) * dt, abs=1e-12)
+    assert got['FRESH_REST_STALL_FENCE_S'] == pytest.approx(0.5 * 3 * dt,
+                                                            abs=1e-12)
+
+
+def test_a_committed_depth_below_three_is_refused_at_import():
+    """f(2) = 2 would shorten the FW 53 wire read every horizon rests on."""
+    proc = _run(0, 2)
+    assert proc.returncode != 0
+    assert 'committed_knots=2' in proc.stderr
 
 
 def test_an_emit_lead_past_one_is_refused_at_import():
@@ -149,7 +201,7 @@ def test_the_env_hook_sets_the_lead():
     else:
         # the hook did nothing: the planner reads the configured value
         assert sc.EMIT_LEAD_KNOTS == int(hw_top.JB_TRAJ_EMIT_LEAD_KNOTS)
-        assert sc.WIRE_READ_KNOTS == 3 + sc.EMIT_LEAD_KNOTS
+        assert sc.WIRE_READ_KNOTS == sc.COMMITTED_KNOTS + sc.EMIT_LEAD_KNOTS
 
 
 def test_the_lead_one_consumers_run_the_real_code():
