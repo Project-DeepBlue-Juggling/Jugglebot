@@ -43,12 +43,14 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import errno
 import faulthandler
 import gc
 import os
 import signal
 import socket
 import sys
+import threading
 import time
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -70,13 +72,16 @@ STALL_ACTIVE_WINDOW_S = 0.5     # "stream active" = a frame arrived this recentl
 DEFAULT_RT_PRIO = 20
 DEFAULT_MAX_STALL_DUMPS = 20
 CONTROL_FD_DEFAULT = 3
+LOOP_STALL_REPORT_MS = 20.0     # a loop gap over this is recorded with its wall-clock END time
+LOOP_STALL_IDLE_MS = 5000.0     # ...unless it is a stream restart (the in-process StallRing's idle_s)
+MAX_STALLS_PER_STATS = 16       # recorded per stats window; the rest are only counted
 
 # Control messages (parent -> forwarder), msgpack dicts keyed by 't'.
 MSG_CONFIG = 'config'          # {'pump': {SetpointPump kwargs}}  (rebuilds the pump; disabled only)
 MSG_ENABLE = 'enable'          # {}   pump.reset() then forward (bridge: _set_mpc_active(True))
 MSG_DISABLE = 'disable'        # {}
 MSG_LINK = 'link'              # {'allowed': bool}  (bridge: _link_latch.command_allowed())
-MSG_PUMP_RESET = 'pump_reset'  # {}   (bridge: reconnect reset, BN:4999)
+MSG_PUMP_RESET = 'pump_reset'  # {'gen': int}  (bridge: reconnect reset; gen is echoed in stats as reset_gen)
 MSG_TORQUE_RAMP = 'torque_ramp'  # {} (bridge: restart_torque_ramp, BN:6172/6220)
 MSG_HAND_FF = 'hand_ff'        # {'k': float}  (bridge: set_hand_ff_gain, BN:10637)
 MSG_SHUTDOWN = 'shutdown'      # {}
@@ -206,7 +211,8 @@ class StreamForwarder:
     def __init__(self, *, control: socket.socket, sub_addr: str,
                  teensy_addr: Tuple[str, int], stall_file: Optional[str] = None,
                  sched_class: str = 'OTHER', max_stall_dumps: int = DEFAULT_MAX_STALL_DUMPS,
-                 parent_pid: int = 0, topic: bytes = TOPIC_SETPOINT_CMD):
+                 parent_pid: int = 0, topic: bytes = TOPIC_SETPOINT_CMD,
+                 stall_report_ms: float = LOOP_STALL_REPORT_MS):
         import zmq
         self._zmq = zmq
         self._ctl = control
@@ -257,6 +263,14 @@ class StreamForwarder:
         self.last_u0: Optional[list] = None
         self._last_frame_mono = -1e9
         self._next_stats = 0.0
+        # audit fixes 2-4: reset generation echo, last-forward times (the node's STOP
+        # verdict needs the OPEN forward gap), loop stalls with their wall-clock END time
+        self._reset_gen = 0
+        self._last_fwd_mono: Optional[float] = None
+        self._last_fwd_wall: Optional[float] = None
+        self._stall_report_ms = float(stall_report_ms)
+        self._stalls: List[list] = []       # [end_wall_s, gap_ms, fwd_gap_ms | None]
+        self._stalls_lost = 0
 
     # control ---------------------------------------------------------------
     def _handle(self, msg: dict) -> None:
@@ -272,6 +286,8 @@ class StreamForwarder:
             self._flush_sub()
             self._loop_gap.restart()
             self._fwd_gap.restart()
+            self._last_fwd_mono = None       # a new arm's open gap starts at its first forward
+            self._last_fwd_wall = None
             self._enabled = True
         elif t == MSG_DISABLE:
             self._enabled = False
@@ -281,6 +297,7 @@ class StreamForwarder:
         elif t == MSG_PUMP_RESET:
             if self._pump is not None:
                 self._pump.reset()
+            self._reset_gen = int(msg.get('gen', self._reset_gen))
         elif t == MSG_TORQUE_RAMP:
             if self._pump is not None:
                 self._pump.restart_torque_ramp()
@@ -363,6 +380,8 @@ class StreamForwarder:
             return
         t_send = time.monotonic()
         self._fwd_gap.record(t_send)
+        self._last_fwd_mono = t_send
+        self._last_fwd_wall = time.time()
         self.forwarded_total += 1
         self._win_forwarded += 1
         ep = cmd.get('knot_epoch_us')
@@ -382,11 +401,28 @@ class StreamForwarder:
                           'fwd_seq': (fwd_cmd or {}).get('seq'),
                           'fwd_lag_ms': lag(fwd_cmd or {})}
 
+    def _note_stall(self, end_wall: float, gap_ms: float, now_mono: float) -> None:
+        """Record one loop gap over the threshold with the wall-clock time it ENDED, so the
+        node can lay it against solve times (bounded; the overflow is only counted)."""
+        if len(self._stalls) >= MAX_STALLS_PER_STATS:
+            self._stalls_lost += 1
+            return
+        last = self._last_fwd_mono
+        self._stalls.append([end_wall, gap_ms,
+                             None if last is None else max(0.0, (now_mono - last) * 1e3)])
+
     # stats -----------------------------------------------------------------
     def _send_stats(self) -> None:
         lat = percentile_min_p50_max(self._lat_ms)
         pump = self._pump
+        now_mono = time.monotonic()
+        last_fwd = self._last_fwd_mono
         st = {
+            'reset_gen': self._reset_gen,
+            'stats_mono': now_mono,
+            'last_fwd_mono': last_fwd, 'last_fwd_wall': self._last_fwd_wall,
+            'open_gap_ms': None if last_fwd is None else max(0.0, (now_mono - last_fwd) * 1e3),
+            'stalls': self._stalls, 'stalls_lost': self._stalls_lost,
             't': MSG_STATS, 'sched': self._sched, 'enabled': self._enabled,
             'link_allowed': self._link_allowed, 'setpoint_seq': self._seq,
             'loop_gap': self._loop_gap.snapshot_and_reset(),
@@ -411,8 +447,10 @@ class StreamForwarder:
         self._win_forwarded = 0
         self._win_dropped = 0
         self._lat_ms = []
+        self._stalls = []
+        self._stalls_lost = 0
         try:
-            self._ctl.send(msgpack.packb(st, use_bin_type=True))
+            self._ctl.send(msgpack.packb(st, use_bin_type=True), socket.MSG_DONTWAIT)
         except (BlockingIOError, OSError):
             pass                            # stats are best-effort; never block the stream
 
@@ -432,8 +470,11 @@ class StreamForwarder:
                 now = time.monotonic()
                 if self._enabled:
                     gap = self._loop_gap.record(now)
-                    if gap is not None and gap * 1e-3 > STALL_TIMEOUT_S and self._stall_armed:
-                        self._stall_dumps += 1   # the C-level timer fired for this gap
+                    if gap is not None:
+                        if gap * 1e-3 > STALL_TIMEOUT_S and self._stall_armed:
+                            self._stall_dumps += 1   # the C-level timer fired for this gap
+                        if self._stall_report_ms < gap < LOOP_STALL_IDLE_MS:
+                            self._note_stall(time.time(), gap, now)
                 self._read_control()
                 if self._stop:
                     break
@@ -480,14 +521,20 @@ class ForwarderProcess:
     """Spawn the forwarder with ``os.posix_spawn`` and talk to it over a socketpair.
 
     The U6b bridge integration uses this; the tests do too. Spawn from a long-lived
-    thread (PDEATHSIG is per-thread on Linux). ``read_stats()`` returns the newest
-    stats dict (or None); ``alive()`` is False once the child has exited.
+    thread (PDEATHSIG is per-thread on Linux), or pass ``pdeathsig=False`` (the child
+    then relies on control-socket EOF and its parent-pid check). ``read_stats()`` returns
+    the newest stats dict (or None); ``alive()`` is False once the child has exited.
+
+    The control socket is permanently non-blocking: ``send`` and the stats reads use
+    ``MSG_DONTWAIT`` and never block a caller. A full send buffer raises ``OSError``
+    (``EAGAIN``) for the caller to treat as a failed edge.
     """
 
     def __init__(self, *, sub_addr: str, teensy_addr: Tuple[str, int],
                  stall_file: str = '', rt_prio: int = DEFAULT_RT_PRIO,
                  python: Optional[str] = None, sys_path: Optional[Sequence[str]] = None,
-                 extra_args: Sequence[str] = (), inherit_fd: Optional[int] = None):
+                 extra_args: Sequence[str] = (), inherit_fd: Optional[int] = None,
+                 pdeathsig: bool = True):
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         child_fd = child.fileno()
         if child_fd == CONTROL_FD_DEFAULT:
@@ -502,6 +549,8 @@ class ForwarderProcess:
                 '--parent-pid', str(os.getpid())]
         if stall_file:
             argv += ['--stall-file', stall_file]
+        if not pdeathsig:
+            argv.append('--no-pdeathsig')
         argv += list(extra_args)
         actions = [(os.POSIX_SPAWN_DUP2, child_fd, CONTROL_FD_DEFAULT)]
         try:
@@ -513,18 +562,36 @@ class ForwarderProcess:
                     os.close(child_fd)
                 except OSError:
                     pass
-        self._sock = parent
-        self._sock.setblocking(False)
+        self._init_socket(parent)
+
+    def _init_socket(self, sock: socket.socket) -> None:
+        self._sock = sock
+        self._sock.setblocking(False)       # for good: nothing here ever flips it back
+        self._send_lock = threading.Lock()  # one writer at a time; held for one non-blocking send
+        self._recv_lock = threading.Lock()  # one stats reader at a time
         self.last_stats: Optional[dict] = None
         self.eof = False
 
+    @classmethod
+    def _for_socket(cls, sock: socket.socket, pid: int = 0) -> 'ForwarderProcess':
+        """A ForwarderProcess over an existing socket, no child (unit tests)."""
+        self = object.__new__(cls)
+        self.pid = pid
+        self._init_socket(sock)
+        return self
+
     def send(self, t: str, **fields) -> None:
+        """One control message, never blocking. Raises ``OSError`` (``EAGAIN`` when the
+        buffer is full, i.e. the child is not reading) so the caller can treat it as a
+        failed edge."""
         fields['t'] = t
-        self._sock.setblocking(True)
-        try:
-            self._sock.send(msgpack.packb(fields, use_bin_type=True))
-        finally:
-            self._sock.setblocking(False)
+        data = msgpack.packb(fields, use_bin_type=True)
+        with self._send_lock:
+            try:
+                self._sock.send(data, socket.MSG_DONTWAIT)
+            except BlockingIOError:
+                raise OSError(errno.EAGAIN, 'control socket send buffer full (the forwarder '
+                              'is not reading); message %r not delivered' % t) from None
 
     def drain_stats(self) -> List[dict]:
         """Every stats message received since the last call, oldest first (never blocks).
@@ -533,21 +600,22 @@ class ForwarderProcess:
         loop-gap maximum (the bridge's 10 Hz reader) uses this one. Sets ``eof`` on EOF.
         """
         out: List[dict] = []
-        while True:
-            try:
-                data = self._sock.recv(65536)
-            except BlockingIOError:
-                return out
-            except OSError:
-                self.eof = True
-                return out
-            if not data:
-                self.eof = True
-                return out
-            m = msgpack.unpackb(data, raw=False)
-            if m.get('t') == MSG_STATS:
-                self.last_stats = m
-                out.append(m)
+        with self._recv_lock:
+            while True:
+                try:
+                    data = self._sock.recv(65536, socket.MSG_DONTWAIT)
+                except BlockingIOError:
+                    return out
+                except OSError:
+                    self.eof = True
+                    return out
+                if not data:
+                    self.eof = True
+                    return out
+                m = msgpack.unpackb(data, raw=False)
+                if m.get('t') == MSG_STATS:
+                    self.last_stats = m
+                    out.append(m)
 
     def read_stats(self) -> Optional[dict]:
         self.drain_stats()
@@ -570,8 +638,9 @@ class ForwarderProcess:
 
     def kill(self) -> None:
         try:
-            os.kill(self.pid, signal.SIGKILL)
-            os.waitpid(self.pid, 0)
+            if self.pid > 0:                # never kill(0): that is this process group
+                os.kill(self.pid, signal.SIGKILL)
+                os.waitpid(self.pid, 0)
         except (ProcessLookupError, ChildProcessError):
             pass
         self._sock.close()
@@ -589,9 +658,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument('--rt-prio', type=int, default=DEFAULT_RT_PRIO)
     ap.add_argument('--max-stall-dumps', type=int, default=DEFAULT_MAX_STALL_DUMPS)
     ap.add_argument('--parent-pid', type=int, default=0)
+    ap.add_argument('--stall-report-ms', type=float, default=LOOP_STALL_REPORT_MS)
+    ap.add_argument('--no-pdeathsig', action='store_true',
+                    help='do not set PR_SET_PDEATHSIG: it follows the spawning THREAD, so a '
+                         'parent that spawns from a short-lived thread passes this (control '
+                         'socket EOF and the parent-pid check remain)')
     a = ap.parse_args(argv)
 
-    set_pdeathsig()
+    if not a.no_pdeathsig:
+        set_pdeathsig()
     ctl = socket.socket(fileno=a.fd)
     gc.collect()
     gc.freeze()                              # after imports: no gen-2 pauses on the stream
@@ -601,7 +676,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     fwd = StreamForwarder(control=ctl, sub_addr=a.sub_addr,
                           teensy_addr=(a.teensy_host, a.teensy_port),
                           stall_file=a.stall_file or None, sched_class=sched,
-                          max_stall_dumps=a.max_stall_dumps, parent_pid=a.parent_pid)
+                          max_stall_dumps=a.max_stall_dumps, parent_pid=a.parent_pid,
+                          stall_report_ms=a.stall_report_ms)
     return fwd.run()
 
 

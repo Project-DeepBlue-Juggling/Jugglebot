@@ -310,3 +310,180 @@ def test_parent_death_exits_child(tmp_path):
                 pass
         pub.close(0)
         ctx.term()
+
+
+# ── audit fixes (2026-11-29): the control socket never blocks a caller ──────
+def _bare_fp():
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    return ForwarderProcess._for_socket(a), b
+
+
+def test_send_into_a_full_buffer_raises_oserror_and_never_blocks():
+    fp, peer = _bare_fp()          # the peer never reads: the buffer fills
+    try:
+        t0 = time.monotonic()
+        err = None
+        for _ in range(100000):
+            try:
+                fp.send('hand_ff', k=1.0, pad='x' * 1000)
+            except OSError as e:
+                err = e
+                break
+        assert err is not None, 'a full socket buffer never surfaced'
+        assert 'hand_ff' in str(err) and 'full' in str(err)
+        assert time.monotonic() - t0 < 5.0
+        assert fp._sock.gettimeout() == 0.0         # still non-blocking afterwards
+    finally:
+        fp._sock.close()
+        peer.close()
+
+
+def test_concurrent_send_and_drain_never_block():
+    """The old send() flipped the shared socket to blocking, so a recv racing it could
+    block (here: forever, the peer sends nothing). Every call is timed; join timeouts
+    make a regression fail instead of hanging."""
+    import threading
+    fp, peer = _bare_fp()
+    worst = {'send': 0.0, 'drain': 0.0}
+    stop = threading.Event()
+
+    def sender():
+        while not stop.is_set():
+            t0 = time.monotonic()
+            try:
+                fp.send('link', allowed=True)
+            except OSError:
+                pass
+            worst['send'] = max(worst['send'], time.monotonic() - t0)
+
+    def drainer():
+        while not stop.is_set():
+            t0 = time.monotonic()
+            fp.drain_stats()
+            worst['drain'] = max(worst['drain'], time.monotonic() - t0)
+
+    ts = [threading.Thread(target=sender), threading.Thread(target=drainer),
+          threading.Thread(target=drainer)]
+    for t in ts:
+        t.start()
+    time.sleep(0.3)
+    stop.set()
+    for t in ts:
+        t.join(5.0)
+        assert not t.is_alive(), 'a control-socket call blocked'
+    assert worst['send'] < 1.0 and worst['drain'] < 1.0, worst
+    fp._sock.close()
+    peer.close()
+
+
+def test_drain_stats_reads_stats_and_sets_eof_on_close():
+    fp, peer = _bare_fp()
+    peer.send(msgpack.packb({'t': 'stats', 'x': 1}, use_bin_type=True))
+    assert [m['x'] for m in fp.drain_stats()] == [1]
+    peer.close()
+    assert fp.drain_stats() == [] and fp.eof
+
+
+# ── --no-pdeathsig ───────────────────────────────────────────────────────────
+def _main_with_stubs(monkeypatch, argv):
+    import teensy_link.stream_forwarder as sf
+    calls = []
+    monkeypatch.setattr(sf, 'set_pdeathsig', lambda *a, **k: calls.append('pdeathsig'))
+    monkeypatch.setattr(sf, 'try_realtime', lambda prio: 'OTHER')
+
+    class _Stub:
+        def __init__(self, **kw):
+            pass
+
+        def run(self):
+            return 0
+    monkeypatch.setattr(sf, 'StreamForwarder', _Stub)
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    try:
+        assert sf.main(['--fd', str(os.dup(a.fileno()))] + argv) == 0
+    finally:
+        a.close()
+        b.close()
+    return calls
+
+
+def test_main_sets_pdeathsig_by_default_and_not_with_no_pdeathsig(monkeypatch):
+    assert _main_with_stubs(monkeypatch, []) == ['pdeathsig']
+    assert _main_with_stubs(monkeypatch, ['--no-pdeathsig']) == []
+
+
+def test_forwarder_process_passes_no_pdeathsig_only_when_asked(monkeypatch):
+    seen = []
+    monkeypatch.setattr(os, 'posix_spawn', lambda py, argv, *a, **k: seen.append(list(argv)) or 4242)
+    ForwarderProcess(sub_addr='tcp://127.0.0.1:1', teensy_addr=('127.0.0.1', 9),
+                     sys_path=[str(REPO)])._sock.close()
+    ForwarderProcess(sub_addr='tcp://127.0.0.1:1', teensy_addr=('127.0.0.1', 9),
+                     sys_path=[str(REPO)], pdeathsig=False)._sock.close()
+    assert '--no-pdeathsig' not in seen[0]
+    assert '--no-pdeathsig' in seen[1]
+
+
+# ── stats carry the reset generation, last-forward times and loop stalls ────
+def _in_process_forwarder():
+    from teensy_link.stream_forwarder import StreamForwarder
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    f = StreamForwarder(control=a, sub_addr='tcp://127.0.0.1:1', teensy_addr=('127.0.0.1', 9))
+    return f, b
+
+
+def _close_in_process(f, b):
+    f._sub.close(0)
+    f._ctx.term()
+    f._ctl.close()
+    f._udp.close()
+    b.close()
+
+
+def test_pump_reset_generation_is_echoed_in_stats():
+    f, b = _in_process_forwarder()
+    try:
+        f._handle({'t': 'config', 'pump': PUMP_KW})
+        f._handle({'t': 'pump_reset', 'gen': 7})
+        f._send_stats()
+        assert msgpack.unpackb(b.recv(65536), raw=False)['reset_gen'] == 7
+    finally:
+        _close_in_process(f, b)
+
+
+def test_stats_report_the_last_forward_and_open_gap():
+    f, b = _in_process_forwarder()
+    try:
+        f._send_stats()
+        s = msgpack.unpackb(b.recv(65536), raw=False)
+        assert s['last_fwd_mono'] is None and s['open_gap_ms'] is None
+        f._last_fwd_mono, f._last_fwd_wall = time.monotonic() - 0.09, 1795850000.0
+        f._send_stats()
+        s = msgpack.unpackb(b.recv(65536), raw=False)
+        assert s['last_fwd_wall'] == 1795850000.0
+        assert 90.0 <= s['open_gap_ms'] < 1000.0
+        assert s['open_gap_ms'] == pytest.approx((s['stats_mono'] - s['last_fwd_mono']) * 1e3)
+    finally:
+        _close_in_process(f, b)
+
+
+def test_loop_stalls_are_recorded_with_their_end_time_bounded_and_cleared():
+    from teensy_link.stream_forwarder import MAX_STALLS_PER_STATS
+    f, b = _in_process_forwarder()
+    try:
+        f._last_fwd_mono = 100.0
+        f._note_stall(1795850001.234567, 47.0, 100.052)
+        f._send_stats()
+        s = msgpack.unpackb(b.recv(65536), raw=False)
+        (end, gap, fwd), = s['stalls']
+        assert end == 1795850001.234567 and gap == 47.0 and fwd == pytest.approx(52.0)
+        assert s['stalls_lost'] == 0
+        for i in range(MAX_STALLS_PER_STATS + 5):
+            f._note_stall(1.0 + i, 30.0, 100.0)
+        f._send_stats()
+        s = msgpack.unpackb(b.recv(65536), raw=False)
+        assert len(s['stalls']) == MAX_STALLS_PER_STATS and s['stalls_lost'] == 5
+        f._send_stats()
+        s = msgpack.unpackb(b.recv(65536), raw=False)
+        assert s['stalls'] == [] and s['stalls_lost'] == 0
+    finally:
+        _close_in_process(f, b)
