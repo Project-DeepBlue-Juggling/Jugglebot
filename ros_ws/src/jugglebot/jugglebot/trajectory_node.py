@@ -1632,10 +1632,12 @@ class TrajectoryNode(Node):
         knot_epoch_us = self._perf_to_epoch_us(knot_time)
         frame = self._emitter.frame(plan, tau, self._seq,
                                     knot_epoch_us=knot_epoch_us)
-        if plan is not head and tau > 2.0 * self._limits.knot_dt_s:
-            # I-INSTALL-1: every sample this and later frames take (u0..u2)
-            # is past the head's origin, so the handoff view is spent. Drop it
-            # only if it is still the one this frame sampled.
+        if (plan is not head and tau > (self._emitter.frame_knots - 1)
+                * self._limits.knot_dt_s):
+            # I-INSTALL-1: every sample this and later frames take (u0..u[N-1],
+            # N = frame_knots, 3 by default so tau > 2 dt) is past the head's
+            # origin, so the handoff view is spent. Drop it only if it is still
+            # the one this frame sampled.
             with self._plan_lock:
                 if self._handoff is plan:
                     self._handoff = None

@@ -159,6 +159,12 @@ def make_setpoint_command(ext_mm: list | tuple,
                      hand_next2_vel_rps: float | None = None,
                      hand_acc_rps2: float | None = None,
                      knot_epoch_us: int | None = None,
+                     cmd_deep_mm: list | tuple | None = None,
+                     vel_deep_mm_s: list | tuple | None = None,
+                     hand_deep_rev: list | tuple | None = None,
+                     hand_deep_vel_rps: list | tuple | None = None,
+                     frame_knots: int | None = None,
+                     committed_knots: int | None = None,
                      out: dict | None = None) -> dict:
     """Create a leg/hand setpoint command message (wire type ``setpoint_cmd``).
 
@@ -214,7 +220,19 @@ def make_setpoint_command(ext_mm: list | tuple,
         The pump maps it to the v8 Setpoint's ``t_origin_us`` behind
         ``HAS_SCHED``.
 
-    NOTE — the nine v6/v8 keys (vel_next_mm_s, vel_next2_mm_s, the five
+    cmd_deep_mm, vel_deep_mm_s : the DEEP knots u3..u[N-1] of a PROTOCOL 15
+        frame (FW 54), ``(N-3, 6)`` leg extensions (mm) and extension rates
+        (mm/s), one row per knot, same units and IK as ``cmd_next_mm`` /
+        ``vel_next_mm_s``.  Absent on a 3-knot frame.
+    hand_deep_rev, hand_deep_vel_rps : the hand's deep knots, ``(N-3,)`` each
+        (ODrive-convention rev, rev/s); present exactly when the frame carries
+        a hand track AND deep knots.
+    frame_knots, committed_knots : the frame's depth (knots carried, and the
+        leading knots the planner never changes once published).  The emitter
+        sends them only when the configured depth is not the FW 53 default
+        3/3; ABSENT means 3/3 at the pump.
+
+    NOTE — the v6/v8 keys (vel_next_mm_s, vel_next2_mm_s, the five
     v6-era hand keys, hand_next2_vel_rps and hand_acc_rps2) have
     ABSENT-when-None semantics even under ``out=`` reuse: a key a previous
     tick wrote is DELETED when this tick passes None.  This deliberately
@@ -288,7 +306,13 @@ def make_setpoint_command(ext_mm: list | tuple,
                      ('hand_next2_rev', hand_next2_rev),
                      ('hand_next_vel_rps', hand_next_vel_rps),
                      ('hand_next2_vel_rps', hand_next2_vel_rps),
-                     ('hand_acc_rps2', hand_acc_rps2)):
+                     ('hand_acc_rps2', hand_acc_rps2),
+                     ('cmd_deep_mm', cmd_deep_mm),
+                     ('vel_deep_mm_s', vel_deep_mm_s),
+                     ('hand_deep_rev', hand_deep_rev),
+                     ('hand_deep_vel_rps', hand_deep_vel_rps),
+                     ('frame_knots', frame_knots),
+                     ('committed_knots', committed_knots)):
         if val is not None:
             msg[key] = val
         elif key in msg:
