@@ -1030,6 +1030,8 @@ class SetpointPump:
             flags=flags,
             t_origin_us=t_origin_us_out,        # knot_epoch_us under HAS_SCHED, else legacy arrival stamp
             hand_ff_gain=hand_ff_gain_out,
+            frame_knots=3,                      # PROTOCOL 15 depth: FW 53's 3-knot frame (U4 sizes it from the planner)
+            committed_knots=3,
         )
         self._prev_pos = list(u0)
         # A hand-absent accepted frame CLEARS the hand baseline (a gap ends the

@@ -360,16 +360,19 @@ static float s_hand_recover_speed    = 0.0f;
 // acceleration step), and a late frame fell into Mode 2 with a0 = 0. Here a
 // stamped frame is played at t_start = its t_origin_us mapped onto micros64():
 //   t_start_local = micros64() + (t_origin_us − now_wall_us())   (read adjacently)
-// COVER. An active frame covers [t_start, t_start+T) with Hermite(u0,v0,u1,v1)
-// and [t_start+T, t_start+2T) with Hermite(u1,v1,u2,v2). Consecutive knot-aligned
-// frames therefore hand over on the SAME cubic: the promotion is exact, and one
-// lost or late frame costs nothing (the previous frame still covers).
+// COVER. An active frame of N knots (FW 54: frame_knots, N = 3 before) covers
+// [t_start, t_start+(N-1)T) with one Hermite span per adjacent knot pair,
+// Hermite(u_k,v_k,u_k+1,v_k+1) over [t_start+kT, t_start+(k+1)T), k = 0..N-2.
+// Consecutive knot-aligned frames therefore hand over on the SAME cubic: the
+// promotion is exact, and one lost or late frame costs nothing (the previous
+// frame still covers). Every cover, grace, exhaustion and expiry instant below
+// is the PLAYING (or queued) frame's own: (N-1)T, read through sched_cover_us().
 // QUEUE. The net task inserts by t_start under PRIMASK (the ISR cannot run
 // inside that window); the ISR promotes the NEWEST due frame (t_start <= now),
 // evaluates it at its true phase (a late frame is not restarted at s = 0),
 // drops frames whose 2T cover is already gone (counted), and never promotes a
 // frame older than the one playing (no double play).
-// GRACE. Past t_start+2T the span-2 cubic simply continues (s > 1) for
+// GRACE. Past t_start+(N-1)T the last span's cubic simply continues (s > 1) for
 // the group's grace, SCHED_GRACE_LEG_S 30 ms / SCHED_GRACE_HAND_S 20 ms since FW 44
 // (canbridge_config.h: at emit lead 0 a dropped knot is routine,
 // and a stop started at 2T would refuse the next, barely-late frame). FW 37: the
@@ -403,11 +406,15 @@ static float s_hand_recover_speed    = 0.0f;
 // the next arm edge re-enters through the recovery slew — the same door every
 // stream start uses. Resuming a moving plan in firmware was rejected: it needs a
 // C2 rejoin planner in the ISR, and a wrong rejoin is a jerk into the hardware.
+// Knot k of axis i is p[k][i] / v[k][i]; only k < nk is defined (ingest fills
+// exactly nk knots, every reader stops at nk).
 struct SchedFrame {
   int64_t t_start_us;
-  float   p0[NUM_AXES], v0[NUM_AXES], p1[NUM_AXES], v1[NUM_AXES], p2[NUM_AXES], v2[NUM_AXES];
+  float   p[SCHED_MAX_FRAME_KNOTS][NUM_AXES], v[SCHED_MAX_FRAME_KNOTS][NUM_AXES];
   float   torque[NUM_AXES], accel[NUM_AXES];
   float   hand_ff_gain;
+  uint8_t nk;                 // frame_knots, [SCHED_MIN_FRAME_KNOTS, SCHED_FRAME_KNOTS_ACCEPT_MAX]
+  uint8_t ck;                 // committed_knots (FW 54: stored, not yet read; U2b's promotion rule)
   bool    has_hand;
 };
 static SchedFrame s_sq[SCHED_QUEUE_LEN];   // ordered by t_start (index 0 = oldest stamp)
@@ -423,7 +430,8 @@ struct SchedGroup {
   int64_t  frame_t_start_us;  // t_start of the last loaded frame (stale-order guard)
   float    stop_D;            // C2 stop duration (s); for a C1 stop its total duration
   bool     c1_stop;           // STOP is the FW 37 hand C1 stop (BUG-55), not the C2 stop
-  float    p0[NUM_AXES], v0[NUM_AXES], p1[NUM_AXES], v1[NUM_AXES], p2[NUM_AXES], v2[NUM_AXES];
+  float    p[SCHED_MAX_FRAME_KNOTS][NUM_AXES], v[SCHED_MAX_FRAME_KNOTS][NUM_AXES];   // the playing frame's knots (k < nk)
+  uint8_t  nk = SCHED_MIN_FRAME_KNOTS, ck = SCHED_MIN_FRAME_KNOTS;   // the playing frame's frame_knots / committed_knots (valid in PLAY)
   float    ep[NUM_AXES], ev[NUM_AXES], ea[NUM_AXES];   // STOP entry state; HOLD position in ep
   float    hand_ff_gain;
   float    dp_max, dv_max, da_max;                     // promotion continuity, this armed session
@@ -432,27 +440,37 @@ struct SchedGroup {
 static SchedGroup s_sg[2];
 static constexpr uint8_t SG_LEGS = 0, SG_HAND = 1;
 static constexpr int64_t SCHED_SEG_US   = (int64_t)(SEGMENT_T_S * 1e6f + 0.5f);
-static constexpr int64_t SCHED_COVER_US = 2 * SCHED_SEG_US;                              // a frame's own cover
+// FW 54: a frame's own cover is (nk-1) spans. The *_US constants below are the
+// 3-knot (FW 53) values: the rx_age wire edges and the 3-knot tests read them;
+// the scheduler itself reads only the nk-parameterised functions.
+static constexpr int64_t sched_cover_us(uint8_t nk) { return (int64_t)(nk - 1) * SCHED_SEG_US; }
+static constexpr int64_t SCHED_COVER_US = sched_cover_us(SCHED_MIN_FRAME_KNOTS);         // the 3-knot frame's cover
 // FW 44: the grace is per group (canbridge_config.h SCHED_GRACE_LEG_S / _HAND_S).
 // Every read goes through sched_exhaust_us / sched_s_max with the group's first
 // axis, so a group can never run out on the other group's clock.
 static constexpr int64_t SCHED_GRACE_LEG_US    = (int64_t)(SCHED_GRACE_LEG_S * 1e6f + 0.5f);
 static constexpr int64_t SCHED_GRACE_HAND_US   = (int64_t)(SCHED_GRACE_HAND_S * 1e6f + 0.5f);
-static constexpr int64_t SCHED_EXHAUST_LEG_US  = SCHED_COVER_US + SCHED_GRACE_LEG_US;   // leg cover + grace
-static constexpr int64_t SCHED_EXHAUST_HAND_US = SCHED_COVER_US + SCHED_GRACE_HAND_US;  // hand cover + grace
-static constexpr float   SCHED_S_MAX_LEG  = 1.0f + SCHED_GRACE_LEG_S / SEGMENT_T_S;     // span-2 s at exhaustion
+static constexpr int64_t SCHED_EXHAUST_LEG_US  = SCHED_COVER_US + SCHED_GRACE_LEG_US;   // 3-knot leg cover + grace
+static constexpr int64_t SCHED_EXHAUST_HAND_US = SCHED_COVER_US + SCHED_GRACE_HAND_US;  // 3-knot hand cover + grace
+static constexpr float   SCHED_S_MAX_LEG  = 1.0f + SCHED_GRACE_LEG_S / SEGMENT_T_S;     // last-span s at exhaustion (any nk)
 static constexpr float   SCHED_S_MAX_HAND = 1.0f + SCHED_GRACE_HAND_S / SEGMENT_T_S;
 static_assert(HAND_AXIS == NUM_LEGS, "the Hand group is the axes from HAND_AXIS up; every leg axis is below it");
 // `first_or_axis` = the group's first axis (sched_advance / sched_apply) or any of
 // its axes (sched_eval_axis): the Hand group owns HAND_AXIS..NUM_AXES-1.
-static constexpr int64_t sched_exhaust_us(uint8_t first_or_axis) {
-  return (first_or_axis >= HAND_AXIS) ? SCHED_EXHAUST_HAND_US : SCHED_EXHAUST_LEG_US;
+static constexpr int64_t sched_exhaust_us(uint8_t first_or_axis, uint8_t nk) {
+  return sched_cover_us(nk) + ((first_or_axis >= HAND_AXIS) ? SCHED_GRACE_HAND_US : SCHED_GRACE_LEG_US);
 }
 static constexpr float sched_s_max(uint8_t first_or_axis) {
   return (first_or_axis >= HAND_AXIS) ? SCHED_S_MAX_HAND : SCHED_S_MAX_LEG;
 }
-static constexpr int64_t HAND_C1_DECIDE_US = SCHED_COVER_US + (int64_t)HAND_C1_STOP_GRACE_US;   // cover + short grace
-static constexpr float   HAND_C1_S = 1.0f + ((float)HAND_C1_STOP_GRACE_US * 1e-6f) / SEGMENT_T_S;  // span-2 s there
+static constexpr int64_t hand_c1_decide_us(uint8_t nk) { return sched_cover_us(nk) + (int64_t)HAND_C1_STOP_GRACE_US; }   // cover + short grace
+static constexpr int64_t HAND_C1_DECIDE_US = hand_c1_decide_us(SCHED_MIN_FRAME_KNOTS);   // the 3-knot frame's (64 ms)
+static constexpr float   HAND_C1_S = 1.0f + ((float)HAND_C1_STOP_GRACE_US * 1e-6f) / SEGMENT_T_S;  // last-span s there (any nk)
+// The 3-knot instants are FW 53's exactly (behaviour identity at frame_knots = 3).
+static_assert(sched_exhaust_us(HAND_AXIS, 3) == SCHED_EXHAUST_HAND_US && sched_exhaust_us(0, 3) == SCHED_EXHAUST_LEG_US &&
+              sched_exhaust_us(HAND_AXIS, 3) == 70'000 && sched_exhaust_us(0, 3) == 80'000 &&
+              hand_c1_decide_us(3) == 64'000 && sched_cover_us(7) == 150'000,
+              "FW 54 cover arithmetic: 3 knots = FW 53's 50/70/80/64 ms; 7 knots = 150 ms of plan");
 
 // Counters (census idiom: cumulative, single writer, consumer differences).
 static volatile uint32_t s_sched_frames       = 0;   // net task: accepted as scheduled
@@ -668,16 +686,29 @@ static void span_eval(float P0, float V0, float P1, float V1, float s,
   a = ((6.0f - 12.0f * s) * (d * invT) + (6.0f * s - 4.0f) * V0 + (6.0f * s - 2.0f) * V1) * invT;
 }
 
-// A frame's 2T cover evaluated at `now` (t clamped to [0, 2T + the group's grace];
-// s_max = sched_s_max(the group)).
-static void play_eval(int64_t t0, float P0, float V0, float P1, float V1, float P2, float V2,
-                      float s_max, int64_t now, float& p, float& v, float& a) {
+// A frame's (nk-1)T cover evaluated at `now` for axis i (t clamped to
+// [0, (nk-1)T + the group's grace]; s_max = sched_s_max(the group)). Span k
+// (0 <= k <= nk-2) is Hermite(P[k],V[k],P[k+1],V[k+1]) over [kT, (k+1)T); the
+// LAST span (k = nk-2) alone continues past s = 1 into the grace. At nk = 3 this
+// is FW 53's two-span play_eval operation for operation: the span test is
+// t < 1*SEG_T, span 0 uses s = t/SEG_T and span 1 s = (t - 1*SEG_T)/SEG_T, and
+// (float)1 * SEG_T == SEG_T exactly, so the result is bit-identical.
+static void play_eval(int64_t t0, const float (*P)[NUM_AXES], const float (*V)[NUM_AXES], uint8_t nk,
+                      uint8_t i, float s_max, int64_t now, float& p, float& v, float& a) {
   float t = (float)((double)(now - t0) * 1e-6);
   if (t < 0.0f) t = 0.0f;
-  if (t < SEG_T) { span_eval(P0, V0, P1, V1, t / SEG_T, p, v, a); return; }
-  float s = (t - SEG_T) / SEG_T;
-  if (s > s_max) s = s_max;                  // s in (1, s_max]: the grace continuation of the same cubic
-  span_eval(P1, V1, P2, V2, s, p, v, a);
+  const uint8_t last = (uint8_t)(nk - 2);    // the last span's index
+  uint8_t k = 0;
+  while (k < last && !(t < (float)(k + 1) * SEG_T)) ++k;
+  if (k == 0 && k < last) { span_eval(P[0][i], V[0][i], P[1][i], V[1][i], t / SEG_T, p, v, a); return; }
+  float s = (t - (float)k * SEG_T) / SEG_T;
+  if (k == last && s > s_max) s = s_max;     // s in (1, s_max]: the grace continuation of the same cubic
+  span_eval(P[k][i], V[k][i], P[k + 1][i], V[k + 1][i], s, p, v, a);
+}
+template <typename FrameOrGroup>
+static inline void play_eval_at(const FrameOrGroup& x, int64_t t0, uint8_t i, float s_max, int64_t now,
+                                float& p, float& v, float& a) {
+  play_eval(t0, x.p, x.v, x.nk, i, s_max, now, p, v, a);
 }
 
 // Exact peak |a| and |jerk| of the C2 stop over τ in [0,1] for duration D.
@@ -748,10 +779,12 @@ static void stop_eval(float P, float V, float A, float D, float t, float& p, flo
 // (20 ms of the span's own cubic, ~3 rev at 150 rev/s; the Hand group's grace,
 // which FW 44 deliberately left at 20 ms when the legs' went to 30) plus a C2 stop that cannot
 // start below its entry acceleration carried the Hand to 13-16 rev against the
-// 10.501 rev clip (tools/probes/hand_stall_stop.py; option 2 --grace-ms 6 there is
-// this code, release-knot stop 8.30 / 9.79 rev at Apex 1.05 / 1.42 step). So, for
-// the HAND group only: a SHORT grace (HAND_C1_STOP_GRACE_US, 6 ms — the same
-// continuation of the span-2 cubic, so a frame landing inside it is promoted
+// 10.501 rev clip (tools/probes/hand_stall_stop.py; option 2 --grace-ms 6 there was
+// FW 37's code, release-knot stop 8.30 / 9.79 rev at Apex 1.05 / 1.42 step). So, for
+// the HAND group only: a SHORT grace (HAND_C1_STOP_GRACE_US: 6 ms at FW 37, 14 ms
+// since FW 39 with no derivation against the clip at that value — see its comment
+// in canbridge_config.h — the same
+// continuation of the last span's cubic, so a frame landing inside it is promoted
 // exactly as in the full grace), then, if the continued velocity is upward above
 // the threshold, the stop starts there from the continued state (p, v) — position
 // and velocity continuous (C1), acceleration stepping to -A with A the existing hand
@@ -763,7 +796,7 @@ static void stop_eval(float P, float V, float A, float D, float t, float& p, flo
 // CONTINUED velocity (> HAND_C1_STOP_MIN_UP_VEL_RPS > A^2/(2J), so the profile is
 // always well formed); a Hand that is slow or downward there keeps the rest of the
 // grace and the C2 stop, as does every leg lane. A frame landing after this stop
-// has started (more than 6 ms past the cover end) meets it in sched_apply and is
+// has started (more than HAND_C1_STOP_GRACE_US past the cover end) meets it in sched_apply and is
 // refused while armed (the latched hold) — the accepted price of shortening the
 // grace (logbook 2026-11-03-jb145-hand-stall-stop-options).
 static void hand_c1_stop_eval(float P, float V, float A, float J, float t, float& p, float& v, float& a) {
@@ -789,7 +822,7 @@ static float hand_c1_stop_duration(float V, float A, float J) { return (V - A * 
 
 static void sched_eval_axis(const SchedGroup& g, uint8_t i, int64_t now, float& p, float& v, float& a) {
   if (g.phase == SCHED_PLAY) {
-    play_eval(g.t0_us, g.p0[i], g.v0[i], g.p1[i], g.v1[i], g.p2[i], g.v2[i], sched_s_max(i), now, p, v, a);
+    play_eval_at(g, g.t0_us, i, sched_s_max(i), now, p, v, a);
   } else if (g.phase == SCHED_STOP && g.c1_stop) {
     hand_c1_stop_eval(g.ep[i], g.ev[i], SCHED_STOP_ACCEL_HAND_RPS2, SCHED_STOP_JERK_HAND_RPS3,
                       (float)((double)(now - g.t0_us) * 1e-6), p, v, a);
@@ -800,41 +833,45 @@ static void sched_eval_axis(const SchedGroup& g, uint8_t i, int64_t now, float& 
   }
 }
 
-// PLAY → STOP at cover exhaustion (entry state = the span-2 endpoint, exactly, at
-// t_start + 2T — not at the tick that noticed), STOP → HOLD at D. FW 37: the hand
+// PLAY → STOP at cover exhaustion (entry state = the LAST span's continued state,
+// exactly, at t_start + (nk-1)T + grace — not at the tick that noticed), STOP →
+// HOLD at D. FW 54: every instant is the playing frame's own (g.nk knots), and
+// the C1 decision reads the LAST span (knots nk-2, nk-1), never an earlier one,
+// so a deep frame's committed spans are played through unjudged. FW 37: the hand
 // group whose continued cubic, at cover end + HAND_C1_STOP_GRACE_US, moves up
 // faster than HAND_C1_STOP_MIN_UP_VEL_RPS enters the C1 stop at that instant
 // instead (see hand_c1_stop_eval). The check repeats each tick until exhaustion
 // but reads the same fixed instant, so its answer cannot change.
 static void sched_advance(SchedGroup& g, uint8_t first, uint8_t last, int64_t now, float A, float J) {
-  if (first == HAND_AXIS && g.phase == SCHED_PLAY && (now - g.t0_us) >= HAND_C1_DECIDE_US) {
+  const uint8_t L = (uint8_t)(g.nk - 2);   // the playing frame's last span: knots L, L+1
+  if (first == HAND_AXIS && g.phase == SCHED_PLAY && (now - g.t0_us) >= hand_c1_decide_us(g.nk)) {
     bool fast_up = true;
     for (uint8_t i = first; i < last; ++i) {
       float pc, vc, ac;
-      span_eval(g.p1[i], g.v1[i], g.p2[i], g.v2[i], HAND_C1_S, pc, vc, ac);
+      span_eval(g.p[L][i], g.v[L][i], g.p[L + 1][i], g.v[L + 1][i], HAND_C1_S, pc, vc, ac);
       if (!(vc > HAND_C1_STOP_MIN_UP_VEL_RPS)) fast_up = false;
     }
     if (fast_up) {
       float D = 0.0f;
       for (uint8_t i = first; i < last; ++i) {
-        // Entry = the continued span-2 state at the short grace's end (ea: observability only).
-        span_eval(g.p1[i], g.v1[i], g.p2[i], g.v2[i], HAND_C1_S, g.ep[i], g.ev[i], g.ea[i]);
+        // Entry = the continued last-span state at the short grace's end (ea: observability only).
+        span_eval(g.p[L][i], g.v[L][i], g.p[L + 1][i], g.v[L + 1][i], HAND_C1_S, g.ep[i], g.ev[i], g.ea[i]);
         const float Di = hand_c1_stop_duration(g.ev[i], SCHED_STOP_ACCEL_HAND_RPS2, SCHED_STOP_JERK_HAND_RPS3);
         if (Di > D) D = Di;
       }
       g.stop_D = D;
       g.c1_stop = true;
-      g.t0_us += HAND_C1_DECIDE_US;
+      g.t0_us += hand_c1_decide_us(g.nk);
       g.phase = SCHED_STOP;
       ++s_sched_stops;
       ++s_sched_hand_c1_stops;
       sr_capture(SG_HAND, true, g.t0_us, g.frame_t_start_us);   // FW 42 STOP record
     }
   }
-  const int64_t exhaust_us = sched_exhaust_us(first);   // FW 44: this group's cover + grace
+  const int64_t exhaust_us = sched_exhaust_us(first, g.nk);   // FW 44: this group's grace; FW 54: this frame's cover
   if (g.phase == SCHED_PLAY && (now - g.t0_us) >= exhaust_us) {
     for (uint8_t i = first; i < last; ++i)
-      span_eval(g.p1[i], g.v1[i], g.p2[i], g.v2[i], sched_s_max(first), g.ep[i], g.ev[i], g.ea[i]);
+      span_eval(g.p[L][i], g.v[L][i], g.p[L + 1][i], g.v[L + 1][i], sched_s_max(first), g.ep[i], g.ev[i], g.ea[i]);
     bool capped = false;
     g.stop_D = stop_duration(g, first, last, A, J, capped);
     if (capped) ++s_sched_stop_capped;
@@ -880,8 +917,7 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
       float dp = 0.0f, dv = 0.0f;
       for (uint8_t i = first; i < last; ++i) {
         float pn, vn, an;
-        play_eval(f.t_start_us, f.p0[i], f.v0[i], f.p1[i], f.v1[i], f.p2[i], f.v2[i], sched_s_max(first),
-                  now, pn, vn, an);
+        play_eval_at(f, f.t_start_us, i, sched_s_max(first), now, pn, vn, an);
         const float ep_ = fabs32(pn - (s_lg_p[i] + s_lg_v[i] * dt)), ev_ = fabs32(vn - s_lg_v[i]);
         if (!(ep_ <= dp)) dp = ep_;   // NaN-safe: a NaN difference makes dp NaN, refused below
         if (!(ev_ <= dv)) dv = ev_;
@@ -889,7 +925,7 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
       if (!((dp <= rtol_p) && (dv <= rtol_v))) {
         for (uint8_t i = first; i < last; ++i) {
           g.ep[i] = s_lg_p[i] + s_lg_v[i] * dt; g.ev[i] = s_lg_v[i]; g.ea[i] = 0.0f;
-          s_base_pos[i] = f.p0[i];
+          s_base_pos[i] = f.p[0][i];
         }
         bool capped = false;
         const bool hand = (first == HAND_AXIS);
@@ -915,15 +951,14 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
     // group whose cover ended inside this tick has not entered its stop yet: the
     // two curves hand over at the cover end, not at `now` (a frame stamped at
     // the cover end is on time, and must be measured — and accepted — as such).
-    const int64_t exhaust_us = sched_exhaust_us(first);   // FW 44: this group's cover + grace
+    const int64_t exhaust_us = sched_exhaust_us(first, g.nk);   // FW 44: this group's grace; FW 54: the PLAYING frame's cover
     const int64_t t_cmp = (g.phase == SCHED_PLAY && (now - g.t0_us) > exhaust_us)
                               ? (g.t0_us + exhaust_us) : now;
     float dp = 0.0f, dv = 0.0f, da = 0.0f;
     for (uint8_t i = first; i < last; ++i) {
       float po, vo, ao, pn, vn, an;
       sched_eval_axis(g, i, t_cmp, po, vo, ao);
-      play_eval(f.t_start_us, f.p0[i], f.v0[i], f.p1[i], f.v1[i], f.p2[i], f.v2[i], sched_s_max(first),
-                t_cmp, pn, vn, an);
+      play_eval_at(f, f.t_start_us, i, sched_s_max(first), t_cmp, pn, vn, an);
       const float ep_ = fabs32(pn - po), ev_ = fabs32(vn - vo), ea_ = fabs32(an - ao);
       if (ep_ > dp) dp = ep_;
       if (ev_ > dv) dv = ev_;
@@ -935,7 +970,7 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
       // The latched hold (see the block comment): keep holding, stay loud.
       g.latched = true;
       ++s_sched_refused;
-      for (uint8_t i = first; i < last; ++i) s_base_pos[i] = f.p0[i];
+      for (uint8_t i = first; i < last; ++i) s_base_pos[i] = f.p[0][i];
       return;
     }
     if (counts) {
@@ -954,14 +989,14 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
     ++s_sched_slew_rearms;
   }
   for (uint8_t i = first; i < last; ++i) {
-    g.p0[i] = f.p0[i]; g.v0[i] = f.v0[i];
-    g.p1[i] = f.p1[i]; g.v1[i] = f.v1[i];
-    g.p2[i] = f.p2[i]; g.v2[i] = f.v2[i];
-    s_base_pos[i]    = f.p0[i];       // the incoming command — interp_base_pos() / the guard
-    s_base_vel[i]    = f.v0[i];
+    for (uint8_t k = 0; k < f.nk; ++k) { g.p[k][i] = f.p[k][i]; g.v[k][i] = f.v[k][i]; }
+    s_base_pos[i]    = f.p[0][i];     // the incoming command — interp_base_pos() / the guard (u0; F3: U2b moves it)
+    s_base_vel[i]    = f.v[0][i];
     s_base_accel[i]  = f.accel[i];    // accel[6] = plan hand accel at u0 (observability only)
     s_base_torque[i] = f.torque[i];   // legs: the ZOH torque_ff, as FW 21; hand: hard-zeroed at TX
   }
+  g.nk = f.nk;
+  g.ck = f.ck;
   g.t0_us = g.frame_t_start_us = f.t_start_us;
   g.phase = SCHED_PLAY;
   g.active = true;
@@ -993,11 +1028,11 @@ static void sched_tick_begin(int64_t now, bool out_en, bool counts) {
   int8_t  cand = -1;
   uint8_t k = 0;
   while (k < n && s_sq[k].t_start_us <= now) {
-    if ((now - s_sq[k].t_start_us) >= SCHED_COVER_US) ++s_sched_expired;
+    if ((now - s_sq[k].t_start_us) >= sched_cover_us(s_sq[k].nk)) ++s_sched_expired;   // FW 54: its own (nk-1)T
     else { if (cand >= 0) ++s_sched_superseded; cand = (int8_t)k; }
     ++k;
   }
-  static SchedFrame f;   // ISR-only scratch (keeps ~250 B off the ISR stack)
+  static SchedFrame f;   // ISR-only scratch (keeps the ~470 B frame off the ISR stack)
   if (cand >= 0) f = s_sq[cand];
   for (uint8_t j = k; j < n; ++j) s_sq[j - k] = s_sq[j];
   s_sq_n = (uint8_t)(n - k);
@@ -1033,6 +1068,49 @@ static uint8_t sched_lane_for(bool full, bool synced, bool out_en, bool group_ac
   if (synced) return SCHED_LANE_SCHED;
   if (!(out_en && group_active)) return SCHED_LANE_LEGACY;
   return (anchor_age_us < TIME_OFFSET_HOLD_MAX_US) ? SCHED_LANE_SCHED : SCHED_LANE_DROP;
+}
+
+// ── FW 54 (PROTOCOL 15) frame depth ──────────────────────────────────────────
+// The wire carries knot k as its own named array (u0..u6, v0..v6); these map
+// a knot index onto it. k must be < SCHED_MAX_FRAME_KNOTS.
+static inline const float* sp_knot_u(const JbUdp::SetpointPayload& sp, uint8_t k) {
+  switch (k) {
+    case 0: return sp.u0; case 1: return sp.u1; case 2: return sp.u2; case 3: return sp.u3;
+    case 4: return sp.u4; case 5: return sp.u5; default: return sp.u6;
+  }
+}
+static inline const float* sp_knot_v(const JbUdp::SetpointPayload& sp, uint8_t k) {
+  switch (k) {
+    case 0: return sp.v0; case 1: return sp.v1; case 2: return sp.v2; case 3: return sp.v3;
+    case 4: return sp.v4; case 5: return sp.v5; default: return sp.v6;
+  }
+}
+// Structural validity of a frame's declared depth (the wire contract, PROTOCOL
+// 15): frame_knots in [3, 7], committed_knots in [2, frame_knots], and a frame
+// deeper than FW 53's three knots carries the full HAS_U1|HAS_U2|HAS_V1|HAS_V2
+// set (its u1/u2/v1/v2 are knots of the same plan as u3..). The ACCEPTED depth is
+// a separate, tighter gate (SCHED_FRAME_KNOTS_ACCEPT_MAX, see interp_on_setpoint).
+static inline bool sched_depth_valid(uint8_t nk, uint8_t ck, uint32_t flags) {
+  if (nk < SCHED_MIN_FRAME_KNOTS || nk > SCHED_MAX_FRAME_KNOTS) return false;
+  if (ck < SCHED_MIN_COMMITTED_KNOTS || ck > nk) return false;
+  if (nk > SCHED_MIN_FRAME_KNOTS && (flags & SCHED_REQUIRED_FLAGS) != SCHED_REQUIRED_FLAGS) return false;
+  return true;
+}
+// The scheduled queue entry for a validated payload: exactly sp.frame_knots
+// knots (k >= nk is left untouched and never read).
+static void sched_frame_fill(SchedFrame& f, const JbUdp::SetpointPayload& sp, int64_t t_start,
+                             float hand_k, bool has_hand) {
+  f.t_start_us = t_start;
+  f.nk = sp.frame_knots;
+  f.ck = sp.committed_knots;
+  for (uint8_t k = 0; k < f.nk; ++k) {
+    const float* u = sp_knot_u(sp, k);
+    const float* v = sp_knot_v(sp, k);
+    for (uint8_t i = 0; i < NUM_AXES; ++i) { f.p[k][i] = u[i]; f.v[k][i] = v[i]; }
+  }
+  for (uint8_t i = 0; i < NUM_AXES; ++i) { f.torque[i] = sp.torque_ff[i]; f.accel[i] = sp.accel[i]; }
+  f.hand_ff_gain = hand_k;
+  f.has_hand = has_hand;
 }
 
 void interp_on_setpoint(uint16_t seq, const uint8_t* payload, uint16_t len) {
@@ -1076,6 +1154,19 @@ void interp_on_setpoint(uint16_t seq, const uint8_t* payload, uint16_t len) {
   if (!has_hand_flag)  ++s_sp_no_hand;    // FW 40 census (FEAT-41), counted before any drop below
   if (!has_sched_flag) ++s_sp_no_sched;
 
+  // ── FW 54 depth gate (PROTOCOL 15) ──────────────────────────────────────────
+  // Every frame declares frame_knots and committed_knots, legacy or scheduled.
+  // An out-of-range declaration is a malformed frame: DROPPED WHOLE exactly like
+  // the non-finite frame below (no counter beyond the rx ledger's remainder; does
+  // NOT feed the staleness clock or the seq high-water). So is a frame deeper
+  // than this image accepts (SCHED_FRAME_KNOTS_ACCEPT_MAX, canbridge_config.h):
+  // until U2b moves the leg guard reference and lands the tentative-region
+  // promotion rule, a deep frame must never fly, and a stream of them starves
+  // into SETPOINT_STALE loudly rather than play 3 of its knots silently.
+  const uint8_t nk = sp.frame_knots;
+  if (!sched_depth_valid(nk, sp.committed_knots, sp.flags)) return;
+  if (nk > SCHED_FRAME_KNOTS_ACCEPT_MAX) return;
+
   // ── isfinite trust-boundary drop ────────────────────────────────────────────
   // A NaN/Inf field survives BOTH the lead clamp and the stroke clamp (a NaN fails
   // every comparison, so no clamp branch fires) and would reach encode_leg_setpoint
@@ -1093,6 +1184,8 @@ void interp_on_setpoint(uint16_t seq, const uint8_t* payload, uint16_t len) {
       return;
     if (has_v1_flag && !std::isfinite(sp.v1[i])) return;
     if (has_v2_flag && !std::isfinite(sp.v2[i])) return;
+    for (uint8_t k = SCHED_MIN_FRAME_KNOTS; k < nk; ++k)   // FW 54: the deep knots this frame declares
+      if (!(std::isfinite(sp_knot_u(sp, k)[i]) && std::isfinite(sp_knot_v(sp, k)[i]))) return;
   }
   if (has_hand_flag) {
     const uint8_t h = HAND_AXIS;
@@ -1101,6 +1194,8 @@ void interp_on_setpoint(uint16_t seq, const uint8_t* payload, uint16_t len) {
       return;
     if (has_v1_flag && !std::isfinite(sp.v1[h])) return;
     if (has_v2_flag && !std::isfinite(sp.v2[h])) return;
+    for (uint8_t k = SCHED_MIN_FRAME_KNOTS; k < nk; ++k)
+      if (!(std::isfinite(sp_knot_u(sp, k)[h]) && std::isfinite(sp_knot_v(sp, k)[h]))) return;
   }
   // K is a gain, but a non-finite one is still garbage: drop like any NaN field.
   if (!std::isfinite(sp.hand_ff_gain)) return;
@@ -1173,14 +1268,7 @@ void interp_on_setpoint(uint16_t seq, const uint8_t* payload, uint16_t len) {
     const int64_t t_start = mono + d;
     if (t_start - (int64_t)recv > SCHED_MAX_FUTURE_US) { ++s_sched_future_drops; return; }
     SchedFrame f;
-    f.t_start_us = t_start;
-    for (uint8_t i = 0; i < NUM_AXES; ++i) {
-      f.p0[i] = sp.u0[i]; f.p1[i] = sp.u1[i]; f.p2[i] = sp.u2[i];
-      f.v0[i] = sp.v0[i]; f.v1[i] = sp.v1[i]; f.v2[i] = sp.v2[i];
-      f.torque[i] = sp.torque_ff[i]; f.accel[i] = sp.accel[i];
-    }
-    f.hand_ff_gain = hand_k;
-    f.has_hand = has_hand_flag;
+    sched_frame_fill(f, sp, t_start, hand_k, has_hand_flag);
     const uint32_t pmq = __get_PRIMASK(); __disable_irq();
     rx_age_note(mono - t_start);   // FW 38 frame-age census (BUG-58)
     uint8_t n = s_sq_n;
