@@ -26,6 +26,13 @@ Design (each choice closes a way the instrument could itself hurt the stream):
   same lock the re-arm takes: the C thread can never write into a closed (and
   possibly reused) file descriptor.
 
+Short timeouts (2026-11-29): at the 30 ms setting a FALSE dump on a real 20-25 ms
+stall is expected and harmless (the dump count is capped and the tmpfs file is
+truncated after every report); the deterministic margin on normal loop gaps (16 ms
+max) is pinned in ``tests/ros/test_stall_watchdog.py``: re-arms are at most
+gap + one period (21 ms) apart against the 30 ms timeout. The default report cap
+changed from 20 to 200 files per process the same day.
+
 Process-global: faulthandler supports one ``dump_traceback_later`` timer per
 process, so at most one :class:`StallWatchdog` may run per process.
 
@@ -46,8 +53,8 @@ DEFAULT_MAX_REPORTS = 200           # files per process (was 20 until 2026-11-29
 # The re-arm period is derived from the timeout: the default 150 ms keeps its 50 ms
 # (a third); a shorter timeout re-arms every timeout/6, so a watched-loop freeze of
 # about the timeout is dumped (last re-arm <= one period after the freeze began, the
-# timer then runs out one timeout later) while the loop's normal 16 ms gaps do not
-# cross the heartbeat threshold long enough to let the timer expire.
+# timer then runs out one timeout later) while the loop's normal 16 ms gaps leave
+# re-arms at most 21 ms apart (9 ms under the 30 ms timeout; pinned by the tests).
 SHORT_TIMEOUT_PERIOD_DIV = 6.0
 
 
@@ -196,12 +203,16 @@ class StallWatchdog:
     def _rewind(self) -> None:
         """Empty the tmpfs file after a report so repeated dumps never grow it.
 
-        Safe: the timer is not armed here (it fired once, ``repeat=False``, and is
-        re-armed only after this runs), so the C thread is not writing.
+        The timer IS armed when this runs (the tick that first saw the dump re-armed
+        it), so it is cancelled before the truncate and re-armed right after, inside
+        the lock: the C thread cannot write into the file mid-truncate, and the blind
+        window is truncate + lseek on tmpfs (microseconds), far under one period. The
+        slow part of a report (the disk write in ``_report``) comes after the re-arm.
         """
         with self._lock:
             if self._closed:
                 return
+            faulthandler.cancel_dump_traceback_later()
             try:
                 self._file.truncate(0)
                 os.lseek(self._file.fileno(), 0, os.SEEK_SET)
@@ -209,6 +220,7 @@ class StallWatchdog:
                 self._pending = -1
             except OSError:
                 pass
+            faulthandler.dump_traceback_later(self.timeout_s, repeat=False, file=self._file)
 
     def _report(self, size: int) -> None:
         self.stalls += 1
