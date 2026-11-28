@@ -405,6 +405,22 @@ def generate_launch_description():
                     'stalls over 150 ms, and logs one WARN naming the file. '
                     'Diagnostic only; stall_watchdog:=false turns it off.')
 
+    # 2026-11-29 stall instrumentation: the watchdog's timeout and the setpoint-loop
+    # stall log threshold, as launch arguments (defaults = the node's own).
+    # stall_watchdog_timeout_s:=0.03 catches 30-35 ms freezes (re-arm period is
+    # derived from it); the setpoint thread's gaps over setpoint_stall_log_ms are
+    # logged with their own end time.
+    stall_watchdog_timeout_s = LaunchConfiguration('stall_watchdog_timeout_s')
+    stall_watchdog_timeout_arg = DeclareLaunchArgument(
+        'stall_watchdog_timeout_s', default_value='0.15',
+        description='Stall watchdog timeout in seconds (default 0.15; 0.03 to catch '
+                    '30-35 ms stalls). Only read when stall_watchdog is true.')
+    setpoint_stall_log_ms = LaunchConfiguration('setpoint_stall_log_ms')
+    setpoint_stall_log_arg = DeclareLaunchArgument(
+        'setpoint_stall_log_ms', default_value='20.0',
+        description='teensy_bridge_node logs one INFO line per setpoint-loop gap over '
+                    'this many ms ("setpoint loop stall: gap ... ending at <epoch>").')
+
     # BUG-129 experiment, two separate switches; the stall watchdog counts
     # whether the freezes continue (logbook 2026-11-23-bridge-shm-clean-at-launch).
     # shm_clean, default ON: before any node starts, remove the Fast DDS
@@ -703,6 +719,8 @@ def generate_launch_description():
             'gc_probe': PythonExpression(["'", gc_probe, "' == 'true'"]),
             'gc_freeze': PythonExpression(["'", gc_freeze, "' == 'true'"]),       # BUG-58
             'stall_watchdog': PythonExpression(["'", stall_watchdog, "' == 'true'"]),  # BUG-129
+            'stall_watchdog_timeout_s': PythonExpression(["float('", stall_watchdog_timeout_s, "')"]),
+            'setpoint_stall_log_ms': PythonExpression(["float('", setpoint_stall_log_ms, "')"]),
             'cpu_partition': PythonExpression(["'", cpu_partition, "' == 'true'"]),
             'hand_capture_dir': PythonExpression([
                 "'", os.path.expanduser('~/Desktop/Jugglebot/temp/hand_capture'),
@@ -1019,6 +1037,8 @@ def generate_launch_description():
         auto_arm_arg,
         gc_probe_arg,  # BUG-58 diagnostic
         stall_watchdog_arg,  # BUG-129 diagnostic
+        stall_watchdog_timeout_arg,
+        setpoint_stall_log_arg,
         gc_freeze_arg,      # BUG-58 opt-in cures (default off)
         cpu_partition_arg,
         hand_capture_arg,  # TEMPORARY (BUG-57 diagnostic capture)
