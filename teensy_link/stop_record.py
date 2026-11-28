@@ -2,7 +2,8 @@
 
 Every scheduler STOP on the can-bridge (the group's cover + grace running out:
 the Hand's at 70 ms, the legs' at 80 ms since FW 44, 70 through FW 43; or
-the Hand C1 stop at 64 ms) writes a record for its lane group (legs or Hand),
+the Hand C1 stop at 64 ms; all at the default 3-knot frame depth, and each
+grows by 25 ms per knot of ``trajectory_op.frame_knots`` beyond 3) writes a record for its lane group (legs or Hand),
 and ``HeartbeatT2J`` re-sends the latest record per group at 10 Hz. This module
 decodes the two slots and says why the cover ended.
 
@@ -30,17 +31,27 @@ from dataclasses import dataclass
 from typing import Optional, Tuple
 
 from teensy_link import protocol as p
+from teensy_link.frame_depth import FRAME_KNOTS, KNOT_DT_MS
 
 RING = 4
-KNOT_US = 25_000
+KNOT_US = int(KNOT_DT_MS * 1000)
 #: Successive stamps more than one knot apart (1 ms of slack for rounding).
+#: One knot is the FRAME cadence (the emitter stamps one frame per knot tick),
+#: not the frame depth: a deep frame rides through a late successor, but a
+#: stamp hole is still a hole, so this threshold stays at one knot at any depth.
 STAMP_GAP_US = KNOT_US + 1_000
 #: A mapped-t_start shift larger than this between two frames is a mapping step.
 MAP_STEP_US = 1_000
 #: A time-base change this close before the STOP is reported as a candidate.
 TB_WINDOW_US = 200_000
-#: The firmware's promotion drops a frame this late as expired (2T cover).
-COVER_US = 2 * KNOT_US
+#: The firmware's promotion drops a frame this late as expired: its own cover,
+#: (frame_knots - 1) knot periods (2T at the default depth 3).
+def cover_us(frame_knots: int) -> int:
+    """A frame of ``frame_knots`` Knots expires at its own cover, in us."""
+    return (int(frame_knots) - 1) * KNOT_US
+
+
+COVER_US = cover_us(FRAME_KNOTS)
 #: q_head_rel_us when nothing was queued for the group.
 NO_QUEUE = 2 ** 31 - 1
 

@@ -130,7 +130,8 @@ from teensy_link.rpc import HandMoveToUnavailable, RpcTimeout
 from teensy_link.fault_logic import LinkLossLatch
 from jugglebot import stream_tuning as _tuning
 from teensy_link.gap_monitor import (
-    EMPTY_STATS, HAND_C1_COVER_MS, SCHED_COVER_LEG_MS, SCHED_COVER_MS,
+    EMPTY_STATS, HAND_C1_COVER_MS, RX_AGE_EDGES_MS, SCHED_COVER_LEG_MS,
+    SCHED_COVER_MS, SCHED_COVER_SPAN_MS,
     DownlinkLossTracker, EpisodeLatch, GapTracker)
 from teensy_link.hand_feedback_watch import HandFeedbackWatch
 from jugglebot import platform_imu_gate as _imu_gate
@@ -7072,9 +7073,11 @@ class TeensyBridgeNode(Node):
         bsum = [sum(w[2][i] for w in windows) for i in range(4)]
         age = ('none' if not ages else '%.1f ms' % (max(ages) / 1e3))
         return ('fw_sched last %d heartbeats: %s; frame age at bridge receipt '
-                'max %s, <=25 ms %d, <=50 ms %d, <=70 ms %d, >70 ms %d%s'
-                % (len(windows), deltas, age, bsum[0], bsum[1], bsum[2],
-                   bsum[3], self._downlink_summary()))
+                'max %s, <=%d ms %d, <=%d ms %d, <=%d ms %d, >%d ms %d%s'
+                % (len(windows), deltas, age,
+                   RX_AGE_EDGES_MS[0], bsum[0], RX_AGE_EDGES_MS[1], bsum[1],
+                   RX_AGE_EDGES_MS[2], bsum[2], RX_AGE_EDGES_MS[2], bsum[3],
+                   self._downlink_summary()))
 
     def _note_downlink_sample(self, hb, hb_gen, hb_sent, now=None) -> None:
         """Feed the downlink loss tracker and ring, once per NEW heartbeat, and
@@ -7167,9 +7170,10 @@ class TeensyBridgeNode(Node):
         """WARN (<= 1/s) when the firmware's ``sched_stops`` rises while armed,
         and ONCE at a disarm edge.
 
-        A rise while streaming means a group's cover (2 knots x 25 ms + the
-        group's grace: Hand 20 ms = ~70 ms, legs 30 ms = ~80 ms since FW 44)
-        expired; the verdicts judge against the Hand's, the earlier one
+        A rise while streaming means a group's cover ((frame_knots - 1) knots x
+        25 ms + the group's grace: at the default depth 3 that is 50 ms + Hand
+        20 ms = ~70 ms, legs 30 ms = ~80 ms since FW 44; the numbers come from
+        ``gap_monitor`` and follow ``trajectory_op.frame_knots``) expired; the verdicts judge against the Hand's, the earlier one
         (``SCHED_COVER_MS``). Three verdicts, and this WARN prints the
         measured host maxima for the last ~1 s window (published on
         /link_status as max_forward_gap_ms / max_loop_gap_ms) plus, from FW 38
@@ -7181,7 +7185,8 @@ class TeensyBridgeNode(Node):
           :5557 drain discarded no frame in the last ``_SP_DROP_WINDOW_S``: the
           frames left this node in time and unthinned, so the cover ran out
           between the send and the promotion (link, net task, stamps, ISR).
-          The fw_sched segment says which (frame ages > 50 ms = late arrival,
+          The fw_sched segment says which (frame ages > the cover span, 50 ms
+          at depth 3 = late arrival,
           dropped as expired). What it does NOT check: an emitter-side stamp
           skip (trajectory_node's overrun skip; /trajectory/status).
         * **forward cadence below the cover BUT this node dropped a knot** when
@@ -7229,8 +7234,9 @@ class TeensyBridgeNode(Node):
         self._sched_stops_warn_mono = t
         fwd, loop = self._gap_snap
         open_ms = self._fwd_gap.open_gap_ms(time.monotonic())
-        # A Hand C1 stop (FW 37, fast upstroke) fires at the 50 ms cover + the
-        # short C1 grace, not at the 70 ms Hand lane cover (legs 80 ms): judge against that.
+        # A Hand C1 stop (FW 37, fast upstroke) fires at the cover span (50 ms
+        # at depth 3) + the short C1 grace, not at the 70 ms Hand lane cover
+        # (legs 80 ms): judge against that. All from gap_monitor, at the depth.
         c1 = self._sched_c1_delta() > 0
         cover_ms = HAND_C1_COVER_MS if c1 else SCHED_COVER_MS
         clean = (fwd.n > 0 and fwd.max_ms < cover_ms
@@ -7271,11 +7277,11 @@ class TeensyBridgeNode(Node):
                 'below the ~%.0f ms cover, and the :5557 drain discarded no '
                 'frame in the last ~%.0f s (checked: send spacing and drain '
                 'discards; NOT checked: an emitter-side stamp skip, see '
-                '/trajectory/status); read fw_sched (frame age > 50 ms = '
+                '/trajectory/status); read fw_sched (frame age > %.0f ms = '
                 'arrived late and dropped as expired: link or net task; small '
                 'ages = stamps or the ISR)'
                 % (fwd.max_ms, fwd.p99_ms, open_ms, loop.max_ms,
-                   cover_ms, _SP_DROP_WINDOW_S))
+                   cover_ms, _SP_DROP_WINDOW_S, SCHED_COVER_SPAN_MS))
         else:
             verdict = (
                 'a lane cover (Hand ~%.0f ms, legs ~%.0f ms) expired. Candidates: emitter gap '
