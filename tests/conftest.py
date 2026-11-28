@@ -52,6 +52,20 @@ if _EMIT_LEAD_ENV is not None:
         setattr(importlib.import_module(_spelling),
                 'JB_TRAJ_EMIT_LEAD_KNOTS', _lead)
 
+# Frame-depth tier hook (I-WIRE-8 proposed, U1): `JUGGLEBOT_TEST_FRAME_DEPTH="N/C"`
+# set => the generated `trajectory_op.frame_knots` / `committed_knots` are
+# overridden on BOTH import spellings before any test module imports
+# `schedule` or the emitter, so the planner's wire horizon (WIRE_READ_BASE_KNOTS
+# = committed_knots) and the emitter's depth follow it. UNSET => nothing runs.
+_FRAME_DEPTH_ENV = os.environ.get('JUGGLEBOT_TEST_FRAME_DEPTH')
+if _FRAME_DEPTH_ENV is not None:
+    import importlib  # noqa: E402
+    _n, _c = (int(_v) for _v in _FRAME_DEPTH_ENV.split('/'))
+    for _spelling in ('jugglebot.hardware_config', 'hardware_config'):
+        _mod = importlib.import_module(_spelling)
+        _mod.JB_TRAJ_FRAME_KNOTS = _n
+        _mod.JB_TRAJ_COMMITTED_KNOTS = _c
+
 # Register hypothesis profiles (ci-fast default; ci-deep for nightly).
 import conftest_hypothesis  # noqa: F401, E402
 

@@ -26,7 +26,7 @@ _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 _MODULES = ('schedule', 'executor', 'bump')
 
 
-def dump(emit_lead=None) -> dict:
+def dump(emit_lead=None, committed=None) -> dict:
     for p in (os.path.join(_ROOT, 'ros_ws', 'src', 'jugglebot'), _ROOT,
               os.path.join(_ROOT, 'config', 'generated')):
         if p not in sys.path:
@@ -37,6 +37,15 @@ def dump(emit_lead=None) -> dict:
         import jugglebot.hardware_config as hw
         hw_top.JB_TRAJ_EMIT_LEAD_KNOTS = hw.JB_TRAJ_EMIT_LEAD_KNOTS = \
             int(emit_lead)
+    if committed is not None:
+        # trajectory_op.committed_knots (U1, I-WIRE-8 proposed): the wire
+        # read follows it; the frame depth is raised to hold it.
+        import hardware_config as hw_top
+        import jugglebot.hardware_config as hw
+        for m in (hw_top, hw):
+            m.JB_TRAJ_COMMITTED_KNOTS = int(committed)
+            m.JB_TRAJ_FRAME_KNOTS = max(int(m.JB_TRAJ_FRAME_KNOTS),
+                                        int(committed))
     out = {}
     for m in _MODULES:
         mod = importlib.import_module('jugglebot.motion.skills.' + m)
@@ -70,13 +79,16 @@ def main(argv=None) -> int:
     ap.add_argument('--emit-lead', type=int, default=None,
                     help='dump as if JB_TRAJ_EMIT_LEAD_KNOTS were this '
                          '(default: the configured lead)')
+    ap.add_argument('--committed-knots', type=int, default=None,
+                    help='dump as if JB_TRAJ_COMMITTED_KNOTS were this '
+                         '(default: the configured depth)')
     ap.add_argument('--diff', nargs=2, metavar=('BEFORE', 'AFTER'))
     a = ap.parse_args(argv)
     if a.diff:
         return diff(*[json.load(open(f)) for f in a.diff])
     if not a.out:
         ap.error('give OUT.json or --diff BEFORE AFTER')
-    d = dump(a.emit_lead)
+    d = dump(a.emit_lead, a.committed_knots)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, 'w') as fh:
         json.dump(d, fh, indent=1, sort_keys=True)

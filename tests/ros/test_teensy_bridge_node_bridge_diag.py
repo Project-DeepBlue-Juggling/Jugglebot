@@ -611,6 +611,16 @@ def test_sched_stop_without_c1_delta_keeps_the_lane_cover_text():
     assert 'below the ~70 ms cover' in m and 'hand_c1_stops +0' in m
 
 
+def test_sched_stop_text_at_the_default_depth_is_the_pre_depth_text():
+    """U4: the STOP verdict's cover span and the fw_sched age buckets are derived
+    from the frame depth (gap_monitor / frame_depth); at the default depth 3 the
+    words are the literal ones the pre-depth bridge printed."""
+    m = _c1_warn_text(0)
+    assert 'read fw_sched (frame age > 50 ms = arrived late and dropped as expired' in m
+    assert 'frame age at bridge receipt max' in m
+    assert '<=25 ms 4, <=50 ms 0, <=70 ms 0, >70 ms 0' in m
+
+
 # ── FEAT-41 (FW 40 / PROTOCOL 12): downlink loss accounting ──────────────────
 
 def _dn_hb(rx, dropped=0, gaps=0, crc=0, frames=None, seq_drops=0, no_hand=0,

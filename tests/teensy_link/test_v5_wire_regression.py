@@ -73,7 +73,16 @@ def _v5_payload_blocks(payload: bytes):
 
 def _v6_payload_blocks(payload: bytes):
     """(leg-lane 24-byte slices, hand-lane 4-byte slices, v1 block, tail)."""
-    assert len(payload) == p.SETPOINT_SIZE == 240
+    # PROTOCOL 15 (FW 54) appends u3..u6 / v3..v6 (224 B) and frame_knots /
+    # committed_knots (2 B) AFTER the 240 B v8 payload this test slices, so every
+    # lane slice below is still the v8 prefix. What the pump's 3-knot frame must
+    # put in the appended 226 B is pinned here, once, for every case: the deep
+    # arrays all zero (a 3-knot frame has no deep Knot) and the depth bytes 3, 3
+    # (FW 53's frame, all committed) — nothing else may have moved.
+    assert len(payload) == p.SETPOINT_SIZE == 466
+    assert payload[240:464] == bytes(224), 'deep Knots are not zero on a 3-knot frame'
+    assert payload[464:466] == bytes((3, 3)), 'a 3-knot frame must declare depth 3/3'
+    payload = payload[:240]
     legs, hands = [], []
     for k in range(_V6_ARRAYS):
         base = k * 4 * _V6_LANES
@@ -120,7 +129,9 @@ def test_leg_lanes_byte_identical_to_v5_capture(case_name):
                 f"{case_name}[{i}] array {k} hand lane not zero")
         assert v6_v1 == b'\x00' * 28
         # v8 extension (v2[7] + hand_ff_gain): all zero from a pump that sets neither.
-        assert v6[_V6_ARRAYS * 28 + 12:] == b'\x00' * 32
+        # (the PROTOCOL 15 deep arrays and depth bytes after it are pinned in
+        # _v6_payload_blocks, so this slice stops at the 240 B v8 payload.)
+        assert v6[_V6_ARRAYS * 28 + 12:240] == b'\x00' * 32
 
 
 def test_recorded_v5_wire_frames_verify_under_the_frozen_reader():
@@ -154,7 +165,8 @@ def test_live_v6_decoder_rejects_every_recorded_v5_frame():
     # reject must be the structural version ValueError (not CrcError — version
     # is checked before the CRC), for EVERY frame.
     fx = _fixture()
-    assert p.PROTOCOL_VERSION == 14     # the premise of the darkness (13→14 at FW 43, BUG-7; 12→13 at the FW 42 STOP
+    assert p.PROTOCOL_VERSION == 15     # the premise of the darkness (14→15 at the FW 54 deep Setpoint,
+                                    # BUG-89, 2026-11-29; 13→14 at FW 43, BUG-7; 12→13 at the FW 42 STOP
                                     # record, FEAT-46, 2026-11-08; 11→12 at the FW 40 downlink
                                     # ledger, FEAT-41, 2026-11-06; 10→11 at the FW 38 HeartbeatT2J
                                     # growth, BUG-58, 2026-11-03; 9→10 at the FW 29 BB absolute
@@ -181,5 +193,5 @@ def test_v6_frame_is_undecodable_as_v5_by_construction():
     assert reason is None
     frame = p.encode_frame(int(p.MsgType.SETPOINT), 1, sp.pack())
     _, version, _, _, length = struct.unpack_from(_V5_HEADER_FMT, frame, 0)
-    assert version == 14 != 5
-    assert length == 240 != _V5_SETPOINT_SIZE
+    assert version == 15 != 5
+    assert length == 466 != _V5_SETPOINT_SIZE

@@ -78,6 +78,20 @@ off-knot sample stamped with no play-time authority of its own. Now
 samples ``plan.state_at`` at exactly the ``tau`` it is given — the lead and
 the epoch stamp are the caller's concern, not this one's.
 
+Frame depth (PROTOCOL 15 / FW 54, 2026-11-29)
+---------------------------------------------
+A frame carries ``frame_knots`` Knots (default 3, ``trajectory_op.frame_knots``),
+u0..u[N-1] at ``tau + k*dt``. Knots 3..N-1 are produced by exactly the Knot 0-2
+path (the same ``plan.state_at`` / ``hand_at`` sample, the same ``_ik`` and the
+same ``twist_to_leg_velocities`` exact-velocity matvec on the J ``_ik`` already
+paid for -- no differencing). A Knot past the end of the plan's record is what
+``state_at`` / ``hand_at`` return there: the terminal hold, zero velocity, which
+is the rest pose of a rest-terminal Segment (Knots 1-2 have always done this).
+They ride in ``cmd_deep_mm`` / ``vel_deep_mm_s`` (``(N-3, 6)``) and
+``hand_deep_rev`` / ``hand_deep_vel_rps`` (``(N-3,)``), with ``frame_knots`` and
+``committed_knots`` themselves sent only when the configured depth is not 3/3,
+so a default-depth frame is byte-identical to the pre-depth frame.
+
 Pure Python + numpy (imports ``jugglebot.motion.ipc.make_setpoint_command`` for the
 exact field set — a pure dict builder, no ZMQ/UDP transport). No repo-root imports.
 """
@@ -86,6 +100,7 @@ from __future__ import annotations
 
 import numpy as np
 
+import jugglebot.hardware_config as _hw
 from jugglebot.motion.ik_solver import (
     accel_to_leg_accels,
     compute_jacobian,
@@ -98,6 +113,22 @@ from jugglebot.motion.torque_ff import LegTorqueFeedforward
 
 KNOT_DT_S = 0.025    # fixed 40 Hz knot spacing (firmware SEGMENT_T_S)
 
+#: Configured frame depth (``trajectory_op.frame_knots`` / ``committed_knots``),
+#: validated by ``config/generate_config.py`` and again here.
+FRAME_KNOTS = int(_hw.JB_TRAJ_FRAME_KNOTS)
+COMMITTED_KNOTS = int(_hw.JB_TRAJ_COMMITTED_KNOTS)
+MIN_FRAME_KNOTS = 3      # the FW 53 frame: u0, u1, u2
+MAX_FRAME_KNOTS = 7      # u0..u6, the wire's Setpoint depth
+
+
+def check_depth(frame_knots: int, committed_knots: int) -> None:
+    """Raise ``ValueError`` for a depth the wire cannot carry."""
+    if not MIN_FRAME_KNOTS <= frame_knots <= MAX_FRAME_KNOTS:
+        raise ValueError('frame_knots=%r: must be in [3, 7]' % (frame_knots,))
+    if not 2 <= committed_knots <= frame_knots:
+        raise ValueError('committed_knots=%r: must be in [2, frame_knots=%d]'
+                         % (committed_knots, frame_knots))
+
 
 class KnotEmitter:
     """Stateless (per-frame) sampler: plan + time → ``make_setpoint_command`` dict.
@@ -108,10 +139,18 @@ class KnotEmitter:
         torque_ff: injected :class:`LegTorqueFeedforward` (tests / ablation);
             built from ``hardware_config`` when None — which, in the shipped
             config, is the DISABLED feedforward that emits exact zeros.
+        frame_knots / committed_knots: the frame depth; ``None`` reads the
+            configured ``trajectory_op`` values (default 3 and 3).
     """
 
     def __init__(self, geom, knot_dt_s: float = KNOT_DT_S,
-                 torque_ff: LegTorqueFeedforward | None = None):
+                 torque_ff: LegTorqueFeedforward | None = None,
+                 frame_knots: int | None = None,
+                 committed_knots: int | None = None):
+        self.frame_knots = FRAME_KNOTS if frame_knots is None else int(frame_knots)
+        self.committed_knots = (COMMITTED_KNOTS if committed_knots is None
+                                else int(committed_knots))
+        check_depth(self.frame_knots, self.committed_knots)
         self._geom = geom
         self._dt = float(knot_dt_s)
         self._mm_to_rev = np.asarray(geom.mm_to_rev, dtype=float)
@@ -180,6 +219,24 @@ class KnotEmitter:
                                            J=J1)
         vel_next2 = twist_to_leg_velocities(twist2, pos2, rot2, self._geom,
                                             J=J2)
+        # Deep knots u3..u[N-1] (PROTOCOL 15): the same sample + IK + exact
+        # velocity as Knots 1-2, one more matvec each. Empty at the default 3.
+        n_deep = self.frame_knots - MIN_FRAME_KNOTS
+        deep_kwargs = {}
+        if n_deep:
+            deep_ext = np.empty((n_deep, 6))
+            deep_vel = np.empty((n_deep, 6))
+            for i in range(n_deep):
+                posek, twistk, _ = plan.state_at(tau + (i + 3.0) * dt)
+                extk, posk, rotk, Jk = self._ik(posek)
+                deep_ext[i] = extk
+                deep_vel[i] = twist_to_leg_velocities(
+                    twistk, posk, rotk, self._geom, J=Jk)
+            deep_kwargs = dict(cmd_deep_mm=deep_ext, vel_deep_mm_s=deep_vel)
+        if (self.frame_knots, self.committed_knots) != (MIN_FRAME_KNOTS,
+                                                         MIN_FRAME_KNOTS):
+            deep_kwargs['frame_knots'] = self.frame_knots
+            deep_kwargs['committed_knots'] = self.committed_knots
         hand_kwargs = {}
         hand_at = getattr(plan, 'hand_at', None)
         if hand_at is not None:
@@ -204,6 +261,12 @@ class KnotEmitter:
                 hand_next2_vel_rps=float(h2_vel),
                 hand_acc_rps2=h0_acc,
             )
+            if n_deep:
+                hd = [hand_at(tau + (i + 3.0) * dt) for i in range(n_deep)]
+                hand_kwargs['hand_deep_rev'] = np.array(
+                    [float(h[0]) for h in hd])
+                hand_kwargs['hand_deep_vel_rps'] = np.array(
+                    [float(h[1]) for h in hd])
 
         return make_setpoint_command(
             ext_mm=ext0,
@@ -220,4 +283,5 @@ class KnotEmitter:
             vel_next2_mm_s=vel_next2,
             out=out,
             **hand_kwargs,
+            **deep_kwargs,
         )

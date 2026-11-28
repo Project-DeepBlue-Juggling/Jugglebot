@@ -151,7 +151,10 @@ class HoldStreamer:
                               v0=(0.0,) * p.NUM_AXES, accel=(0.0,) * p.NUM_AXES,
                               torque_ff=(0.0,) * p.NUM_AXES,
                               v1=(0.0,) * p.NUM_AXES, flags=_FLAG_HOLD,
-                              t_origin_us=int(time.monotonic() * 1e6))
+                              t_origin_us=int(time.monotonic() * 1e6),
+                              # PROTOCOL 15: the depth bytes are mandatory (0
+                              # would be dropped whole); 3/3 = the 3-knot hold.
+                              frame_knots=3, committed_knots=3)
                 try:
                     self._client.send_stream(int(MsgType.SETPOINT), sp.pack())
                 except OSError:

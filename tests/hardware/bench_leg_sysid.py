@@ -1418,7 +1418,10 @@ class BridgeSysID:
             u0=self._vec(u0), u1=self._vec(u1), u2=self._vec(u2), v0=self._vec(v0),
             accel=(0.0,) * (self._nlegs + 1),
             torque_ff=(0.0,) * (self._nlegs + 1),
-            flags=0x3, t_origin_us=int(t_origin_us))
+            flags=0x3, t_origin_us=int(t_origin_us),
+            # PROTOCOL 15 (FW 54): the depth bytes are mandatory, 0 is dropped whole;
+            # these bench knots are the 3-knot frame, all committed.
+            frame_knots=3, committed_knots=3)
         self._client.send_stream(int(self._MsgType.SETPOINT), sp.pack())
 
     def _measure_telemetry_rate(self) -> sid.TelemetryRate:

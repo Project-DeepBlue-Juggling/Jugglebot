@@ -22,27 +22,61 @@ import threading
 from collections import deque
 from typing import Deque, NamedTuple, Optional, Tuple
 
-# The firmware scheduler lane's cover: 2 knots x 25 ms + the group's grace
-# (canbridge_config.h SCHED_GRACE_LEG_S / SCHED_GRACE_HAND_S, per group since
-# FW 44; the knot period mirrors setpoint_pump.DEFAULT_KNOT_DT_S). Pinned
-# against the header and the twin by tests/teensy_link/test_gap_monitor.py; a
-# gap above a group's cover expires that group's cover -> STOP.
-SCHED_KNOT_DT_MS = 25.0
+from teensy_link.frame_depth import FRAME_KNOTS, KNOT_DT_MS, cover_span_ms
+
+# The firmware scheduler lane's cover: (frame_knots - 1) knots x 25 ms + the
+# group's grace. Since FW 54 / PROTOCOL 15 a frame carries ``frame_knots`` Knots
+# (``trajectory_op.frame_knots``, read by ``teensy_link.frame_depth``, default
+# 3 = the FW 53 two-knot, 50 ms cover), so the cover grows with the depth the
+# host sends. The grace is per group (canbridge_config.h SCHED_GRACE_LEG_S /
+# SCHED_GRACE_HAND_S since FW 44); the knot period mirrors
+# setpoint_pump.DEFAULT_KNOT_DT_S. Pinned against the header and the twin by
+# tests/teensy_link/test_gap_monitor.py; a gap above a group's cover expires
+# that group's cover -> STOP.
+SCHED_KNOT_DT_MS = KNOT_DT_MS
 SCHED_GRACE_LEG_MS = 30.0    # FW 44 (owner, 2026-11-18; 20.0 through FW 43)
 SCHED_GRACE_HAND_MS = 20.0
-SCHED_COVER_LEG_MS = 2.0 * SCHED_KNOT_DT_MS + SCHED_GRACE_LEG_MS    # 80.0
-SCHED_COVER_HAND_MS = 2.0 * SCHED_KNOT_DT_MS + SCHED_GRACE_HAND_MS  # 70.0
-# What the WARN latch and the STOP verdicts judge against: the EARLIER group
-# cover, the Hand's (outside its C1 stop below). A gap past it can have stopped
-# a group; a gap below it stopped neither (the legs' 80 ms is later still). A
-# legs-only stream (hand-less hold) is judged 10 ms early: advisory text only.
-SCHED_COVER_MS = min(SCHED_COVER_HAND_MS, SCHED_COVER_LEG_MS)       # 70.0
 # FW 37 Hand C1 stop (fast upstroke): the Hand group's grace shrinks to
-# HAND_C1_STOP_GRACE_US (canbridge_config.h), so its deadline is the 50 ms
-# cover + that grace. Mirror of the header constant; pinned against the header
-# and the twin (teensy_interp.py) by tests/teensy_link/test_gap_monitor.py.
+# HAND_C1_STOP_GRACE_US (canbridge_config.h), so its deadline is the frame's
+# cover span + that grace (FW 54: the decision on the LAST span, at (N-1)T +
+# the grace). Mirror of the header constant; pinned against the header and the
+# twin (teensy_interp.py) by tests/teensy_link/test_gap_monitor.py.
 HAND_C1_STOP_GRACE_MS = 14.0
-HAND_C1_COVER_MS = 2.0 * SCHED_KNOT_DT_MS + HAND_C1_STOP_GRACE_MS  # 64.0
+
+
+class Covers(NamedTuple):
+    """The cover numbers of one frame depth, ms."""
+    span: float    # (N - 1) knots, before any grace
+    leg: float     # + the legs' grace
+    hand: float    # + the Hand's grace
+    hand_c1: float  # + the Hand C1 stop's short grace
+    judged: float  # what the WARN latch and verdicts judge against
+
+
+def covers_ms(frame_knots: int) -> Covers:
+    """Cover numbers for a frame of ``frame_knots`` Knots (pure; 3 = FW 53)."""
+    span = cover_span_ms(frame_knots)
+    leg = span + SCHED_GRACE_LEG_MS
+    hand = span + SCHED_GRACE_HAND_MS
+    # The EARLIER group cover, the Hand's (outside its C1 stop): a gap past it
+    # can have stopped a group; a gap below it stopped neither (the legs' is
+    # later still). A legs-only stream (hand-less hold) is judged 10 ms early:
+    # advisory text only.
+    return Covers(span, leg, hand, span + HAND_C1_STOP_GRACE_MS,
+                  min(hand, leg))
+
+
+_COVERS = covers_ms(FRAME_KNOTS)
+SCHED_FRAME_KNOTS = FRAME_KNOTS
+SCHED_COVER_SPAN_MS = _COVERS.span            # 50.0 at the default depth 3
+SCHED_COVER_LEG_MS = _COVERS.leg              # 80.0 at depth 3
+SCHED_COVER_HAND_MS = _COVERS.hand            # 70.0 at depth 3
+SCHED_COVER_MS = _COVERS.judged               # 70.0 at depth 3
+HAND_C1_COVER_MS = _COVERS.hand_c1            # 64.0 at depth 3
+# The heartbeat's frame-age census edges (FW 38, HeartbeatT2J rx_age_le25 /
+# le50 / le70 / gt70): fixed by the wire layout, NOT by the depth. What moves
+# with the depth is which bucket means "late" (an age past SCHED_COVER_SPAN_MS).
+RX_AGE_EDGES_MS = (25, 50, 70)
 
 
 class GapStats(NamedTuple):

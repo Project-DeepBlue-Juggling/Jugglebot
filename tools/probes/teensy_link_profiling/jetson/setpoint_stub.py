@@ -88,7 +88,10 @@ def run(teensy_ip, duration, send_output):
                     u0=tuple(u0) + pad, u1=tuple(u1) + pad, u2=tuple(u2) + pad,
                     v0=tuple(v0) + pad, accel=tuple(acc) + pad,
                     torque_ff=(0.0,) * p.NUM_AXES, v1=(0.0,) * p.NUM_AXES,
-                    flags=0b11, t_origin_us=int(now * 1e6))
+                    flags=0b11, t_origin_us=int(now * 1e6),
+                    # PROTOCOL 15 depth bytes are mandatory (0 = dropped): the
+                    # 3-knot frame, all committed.
+                    frame_knots=3, committed_knots=3)
                 stream.sendto(p.encode_frame(p.MsgType.SETPOINT, seq_sp & 0xFFFF, sp.pack()),
                               (teensy_ip, p.PORT_STREAM))
                 seq_sp += 1

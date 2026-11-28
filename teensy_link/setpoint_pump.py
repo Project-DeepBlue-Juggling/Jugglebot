@@ -603,6 +603,90 @@ class SetpointPump:
             self.last_reject_reason = f'malformed cmd: {e!r}'
             return None, self.last_reject_reason
 
+    def _parse_deep(self, cmd: dict, flags: int, has_v1: bool, has_v2: bool,
+                    hand_vals, mr):
+        """Depth + deep knots of one frame: ``(N, C, u[4], v[4])`` or a reject str.
+
+        ``u`` / ``v`` are four 7-tuples (u3..u6 / v3..v6), zero-filled beyond
+        the frame's depth and in the hand lane of a hand-less frame.
+        """
+        n = self.n
+        zero = (0.0,) * (n + 1)
+        deep_u = [zero] * 4
+        deep_v = [zero] * 4
+        fk_raw = cmd.get('frame_knots')
+        ck_raw = cmd.get('committed_knots')
+        if fk_raw is None and ck_raw is None:
+            frame_knots, committed_knots = 3, 3
+        elif fk_raw is None or ck_raw is None:
+            return ('partial frame depth: frame_knots and committed_knots '
+                    'come together')
+        else:
+            if (isinstance(fk_raw, bool) or isinstance(ck_raw, bool)
+                    or not isinstance(fk_raw, int)
+                    or not isinstance(ck_raw, int)):
+                return ('non-integer frame depth (frame_knots=%r, '
+                        'committed_knots=%r)' % (fk_raw, ck_raw))
+            frame_knots, committed_knots = fk_raw, ck_raw
+            if not 3 <= frame_knots <= 7:
+                return 'frame_knots=%d outside [3, 7]' % frame_knots
+            if not 2 <= committed_knots <= frame_knots:
+                return ('committed_knots=%d outside [2, frame_knots=%d]'
+                        % (committed_knots, frame_knots))
+        n_deep = frame_knots - 3
+        has_deep_keys = any(cmd.get(k) is not None for k in (
+            'cmd_deep_mm', 'vel_deep_mm_s', 'hand_deep_rev',
+            'hand_deep_vel_rps'))
+        if n_deep == 0:
+            if has_deep_keys:
+                return 'deep knots present on a 3-knot frame'
+            return frame_knots, committed_knots, deep_u, deep_v
+        need = FLAG_HAS_U1 | FLAG_HAS_U2
+        if (flags & need) != need or not (has_v1 and has_v2):
+            return ('frame_knots=%d without the full HAS_U1|HAS_U2|HAS_V1|'
+                    'HAS_V2 knot set (the firmware drops it)' % frame_knots)
+        ext_rows = cmd.get('cmd_deep_mm')
+        vel_rows = cmd.get('vel_deep_mm_s')
+        if ext_rows is None or vel_rows is None:
+            return ('frame_knots=%d without cmd_deep_mm/vel_deep_mm_s'
+                    % frame_knots)
+        if len(ext_rows) != n_deep or len(vel_rows) != n_deep:
+            return ('deep knot count %d/%d != frame_knots-3 = %d'
+                    % (len(ext_rows), len(vel_rows), n_deep))
+        hand_ext = hand_vel = None
+        if hand_vals is not None:
+            hand_ext = cmd.get('hand_deep_rev')
+            hand_vel = cmd.get('hand_deep_vel_rps')
+            if hand_ext is None or hand_vel is None:
+                return ('frame_knots=%d with a hand track but without '
+                        'hand_deep_rev/hand_deep_vel_rps' % frame_knots)
+            if len(hand_ext) != n_deep or len(hand_vel) != n_deep:
+                return ('hand deep knot count %d/%d != frame_knots-3 = %d'
+                        % (len(hand_ext), len(hand_vel), n_deep))
+        elif (cmd.get('hand_deep_rev') is not None
+              or cmd.get('hand_deep_vel_rps') is not None):
+            return 'hand deep knots without the hand track'
+        for i in range(n_deep):
+            e, reason = self._finite_vec(ext_rows[i], 'cmd_deep_mm[%d]' % i)
+            if reason is not None:
+                return reason
+            v, reason = self._finite_vec(vel_rows[i], 'vel_deep_mm_s[%d]' % i)
+            if reason is not None:
+                return reason
+            hu = hv = 0.0
+            if hand_vals is not None:
+                hu, reason = self._finite_scalar(
+                    hand_ext[i], 'hand_deep_rev[%d]' % i)
+                if reason is not None:
+                    return reason
+                hv, reason = self._finite_scalar(
+                    hand_vel[i], 'hand_deep_vel_rps[%d]' % i)
+                if reason is not None:
+                    return reason
+            deep_u[i] = tuple(e[j] * mr[j] for j in range(n)) + (hu,)
+            deep_v[i] = tuple(v[j] * mr[j] for j in range(n)) + (hv,)
+        return frame_knots, committed_knots, deep_u, deep_v
+
     def _build(self, cmd: dict, t_origin_us: int
                ) -> Tuple[Optional[Setpoint], Optional[str]]:
         mr = self.mm_to_rev
@@ -909,6 +993,25 @@ class SetpointPump:
             flags |= FLAG_HAS_SCHED
             t_origin_us_out = int(round(knot_epoch_us_val))
 
+        # ── Frame depth + deep knots u3..u[N-1] (PROTOCOL 15 / FW 54) ─────────
+        # Depth keys absent = the FW 53 frame, 3 knots all committed. The
+        # emitter sends them only for another depth, and BOTH or neither: a
+        # lone key is an incoherent producer, a loud reject. The deep knots are
+        # checked the way Knot 1-2's velocities are (finite, right length, a
+        # present-but-bad value is a REJECT, never a silent drop). u1/u2's
+        # flag-clear fallback does not apply: the firmware has no 3-knot
+        # reading of a deeper frame, it DROPS a frame deeper than 3 without
+        # HAS_U1|HAS_U2|HAS_V1|HAS_V2 (and one with a non-finite knot inside
+        # its depth), so those cases are refused here, counted, instead of
+        # vanishing at the can-bridge. Before the rate gate and the torque
+        # ramp so a refused frame buys neither credit nor baseline.
+        deep = self._parse_deep(cmd, flags, has_v1, has_v2, hand_vals, mr)
+        if isinstance(deep, str):
+            self.frames_rejected += 1
+            self.last_reject_reason = deep
+            return None, deep
+        frame_knots, committed_knots, deep_u, deep_v = deep
+
         # ── Per-step gates vs the prior ACCEPTED frame: a VELOCITY bound ──────
         # Per-CHANNEL: the leg gate and the hand gate reject independently,
         # each against its own prior, its own rate and the SHARED elapsed time
@@ -1030,8 +1133,10 @@ class SetpointPump:
             flags=flags,
             t_origin_us=t_origin_us_out,        # knot_epoch_us under HAS_SCHED, else legacy arrival stamp
             hand_ff_gain=hand_ff_gain_out,
-            frame_knots=3,                      # PROTOCOL 15 depth: FW 53's 3-knot frame (U4 sizes it from the planner)
-            committed_knots=3,
+            u3=deep_u[0], u4=deep_u[1], u5=deep_u[2], u6=deep_u[3],
+            v3=deep_v[0], v4=deep_v[1], v5=deep_v[2], v6=deep_v[3],
+            frame_knots=frame_knots,            # PROTOCOL 15 depth: 3/3 (FW 53's frame) unless the producer says otherwise
+            committed_knots=committed_knots,
         )
         self._prev_pos = list(u0)
         # A hand-absent accepted frame CLEARS the hand baseline (a gap ends the

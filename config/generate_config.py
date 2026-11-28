@@ -695,6 +695,26 @@ def _check_catching_cone_key_collision(proto_cfg: dict, hw_cfg: dict) -> None:
         )
 
 
+def _check_trajectory_op_frame_depth(hw_cfg: dict) -> None:
+    """trajectory_op.frame_knots / committed_knots must be a depth the wire can carry.
+
+    The Setpoint wire (PROTOCOL 15) carries u0..u6, so ``3 <= frame_knots <= 7``;
+    the firmware drops a frame whose ``committed_knots`` lies outside
+    ``[2, frame_knots]``. Refusing here turns a silent dark link (every frame
+    dropped at the can-bridge) into a generator error.
+    """
+    top = hw_cfg.get("trajectory_op", {})
+    n, c = top.get("frame_knots"), top.get("committed_knots")
+    for name, v in (("frame_knots", n), ("committed_knots", c)):
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise RuntimeError(f"trajectory_op.{name} must be an integer, got {v!r}")
+    if not 3 <= n <= 7:
+        raise RuntimeError(f"trajectory_op.frame_knots={n}: must be in [3, 7]")
+    if not 2 <= c <= n:
+        raise RuntimeError(
+            f"trajectory_op.committed_knots={c}: must be in [2, frame_knots={n}]")
+
+
 def compute_derived(cfg: dict) -> dict:
     """Compute derived constants from raw hardware config values."""
     derived = {}
@@ -1280,6 +1300,7 @@ def build_artifacts(yaml_path: Path):
     if HW_YAML.exists():
         hw_cfg = load_yaml(HW_YAML)
         _check_catching_cone_key_collision(cfg, hw_cfg)
+        _check_trajectory_op_frame_depth(hw_cfg)
 
         hw_cpp_content = generate_hw_cpp(hw_cfg)
         hw_py_content = generate_hw_python(hw_cfg)
