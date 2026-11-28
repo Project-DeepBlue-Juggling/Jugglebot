@@ -870,6 +870,7 @@ _RX_AGE_NONE = -2 ** 31
 _SCHED_HIST_LEN = 11            # 10 heartbeat windows (~1 s) + the baseline
 _SCHED_DISARM_EDGE_S = 0.5      # a STOP this soon after the 1->0 fall is "at" it
 _SP_DROP_WINDOW_S = 1.0         # a :5557 drain drop this recent is named by the STOP WARN (= the gap window)
+_STALL_LOG_LINES_PER_TICK = 16   # stall-ring INFO lines per 10 Hz tick; the rest is counted in one line
 # FEAT-41 (FW 40 / PROTOCOL_VERSION 12): the firmware's downlink ledger. Until
 # FW 39 the stream socket held ONE packet, so a host heartbeat landing in the
 # same 1 ms firmware tick as a setpoint overwrote it (about 1.5 % of setpoints,
@@ -7743,10 +7744,14 @@ class TeensyBridgeNode(Node):
         The line carries the stall's own end time (epoch s), not the log time.
         """
         events, lost = self._stall_ring.drain()
-        for epoch, gap_ms, fwd_ms in events:
+        for epoch, gap_ms, fwd_ms in events[:_STALL_LOG_LINES_PER_TICK]:
             fwd = '' if fwd_ms is None else ' (forward gap %.1f ms)' % fwd_ms
             self.get_logger().info(
                 'setpoint loop stall: gap %.1f ms ending at %.6f%s' % (gap_ms, epoch, fwd))
+        if len(events) > _STALL_LOG_LINES_PER_TICK:
+            self.get_logger().info(
+                'setpoint loop stall: %d further event(s) not listed (cap %d lines per tick)'
+                % (len(events) - _STALL_LOG_LINES_PER_TICK, _STALL_LOG_LINES_PER_TICK))
         if lost:
             self.get_logger().info(
                 'setpoint loop stall: %d older event(s) overwritten before they were logged' % lost)
@@ -7754,7 +7759,10 @@ class TeensyBridgeNode(Node):
     def _update_gap_snapshot(self) -> None:
         """Snapshot the forwarding-gap monitors (10 Hz timer) and WARN once per
         episode when the forward or loop gap exceeds the firmware STOP cover."""
-        self._drain_stall_ring()
+        try:
+            self._drain_stall_ring()
+        except Exception:  # noqa: BLE001 -- a diagnostic must not skip the cover WARN below
+            pass
         now = time.monotonic()
         if self._fwd is not None:
             self._fwd_poll()
