@@ -976,6 +976,13 @@ trajectory_op:
                                    # The planner's wire horizon `schedule.WIRE_READ_KNOTS = 3 + emit_lead_knots` derives from it, so every splice
                                    # lead moves one knot and every solve budget is unchanged (I-WIRE-7). Cost: each re-aim fence closes one knot
                                    # earlier, and a seed-at-now install (hold, stop, descent) reaches the wire one knot later.
+  frame_knots: 3                   # Knots per Setpoint frame {knots}, 3..7 (PROTOCOL 15 / FW 54 deep frames): the emitter samples u0..u[N-1] and the pump
+                                   # stamps frame_knots on the wire. The firmware's cover is (N-1) knots + the group grace, so N=3 is the FW 53 two-knot cover
+                                   # (80 ms legs / 70 ms Hand) and N=7 six knots (the BUG-89 stall design). DEFAULT 3: the flip to 7 is a Sitting decision,
+                                   # and the planner's wire horizon (schedule.WIRE_READ_*, LEAD_*) does not yet read it (a later unit).
+  committed_knots: 3               # Leading knots of a frame the planner guarantees never to change once published {knots}, 2..frame_knots. The firmware
+                                   # rides through a late successor on a frame's committed region and resume-tests a promotion past it (I-FW-20).
+                                   # DEFAULT 3 = all knots committed (every 3/3 frame keeps FW 53's rule). Validated by generate_config.py.
   min_move_duration_s: 0.20        # Minimum profiled move duration {s}
   min_timed_lead_s: 0.25           # Minimum lead time for a timed target {s}
   max_timed_lead_s: 60.0           # Maximum lead time for a timed target {s} (a longer lead is a clock-domain confusion — loudly rejected before the reach is built)
