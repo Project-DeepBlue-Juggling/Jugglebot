@@ -402,6 +402,7 @@ class StreamForwarder:
             'last_u0': self.last_u0,
             'pump_prev_pos': (list(pump._prev_pos) if pump is not None
                               and pump._prev_pos is not None else None),
+            'ff_frames': pump._ff_frames if pump is not None else 0,   # torque-FF ramp progress (U6b)
             'frames_built': pump.frames_built if pump is not None else 0,
             'frames_rejected': pump.frames_rejected if pump is not None else 0,
             'frames_without_ff': getattr(pump, 'frames_without_ff', 0) if pump is not None else 0,
@@ -525,21 +526,32 @@ class ForwarderProcess:
         finally:
             self._sock.setblocking(False)
 
-    def read_stats(self) -> Optional[dict]:
+    def drain_stats(self) -> List[dict]:
+        """Every stats message received since the last call, oldest first (never blocks).
+
+        ``read_stats`` keeps only the newest; a caller that must not lose a window's
+        loop-gap maximum (the bridge's 10 Hz reader) uses this one. Sets ``eof`` on EOF.
+        """
+        out: List[dict] = []
         while True:
             try:
                 data = self._sock.recv(65536)
             except BlockingIOError:
-                return self.last_stats
+                return out
             except OSError:
                 self.eof = True
-                return self.last_stats
+                return out
             if not data:
                 self.eof = True
-                return self.last_stats
+                return out
             m = msgpack.unpackb(data, raw=False)
             if m.get('t') == MSG_STATS:
                 self.last_stats = m
+                out.append(m)
+
+    def read_stats(self) -> Optional[dict]:
+        self.drain_stats()
+        return self.last_stats
 
     def alive(self) -> bool:
         try:

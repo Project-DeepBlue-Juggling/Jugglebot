@@ -453,6 +453,15 @@ def generate_launch_description():
         description='BUG-58: true -> trajectory_node and teensy_bridge_node '
                     'gc.collect()+gc.freeze() after init and raise the gc '
                     'thresholds (no gen2 pause over the 70 ms firmware cover).')
+    stream_forwarder = LaunchConfiguration('stream_forwarder')
+    stream_forwarder_arg = DeclareLaunchArgument(
+        'stream_forwarder', default_value='false',
+        description='I-STREAM-3 (U6b): true -> teensy_bridge_node forwards the 40 Hz '
+                    ':5557 Knot stream from the teensy_link.stream_forwarder PROCESS '
+                    '(no rclpy, no shared GIL) instead of its in-process setpoint '
+                    'thread. false (default) = the in-process path, unchanged. '
+                    'It never falls back silently: a forwarder that cannot start '
+                    'stops the node.')
     cpu_partition = LaunchConfiguration('cpu_partition')
     cpu_partition_arg = DeclareLaunchArgument(
         'cpu_partition', default_value='false',
@@ -718,6 +727,7 @@ def generate_launch_description():
             # TEMPORARY (BUG-57 diagnostic capture): '' = off.
             'gc_probe': PythonExpression(["'", gc_probe, "' == 'true'"]),
             'gc_freeze': PythonExpression(["'", gc_freeze, "' == 'true'"]),       # BUG-58
+            'stream_forwarder': PythonExpression(["'", stream_forwarder, "' == 'true'"]),  # U6b
             'stall_watchdog': PythonExpression(["'", stall_watchdog, "' == 'true'"]),  # BUG-129
             'stall_watchdog_timeout_s': PythonExpression(["float('", stall_watchdog_timeout_s, "')"]),
             'setpoint_stall_log_ms': PythonExpression(["float('", setpoint_stall_log_ms, "')"]),
@@ -1040,6 +1050,7 @@ def generate_launch_description():
         stall_watchdog_timeout_arg,
         setpoint_stall_log_arg,
         gc_freeze_arg,      # BUG-58 opt-in cures (default off)
+        stream_forwarder_arg,  # I-STREAM-3 / U6b (default off)
         cpu_partition_arg,
         hand_capture_arg,  # TEMPORARY (BUG-57 diagnostic capture)
         shm_clean_arg,     # BUG-129 experiment
