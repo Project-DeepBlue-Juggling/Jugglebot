@@ -71,6 +71,25 @@ that never sends a stamped frame is the pre-FW-22 twin, bit for bit.
 from __future__ import annotations
 
 import math          # isfinite only — the C++ block's <cmath> backstop
+import os as _os
+import sys as _sys
+
+# The stop-curve math and the scheduler constants it reads live in ONE place, teensy_link/stop_curve.py
+# (moved there 2026-11-29, U7: the stream forwarder's hold logic needs them and cannot import this
+# file).  Re-exported here under their old names, so ``ti.stop_eval`` / ``ti.SCHED_RESUME_TOL_HAND``
+# etc. are the forwarder's own functions and the twin's parity tests pin them against the firmware.
+_REPO_ROOT = _os.path.abspath(_os.path.join(_os.path.dirname(__file__), "..", "..", "..", ".."))
+if _REPO_ROOT not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT)
+from teensy_link.stop_curve import (  # noqa: E402,F401
+    SEGMENT_T_S, SCHED_SEG_US, SCHED_RESUME_TOL_LEG, SCHED_RESUME_TOL_HAND,
+    SCHED_GRACE_LEG_S, SCHED_GRACE_HAND_S, SCHED_GRACE_LEG_US, SCHED_GRACE_HAND_US,
+    STREAM_STOP_LEG_ACCEL_RPS2, STREAM_STOP_LEG_JERK_RPS3, STREAM_STOP_HAND_ACCEL_RPS2,
+    STREAM_STOP_HAND_JERK_RPS3, HAND_C1_STOP_MIN_UP_VEL_RPS, HAND_C1_STOP_GRACE_US, HAND_C1_S,
+    SCHED_MIN_FRAME_KNOTS, SCHED_MAX_FRAME_KNOTS, SCHED_STOP_BRACKET_S, SCHED_STOP_MAX_S,
+    SCHED_STOP_BISECT_ITERS, SCHED_STOP_REL_EPS,
+    span_eval, _f32, _SEG32, play_eval_n, stop_peaks, stop_feasible, stop_duration, stop_eval,
+    hand_c1_stop_eval, hand_c1_stop_duration)
 import struct        # float32 rounding of the span test (FW 54 play_eval_n)
 
 NUM_LEGS = 6
@@ -78,7 +97,6 @@ NUM_AXES = 7
 HAND_AXIS = 6
 
 # Constants ported 1:1 from motor_guard.py / canbridge_config.h.
-SEGMENT_T_S = 0.025
 MAX_EXTRAP_DT_S = 0.05
 EXTRAP_DECAY_DT_S = 0.06
 JERK_EMA_ALPHA = 0.3
@@ -124,7 +142,6 @@ MOTOR_FB_STALENESS_S = 0.150
 
 # ── FW 22 scheduled playback (canbridge_config.h SCHED_*, pinned by
 # tests/firmware/test_sched_c2_twin.py::test_sched_constants_match_the_firmware) ──
-SCHED_SEG_US = 25000
 SCHED_COVER_US = 2 * SCHED_SEG_US
 SCHED_QUEUE_LEN = 4
 SCHED_MAX_FUTURE_US = 250000
@@ -132,33 +149,18 @@ SCHED_STAMP_RANGE_US = 1 << 31   # FW 50 (BUG-99 A1): |stamp - wall| bound, both
 SCHED_PLAY, SCHED_STOP, SCHED_HOLD = 0, 1, 2
 SCHED_PROMO_TOL_LEG = (0.002, 0.1, 10.0)     # (rev, rev/s, rev/s^2)
 SCHED_PROMO_TOL_HAND = (0.005, 0.5, 50.0)
-SCHED_RESUME_TOL_LEG = (0.005, 0.3, 60.0)    # accept/refuse out of a stop/hold while armed
-SCHED_RESUME_TOL_HAND = (0.05, 8.0, 1000.0)
 # Per-group grace since FW 44 (owner, 2026-11-18): the span-2 cubic continues
 # this long before the stop. Legs 30 ms (20 through FW 43), the Hand 20 ms.
-SCHED_GRACE_LEG_S = 0.030
-SCHED_GRACE_HAND_S = 0.020
-SCHED_GRACE_LEG_US = 30000
-SCHED_GRACE_HAND_US = 20000
 SCHED_EXHAUST_LEG_US = SCHED_COVER_US + SCHED_GRACE_LEG_US     # 80 ms
 SCHED_EXHAUST_HAND_US = SCHED_COVER_US + SCHED_GRACE_HAND_US   # 70 ms
 SCHED_S_MAX_LEG = 1.0 + SCHED_GRACE_LEG_S / SEGMENT_T_S
 SCHED_S_MAX_HAND = 1.0 + SCHED_GRACE_HAND_S / SEGMENT_T_S
-STREAM_STOP_LEG_ACCEL_RPS2 = 250.0           # hardware_config.yaml trajectory_op.stream_stop_*
-STREAM_STOP_LEG_JERK_RPS3 = 25000.0
-STREAM_STOP_HAND_ACCEL_RPS2 = 4500.0
-STREAM_STOP_HAND_JERK_RPS3 = 350000.0
-HAND_C1_STOP_MIN_UP_VEL_RPS = 50.0             # FW 37 hand C1 stop (BUG-55), canbridge_config.h
-HAND_C1_STOP_GRACE_US = 14000                  # FW 39 (was 6000 at FW 37) short grace on the fast upstroke
 HAND_C1_DECIDE_US = SCHED_COVER_US + HAND_C1_STOP_GRACE_US
-HAND_C1_S = 1.0 + HAND_C1_STOP_GRACE_US * 1e-6 / SEGMENT_T_S
 # FW 54 (PROTOCOL 15): a Setpoint frame carries frame_knots = N in [3, 7] Knots, the
 # first committed_knots = C in [2, N] committed (canbridge_config.h SCHED_*_FRAME_KNOTS).
 # The *_US constants above are the 3-knot (FW 53) values; the nk-parameterised
 # functions below shift them by (nk-3) spans and read these module constants, so a
 # test that patches a 3-knot constant still moves every 3-knot instant.
-SCHED_MIN_FRAME_KNOTS = 3
-SCHED_MAX_FRAME_KNOTS = 7
 SCHED_MIN_COMMITTED_KNOTS = 2
 # FW 27 HAND_DEV_FRESH_US: an exceed tick counts toward the MAX_DEVIATION latch only on an
 # encoder anchor at most this old.
@@ -172,27 +174,7 @@ HAND_TORQUE_FADE_PER_S = 50.0
 HAND_MEASURED_REFLECTED_INERTIA_KGM2 = 1.05e-5   # hand_envelope.measured_reflected_inertia_kgm2
 HAND_TORQUE_FF_J_2PI = HAND_MEASURED_REFLECTED_INERTIA_KGM2 * 6.2831853
 HAND_TORQUE_TICK_S = 0.002                       # INTERP_PERIOD_US
-SCHED_STOP_BRACKET_S = 0.004
-SCHED_STOP_MAX_S = 0.5
-SCHED_STOP_BISECT_ITERS = 20
-SCHED_STOP_REL_EPS = 1e-4
 HAND_FF_GAIN_MAX = 1.5
-
-
-def span_eval(P0, V0, P1, V1, s):
-    """One Hermite span in difference form -> (p, v, a).  leg_interp.cpp span_eval."""
-    T = SEGMENT_T_S
-    inv_T = 1.0 / SEGMENT_T_S
-    d = P1 - P0
-    s2 = s * s
-    s3 = s2 * s
-    p = (P0 + (s3 - 2.0 * s2 + s) * (T * V0) + (-2.0 * s3 + 3.0 * s2) * d
-         + (s3 - s2) * (T * V1))
-    v = ((-6.0 * s2 + 6.0 * s) * (d * inv_T) + (3.0 * s2 - 4.0 * s + 1.0) * V0
-         + (3.0 * s2 - 2.0 * s) * V1)
-    a = ((6.0 - 12.0 * s) * (d * inv_T) + (6.0 * s - 4.0) * V0
-         + (6.0 * s - 2.0) * V1) * inv_T
-    return p, v, a
 
 
 # FW 52 (BUG-99 D3): time_base.h TIME_OFFSET_HOLD_MAX_US (pinned by
@@ -243,122 +225,6 @@ def play_eval(t0_us, P0, V0, P1, V1, P2, V2, s_max, now_us):
     if s > s_max:
         s = s_max                            # the grace continuation of the same cubic
     return span_eval(P1, V1, P2, V2, s)
-
-
-def _f32(x):
-    """Round to IEEE binary32 (the firmware's float)."""
-    return struct.unpack("f", struct.pack("f", x))[0]
-
-
-_SEG32 = _f32(SEGMENT_T_S)
-
-
-def play_eval_n(t0_us, P, V, nk, i, s_max, now_us):
-    """FW 54: an nk-knot frame's (nk-1)T cover at ``now_us`` for axis ``i``.  Span k
-    is Hermite(P[k],V[k],P[k+1],V[k+1]) over [kT,(k+1)T); only the LAST span
-    continues into the grace (s capped at ``s_max``).  At nk = 3 this is
-    :func:`play_eval` exactly.  leg_interp.cpp play_eval."""
-    t = (now_us - t0_us) * 1e-6
-    if t < 0.0:
-        t = 0.0
-    last = nk - 2
-    k = 0
-    # The span test is the firmware's FLOAT32 compare `t < (float)(k+1) * SEG_T`: a Knot instant that is
-    # an exact multiple of T lands in the upper span there, and the two spans differ in acceleration, so
-    # the twin classifies the boundary in float32 too (a float64 compare flips it on the 1e-6 rounding).
-    t32 = _f32(t)
-    while k < last and not (t32 < _f32((k + 1) * _SEG32)):
-        k += 1
-    s = (t - k * SEGMENT_T_S) / SEGMENT_T_S
-    if k == last and s > s_max:
-        s = s_max
-    return span_eval(P[k][i], V[k][i], P[k + 1][i], V[k + 1][i], s)
-
-
-def stop_peaks(v0, a0, D):
-    """Exact peak |a| and |jerk| of the C2 stop of duration D.  leg_interp.cpp stop_peaks."""
-    x = v0 / D
-    c0 = a0
-    c1 = -6.0 * x - 4.0 * a0
-    c2 = 6.0 * x + 3.0 * a0
-    apk = abs(c0)
-    if c2 != 0.0:
-        ts = -c1 / (2.0 * c2)
-        if 0.0 < ts < 1.0:
-            av = abs(c0 - c1 * c1 / (4.0 * c2))
-            if av > apk:
-                apk = av
-    j0 = abs(c1)
-    j1 = abs(2.0 * c2 + c1)
-    return apk, (j0 if j0 > j1 else j1) / D
-
-
-def stop_feasible(evs, eas, D, A, J):
-    for v0, a0 in zip(evs, eas):
-        apk, jpk = stop_peaks(v0, a0, D)
-        ae = abs(a0)
-        alim = (A if A > ae else ae) * (1.0 + SCHED_STOP_REL_EPS)
-        if not (apk <= alim) or not (jpk <= J):
-            return False
-    return True
-
-
-def stop_duration(evs, eas, A, J):
-    """Smallest feasible D (bisection) -> (D, capped).  leg_interp.cpp stop_duration."""
-    if not any(v != 0.0 or a != 0.0 for v, a in zip(evs, eas)):
-        return 0.0, False
-    hi = SCHED_STOP_BRACKET_S
-    while not stop_feasible(evs, eas, hi, A, J):
-        hi *= 2.0
-        if hi >= SCHED_STOP_MAX_S:
-            return SCHED_STOP_MAX_S, not stop_feasible(evs, eas, SCHED_STOP_MAX_S, A, J)
-    lo = 0.0
-    for _ in range(SCHED_STOP_BISECT_ITERS):
-        mid = 0.5 * (lo + hi)
-        if stop_feasible(evs, eas, mid, A, J):
-            hi = mid
-        else:
-            lo = mid
-    return hi, False
-
-
-def stop_eval(P, V, A, D, t):
-    """The C2 stop from (P, V, A) over D, at t -> (p, v, a).  leg_interp.cpp stop_eval."""
-    if D <= 0.0 or t >= D:
-        return P + D * (V * 0.5 + A * D / 12.0), 0.0, 0.0
-    if t < 0.0:
-        t = 0.0
-    u = t / D
-    u2 = u * u
-    u3 = u2 * u
-    u4 = u3 * u
-    v = V * (1.0 - 3.0 * u2 + 2.0 * u3) + A * D * (u - 2.0 * u2 + u3)
-    a = V * (6.0 * u2 - 6.0 * u) / D + A * (1.0 - 4.0 * u + 3.0 * u2)
-    p = P + D * (V * (u - u3 + 0.5 * u4)
-                 + A * D * (0.5 * u2 - (2.0 / 3.0) * u3 + 0.25 * u4))
-    return p, v, a
-
-
-def hand_c1_stop_eval(P, V, A, J, t):
-    """FW 37 hand C1 stop (BUG-55) from (P, V) at t -> (p, v, a).  leg_interp.cpp
-    hand_c1_stop_eval: a = -A until v = A^2/(2J), then a jerk-J ramp-out to rest."""
-    vr = A * A / (2.0 * J)
-    t1 = (V - vr) / A
-    t2 = A / J
-    if t < 0.0:
-        t = 0.0
-    if t < t1:
-        return P + t * (V - 0.5 * A * t), V - A * t, -A
-    p1 = P + t1 * (V - 0.5 * A * t1)
-    if t < t1 + t2:
-        r = t - t1
-        return (p1 + r * (vr - 0.5 * A * r + J * r * r / 6.0),
-                vr - A * r + 0.5 * J * r * r, -A + J * r)
-    return p1 + A * A * A / (6.0 * J * J), 0.0, 0.0
-
-
-def hand_c1_stop_duration(V, A, J):
-    return (V - A * A / (2.0 * J)) / A + A / J
 
 
 class SchedGroup:
