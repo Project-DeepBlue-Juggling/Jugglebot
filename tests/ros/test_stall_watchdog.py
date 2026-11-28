@@ -157,3 +157,75 @@ def test_raising_heartbeat_still_rearms_and_logs_once(tmp_path, warns):
     assert len(arms) == 5                   # re-armed every tick despite the raise
     assert len(warns) == 1 and 'heartbeat raised' in warns[0]
     assert wd.stalls == 0
+
+
+# ── 2026-11-29: a 30 ms timeout really catches 30-35 ms stalls ───────────────
+def test_period_is_derived_from_the_timeout_and_default_is_unchanged(tmp_path):
+    from jugglebot.stall_watchdog import derive_period_s
+    assert derive_period_s(0.15) == 0.05          # the shipped default, byte-identical
+    assert derive_period_s(0.2) == 0.05
+    assert derive_period_s(0.03) == pytest.approx(0.005)
+    wd = StallWatchdog(str(tmp_path), 'unit')
+    assert (wd.timeout_s, wd.period_s) == (0.15, 0.05)
+    wd = StallWatchdog(str(tmp_path), 'unit', timeout_s=0.03)
+    assert wd.period_s == pytest.approx(0.005)
+
+
+def test_default_report_cap_is_generous():
+    from jugglebot.stall_watchdog import DEFAULT_MAX_REPORTS
+    assert DEFAULT_MAX_REPORTS == 200
+
+
+def test_rewind_empties_the_tmpfs_file_so_repeated_dumps_cannot_grow_it(tmp_path, warns):
+    wd = _wd(tmp_path, warns)
+    wd._file = __import__('tempfile').TemporaryFile(mode='w+b')
+    wd._file.write(b'x' * 4096)
+    wd._file.flush()
+    wd._reported, wd._pending = 4096, 4096
+    wd._rewind()
+    assert os.fstat(wd._file.fileno()).st_size == 0
+    assert (wd._reported, wd._pending) == (0, -1)
+    os.write(wd._file.fileno(), b'abc')           # next dump starts at offset 0
+    assert os.pread(wd._file.fileno(), 10, 0) == b'abc'
+    wd._file.close()
+
+
+@pytest.mark.serial
+def test_30ms_timeout_dumps_a_35ms_loop_freeze_but_not_normal_gaps(tmp_path, warns):
+    """Serial: a wall-clock test of a 30 ms timer; concurrent load on the box makes
+    the thresholds meaningless. Normal running (loop age wandering up to 12 ms)
+    must not dump; a loop frozen for good must."""
+    age = {'v': 0.001}
+    wd = StallWatchdog(str(tmp_path), 'unit', timeout_s=0.03, heartbeat=lambda: age['v'],
+                       log_warn=warns.append).start()
+    try:
+        t_end = time.monotonic() + 0.6
+        # Margin: the timer dumps when no re-arm happens for 30 ms; the last re-arm is
+        # up to one period (5 ms) before the loop age passes the 5 ms threshold, so a
+        # loop gap of ~12 ms leaves ~13 ms of scheduling slack (a 16 ms gap leaves ~9:
+        # it dumped once under load, and a real gap that long IS within 2x of the
+        # 30 ms target - the instrument is meant to be near the edge).
+        while time.monotonic() < t_end:
+            age['v'] = 0.012
+            time.sleep(0.012)
+            age['v'] = 0.001
+            time.sleep(0.004)
+        assert wd.stalls == 0, warns
+        age['v'] = 1.0
+        assert _wait(lambda: wd.reports, timeout_s=2.0), warns
+    finally:
+        wd.stop()
+
+
+@pytest.mark.serial
+def test_30ms_timeout_dumps_a_40ms_gil_hold(tmp_path, warns):
+    """Serial: wall-clock. A 40 ms GIL hold by another thread stops the watchdog's
+    own thread; the C timer, armed at most one period before, runs out at 30 ms."""
+    wd = StallWatchdog(str(tmp_path), 'unit', timeout_s=0.03, names_every=1,
+                       log_warn=warns.append).start()
+    try:
+        time.sleep(0.1)
+        _hold_gil(45)
+        assert _wait(lambda: wd.reports, timeout_s=2.0), warns
+    finally:
+        wd.stop()

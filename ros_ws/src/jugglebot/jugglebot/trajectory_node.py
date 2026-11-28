@@ -434,9 +434,18 @@ def _solve_cpu_suffix(reply) -> str:
     cpu_s = float(getattr(reply, 'cpu_s', math.nan))
     if not math.isfinite(cpu_s):
         return ''
-    return ' (cpu %.1f ms, ivcsw %d, vcsw %d)' % (
+    out = ' (cpu %.1f ms, ivcsw %d, vcsw %d)' % (
         cpu_s * 1e3, int(getattr(reply, 'ivcsw', -1)),
         int(getattr(reply, 'vcsw', -1)))
+    # 2026-11-29: worker wall-clock epochs appended AFTER the existing suffix, so a
+    # solve can be laid against a bridge stall's own time (matches `solve X ms (cpu...)`
+    # greps unchanged). Absent (nan) for replies that carry none.
+    rx = float(getattr(reply, 'rx_epoch_s', math.nan))
+    b = float(getattr(reply, 'begin_epoch_s', math.nan))
+    e = float(getattr(reply, 'end_epoch_s', math.nan))
+    if math.isfinite(rx) and math.isfinite(b) and math.isfinite(e):
+        out += ' [worker rx %.6f, begin %.6f, end %.6f]' % (rx, b, e)
+    return out
 
 
 def _wire_tilt(tilt_rad, is_set: bool) -> Optional[Tuple[float, float]]:

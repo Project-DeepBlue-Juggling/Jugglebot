@@ -2730,6 +2730,24 @@ def test_the_solve_cpu_suffix_rides_inside_the_solve_phrase():
     assert tn._solve_cpu_suffix(SimpleNamespace()) == ''
 
 
+def test_the_solve_suffix_appends_worker_epochs_after_the_unchanged_prefix():
+    """2026-11-29: worker rx/begin/end wall-clock epochs ride AFTER the
+    ``(cpu .., ivcsw .., vcsw ..)`` text, so existing greps and the BUG-21 probes'
+    regexes (tools/probes/solve_starvation_scan.py, sched_probe.py) still match."""
+    import re
+    rep = SimpleNamespace(cpu_s=0.0652, ivcsw=12, vcsw=3, rx_epoch_s=1795850001.000001,
+                          begin_epoch_s=1795850001.001002, end_epoch_s=1795850001.083003)
+    suf = tn._solve_cpu_suffix(rep)
+    assert suf.startswith(' (cpu 65.2 ms, ivcsw 12, vcsw 3)')
+    assert suf.endswith(' [worker rx 1795850001.000001, begin 1795850001.001002, '
+                        'end 1795850001.083003]')
+    line = 'check_segment CATCH b1: planned: ok code=OK margin=0.1, plan 5.0 ms, solve 82.0 ms' + suf
+    assert re.search(r'solve ([\d.]+) ms \(cpu ([\d.]+) ms, ivcsw (\d+), vcsw (\d+)\)', line)
+    nan = SimpleNamespace(cpu_s=0.0652, ivcsw=12, vcsw=3, rx_epoch_s=math.nan,
+                          begin_epoch_s=math.nan, end_epoch_s=math.nan)
+    assert tn._solve_cpu_suffix(nan) == ' (cpu 65.2 ms, ivcsw 12, vcsw 3)'
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # P3a: `check_only` -- plan, install nothing
 # ═════════════════════════════════════════════════════════════════════════════
