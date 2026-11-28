@@ -40,8 +40,24 @@ void udp_on_rpc_response(FrameHandler h)  { s_h_rpc_resp = h; }
 // ── Sequence counters + stats ─────────────────────────────────────────────────
 static uint16_t s_seq_stream_tx = 0;
 static uint16_t s_seq_rpc_tx = 0;
-static bool     s_have_last_dn_seq = false;
-static uint16_t s_last_dn_seq = 0;
+static uint16_t s_seq_event_tx = 0;   // FW 54 (U5): STOP_EVENT has its own uplink sequence
+// FW 54 (U5): downlink sequence holes are counted PER SOURCE PORT. Until FW 53
+// one tracker spanned every datagram on the stream socket, which was right
+// while one host socket sent everything with one counter (teensy_link's client
+// numbers SETPOINT and HEARTBEAT_J2T from a single _tx_seq_stream). A second
+// host sender (the stream forwarder process: its own socket, its own counter)
+// would turn every interleave into a "gap". Per MESSAGE TYPE would be wrong
+// today for the same reason the other way round (one shared counter: every
+// heartbeat between two setpoints would read as a setpoint hole), so the key is
+// the sender, i.e. the source port. With one sender this is FW 53's count
+// exactly; s_stats.seq_gaps (HeartbeatT2J.dn_seq_gaps) is the sum over ports.
+// A port seen for the first time (or after eviction from the 4 slots, LRU)
+// starts a new epoch: its first frame is free, as the first frame was before.
+// Net task only (drain_socket and the STOP_EVENT sender both run there).
+struct DnSeqSlot { uint16_t port; uint16_t last; uint32_t gaps; uint32_t used; bool live; };
+static constexpr uint8_t DN_SEQ_SLOTS = 4;
+static DnSeqSlot s_dn_seq[DN_SEQ_SLOTS] = {};
+static uint32_t  s_dn_seq_use = 0;
 static UdpStats s_stats = {0, 0, 0, 0, 0};
 static volatile uint32_t s_last_rtt_us = 0;
 static volatile uint32_t s_rtt_jitter_us = 0;
@@ -105,13 +121,34 @@ void udp_link_init() {
   s_rpc.begin(JbUdp::PORT_RPC);
 }
 
-static void track_downlink_seq(uint16_t seq) {
-  if (s_have_last_dn_seq) {
-    const uint16_t expected = (uint16_t)(s_last_dn_seq + 1);
-    if (seq != expected) s_stats.seq_gaps++;
+static void track_downlink_seq(uint16_t src_port, uint16_t seq) {
+  uint8_t k = DN_SEQ_SLOTS;
+  for (uint8_t j = 0; j < DN_SEQ_SLOTS; ++j)
+    if (s_dn_seq[j].live && s_dn_seq[j].port == src_port) { k = j; break; }
+  if (k == DN_SEQ_SLOTS) {   // a new sender: a free slot, else the least recently used one
+    uint8_t v = 0;
+    for (uint8_t j = 0; j < DN_SEQ_SLOTS; ++j) {
+      if (!s_dn_seq[j].live) { v = j; break; }
+      if (s_dn_seq[j].used < s_dn_seq[v].used) v = j;
+    }
+    k = v;
+    s_dn_seq[k] = DnSeqSlot{ src_port, seq, 0, 0, true };
+  } else {
+    if (seq != (uint16_t)(s_dn_seq[k].last + 1)) { s_dn_seq[k].gaps++; s_stats.seq_gaps++; }
+    s_dn_seq[k].last = seq;
   }
-  s_last_dn_seq = seq;
-  s_have_last_dn_seq = true;
+  s_dn_seq[k].used = ++s_dn_seq_use;
+}
+
+void udp_dn_seq_ports(uint16_t ports[2], uint32_t gaps[2]) {
+  int8_t a = -1, b = -1;   // the two most recently used live slots, newest first
+  for (uint8_t j = 0; j < DN_SEQ_SLOTS; ++j) {
+    if (!s_dn_seq[j].live) continue;
+    if (a < 0 || s_dn_seq[j].used > s_dn_seq[a].used) { b = a; a = (int8_t)j; }
+    else if (b < 0 || s_dn_seq[j].used > s_dn_seq[b].used) b = (int8_t)j;
+  }
+  ports[0] = (a >= 0) ? s_dn_seq[a].port : 0; gaps[0] = (a >= 0) ? s_dn_seq[a].gaps : 0;
+  ports[1] = (b >= 0) ? s_dn_seq[b].port : 0; gaps[1] = (b >= 0) ? s_dn_seq[b].gaps : 0;
 }
 
 // Drain one socket; dispatch valid frames. `is_rpc` selects the channel.
@@ -124,6 +161,7 @@ static void drain_socket(EthernetUDP& sock, bool is_rpc) {
   uint8_t n = 0;
   for (; n < UDP_RX_DRAIN_BUDGET; ++n) {
     int len;
+    uint16_t src_port = 0;   // FW 54: the sender's port keys the downlink seq tracker
     {
       NetLock lk;
       len = sock.parsePacket();
@@ -143,6 +181,7 @@ static void drain_socket(EthernetUDP& sock, bool is_rpc) {
                              ((uint32_t)src[2] << 8) | (uint32_t)src[3];
         continue;
       }
+      src_port = sock.remotePort();
       sock.read(s_rx_buf, len);
     }
     JbUdp::Header hdr;
@@ -154,7 +193,7 @@ static void drain_socket(EthernetUDP& sock, bool is_rpc) {
     s_stats.rx_frames++;
     atomic_write_u64(&s_last_rx_us, micros64());   // 64-bit monotonic; read as an interval by the link-health watchdog
 
-    if (!is_rpc) track_downlink_seq(hdr.seq);
+    if (!is_rpc) track_downlink_seq(src_port, hdr.seq);
 
     switch (hdr.msg_type) {
       case JbUdp::MsgType::SETPOINT:
@@ -236,6 +275,12 @@ bool udp_send_stream(uint8_t msg_type, const uint8_t* payload, uint16_t len) {
 
 bool udp_send_rpc(uint8_t msg_type, const uint8_t* payload, uint16_t len) {
   return send_to(s_rpc, JbUdp::PORT_RPC, msg_type, &s_seq_rpc_tx, payload, len);
+}
+
+// FW 54 (U5): STOP_EVENT to kJetsonIP:PORT_EVENT, from the stream socket (UDP
+// needs no socket per destination), on its own sequence counter.
+bool udp_send_event(uint8_t msg_type, const uint8_t* payload, uint16_t len) {
+  return send_to(s_stream, JbUdp::PORT_EVENT, msg_type, &s_seq_event_tx, payload, len);
 }
 
 UdpStats udp_link_stats()      { return s_stats; }

@@ -93,6 +93,7 @@ class EthernetUDP {
     netlockprobe::require_held();
     if (next_ < pending_.size()) {
       cur_src_ = srcs_[next_];
+      cur_src_port_ = (next_ < src_ports_.size()) ? src_ports_[next_] : 5005;
       cur_ = pending_[next_++];
       return (int)cur_.size();
     }
@@ -110,28 +111,40 @@ class EthernetUDP {
     return (int)n;
   }
 
-  bool beginPacket(IPAddress, uint16_t) {
+  bool beginPacket(IPAddress, uint16_t port) {
     netlockprobe::require_held();
+    tx_cur_port_ = port;   // FW 54 (U5): the destination port of the datagram being built
+    tx_cur_.clear();
     return true;
   }
-  size_t write(const uint8_t*, size_t len) {
+  size_t write(const uint8_t* d, size_t len) {
     netlockprobe::require_held();
     tx_bytes_ += len;
+    if (d) tx_cur_.insert(tx_cur_.end(), d, d + len);
     return len;
   }
   bool endPacket() {
     netlockprobe::require_held();
     ++tx_packets_;
+    sent_.push_back({tx_cur_port_, tx_cur_});   // FW 54 (U5): every datagram, with its destination port
     return true;
   }
   // The current packet source (the Jetson, 192.168.42.1, unless staged otherwise).
   IPAddress remoteIP()  { netlockprobe::require_held(); return cur_src_; }
-  uint16_t  remotePort() { netlockprobe::require_held(); return 5005; }
+  uint16_t  remotePort() { netlockprobe::require_held(); return cur_src_port_; }
 
   // ―― test-only staging / inspection ――
   void stage(const uint8_t* d, int len) { stage_from(jetson(), d, len); }
   // FW 52 (BUG-99 D5): stage a packet from an arbitrary source address.
-  void stage_from(IPAddress src, const uint8_t* d, int len) { pending_.emplace_back(d, d + len); srcs_.push_back(src); }
+  void stage_from(IPAddress src, const uint8_t* d, int len) {
+    pending_.emplace_back(d, d + len); srcs_.push_back(src); src_ports_.resize(srcs_.size() - 1, 5005); src_ports_.push_back(5005);
+  }
+  // FW 54 (U5): stage a Jetson packet from a given SOURCE port (a second host sender).
+  void stage_port(uint16_t src_port, const uint8_t* d, int len) {
+    stage_from(jetson(), d, len); src_ports_.back() = src_port;
+  }
+  struct Sent { uint16_t port; std::vector<uint8_t> bytes; };
+  const std::vector<Sent>& sent() const { return sent_; }
   static IPAddress jetson() { return IPAddress(192, 168, 42, 1); }
   // Deliver one packet the way the real receive callback does: bounded by the
   // queue capacity, a full queue losing its OLDEST undrained packet (counted).
@@ -140,15 +153,17 @@ class EthernetUDP {
     if (pending_.size() - next_ >= rx_queue_capacity_) {
       pending_.erase(pending_.begin() + (long)next_);
       srcs_.erase(srcs_.begin() + (long)next_);
+      if (src_ports_.size() > next_) src_ports_.erase(src_ports_.begin() + (long)next_);
       ++dropped_;
     }
     pending_.emplace_back(d, d + len);
     srcs_.push_back(jetson());
+    src_ports_.resize(srcs_.size(), 5005);
   }
   int  remaining() const { return (int)pending_.size() - (int)next_; }
   int  consumed()  const { return (int)next_; }
   unsigned tx_packets() const { return tx_packets_; }
-  void clear() { pending_.clear(); srcs_.clear(); cur_.clear(); next_ = 0; tx_packets_ = 0; tx_bytes_ = 0; dropped_ = 0; }
+  void clear() { pending_.clear(); srcs_.clear(); src_ports_.clear(); cur_.clear(); next_ = 0; tx_packets_ = 0; tx_bytes_ = 0; dropped_ = 0; sent_.clear(); }
 
  private:
   uint16_t port_ = 0;
@@ -158,6 +173,11 @@ class EthernetUDP {
   std::vector<uint8_t> cur_;
   std::vector<IPAddress> srcs_;
   IPAddress cur_src_ = IPAddress(192, 168, 42, 1);
+  std::vector<uint16_t> src_ports_;   // per staged packet (5005 = the host's one stream socket)
+  uint16_t cur_src_port_ = 5005;
+  uint16_t tx_cur_port_ = 0;
+  std::vector<uint8_t> tx_cur_;
+  std::vector<Sent> sent_;
   size_t next_ = 0;
   unsigned tx_packets_ = 0;
   size_t tx_bytes_ = 0;

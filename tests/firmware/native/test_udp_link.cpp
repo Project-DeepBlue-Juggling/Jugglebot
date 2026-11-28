@@ -255,3 +255,75 @@ TEST_CASE("FW 52 D5: a datagram from a source other than the Jetson is dropped a
   CHECK(s2.crc_errors == s1.crc_errors);
   CHECK(CanBridge::udp_foreign_src_drops() - f0 == 2u);
 }
+
+// ═══ FW 54 (U5): downlink seq holes per SOURCE PORT, STOP_EVENT on PORT_EVENT ═
+// The host's one stream socket numbers SETPOINT and HEARTBEAT_J2T from ONE
+// counter, so splitting by message type would read every interleaved heartbeat
+// as a setpoint hole; a second host sender (the forwarder: own socket, own
+// counter) would make one shared tracker count every interleave. The split is
+// by sender: what must hold is that two in-order senders interleaved count no
+// hole, a hole in either is counted once against that sender, and the sum is
+// still HeartbeatT2J.dn_seq_gaps (UdpStats.seq_gaps).
+TEST_CASE("FW 54: downlink sequence holes are counted per source port; two interleaved in-order senders count none") {
+  netlockprobe::reset();
+  CanBridge::udp_link_init();
+  EthernetUDP* stream = _registry()[JbUdp::PORT_STREAM];
+  REQUIRE(stream != nullptr);
+  { CanBridge::NetLock lk; stream->setReceiveQueueCapacity(8); }
+  stream->clear();
+  uint8_t a[64], b[64];
+  const uint16_t PA = 41001, PB = 41002;   // fresh ports: each opens its own epoch (first frame free)
+  // Prime both senders (one frame each, own tick each).
+  stream->stage_port(PA, a, make_setpoint(a, sizeof(a), 500)); CanBridge::udp_link_service();
+  stream->stage_port(PB, b, make_setpoint(b, sizeof(b), 7));   CanBridge::udp_link_service();
+  const CanBridge::UdpStats s0 = CanBridge::udp_link_stats();
+  // Interleaved, each in order on its own counter.
+  for (uint16_t k = 1; k <= 3; ++k) {
+    stream->stage_port(PA, a, make_setpoint(a, sizeof(a), (uint16_t)(500 + k)));
+    stream->stage_port(PB, b, make_setpoint(b, sizeof(b), (uint16_t)(7 + k)));
+    CanBridge::udp_link_service();
+  }
+  CHECK(CanBridge::udp_link_stats().seq_gaps == s0.seq_gaps);   // FW 53's one tracker would count 7 here
+  // One hole on sender A (504 never sent): counted once, against A only.
+  stream->stage_port(PA, a, make_setpoint(a, sizeof(a), 505)); CanBridge::udp_link_service();
+  CHECK(CanBridge::udp_link_stats().seq_gaps == s0.seq_gaps + 1);
+  uint16_t ports[2]; uint32_t gaps[2];
+  CanBridge::udp_dn_seq_ports(ports, gaps);
+  CHECK(ports[0] == PA); CHECK(gaps[0] == 1u);                  // newest first
+  CHECK(ports[1] == PB); CHECK(gaps[1] == 0u);
+  // One sender alone is FW 53's count exactly: a hole of three frames is ONE count.
+  stream->stage_port(PB, b, make_setpoint(b, sizeof(b), 14)); CanBridge::udp_link_service();   // 11..13 lost
+  CHECK(CanBridge::udp_link_stats().seq_gaps == s0.seq_gaps + 2);
+  CanBridge::udp_dn_seq_ports(ports, gaps);
+  CHECK(ports[0] == PB); CHECK(gaps[0] == 1u);
+}
+
+TEST_CASE("FW 54: STOP_EVENT goes to the Jetson's PORT_EVENT on its own sequence counter") {
+  netlockprobe::reset();
+  CanBridge::udp_link_init();
+  EthernetUDP* stream = _registry()[JbUdp::PORT_STREAM];
+  REQUIRE(stream != nullptr);
+  stream->clear();
+  JbUdp::StopEventPayload ev;
+  memset(&ev, 0, sizeof(ev));
+  ev.ev_seq = 9;
+  const uint8_t pl[4] = {1, 2, 3, 4};
+  CHECK(CanBridge::udp_send_event(JbUdp::MsgType::STOP_EVENT, (const uint8_t*)&ev, sizeof(ev)));
+  CHECK(CanBridge::udp_send_stream(JbUdp::MsgType::TELEMETRY, pl, sizeof(pl)));
+  CHECK(CanBridge::udp_send_event(JbUdp::MsgType::STOP_EVENT, (const uint8_t*)&ev, sizeof(ev)));
+  CHECK(netlockprobe::violations() == 0);
+  const auto& sent = stream->sent();
+  REQUIRE(sent.size() == 3u);
+  CHECK(sent[0].port == JbUdp::PORT_EVENT);
+  CHECK(sent[1].port == JbUdp::PORT_STREAM);
+  CHECK(sent[2].port == JbUdp::PORT_EVENT);
+  JbUdp::Header h0, h2;
+  const uint8_t* p0 = nullptr;
+  const uint8_t* p2 = nullptr;
+  REQUIRE(JbUdp::decode_frame(sent[0].bytes.data(), (uint16_t)sent[0].bytes.size(), &h0, &p0));
+  REQUIRE(JbUdp::decode_frame(sent[2].bytes.data(), (uint16_t)sent[2].bytes.size(), &h2, &p2));
+  CHECK(h0.msg_type == JbUdp::MsgType::STOP_EVENT);
+  CHECK(h0.length == sizeof(JbUdp::StopEventPayload));
+  CHECK(h2.seq == (uint16_t)(h0.seq + 1));                      // the TELEMETRY between did not consume it
+  CHECK(memcmp(p0, &ev, sizeof(ev)) == 0);
+}

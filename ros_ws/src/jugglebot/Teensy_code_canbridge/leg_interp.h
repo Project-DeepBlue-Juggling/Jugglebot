@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include "canbridge_config.h"   // NUM_LEGS/NUM_AXES + the hand-lane guard constants
+#include "udp_protocol.h"      // JbUdp::StopEventPayload (FW 54 STOP_EVENT ring)
                                 // (can_buses.h pulls the same header for BUS_PARTNER_STALENESS_US)
 
 namespace CanBridge {
@@ -263,6 +264,13 @@ struct InterpStopRecord {
 };
 // Copy the group's latest record (PRIMASK) and mark it uplinked. Heartbeat task.
 void interp_stop_record_take(uint8_t group, InterpStopRecord* out);
+// FW 54 (U5, I-FW-22 proposed): the STOP_EVENT edge ring. The interp ISR
+// captures each lane-group STOP / refusal / resume edge (with the stop curve
+// evaluated at its duration); the net task pops the oldest one (false = none)
+// as a complete StopEventPayload with repeat = 0, tx_mono_us = 0 and the link
+// fields (dn_port*) zero, which the sender fills. Net task only.
+bool     interp_stop_event_pop(JbUdp::StopEventPayload* out);
+uint32_t interp_stop_event_overflow();   // edges dropped on a full ring (cumulative)
 // a_cmd — the ANALYTIC acceleration (rev/s^2) of the hand curve the lane emitted
 // on the last tick: span Hermite, C2 stop, recovery slew profile, 0 at hold /
 // NaN backstop / lane idle. Written once per tick by the ISR (single float).

@@ -3898,3 +3898,346 @@ TEST_CASE("FW 54 leg guard reference (I-FW-21): u0 for every 3-knot instant; kno
     u2b_disarm();
   }
 }
+
+// ═══ FW 54 (U5) STOP_EVENT, proposed I-FW-22 ═════════════════════════════════
+// "Every STOP, refusal and resume edge MUST be sent on the event port within
+// 2 ms of the ISR edge, carrying the stop's final position." Driven end to end
+// through the real ISR ring and the real net-task sender (stop_event_tx.h) with
+// a capturing send; the socket half (PORT_EVENT, own seq) is test_udp_link's.
+// THE NET TASK IS MODELLED AT ITS WORST PHASE: one pass 1 ms after each ISR tick
+// and one just before the next, so the first copy of an edge leaves 1 ms after
+// the tick that took it. What must hold, per case: final_p is bit-for-bit the
+// position the scheduler then holds (the same stop_eval / hand_c1_stop_eval
+// call at D), the first copy leaves <= 2 ms after the ISR tick, three copies
+// share one ev_seq, the counters equal the heartbeat's getters at the edge, and
+// nothing at all is sent while nothing changes.
+#include "stop_event_tx.h"
+namespace u5 {
+static std::vector<JbUdp::StopEventPayload> sent;
+static StopEventTx tx;
+static bool capture(JbUdp::StopEventPayload* p) { sent.push_back(*p); return true; }
+static void net_pass() { tx.service(fake_mono_us(), interp_stop_event_pop, capture); }
+static void reset() { sent.clear(); tx.reset(); }
+static void run_to(uint64_t t_end, bool net = true) {
+  while (fake_wall_us() < t_end) {
+    interp_isr();
+    if (interp_hand_lane_active())
+      write_pos_vel(hand_axis(), axes[HAND_AXIS].target_pos_rev, 0.0f, fake_mono_us());
+    fake_advance(1'000u); if (net) net_pass();
+    fake_advance(1'000u); if (net) net_pass();
+  }
+}
+// First copies (repeat 0) of one group's events, in ev_seq order.
+static std::vector<JbUdp::StopEventPayload> firsts(int group = -1) {
+  std::vector<JbUdp::StopEventPayload> out;
+  for (const auto& e : sent) if (e.repeat == 0 && (group < 0 || e.group == group)) out.push_back(e);
+  return out;
+}
+static bool has(const JbUdp::StopEventPayload& e, uint8_t f) { return (e.flags & f) != 0; }
+// The three copies of one event: same content but repeat / tx_mono_us; at the
+// first pass, +2 ms and +5 ms after it (passes fall on the 1 ms grid).
+static void check_copies(uint32_t seq) {
+  std::vector<JbUdp::StopEventPayload> c;
+  for (const auto& e : sent) if (e.ev_seq == seq) c.push_back(e);
+  REQUIRE(c.size() == 3u);
+  for (uint8_t r = 0; r < 3; ++r) {
+    CHECK(c[r].repeat == r);
+    JbUdp::StopEventPayload a = c[r], b = c[0];
+    a.repeat = b.repeat = 0; a.tx_mono_us = b.tx_mono_us = 0;
+    CHECK(memcmp(&a, &b, sizeof(a)) == 0);
+  }
+  CHECK(c[0].tx_mono_us - c[0].isr_mono_us <= 2'000u);
+  CHECK(c[1].tx_mono_us == c[0].tx_mono_us + 2'000u);
+  CHECK(c[2].tx_mono_us == c[0].tx_mono_us + 5'000u);
+}
+static C2Plan hold_plan(float p) {
+  C2Plan H{};
+  for (int k = 0; k < 64; ++k) { H.p[k] = p; H.v[k] = 0.0; H.a[k] = 0.0; }
+  return H;
+}
+}  // namespace u5
+
+TEST_CASE("FW 54 STOP_EVENT (I-FW-22): a Hand C1 stop at speed carries the C1 curve's end, the position the scheduler holds") {
+  const C2Plan P = make_const_acc_plan(0.0, 60.0, 1000.0);        // ~124 rev/s up at the C1 instant
+  uint64_t t0 = 0;
+  u2b_arm(P, t0);
+  u5::reset();
+  queue_deep_frame(P, 0, t0, 3, 3);
+  u5::run_to(t0 + 64'000u);
+  CHECK(u5::sent.empty());                                         // nothing while it plays
+  u5::run_to(t0 + 66'000u);                                        // the ISR at t0+64 ms takes the edge
+  REQUIRE(u5::sent.size() == 1u);
+  const JbUdp::StopEventPayload e = u5::sent[0];
+  CHECK(e.kind == JbUdp::StopEventKind::C1_STOP);
+  CHECK(e.group == 1);
+  CHECK(e.ev_seq == 1u);
+  CHECK(e.repeat == 0);
+  CHECK(e.entry_mono_us == t0 + (uint64_t)hand_c1_decide_us(3));
+  CHECK(e.isr_mono_us == e.entry_mono_us);                         // the decision instant is on the tick grid
+  CHECK(e.tx_mono_us - e.isr_mono_us <= 2'000u);                  // I-FW-22
+  CHECK(e.entry_wall_us == e.entry_mono_us);                       // wall == mono in this harness
+  CHECK(e.play_t_start_wall_us == t0);
+  CHECK(u5::has(e, JbUdp::StopEventFlags::C1_CURVE));
+  CHECK(u5::has(e, JbUdp::StopEventFlags::OUTPUT_ENABLED));
+  CHECK(u5::has(e, JbUdp::StopEventFlags::PLAY_VALID));
+  CHECK_FALSE(u5::has(e, JbUdp::StopEventFlags::FRAME_VALID));
+  CHECK_FALSE(u5::has(e, JbUdp::StopEventFlags::LATCHED));
+  CHECK(e.stop_d_s == s_sg[SG_HAND].stop_D);
+  CHECK(e.entry_p[6] == s_sg[SG_HAND].ep[HAND_AXIS]);
+  CHECK(e.entry_v[6] == s_sg[SG_HAND].ev[HAND_AXIS]);
+  // The heartbeat's counters, read at the edge.
+  CHECK(e.sched_stops == interp_sched_stops());
+  CHECK(e.sched_hand_c1_stops == interp_sched_hand_c1_stops());
+  CHECK(e.sched_refused == interp_sched_refused());
+  CHECK(e.sched_stops == 1u);
+  CHECK(e.g_stops == 1u);
+  // final_p against the C1 curve in double (entry = the continued parabola at 64 ms).
+  const double td = hand_c1_decide_us(3) * 1e-6, Pd = 60.0 * td + 500.0 * td * td, V = 60.0 + 1000.0 * td;
+  double pe, ve, ae;
+  c1_stop_ref(Pd, V, 1.0, pe, ve, ae);
+  CHECK(std::fabs(e.final_p[6] - pe) < 2e-3);
+  for (int i = 0; i < 6; ++i) CHECK(e.final_p[i] == 0.0f);         // the other group's slots
+  // Run through D into HOLD: the scheduler holds exactly final_p.
+  u5::run_to(t0 + 300'000u);
+  REQUIRE(interp_sched_phase(1) == 3);
+  CHECK(s_sg[SG_HAND].ep[HAND_AXIS] == e.final_p[6]);
+  CHECK(axes[HAND_AXIS].target_pos_rev == doctest::Approx(e.final_p[6]).epsilon(1e-6));
+  u5::check_copies(1);
+  // The legs (flat at 0.5 in the same frame) exhaust at 3-knot cover + leg grace: one C2 event.
+  const auto L = u5::firsts(0);
+  REQUIRE(L.size() == 1u);
+  CHECK(L[0].kind == JbUdp::StopEventKind::C2_STOP);
+  CHECK(L[0].ev_seq == 2u);
+  CHECK(L[0].entry_mono_us == t0 + (uint64_t)SCHED_EXHAUST_LEG_US);
+  CHECK(L[0].sched_stops == 2u);
+  for (int i = 0; i < 6; ++i) CHECK(L[0].final_p[i] == s_sg[SG_LEGS].ep[i]);
+  CHECK(L[0].final_p[6] == 0.0f);
+  u5::check_copies(2);
+  CHECK(u5::sent.size() == 6u);                                    // two edges x three copies; HOLD sends nothing
+  u2b_disarm();
+}
+
+TEST_CASE("FW 54 STOP_EVENT (I-FW-22): a Hand C2 stop carries stop_eval at D; a moving Leg stop likewise") {
+  uint64_t t0 = 0;
+  SUBCASE("Hand at 40 rev/s (below the C1 threshold): grace + C2 stop") {
+    const C2Plan P = make_const_acc_plan(0.0, 40.0, 0.0);
+    u2b_arm(P, t0);
+    u5::reset();
+    queue_deep_frame(P, 0, t0, 3, 3);
+    u5::run_to(t0 + 300'000u);
+    const auto H = u5::firsts(1);
+    REQUIRE(H.size() == 1u);
+    const JbUdp::StopEventPayload& e = H[0];
+    CHECK(e.kind == JbUdp::StopEventKind::C2_STOP);
+    CHECK_FALSE(u5::has(e, JbUdp::StopEventFlags::C1_CURVE));
+    CHECK(e.entry_mono_us == t0 + (uint64_t)SCHED_EXHAUST_HAND_US);
+    CHECK(e.isr_mono_us == e.entry_mono_us);
+    CHECK(e.tx_mono_us - e.isr_mono_us <= 2'000u);
+    CHECK(e.entry_p[6] == doctest::Approx(40.0 * SCHED_EXHAUST_HAND_US * 1e-6).epsilon(1e-4));
+    CHECK(e.entry_v[6] == doctest::Approx(40.0).epsilon(1e-4));
+    CHECK(e.stop_d_s > 0.0f);
+    float p, v, a;
+    stop_eval(e.entry_p[6], e.entry_v[6], e.entry_a[6], e.stop_d_s, e.stop_d_s, p, v, a);
+    CHECK(e.final_p[6] == p);
+    const double Dd = e.stop_d_s;                                  // closed form, A = 0 at entry
+    CHECK(std::fabs(e.final_p[6] - (e.entry_p[6] + Dd * 40.0 * 0.5)) < 1e-4);
+    REQUIRE(interp_sched_phase(1) == 3);
+    CHECK(s_sg[SG_HAND].ep[HAND_AXIS] == e.final_p[6]);
+    CHECK(e.sched_stops == 1u);                                    // the Hand's 70 ms exhaustion came first
+    u5::check_copies(e.ev_seq);
+    u2b_disarm();
+  }
+  SUBCASE("Legs-only frame at 2 rev/s: leg grace + C2 stop, every leg's final_p held") {
+    const C2Plan P = make_c2_plan(0.0, 12, 0.0);
+    u2b_arm(P, t0);
+    u5::reset();
+    queue_sp(leg_payload(0, t0, 3, 3, 2.0f));
+    u5::run_to(t0 + 300'000u);
+    CHECK(u5::firsts(1).empty());                                  // the Hand never played
+    const auto L = u5::firsts(0);
+    REQUIRE(L.size() == 1u);
+    const JbUdp::StopEventPayload& e = L[0];
+    CHECK(e.kind == JbUdp::StopEventKind::C2_STOP);
+    CHECK(e.ev_seq == 1u);
+    CHECK(e.entry_mono_us == t0 + (uint64_t)SCHED_EXHAUST_LEG_US);
+    CHECK(e.tx_mono_us - e.isr_mono_us <= 2'000u);
+    REQUIRE(interp_sched_phase(0) == 3);
+    for (int i = 0; i < 6; ++i) {
+      CHECK(e.entry_v[i] == doctest::Approx(2.0).epsilon(1e-4));
+      CHECK(e.final_p[i] > e.entry_p[i]);                          // it still travels while braking
+      CHECK(s_sg[SG_LEGS].ep[i] == e.final_p[i]);
+    }
+    CHECK(e.final_p[6] == 0.0f);
+    CHECK(e.sched_stops == interp_sched_stops());
+    u5::check_copies(1);
+    u2b_disarm();
+  }
+}
+
+TEST_CASE("FW 54 STOP_EVENT (I-FW-22): the I-FW-20 tentative-refusal stop is one event, LATCHED, with the refused frame's stamp") {
+  const C2Plan P = make_c2_plan(1500.0, 12, 5.0);
+  C2Plan Q = P;
+  for (int k = 4; k < 64; ++k) Q.p[k] += 0.3;
+  uint64_t t0 = 0;
+  u2b_arm(P, t0);
+  u5::reset();
+  queue_deep_frame(P, 0, t0, 7, 4);
+  u5::run_to(t0 + 96'000u);
+  CHECK(u5::sent.empty());
+  queue_deep_frame(Q, 3, t0, 7, 4);
+  u5::run_to(t0 + 98'000u);                                        // the ISR at 96 ms refuses
+  REQUIRE(interp_sched_phase(1) == 2);
+  const auto H = u5::firsts(1);
+  REQUIRE(H.size() == 1u);
+  const JbUdp::StopEventPayload e = H[0];
+  CHECK(e.kind == JbUdp::StopEventKind::TENT_REFUSAL_STOP);
+  CHECK(e.entry_mono_us == t0 + 96'000u);
+  CHECK(e.isr_mono_us == t0 + 96'000u);
+  CHECK(e.tx_mono_us - e.isr_mono_us <= 2'000u);
+  CHECK(e.play_t_start_wall_us == t0);
+  CHECK(e.edge_frame_t_start_wall_us == t0 + 75'000u);
+  CHECK(u5::has(e, JbUdp::StopEventFlags::LATCHED));
+  CHECK(u5::has(e, JbUdp::StopEventFlags::FRAME_VALID));
+  CHECK(u5::has(e, JbUdp::StopEventFlags::PLAY_VALID));
+  CHECK(e.sched_stops == 0u);                                      // not an exhaustion (U2b's note)
+  CHECK(e.sched_stops == interp_sched_stops());
+  CHECK(e.sched_refused == 1u);
+  CHECK(e.sched_refused == interp_sched_refused());
+  CHECK(e.g_tent_refused == 1u);
+  CHECK(e.g_refused == 1u);
+  CHECK(e.g_stops == 1u);
+  // A later discontinuous frame meets the latched hold: counted, but the latch
+  // was already up, so no new edge (per latch transition, not per frame).
+  queue_deep_frame(Q, 4, t0, 7, 4);
+  u5::run_to(t0 + 300'000u);
+  CHECK(interp_sched_refused() == 2u);
+  CHECK(u5::firsts(1).size() == 1u);
+  REQUIRE(interp_sched_phase(1) == 3);
+  CHECK(s_sg[SG_HAND].ep[HAND_AXIS] == e.final_p[6]);
+  u5::check_copies(e.ev_seq);
+  u2b_disarm();
+}
+
+TEST_CASE("FW 54 STOP_EVENT (I-FW-22): the first refusal of a stop is an edge, later ones are not; a continuous hold frame resumes") {
+  const C2Plan P = make_const_acc_plan(0.0, 40.0, 0.0);
+  C2Plan Q = P;
+  for (int k = 0; k < 64; ++k) Q.p[k] += 0.3;                      // the plan walked on, 0.3 rev away
+  uint64_t t0 = 0;
+  u2b_arm(P, t0);
+  u5::reset();
+  queue_deep_frame(P, 0, t0, 3, 3);
+  u5::run_to(t0 + 76'000u);                                        // C2 stop entered at 70 ms
+  auto H = u5::firsts(1);
+  REQUIRE(H.size() == 1u);
+  const JbUdp::StopEventPayload stop = H[0];
+  CHECK(stop.kind == JbUdp::StopEventKind::C2_STOP);
+  queue_deep_frame(Q, 3, t0, 3, 3);                                // stamped 75 ms, lands 76 ms: in the STOP
+  u5::run_to(t0 + 78'000u);
+  H = u5::firsts(1);
+  REQUIRE(H.size() == 2u);
+  const JbUdp::StopEventPayload ref = H[1];
+  CHECK(ref.kind == JbUdp::StopEventKind::REFUSAL);
+  CHECK(ref.ev_seq == stop.ev_seq + 1u);
+  CHECK(ref.isr_mono_us == t0 + 76'000u);
+  CHECK(ref.tx_mono_us - ref.isr_mono_us <= 2'000u);
+  CHECK(ref.entry_mono_us == stop.entry_mono_us);                  // the same curve as its stop ...
+  CHECK(ref.entry_p[6] == stop.entry_p[6]);
+  CHECK(ref.entry_v[6] == stop.entry_v[6]);
+  CHECK(ref.stop_d_s == stop.stop_d_s);
+  CHECK(ref.final_p[6] == stop.final_p[6]);                        // ... so the same final position
+  CHECK(ref.edge_frame_t_start_wall_us == t0 + 75'000u);
+  CHECK(u5::has(ref, JbUdp::StopEventFlags::LATCHED));
+  CHECK(ref.sched_refused == 1u);
+  CHECK(ref.g_refused == 1u);
+  queue_deep_frame(Q, 4, t0, 3, 3);                                // refused again: no edge
+  u5::run_to(t0 + 200'000u);
+  CHECK(interp_sched_refused() == 2u);
+  CHECK(u5::firsts(1).size() == 2u);
+  REQUIRE(interp_sched_phase(1) == 3);
+  CHECK(interp_sched_hold_latched());
+  // The forwarder's hold frame: every knot at final_p, v = 0, stamped now.
+  const uint64_t th = fake_wall_us();
+  queue_deep_frame(u5::hold_plan(stop.final_p[6]), 0, th, 3, 3);
+  u5::run_to(th + 4'000u);
+  CHECK(interp_sched_phase(1) == 1);                               // PLAY again
+  CHECK_FALSE(s_sg[SG_HAND].latched);
+  H = u5::firsts(1);
+  REQUIRE(H.size() == 3u);
+  const JbUdp::StopEventPayload res = H[2];
+  CHECK(res.kind == JbUdp::StopEventKind::RESUME);
+  CHECK(res.isr_mono_us == th);
+  CHECK(res.tx_mono_us - res.isr_mono_us <= 2'000u);
+  CHECK(u5::has(res, JbUdp::StopEventFlags::IN_HOLD));
+  CHECK_FALSE(u5::has(res, JbUdp::StopEventFlags::LATCHED));
+  CHECK(res.edge_frame_t_start_wall_us == th);
+  CHECK(res.final_p[6] == stop.final_p[6]);
+  CHECK(res.entry_p[6] == stop.final_p[6]);
+  CHECK(res.stop_d_s == 0.0f);
+  CHECK(res.g_resumes == 1u);
+  CHECK(res.g_refused == 2u);
+  CHECK(res.sched_refused == interp_sched_refused());
+  u5::run_to(th + 10'000u);                                        // past the +5 ms copy
+  u5::check_copies(res.ev_seq);
+  u2b_disarm();
+}
+
+TEST_CASE("FW 54 STOP_EVENT (I-FW-22): two edges inside one net-task period are both delivered; a full ring is counted and leaves a seq gap") {
+  uint64_t t0 = 0;
+  SUBCASE("net task stalled across the Hand C1 and the leg C2 edges: one pass sends both, in order") {
+    const C2Plan P = make_const_acc_plan(0.0, 60.0, 1000.0);
+    u2b_arm(P, t0);
+    u5::reset();
+    queue_deep_frame(P, 0, t0, 3, 3);
+    u5::run_to(t0 + 100'000u, /*net=*/false);
+    CHECK(u5::sent.empty());
+    u5::net_pass();
+    REQUIRE(u5::sent.size() == 2u);
+    CHECK(u5::sent[0].ev_seq == 1u);
+    CHECK(u5::sent[0].kind == JbUdp::StopEventKind::C1_STOP);
+    CHECK(u5::sent[1].ev_seq == 2u);
+    CHECK(u5::sent[1].kind == JbUdp::StopEventKind::C2_STOP);
+    CHECK(u5::sent[0].ev_overflow == 0u);
+    u2b_disarm();
+  }
+  SUBCASE("nine edges before any pop: eight delivered, the ninth counted, its ev_seq skipped") {
+    u2b_arm(make_c2_plan(0.0, 12, 0.0), t0);
+    u5::reset();
+    SchedGroup& g = s_sg[SG_HAND];
+    g.active = true; g.phase = SCHED_HOLD; g.ep[HAND_AXIS] = 1.25f; g.t0_us = 5;
+    for (int k = 0; k < 9; ++k) ev_emit(SG_HAND, JbUdp::StopEventKind::REFUSAL, g, 7, true, 3, true);
+    CHECK(interp_stop_event_overflow() == 1u);
+    u5::net_pass();
+    REQUIRE(u5::sent.size() == 8u);
+    for (uint32_t k = 0; k < 8; ++k) { CHECK(u5::sent[k].ev_seq == k + 1u); CHECK(u5::sent[k].final_p[6] == 1.25f); }
+    CHECK(u5::sent[7].ev_overflow == 1u);
+    ev_emit(SG_HAND, JbUdp::StopEventKind::REFUSAL, g, 7, true, 3, true);
+    u5::sent.clear();
+    u5::net_pass();
+    REQUIRE(u5::firsts().size() == 1u);
+    CHECK(u5::firsts()[0].ev_seq == 10u);                          // 9 was the dropped one
+    g.active = false;
+    u2b_disarm();
+  }
+}
+
+TEST_CASE("FW 54 STOP_EVENT (I-FW-22): nothing is sent while nothing changes (on-time 3-knot successors, then a steady HOLD)") {
+  const C2Plan P = make_c2_plan(1500.0, 12, 5.0);
+  uint64_t t0 = 0;
+  u2b_arm(P, t0);
+  u5::reset();
+  for (int k = 0; k < 12; ++k) {
+    queue_deep_frame(P, k, t0, 3, 3);                              // each queued 4 ms ahead of its stamp
+    u5::run_to(t0 + (uint64_t)k * 25'000u + 21'000u);
+  }
+  CHECK(u5::sent.empty());
+  CHECK(interp_sched_stops() == 0u);
+  CHECK(interp_sched_phase(1) == 1);
+  u5::run_to(t0 + 12u * 25'000u + 400'000u);                       // the stream ends: one edge per group
+  CHECK(u5::firsts(1).size() == 1u);
+  CHECK(u5::firsts(0).size() == 1u);
+  const size_t n = u5::sent.size();
+  CHECK(n == 6u);
+  u5::run_to(fake_wall_us() + 500'000u);                           // HOLD: silence
+  CHECK(u5::sent.size() == n);
+  u2b_disarm();
+}

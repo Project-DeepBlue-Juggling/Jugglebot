@@ -22,6 +22,7 @@ MAX_PAYLOAD = 1024  # Largest payload we will encode/accept
 MAX_FRAME = 1034  # HEADER_SIZE + MAX_PAYLOAD + CRC_SIZE
 PORT_STREAM = 5005  # High-rate push: setpoint dn, telem/diag/profile/heartbeat up
 PORT_RPC = 5006  # Request/response with retry-on-timeout
+PORT_EVENT = 5007  # Edge push, T→J only: STOP_EVENT (lane-group STOP / refusal / resume edges, FW 54)
 TEENSY_IP_0 = 192  # Static Teensy IP octet 0 (192.168.42.2)
 TEENSY_IP_1 = 168
 TEENSY_IP_2 = 42
@@ -63,6 +64,7 @@ class MsgType(IntEnum):
     LEG_CLAMP_DIAG = 148  # 1 Hz per-leg lead-clamp census: clamp-engaged ticks + stale-anchor ticks, cumulative since boot (STREAM, T→J)
     PLATFORM_IMU_BATCH = 149  # Platform IMU_DATA frames batched off their dedicated bridge ring at the telemetry tick, plus the ring's counters (STREAM, T→J)
     ENCODER_AGE = 150  # Per-axis encoder sample age at the TELEMETRY tick, paired 1:1 with TELEMETRY by t_teensy_us (STREAM, T→J)
+    STOP_EVENT = 151  # Lane-group STOP / refusal / resume edge, sent within 2 ms of the ISR edge and repeated at +2 and +5 ms (EVENT port, T→J)
 
 class RpcMethod(IntEnum):
     NOP = 0  # No-op (link test)
@@ -159,6 +161,24 @@ class StopRecordFlags(IntEnum):
     HAND_C1 = 1  # bit0: the record is a Hand C1 stop (FW 37: cover + the short C1 grace), not a C2 cover + grace stop
     NEXT_VALID = 2  # bit1: the sr_next_* fields hold the first frame queued for this group after the STOP; clear = none has arrived yet
     TB_VALID = 4  # bit2: sr_tb_rel_us / sr_tb_delta_us hold the last wall-offset change larger than 1 ms (step or slew) since boot; clear = none yet, both read 0
+
+class StopEventKind(IntEnum):
+    C1_STOP = 1  # Hand C1 stop entered at cover end + HAND_C1_STOP_GRACE_US (cover exhausted, Hand fast up)
+    C2_STOP = 2  # C2 stop entered at cover end + the group's grace (cover exhausted)
+    REFUSAL = 3  # First refused promotion while the group is in STOP/HOLD (the latch's false-to-true edge); later refusals only move the counters
+    RESUME = 4  # A continuous promotion took the group out of STOP/HOLD back to PLAY (the latch clears)
+    TENT_REFUSAL_STOP = 5  # FW 54 I-FW-20: a promotion refused in the tentative region stopped the playing group at once (a stop AND a refusal; s_sched_stops does not move)
+    ENTRY_REFUSAL_STOP = 6  # FW 52 D3: a legacy-to-scheduled entry refused into a latched C2 stop from the legacy state (a stop AND a refusal)
+
+class StopEventFlags(IntEnum):
+    LATCHED = 1  # bit0: the group is latched (heartbeat bit 15 for this group) after the edge
+    OUTPUT_ENABLED = 2  # bit1: the interp output reached the wire at the edge (armed); clear = nothing was commanded
+    C1_CURVE = 4  # bit2: the curve is the Hand C1 stop (hand_c1_stop_eval at SCHED_STOP_ACCEL_HAND_RPS2 / SCHED_STOP_JERK_HAND_RPS3); clear = the C2 quintic stop_eval(entry p,v,a, stop_d_s)
+    IN_HOLD = 8  # bit3: the group was already in HOLD at the edge: entry_p = final_p, entry_v = entry_a = 0, stop_d_s = 0
+    STOP_CAPPED = 16  # bit4: the C2 stop duration hit SCHED_STOP_MAX_S
+    TIME_SYNCED = 32  # bit5: the bridge wall clock was synced at the edge (entry_wall_us and the *_wall_us stamps are on the CAN wall clock)
+    PLAY_VALID = 64  # bit6: play_t_start_wall_us holds the frame whose stop this is; clear = none (a legacy-entry refusal)
+    FRAME_VALID = 128  # bit7: edge_frame_t_start_wall_us holds the refused (REFUSAL / *_REFUSAL_STOP) or the resuming (RESUME) frame's stamp
 
 class ClockDiagFlags(IntEnum):
     STEPPED = 1  # bit0: this anchor STEPPED the offset (|err_us| > TIME_STEP_THRESHOLD_US, or the first anchor) instead of slewing the IIR. A step means the measured offset moved further in one interval than any crystal can explain (>20 ms in 30 s = >666 ppm), i.e. boot, a re-acquisition after a link gap, or a Jetson clock step — so freq_ppb over that interval is NOT a crystal reading and FREQ_VALID is cleared with it
@@ -335,6 +355,50 @@ class EncoderAge:
         vals = _ENCODER_AGE_STRUCT.unpack(data[:22])
         it = iter(vals)
         return cls(next(it), tuple(next(it) for _ in range(7)))
+
+# StopEvent: One lane-group STOP / refusal / resume edge of the scheduled interp (can-bridge FW 54, U5; I-FW-22 proposed: every STOP, refusal and resume edge is sent within 2 ms of the ISR edge, carrying the stop's final position). Captured in the 500 Hz interp ISR on the tick that takes the edge (the stop curve is evaluated at its duration there, so final_p is exactly what the scheduler will hold), sent to the Jetson on PORT_EVENT by the 1 kHz net task on its next pass and repeated at +2 and +5 ms with the SAME ev_seq (the host deduplicates; a gap in ev_seq is a lost edge). The curve: kind C1 (or flags C1_CURVE) = hand_c1_stop_eval(entry_p, entry_v, t); otherwise stop_eval(entry_p, entry_v, entry_a, stop_d_s, t), t = time since entry_mono_us; IN_HOLD = rest at final_p. REFUSAL and RESUME carry the curve the group was on at the edge (the same entry as its stop event while in STOP), so any one event of a stop is enough. Axis arrays are axis-indexed (legs 0..5, Hand 6); the other group's entries are 0. The HeartbeatT2J keeps carrying every counter as the backstop; sched_stops / sched_hand_c1_stops / sched_refused are the heartbeat's counters snapshotted at the edge. Additive: no existing frame changes.
+STOP_EVENT_FMT = '<IBBBBQQQQfQQffffffffffffffffffffffffffffIIIIIIIIHHII'
+STOP_EVENT_SIZE = 216
+_STOP_EVENT_STRUCT = struct.Struct(STOP_EVENT_FMT)
+assert _STOP_EVENT_STRUCT.size == 216
+
+@dataclass
+class StopEvent:
+    ev_seq: int = 0
+    group: int = 0
+    kind: int = 0
+    flags: int = 0
+    repeat: int = 0
+    entry_wall_us: int = 0
+    entry_mono_us: int = 0
+    isr_mono_us: int = 0
+    tx_mono_us: int = 0
+    stop_d_s: float = 0.0
+    play_t_start_wall_us: int = 0
+    edge_frame_t_start_wall_us: int = 0
+    entry_p: tuple = field(default_factory=lambda: (0.0,) * 7)
+    entry_v: tuple = field(default_factory=lambda: (0.0,) * 7)
+    entry_a: tuple = field(default_factory=lambda: (0.0,) * 7)
+    final_p: tuple = field(default_factory=lambda: (0.0,) * 7)
+    sched_stops: int = 0
+    sched_hand_c1_stops: int = 0
+    sched_refused: int = 0
+    g_stops: int = 0
+    g_refused: int = 0
+    g_resumes: int = 0
+    g_tent_refused: int = 0
+    ev_overflow: int = 0
+    dn_port: tuple = field(default_factory=lambda: (0,) * 2)
+    dn_port_seq_gaps: tuple = field(default_factory=lambda: (0,) * 2)
+
+    def pack(self) -> bytes:
+        return _STOP_EVENT_STRUCT.pack(self.ev_seq, self.group, self.kind, self.flags, self.repeat, self.entry_wall_us, self.entry_mono_us, self.isr_mono_us, self.tx_mono_us, self.stop_d_s, self.play_t_start_wall_us, self.edge_frame_t_start_wall_us, *self.entry_p, *self.entry_v, *self.entry_a, *self.final_p, self.sched_stops, self.sched_hand_c1_stops, self.sched_refused, self.g_stops, self.g_refused, self.g_resumes, self.g_tent_refused, self.ev_overflow, *self.dn_port, *self.dn_port_seq_gaps)
+
+    @classmethod
+    def unpack(cls, data: bytes) -> 'StopEvent':
+        vals = _STOP_EVENT_STRUCT.unpack(data[:216])
+        it = iter(vals)
+        return cls(next(it), next(it), next(it), next(it), next(it), next(it), next(it), next(it), next(it), next(it), next(it), next(it), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), next(it), next(it), next(it), next(it), next(it), next(it), next(it), next(it), tuple(next(it) for _ in range(2)), tuple(next(it) for _ in range(2)))
 
 # Diagnostic: Per-axis diagnostics, published on-change (delta over threshold) OR on a 1 Hz heartbeat. One axis per frame.
 DIAGNOSTIC_FMT = '<BBBBBBBBIIffffff'

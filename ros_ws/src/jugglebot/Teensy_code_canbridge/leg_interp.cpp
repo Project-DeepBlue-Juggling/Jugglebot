@@ -52,6 +52,7 @@
 #include <cstring>
 #include <cstdint>            // INT32_MIN / INT32_MAX (FW 38 rx_age census)
 #include <cmath>              // std::isfinite (setpoint trust-boundary drop)
+#include <atomic>             // std::atomic_signal_fence (FW 54 STOP_EVENT ring, single core)
 #include "canbridge_config.h"
 #include "udp_protocol.h"
 #include "axis_state.h"
@@ -845,6 +846,109 @@ static void sched_eval_axis(const SchedGroup& g, uint8_t i, int64_t now, float& 
   }
 }
 
+// ═══ FW 54 (U5) — STOP_EVENT edge capture (I-FW-22, proposed) ════════════════
+// INVARIANT (proposed I-FW-22). Every STOP, refusal and resume edge of a lane
+// group is sent on PORT_EVENT within 2 ms of the ISR tick that takes it,
+// carrying the stop's final position. WHY: the 10 Hz HeartbeatT2J told the host
+// of a STOP 0-100 ms late (80-340 ms end to end), and every frame the host kept
+// sending meanwhile was refused into the latched Hand guard's reference until
+// the 2.5 rev band filled (first exceed tick 64-88 ms after the STOP at
+// ~59 rev/s). The event lets the forwarder stop sending walking frames and hold
+// the group at final_p. Nothing here changes what the scheduler, the stop
+// curves, the refusal rule or any guard does: the record is written beside the
+// existing counters and read by nobody in the firmware but the net task.
+// EDGES. A stop entry (C1, C2, the I-FW-20 tentative-refusal stop, the FW 52
+// legacy-entry refusal stop), the FIRST refusal of a stop (the latch's
+// false -> true transition; at 40 Hz every later refused frame would be one
+// more event per 25 ms saying nothing new, and once the forwarder holds, its
+// own hold frames are refused through the STOP phase by design: per-frame
+// events would be noise on exactly the path that must stay quiet. Every refused
+// frame still counts in g_refused / sched_refused, carried by every event and
+// the heartbeat), and a resume (STOP/HOLD -> PLAY). STOP -> HOLD is not an
+// edge: it is the curve reaching final_p at D, which the event already carries.
+// CURVE. Every event carries the curve the group is on at the edge: its entry
+// instant / state, D and the C1 flag, so final_p = the curve at D, evaluated
+// here with the scheduler's own stop_eval / hand_c1_stop_eval (the exact
+// arithmetic sched_advance runs at D). A refusal or resume carries the same
+// curve as its stop, so any one event of a stop suffices.
+// RING. Single producer (this ISR), single consumer (the net task,
+// interp_stop_event_pop). The ISR only writes slot head % N while
+// head - tail < N and publishes head after the slot; the net task only reads
+// slot tail % N while tail != head and publishes tail after the copy. One core,
+// so a compiler fence orders it. Full ring: the edge is dropped, its ev_seq is
+// still consumed (a gap the host sees) and ev_overflow counts it.
+// COST (ISR, per edge): one fixed-size record of ~180 B, the curve at D for at
+// most 6 axes (closed form, no loop beyond the axes, no bisection: D was
+// already found by the stop), one now_wall_us() (a PRIMASK'd 64-bit read, as
+// sr_capture) and one time_synced(). No allocation, no call that blocks. At
+// most two edges per group per tick.
+struct StopEvRec {
+  uint32_t seq;
+  uint8_t  group, kind, flags;
+  int64_t  entry_mono, isr_mono, wall_off;
+  int64_t  play_t_start, frame_t_start;   // monotonic (t_start) domain
+  float    D;
+  float    ep[NUM_AXES], ev[NUM_AXES], ea[NUM_AXES], fp[NUM_AXES];
+  uint32_t stops, c1_stops, refused, g_stops, g_refused, g_resumes, g_tent;
+};
+static constexpr uint8_t STOP_EV_RING = 8;
+static StopEvRec         s_ev_ring[STOP_EV_RING];
+static volatile uint32_t s_ev_head     = 0;   // ISR writes
+static volatile uint32_t s_ev_tail     = 0;   // net task writes
+static volatile uint32_t s_ev_overflow = 0;   // ISR: edges dropped on a full ring
+static uint32_t          s_ev_seq      = 0;   // ISR: last ev_seq issued (0 = none)
+static uint32_t          s_ev_g_stops[2]   = { 0, 0 };
+static uint32_t          s_ev_g_refused[2] = { 0, 0 };
+static uint32_t          s_ev_g_resumes[2] = { 0, 0 };
+
+// ISR. `g` is in STOP or HOLD (every edge kind leaves or finds it there; a
+// RESUME is captured before the promotion overwrites it). `frame_t_start` is the
+// refused / resuming frame's t_start, `frame_valid` says whether there is one.
+static void ev_emit(uint8_t gi, uint8_t kind, const SchedGroup& g, int64_t now,
+                    bool frame_valid, int64_t frame_t_start, bool play_valid) {
+  if (++s_ev_seq == 0) s_ev_seq = 1;
+  const uint32_t h = s_ev_head;
+  if ((uint32_t)(h - s_ev_tail) >= STOP_EV_RING) { s_ev_overflow = s_ev_overflow + 1; return; }
+  StopEvRec& r = s_ev_ring[h % STOP_EV_RING];
+  const uint8_t first = (gi == SG_HAND) ? HAND_AXIS : 0, last = (gi == SG_HAND) ? NUM_AXES : NUM_LEGS;
+  const bool hold = (g.phase == SCHED_HOLD);
+  const bool c1   = !hold && g.c1_stop;
+  uint8_t fl = 0;
+  if (kind != JbUdp::StopEventKind::RESUME && g.latched) fl |= JbUdp::StopEventFlags::LATCHED;
+  if (s_output_enabled) fl |= JbUdp::StopEventFlags::OUTPUT_ENABLED;
+  if (c1)               fl |= JbUdp::StopEventFlags::C1_CURVE;
+  if (hold)             fl |= JbUdp::StopEventFlags::IN_HOLD;
+  if (!hold && !c1 && g.stop_D >= SCHED_STOP_MAX_S) fl |= JbUdp::StopEventFlags::STOP_CAPPED;
+  if (time_synced())    fl |= JbUdp::StopEventFlags::TIME_SYNCED;
+  if (play_valid)       fl |= JbUdp::StopEventFlags::PLAY_VALID;
+  if (frame_valid)      fl |= JbUdp::StopEventFlags::FRAME_VALID;
+  r.seq = s_ev_seq; r.group = gi; r.kind = kind; r.flags = fl;
+  r.entry_mono = g.t0_us;
+  r.isr_mono = now;
+  r.wall_off = (int64_t)now_wall_us() - (int64_t)micros64();   // adjacent, as sr_capture
+  r.play_t_start = play_valid ? g.frame_t_start_us : 0;
+  r.frame_t_start = frame_valid ? frame_t_start : 0;
+  r.D = hold ? 0.0f : g.stop_D;
+  for (uint8_t i = 0; i < NUM_AXES; ++i) {
+    if (i < first || i >= last) { r.ep[i] = r.ev[i] = r.ea[i] = r.fp[i] = 0.0f; continue; }
+    float p = g.ep[i], v = 0.0f, a = 0.0f;
+    if (hold) {
+      r.ep[i] = g.ep[i]; r.ev[i] = 0.0f; r.ea[i] = 0.0f;
+    } else {
+      r.ep[i] = g.ep[i]; r.ev[i] = g.ev[i]; r.ea[i] = g.ea[i];
+      if (c1) hand_c1_stop_eval(g.ep[i], g.ev[i], SCHED_STOP_ACCEL_HAND_RPS2, SCHED_STOP_JERK_HAND_RPS3,
+                                g.stop_D, p, v, a);
+      else    stop_eval(g.ep[i], g.ev[i], g.ea[i], g.stop_D, g.stop_D, p, v, a);
+    }
+    r.fp[i] = p;
+  }
+  r.stops = s_sched_stops; r.c1_stops = s_sched_hand_c1_stops; r.refused = s_sched_refused;
+  r.g_stops = s_ev_g_stops[gi]; r.g_refused = s_ev_g_refused[gi]; r.g_resumes = s_ev_g_resumes[gi];
+  r.g_tent = g.tent_refused;
+  std::atomic_signal_fence(std::memory_order_seq_cst);   // the slot before the publish
+  s_ev_head = h + 1;
+}
+
 // PLAY → STOP at cover exhaustion (entry state = the LAST span's continued state,
 // exactly, at t_start + (nk-1)T + grace — not at the tick that noticed), STOP →
 // HOLD at D. FW 54: every instant is the playing frame's own (g.nk knots), and
@@ -905,6 +1009,8 @@ static void sched_advance(SchedGroup& g, uint8_t first, uint8_t last, int64_t no
       ++s_sched_stops;
       ++s_sched_hand_c1_stops;
       sr_capture(SG_HAND, true, g.t0_us, g.frame_t_start_us);   // FW 42 STOP record
+      ++s_ev_g_stops[SG_HAND];
+      ev_emit(SG_HAND, JbUdp::StopEventKind::C1_STOP, g, now, false, 0, true);   // FW 54 (I-FW-22)
     }
   }
   const int64_t exhaust_us = sched_exhaust_us(first, g.nk);   // FW 44: this group's grace; FW 54: this frame's cover
@@ -919,6 +1025,8 @@ static void sched_advance(SchedGroup& g, uint8_t first, uint8_t last, int64_t no
     g.phase = SCHED_STOP;
     ++s_sched_stops;
     sr_capture(first == HAND_AXIS ? SG_HAND : SG_LEGS, false, g.t0_us, g.frame_t_start_us);   // FW 42 STOP record
+    ++s_ev_g_stops[first == HAND_AXIS ? SG_HAND : SG_LEGS];
+    ev_emit(first == HAND_AXIS ? SG_HAND : SG_LEGS, JbUdp::StopEventKind::C2_STOP, g, now, false, 0, true);   // FW 54 (I-FW-22)
   }
   if (g.phase == SCHED_STOP && (float)((double)(now - g.t0_us) * 1e-6) >= g.stop_D) {
     for (uint8_t i = first; i < last; ++i) {
@@ -969,6 +1077,7 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
                         float tol_p, float tol_v, float tol_a,
                         float rtol_p, float rtol_v, float rtol_a) {
   if (g.active && f.t_start_us < g.frame_t_start_us) { ++s_sched_stale; return; }   // no double play
+  const uint8_t egi = (first == 0) ? SG_LEGS : SG_HAND;   // FW 54 STOP_EVENT group index
   // FW 50 (BUG-99 row 1), observability only: was this lane playing a LEGACY frame?
   const bool was_legacy = !g.active && ((first == 0) ? s_have_latched : s_hand_active);
   // FW 52 (BUG-99 D3): a legacy -> scheduled ENTRY while the output reaches the
@@ -1013,6 +1122,8 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
         g.restart = false;
         ++s_sched_refused;
         ++s_sched_mode_xfers;   // the lane IS now scheduled (stopping), so it is a transition
+        ++s_ev_g_stops[gi]; ++s_ev_g_refused[gi];
+        ev_emit(gi, JbUdp::StopEventKind::ENTRY_REFUSAL_STOP, g, now, true, f.t_start_us, false);   // FW 54 (I-FW-22)
         return;
       }
     }
@@ -1053,13 +1164,18 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
       ++s_sched_refused;
       ++g.tent_refused;
       for (uint8_t i = first; i < last; ++i) s_base_pos[i] = f.p[0][i];
+      ++s_ev_g_stops[egi]; ++s_ev_g_refused[egi];
+      ev_emit(egi, JbUdp::StopEventKind::TENT_REFUSAL_STOP, g, now, true, f.t_start_us, true);   // FW 54 (I-FW-22)
       return;
     }
     if (g.phase != SCHED_PLAY && !resume_ok && out_en) {
       // The latched hold (see the block comment): keep holding, stay loud.
+      const bool was_latched = g.latched;
       g.latched = true;
       ++s_sched_refused;
       for (uint8_t i = first; i < last; ++i) s_base_pos[i] = f.p[0][i];
+      ++s_ev_g_refused[egi];
+      if (!was_latched) ev_emit(egi, JbUdp::StopEventKind::REFUSAL, g, now, true, f.t_start_us, true);   // FW 54: the latch edge only
       return;
     }
     if (counts) {
@@ -1072,7 +1188,11 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
       // plus grace (FW 53 accepts these too). Count only: behaviour is unchanged.
       if (g.phase == SCHED_PLAY && !resume_ok) ++g.promo_step;
     }
-    if (g.phase != SCHED_PLAY) ++s_sched_resumes;
+    if (g.phase != SCHED_PLAY) {
+      ++s_sched_resumes;
+      ++s_ev_g_resumes[egi];
+      ev_emit(egi, JbUdp::StopEventKind::RESUME, g, now, true, f.t_start_us, true);   // FW 54: before the overwrite below
+    }
   } else if (g.active && g.restart && first == 0 && counts) {
     // Leg stream restart after a disarm/arm out of a stop/hold: behave like the
     // arm edge — slew from the live encoder, never step onto the new stream.
@@ -2380,6 +2500,8 @@ void interp_reset() {
     s_sr_entry_mono[gi] = 0; s_sr_pending_next[gi] = false; s_sr_uplinked[gi] = true;
   }
   s_sr_seq = 0;
+  s_ev_head = 0; s_ev_tail = 0; s_ev_overflow = 0; s_ev_seq = 0;   // FW 54 STOP_EVENT ring
+  for (uint8_t gi = 0; gi < 2; ++gi) { s_ev_g_stops[gi] = 0; s_ev_g_refused[gi] = 0; s_ev_g_resumes[gi] = 0; }
   s_hand_a_cmd = 0.0f;
   s_hand_ff_ks = s_hand_ff_fade = s_hand_ff_bias = 0.0f;
   s_hand_tau_cmd = 0.0f; s_hand_tau_max_abs = 0.0f;
@@ -2638,6 +2760,31 @@ void interp_stop_record_take(uint8_t group, InterpStopRecord* out) {
   if (s_sr[gi].seq != 0) s_sr_uplinked[gi] = true;
   __set_PRIMASK(pm);
 }
+// FW 54 (U5): the consumer half of the STOP_EVENT ring (see ev_emit). Net task.
+bool interp_stop_event_pop(JbUdp::StopEventPayload* out) {
+  const uint32_t t = s_ev_tail;
+  if (t == s_ev_head) return false;
+  std::atomic_signal_fence(std::memory_order_seq_cst);   // head before the slot
+  const StopEvRec& r = s_ev_ring[t % STOP_EV_RING];
+  JbUdp::StopEventPayload p;
+  memset(&p, 0, sizeof(p));
+  p.ev_seq = r.seq; p.group = r.group; p.kind = r.kind; p.flags = r.flags; p.repeat = 0;
+  p.entry_wall_us = (uint64_t)(r.entry_mono + r.wall_off);
+  p.entry_mono_us = (uint64_t)r.entry_mono;
+  p.isr_mono_us   = (uint64_t)r.isr_mono;
+  p.stop_d_s = r.D;
+  p.play_t_start_wall_us       = (r.flags & JbUdp::StopEventFlags::PLAY_VALID)  ? (uint64_t)(r.play_t_start + r.wall_off) : 0;
+  p.edge_frame_t_start_wall_us = (r.flags & JbUdp::StopEventFlags::FRAME_VALID) ? (uint64_t)(r.frame_t_start + r.wall_off) : 0;
+  for (uint8_t i = 0; i < NUM_AXES; ++i) { p.entry_p[i] = r.ep[i]; p.entry_v[i] = r.ev[i]; p.entry_a[i] = r.ea[i]; p.final_p[i] = r.fp[i]; }
+  p.sched_stops = r.stops; p.sched_hand_c1_stops = r.c1_stops; p.sched_refused = r.refused;
+  p.g_stops = r.g_stops; p.g_refused = r.g_refused; p.g_resumes = r.g_resumes; p.g_tent_refused = r.g_tent;
+  p.ev_overflow = s_ev_overflow;
+  std::atomic_signal_fence(std::memory_order_seq_cst);   // the copy before the release
+  s_ev_tail = t + 1;
+  *out = p;
+  return true;
+}
+uint32_t interp_stop_event_overflow() { return s_ev_overflow; }
 void interp_sched_rx_age_take(int32_t* max_us, uint16_t* buckets4) {
   const uint32_t pm = __get_PRIMASK(); __disable_irq();
   const int32_t m = s_rx_age_max_us;

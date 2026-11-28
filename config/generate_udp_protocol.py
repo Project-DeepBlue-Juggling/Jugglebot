@@ -132,6 +132,10 @@ CONSTANTS = [
     ("MAX_FRAME",        1034,   "u16", "HEADER_SIZE + MAX_PAYLOAD + CRC_SIZE"),
     ("PORT_STREAM",      5005,   "u16", "High-rate push: setpoint dn, telem/diag/profile/heartbeat up"),
     ("PORT_RPC",         5006,   "u16", "Request/response with retry-on-timeout"),
+    # FW 54 (U5, I-FW-22 proposed): the bridge sends STOP_EVENT to the Jetson on
+    # this port, a socket of its own so the forwarder process nearest the wire can
+    # bind it without sharing the STREAM socket. Additive: no frame changes.
+    ("PORT_EVENT",       5007,   "u16", "Edge push, T→J only: STOP_EVENT (lane-group STOP / refusal / resume edges, FW 54)"),
     ("TEENSY_IP_0",      192,    "u8",  "Static Teensy IP octet 0 (192.168.42.2)"),
     ("TEENSY_IP_1",      168,    "u8",  ""),
     ("TEENSY_IP_2",      42,     "u8",  ""),
@@ -181,6 +185,8 @@ ENUM_WIDTH = {
     "ClockDiagFlags": "u8",
     "RingDiagFlags": "u8",
     "StopRecordFlags": "u8",
+    "StopEventKind": "u8",
+    "StopEventFlags": "u8",
 }
 
 ENUMS = {
@@ -231,6 +237,9 @@ ENUMS = {
         ("PLATFORM_IMU_BATCH", 0x95, "Platform IMU_DATA frames batched off their dedicated bridge ring at the telemetry tick, plus the ring's counters (STREAM, T→J)"),
         # ADDITIVE (2026-11-25, can-bridge FW 50, FEAT-64, no PROTOCOL_VERSION bump).
         ("ENCODER_AGE",    0x96, "Per-axis encoder sample age at the TELEMETRY tick, paired 1:1 with TELEMETRY by t_teensy_us (STREAM, T→J)"),
+        # ADDITIVE (2026-11-29, can-bridge FW 54, U5, I-FW-22 proposed): sent on
+        # PORT_EVENT, not PORT_STREAM, within 2 ms of the interp ISR edge.
+        ("STOP_EVENT",     0x97, "Lane-group STOP / refusal / resume edge, sent within 2 ms of the ISR edge and repeated at +2 and +5 ms (EVENT port, T→J)"),
     ],
     "RpcMethod": [
         ("NOP",                0x0000, "No-op (link test)"),
@@ -453,6 +462,26 @@ ENUMS = {
         ("NEXT_VALID", 0x02, "bit1: the sr_next_* fields hold the first frame queued for this group after the STOP; clear = none has arrived yet"),
         ("TB_VALID",   0x04, "bit2: sr_tb_rel_us / sr_tb_delta_us hold the last wall-offset change larger than 1 ms (step or slew) since boot; clear = none yet, both read 0"),
     ],
+    "StopEventKind": [
+        # StopEvent.kind (can-bridge FW 54, U5). One value per ISR edge class.
+        ("C1_STOP",            1, "Hand C1 stop entered at cover end + HAND_C1_STOP_GRACE_US (cover exhausted, Hand fast up)"),
+        ("C2_STOP",            2, "C2 stop entered at cover end + the group's grace (cover exhausted)"),
+        ("REFUSAL",            3, "First refused promotion while the group is in STOP/HOLD (the latch's false-to-true edge); later refusals only move the counters"),
+        ("RESUME",             4, "A continuous promotion took the group out of STOP/HOLD back to PLAY (the latch clears)"),
+        ("TENT_REFUSAL_STOP",  5, "FW 54 I-FW-20: a promotion refused in the tentative region stopped the playing group at once (a stop AND a refusal; s_sched_stops does not move)"),
+        ("ENTRY_REFUSAL_STOP", 6, "FW 52 D3: a legacy-to-scheduled entry refused into a latched C2 stop from the legacy state (a stop AND a refusal)"),
+    ],
+    "StopEventFlags": [
+        # StopEvent.flags (can-bridge FW 54, U5).
+        ("LATCHED",       0x01, "bit0: the group is latched (heartbeat bit 15 for this group) after the edge"),
+        ("OUTPUT_ENABLED", 0x02, "bit1: the interp output reached the wire at the edge (armed); clear = nothing was commanded"),
+        ("C1_CURVE",      0x04, "bit2: the curve is the Hand C1 stop (hand_c1_stop_eval at SCHED_STOP_ACCEL_HAND_RPS2 / SCHED_STOP_JERK_HAND_RPS3); clear = the C2 quintic stop_eval(entry p,v,a, stop_d_s)"),
+        ("IN_HOLD",       0x08, "bit3: the group was already in HOLD at the edge: entry_p = final_p, entry_v = entry_a = 0, stop_d_s = 0"),
+        ("STOP_CAPPED",   0x10, "bit4: the C2 stop duration hit SCHED_STOP_MAX_S"),
+        ("TIME_SYNCED",   0x20, "bit5: the bridge wall clock was synced at the edge (entry_wall_us and the *_wall_us stamps are on the CAN wall clock)"),
+        ("PLAY_VALID",    0x40, "bit6: play_t_start_wall_us holds the frame whose stop this is; clear = none (a legacy-entry refusal)"),
+        ("FRAME_VALID",   0x80, "bit7: edge_frame_t_start_wall_us holds the refused (REFUSAL / *_REFUSAL_STOP) or the resuming (RESUME) frame's stamp"),
+    ],
     "ClockDiagFlags": [
         # ClockDiag.flags. Each bit answers a question a consumer MUST ask before
         # using a field, so none of them is cosmetic.
@@ -620,6 +649,52 @@ MESSAGES = [
         fields=[
             Field("t_teensy_us", "u64", 1, "Teensy wall-clock at emit (us): IDENTICAL to the paired TELEMETRY t_teensy_us"),
             Field("age_us", "u16", 7, "Per-axis age of the encoder sample behind the paired TELEMETRY pos/vel (us), axes 0..5 legs, 6 hand; ENCODER_AGE_MAX saturates, ENCODER_AGE_NONE = no sample yet"),
+        ],
+    ),
+    Message(
+        "StopEvent", "STOP_EVENT", "T2J", "EVENT",
+        summary=(
+            "One lane-group STOP / refusal / resume edge of the scheduled interp (can-bridge FW 54, U5; "
+            "I-FW-22 proposed: every STOP, refusal and resume edge is sent within 2 ms of the ISR edge, "
+            "carrying the stop's final position). Captured in the 500 Hz interp ISR on the tick that takes "
+            "the edge (the stop curve is evaluated at its duration there, so final_p is exactly what the "
+            "scheduler will hold), sent to the Jetson on PORT_EVENT by the 1 kHz net task on its next pass "
+            "and repeated at +2 and +5 ms with the SAME ev_seq (the host deduplicates; a gap in ev_seq is a "
+            "lost edge). The curve: kind C1 (or flags C1_CURVE) = hand_c1_stop_eval(entry_p, entry_v, t); "
+            "otherwise stop_eval(entry_p, entry_v, entry_a, stop_d_s, t), t = time since entry_mono_us; "
+            "IN_HOLD = rest at final_p. REFUSAL and RESUME carry the curve the group was on at the edge "
+            "(the same entry as its stop event while in STOP), so any one event of a stop is enough. "
+            "Axis arrays are axis-indexed (legs 0..5, Hand 6); the other group's entries are 0. The "
+            "HeartbeatT2J keeps carrying every counter as the backstop; sched_stops / sched_hand_c1_stops "
+            "/ sched_refused are the heartbeat's counters snapshotted at the edge. Additive: no existing "
+            "frame changes."),
+        fields=[
+            Field("ev_seq",       "u32", 1, "Event sequence number, 1.. per boot across both groups; repeats carry the same value; a gap = a lost edge (or a ring overflow, see ev_overflow)"),
+            Field("group",        "u8",  1, "Lane group: 0 = legs (axes 0..5), 1 = Hand (axis 6)"),
+            Field("kind",         "u8",  1, "StopEventKind"),
+            Field("flags",        "u8",  1, "StopEventFlags bitset"),
+            Field("repeat",       "u8",  1, "Copy index: 0 = first send, 1 = +2 ms, 2 = +5 ms"),
+            Field("entry_wall_us", "u64", 1, "Curve entry instant (the stop's entry: cover end + grace, the C1 decision instant, or the refusing handover instant) on the bridge wall clock = the Setpoint t_origin_us domain (us)"),
+            Field("entry_mono_us", "u64", 1, "The same instant on the bridge monotonic clock (micros64, us)"),
+            Field("isr_mono_us",  "u64", 1, "Bridge monotonic time of the ISR tick that took the edge (us); >= entry_mono_us for a stop (exact cover-end entry), the edge instant for REFUSAL / RESUME"),
+            Field("tx_mono_us",   "u64", 1, "Bridge monotonic time of this send (us): tx - isr is the edge-to-send latency (I-FW-22 bound 2 ms on the first copy)"),
+            Field("stop_d_s",     "f32", 1, "Stop duration D (s): C2 = the quintic's D, C1 = the C1 profile's total duration; 0 in HOLD"),
+            Field("play_t_start_wall_us", "u64", 1, "The playing frame whose stop this is: its t_start on the wall clock, = its t_origin_us at the current offset (valid iff PLAY_VALID)"),
+            Field("edge_frame_t_start_wall_us", "u64", 1, "The refused frame (REFUSAL, *_REFUSAL_STOP) or the resuming frame (RESUME) on the wall clock (valid iff FRAME_VALID)"),
+            Field("entry_p",      "f32", 7, "Curve entry position per axis (rev)"),
+            Field("entry_v",      "f32", 7, "Curve entry velocity per axis (rev/s)"),
+            Field("entry_a",      "f32", 7, "Curve entry acceleration per axis (rev/s^2); for C1 observability only (the C1 curve starts at -A)"),
+            Field("final_p",      "f32", 7, "The position the group holds at rest: the curve evaluated at stop_d_s in the ISR at the edge"),
+            Field("sched_stops",  "u32", 1, "HeartbeatT2J.sched_stops at the edge (cover exhaustions, both groups)"),
+            Field("sched_hand_c1_stops", "u32", 1, "HeartbeatT2J.sched_hand_c1_stops at the edge"),
+            Field("sched_refused", "u32", 1, "HeartbeatT2J.sched_refused at the edge (every refused frame, both groups)"),
+            Field("g_stops",      "u32", 1, "This group's stop-entry edges (C1, C2, TENT_REFUSAL_STOP, ENTRY_REFUSAL_STOP), cumulative"),
+            Field("g_refused",    "u32", 1, "This group's refused frames (every one, not only latch edges), cumulative"),
+            Field("g_resumes",    "u32", 1, "This group's resumes, cumulative"),
+            Field("g_tent_refused", "u32", 1, "This group's tentative-region refusals (I-FW-20), cumulative"),
+            Field("ev_overflow",  "u32", 1, "Edges dropped because the ISR event ring was full (their ev_seq is skipped), cumulative"),
+            Field("dn_port",      "u16", 2, "The two most recently active downlink source ports on PORT_STREAM (0 = none)"),
+            Field("dn_port_seq_gaps", "u32", 2, "Sequence holes counted per source port (each sender has its own counter; HeartbeatT2J.dn_seq_gaps is their sum)"),
         ],
     ),
     Message(
@@ -2534,6 +2609,8 @@ def generate_markdown() -> str:
     a("  diagnostic/profile/heartbeat uplink.")
     a(f"- **Port {[v for n,v,_,_ in CONSTANTS if n=='PORT_RPC'][0]} (RPC)** — request/response with retry-on-timeout: gain")
     a("  writes, state changes, encoder-search, SDO, homing, and the time-of-day query.")
+    a(f"- **Port {[v for n,v,_,_ in CONSTANTS if n=='PORT_EVENT'][0]} (EVENT)** — T→J only: STOP_EVENT, the lane-group")
+    a("  STOP / refusal / resume edges (can-bridge FW 54), within 2 ms of the ISR edge, repeated at +2 and +5 ms.")
     a("")
     a("Static IPs: Teensy `192.168.42.2`, Jetson `192.168.42.1` (`/30` point-to-point).")
     a("")
