@@ -18,9 +18,9 @@ links:
 - logbook/2026-11-06-sitting-debrief-2.md
 filed_by: claude
 night_skip: input-decision
-night_skip_on: '2026-11-28'
-night_skip_note: Builds the second re-aim policy you choose with its replay numbers and a Sitting section, then holds it for a Sitting.
-night_skip_input: 'Pick 1-4 in TKT-103: BUMP second re-aims, send none, raise the BUMP-LAUNCH bound, or only second re-aims above about 20 mm that do not reverse the first.'
+night_skip_on: '2026-11-29'
+night_skip_note: Closes the Item with the log evidence, or builds the pre-solve decline with a replay and holds it for a Sitting, as you choose.
+night_skip_input: 'Pick 1-3 in TKT-110: close BUG-75 as accepted, decline doomed second re-aims before the solve, or measure the wasted solve at a Sitting first.'
 ---
 
 `RESEND-REFUSED INFEASIBLE ... QP infeasible: unbounded dual step` on 29 of 346 Throws at the Sitting of 2026-11-06 15:53, against 2.3 % at the 13:19 Sitting and 0 to 0.4 % in the endurance logs the same afternoon.
