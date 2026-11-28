@@ -146,6 +146,13 @@ class SegmentSolveReply:
     #: A CHECK reply's gate margin (``admissible.margin``); ``nan`` on an
     #: install reply and on a check without a gate report.
     margin: float = math.nan
+    #: 2026-11-29 stall instrumentation: worker-side wall-clock epochs
+    #: (``time.time``) of the request arriving (before it is unpickled), the
+    #: solve beginning and the solve ending, so a solve can be laid against a
+    #: bridge stall's own time. ``nan`` when not measured. Informational only.
+    rx_epoch_s: float = math.nan
+    begin_epoch_s: float = math.nan
+    end_epoch_s: float = math.nan
 
 
 def _refusal(req_seq: int, code: str, message: str, solve_s: float = 0.0,
@@ -185,7 +192,9 @@ def _run(req: SegmentSolveRequest, t_install_s) -> Any:
 
 def _reply_from(req: SegmentSolveRequest, out, solve_s: float,
                 t_inst_s: float, cpu_s: float = math.nan, vcsw: int = -1,
-                ivcsw: int = -1) -> SegmentSolveReply:
+                ivcsw: int = -1, epochs=(math.nan, math.nan, math.nan)
+                ) -> SegmentSolveReply:
+    rx_e, begin_e, end_e = epochs
     if req.check:
         from jugglebot.motion.skills import executor as ex
         res = ex.InstallResult(accepted=bool(out.planned), code=out.code,
@@ -194,14 +203,15 @@ def _reply_from(req: SegmentSolveRequest, out, solve_s: float,
         return SegmentSolveReply(
             seq=req.seq, new_record=None, result=res, warm_start=None,
             release_t_s=None, solve_s=solve_s, t_inst_s=t_inst_s, cpu_s=cpu_s,
-            vcsw=vcsw, ivcsw=ivcsw, margin=float(out.margin))
+            vcsw=vcsw, ivcsw=ivcsw, margin=float(out.margin),
+            rx_epoch_s=rx_e, begin_epoch_s=begin_e, end_epoch_s=end_e)
     new_record, res, seg = out
     return SegmentSolveReply(
         seq=req.seq, new_record=new_record, result=res,
         warm_start=None if seg is None else seg.warm_start,
         release_t_s=None if seg is None else seg.release_t_s,
         solve_s=solve_s, t_inst_s=t_inst_s, cpu_s=cpu_s, vcsw=vcsw,
-        ivcsw=ivcsw)
+        ivcsw=ivcsw, rx_epoch_s=rx_e, begin_epoch_s=begin_e, end_epoch_s=end_e)
 
 
 # ---------------------------------------------------------------------------
@@ -380,13 +390,16 @@ def worker_main(fd: int, sched: Optional[tuple] = None) -> int:
                                      protocol=pickle.HIGHEST_PROTOCOL))
         while True:
             try:
-                msg = pickle.loads(conn.recv_bytes())
+                raw = conn.recv_bytes()
+                w_rx = time.time()
+                msg = pickle.loads(raw)
             except (EOFError, OSError):
                 return 0
             if msg[0] == 'STOP':
                 return 0
             req = msg[1]
             t_rx = time.perf_counter()
+            w_begin = time.time()
             cpu0 = time.process_time()
             ru0 = resource.getrusage(resource.RUSAGE_SELF)
             if t_rx > req.deadline_s:
@@ -404,13 +417,15 @@ def worker_main(fd: int, sched: Optional[tuple] = None) -> int:
                 try:
                     out = _run(req, t_install_s)
                     solve_s = time.perf_counter() - t_rx
+                    w_end = time.time()
                     cpu_s = time.process_time() - cpu0
                     ru1 = resource.getrusage(resource.RUSAGE_SELF)
                     t_inst = seen[-1] if seen else (
                         time.perf_counter() + REPLY_TRANSIT_ALLOW_S)
                     rep = _reply_from(req, out, solve_s, t_inst, cpu_s,
                                       ru1.ru_nvcsw - ru0.ru_nvcsw,
-                                      ru1.ru_nivcsw - ru0.ru_nivcsw)
+                                      ru1.ru_nivcsw - ru0.ru_nivcsw,
+                                      epochs=(w_rx, w_begin, w_end))
                 except Exception as exc:    # noqa: BLE001 - reply, don't die
                     import traceback
                     traceback.print_exc()
