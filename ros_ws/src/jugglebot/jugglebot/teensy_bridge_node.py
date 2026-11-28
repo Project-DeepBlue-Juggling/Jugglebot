@@ -1348,16 +1348,24 @@ class _ForwardedPump(SetpointPump):
     (``pump_reset`` / ``torque_ramp`` / ``hand_ff``). It never builds a frame.
     """
 
-    _notify = None        # set by the node: callable(t, **fields)
+    _notify = None        # set by the node: callable(t, **fields) -> bool (False = not delivered)
+    _reset_gen = 0        # node-side reset generation, sent with pump_reset, echoed in stats
 
     def _tell(self, t, **fields):
         n = self._notify
         if n is not None:
-            n(t, **fields)
+            return n(t, **fields)
+        return None
 
     def reset(self):
         super().reset()
-        self._tell('pump_reset')
+        if self._notify is None:
+            return                  # construction / flag-on spawn not done: no forwarder to tell
+        # A stats message the forwarder built BEFORE it processed this reset still carries
+        # the old _prev_pos / last_u0; the node ignores stats older than this generation.
+        self._reset_gen += 1
+        if self._tell('pump_reset', gen=self._reset_gen) is False:
+            self._reset_gen -= 1    # never delivered: the forwarder's own state stands
 
     def restart_torque_ramp(self):
         super().restart_torque_ramp()
@@ -1561,6 +1569,10 @@ class TeensyBridgeNode(Node):
             When injected, the node does NOT take ownership — it will not stop
             the client on shutdown (the test fixture owns its lifecycle).
     """
+
+    # stream_forwarder:=true: an undelivered disable / link(False) to a LIVE forwarder is
+    # retried every 10 Hz tick; past this it is killed (a dead forwarder is the safe state).
+    _FWD_UNREACH_KILL_S = 0.5
 
     def __init__(self, client: TeensyLinkClient | None = None,
                  setpoint_source=None, boot_state_read: bool = True,
@@ -2216,7 +2228,14 @@ class TeensyBridgeNode(Node):
         self.declare_parameter('stream_forwarder_sub_addr', 'tcp://127.0.0.1:5557')
         self._stream_fwd_on = bool(self.get_parameter('stream_forwarder').value)
         self._fwd = None                      # ForwarderProcess (flag on only)
-        self._fwd_lock = threading.Lock()     # serialises the stats reader (non-blocking)
+        # Guards _fwd_stats/_fwd_win/_fwd_hist/_fwd_lat and the seen counters (written by
+        # the 10 Hz timer AND service threads, read by the snapshot). Short sections, never
+        # held across a call that can block (the control socket is non-blocking). Re-entrant:
+        # _fwd_poll holds it across _fwd_apply_stats.
+        self._fwd_lock = threading.RLock()
+        self._fwd_edge_lock = threading.RLock()   # edge sends vs the 10 Hz safety-edge retry
+        self._fwd_unreach_since = None        # first failed safety-edge send not yet delivered
+        self._fwd_last_fwd_mono = None        # the forwarder's last forward (STOP verdict open gap)
         self._fwd_dead_logged = False
         self._fwd_enabled_sent = False
         self._fwd_link_sent = None
@@ -5709,7 +5728,9 @@ class TeensyBridgeNode(Node):
             self._loop_gap.reset()
             self._stall_ring.reset()
             self._fwd_gap_latch = EpisodeLatch(SCHED_COVER_MS)
-            self._fwd_win.clear()
+            with self._fwd_lock:
+                self._fwd_win.clear()
+                self._fwd_last_fwd_mono = None     # a new arm's open forward gap starts at 0
             return
         if setpoint_source is not None:
             self._sp_source = setpoint_source
@@ -5904,32 +5925,43 @@ class TeensyBridgeNode(Node):
         os.makedirs(out_dir, exist_ok=True)
         return os.path.join(out_dir, 'stream_forwarder_stall.txt')
 
-    def _fwd_spawn(self) -> None:
-        """Spawn + configure the forwarder. Raises on failure."""
+    def _fwd_spawn(self, pdeathsig: bool = True) -> None:
+        """Spawn + configure the forwarder. Raises on failure.
+
+        ``pdeathsig=False`` on the respawn-at-arm path: PR_SET_PDEATHSIG follows the
+        spawning THREAD, and that path runs on an executor thread that may exit (the
+        child would be killed with it). Control-socket EOF and the child's parent-pid
+        check still end it when the node dies."""
         from teensy_link.stream_forwarder import ForwarderProcess
         peer = getattr(self._client, '_peer_stream', None) or (p.TEENSY_IP, p.PORT_STREAM)
         fp = ForwarderProcess(
             sub_addr=str(self.get_parameter('stream_forwarder_sub_addr').value),
             teensy_addr=(str(peer[0]), int(peer[1])),
-            stall_file=self._fwd_stall_file())
+            stall_file=self._fwd_stall_file(),
+            extra_args=['--stall-report-ms', '%g' % (self._stall_ring.threshold_s * 1e3)],
+            pdeathsig=bool(pdeathsig))
         self._fwd = fp
         self._sp_pump._notify = self._fwd_send
-        self._fwd_dead_logged = False
-        self._fwd_enabled_sent = False
-        self._fwd_link_sent = None
-        self._fwd_stats = None
-        self._fwd_seen_forwarded = 0
-        self._fwd_seen_dropped = 0
-        self._fwd_win.clear()
+        self._sp_pump._reset_gen = 0          # the new child counts from 0 too
+        with self._fwd_lock:
+            self._fwd_dead_logged = False
+            self._fwd_enabled_sent = False
+            self._fwd_link_sent = None
+            self._fwd_stats = None
+            self._fwd_seen_forwarded = 0
+            self._fwd_seen_dropped = 0
+            self._fwd_unreach_since = None
+            self._fwd_last_fwd_mono = None
+            self._fwd_win.clear()
         cfg = {k: self._plain(v) for k, v in self._sp_pump_kw.items()}
         cfg['hand_ff_gain'] = float(self._sp_pump.hand_ff_gain)   # the live value, not the boot one
         fp.send('config', pump=cfg)
         self._fwd_link(bool(self._link_latch.command_allowed()))
 
-    def _fwd_start_initial(self) -> None:
+    def _fwd_start_initial(self, pdeathsig: bool = True) -> None:
         """Startup: spawn, and prove it is up (first stats) or refuse to start."""
         try:
-            self._fwd_spawn()
+            self._fwd_spawn(pdeathsig=pdeathsig)
             fp = self._fwd
             deadline = time.monotonic() + 15.0
             while time.monotonic() < deadline:
@@ -5954,9 +5986,18 @@ class TeensyBridgeNode(Node):
                 pass
             self._fwd = None
             raise RuntimeError('stream_forwarder:=true but the forwarder could not be started: %r' % (e,))
+        self._fwd_log_started()
+
+    def _fwd_log_started(self) -> None:
+        sched = str((self._fwd_stats or {}).get('sched', '?'))
+        if not sched.startswith('FIFO'):
+            self.get_logger().warning(
+                'stream forwarder is NOT running SCHED_FIFO (scheduling class %s, pid %d): '
+                'the forwarding loop can be pre-empted like any normal process; a stall '
+                'here is not the GIL, check the box load and the rt priority grant'
+                % (sched, self._fwd.pid))
         self.get_logger().info('stream forwarder started (pid %d, %s): :5557 forwarding runs '
-                               'in that process, not in this node' % (
-                                   self._fwd.pid, (self._fwd_stats or {}).get('sched', '?')))
+                               'in that process, not in this node' % (self._fwd.pid, sched))
 
     def _fwd_send(self, t: str, **fields) -> bool:
         """One edge message to the forwarder. Never raises, never blocks meaningfully."""
@@ -5967,25 +6008,32 @@ class TeensyBridgeNode(Node):
             fp.send(t, **fields)
             return True
         except OSError as e:
-            self.get_logger().error('stream forwarder control send (%s) failed: %s' % (t, e),
-                                    throttle_duration_sec=5.0)
+            # A failed control send is a failed EDGE: say which. The safety-relevant ones
+            # (disable, link False) are retried every 10 Hz tick (_fwd_retry_safety_edges).
+            self.get_logger().error('stream forwarder control send (%s) FAILED, edge not '
+                                    'delivered: %s' % (t, e))
+            if (t == 'disable' or (t == 'link' and fields.get('allowed') is False)) \
+                    and self._fwd_unreach_since is None:
+                self._fwd_unreach_since = time.monotonic()
             return False
 
     def _fwd_link(self, allowed: bool) -> None:
         """``_link_latch.command_allowed()`` edge -> ``link`` (idempotent)."""
         if self._fwd is None or self._fwd_link_sent == bool(allowed):
             return
-        if self._fwd_send('link', allowed=bool(allowed)):
-            self._fwd_link_sent = bool(allowed)
+        with self._fwd_edge_lock:
+            if self._fwd_send('link', allowed=bool(allowed)):
+                self._fwd_link_sent = bool(allowed)
 
     def _fwd_set_enabled(self, on: bool) -> None:
         """``_mpc_active`` edge -> ``enable`` / ``disable`` (idempotent)."""
         if self._fwd is None or self._fwd_enabled_sent == bool(on):
             return
-        if on:
-            self._fwd_link(bool(self._link_latch.command_allowed()))
-        if self._fwd_send('enable' if on else 'disable'):
-            self._fwd_enabled_sent = bool(on)
+        with self._fwd_edge_lock:
+            if on:
+                self._fwd_link(bool(self._link_latch.command_allowed()))
+            if self._fwd_send('enable' if on else 'disable'):
+                self._fwd_enabled_sent = bool(on)
 
     def _fwd_confirm_disabled(self, timeout_s: float = 0.25) -> None:
         """Bounded wait for the forwarder to report ``enabled == False`` (the in-process
@@ -6020,7 +6068,7 @@ class TeensyBridgeNode(Node):
             if fp is not None:
                 fp.kill()
             self._fwd = None
-            self._fwd_start_initial()
+            self._fwd_start_initial(pdeathsig=False)   # executor thread: PDEATHSIG would follow it
         except Exception as e:  # noqa: BLE001
             return False, 'stream forwarder could not be respawned: %s — refuse to arm' % (e,)
         return True, ''
@@ -6049,6 +6097,7 @@ class TeensyBridgeNode(Node):
             now = time.monotonic()
             for s in fp.drain_stats():
                 self._fwd_apply_stats(s, now)
+            self._fwd_retry_safety_edges(fp, now)
             if (fp.eof or not fp.alive()) and not self._fwd_dead_logged:
                 self._fwd_dead_logged = True
                 # Two call sites, fixed severities (Foxy rcutils caches severity per line).
@@ -6070,16 +6119,66 @@ class TeensyBridgeNode(Node):
         finally:
             self._fwd_lock.release()
 
+    def _fwd_retry_safety_edges(self, fp, now: float) -> None:
+        """10 Hz: re-send an undelivered ``disable`` / ``link(False)`` (the safety-relevant
+        edges). If the child is alive but still unreachable after ``_FWD_UNREACH_KILL_S``,
+        kill it: a dead forwarder is the safe state (the firmware STOPs, then E-stops on a
+        silent stream), a live one that cannot be told to stop is not. Non-blocking."""
+        if fp.eof or not fp.alive():
+            return
+        failed = None
+        with self._fwd_edge_lock:
+            pend = []
+            if self._fwd_enabled_sent and not self._mpc_active:
+                pend.append('disable')
+            if self._fwd_link_sent is not False and not self._link_latch.command_allowed():
+                pend.append('link')
+            for t in pend:
+                try:
+                    if t == 'disable':
+                        fp.send('disable')
+                        self._fwd_enabled_sent = False
+                    else:
+                        fp.send('link', allowed=False)
+                        self._fwd_link_sent = False
+                except OSError as e:
+                    failed = t
+                    self.get_logger().error(
+                        'stream forwarder control send (%s) FAILED again on retry: %s' % (t, e),
+                        throttle_duration_sec=1.0)
+        if failed is None:
+            self._fwd_unreach_since = None
+            return
+        if self._fwd_unreach_since is None:
+            self._fwd_unreach_since = now
+        elif now - self._fwd_unreach_since >= self._FWD_UNREACH_KILL_S:
+            self.get_logger().error(
+                'stream forwarder (pid %d) is alive but unreachable: the %s edge could not be '
+                'delivered for %.0f ms; killing it (a dead forwarder is the safe state: the '
+                'firmware STOPs, then E-stops, on a silent stream)'
+                % (fp.pid, failed, (now - self._fwd_unreach_since) * 1e3))
+            fp.kill()
+
     def _fwd_apply_stats(self, s: dict, now: float) -> None:
+        with self._fwd_lock:
+            self._fwd_apply_stats_locked(s, now)
+
+    def _fwd_apply_stats_locked(self, s: dict, now: float) -> None:
         self._fwd_stats = s
         v = self._sp_pump
         b = self._fwd_base
         v.frames_built = b['built'] + int(s.get('frames_built', 0))
         v.frames_rejected = b['rejected'] + int(s.get('frames_rejected', 0))
         v.frames_without_ff = b['without_ff'] + int(s.get('frames_without_ff', 0))
-        pp = s.get('pump_prev_pos')
-        v._prev_pos = None if pp is None else list(pp)
+        # Stats built before the forwarder processed our latest pump_reset still carry the
+        # old _prev_pos / last_u0: ignore those two (everything else is monotonic or advisory).
+        fresh = int(s.get('reset_gen', 0)) >= int(getattr(v, '_reset_gen', 0))
+        if fresh:
+            pp = s.get('pump_prev_pos')
+            v._prev_pos = None if pp is None else list(pp)
         v._ff_frames = int(s.get('ff_frames', 0))
+        if s.get('enabled'):
+            self._fwd_last_fwd_mono = s.get('last_fwd_mono')
         lg = s.get('loop_gap') or {}
         fmax = float(s.get('fwd_gap_max_ms') or 0.0)
         lmax = float(lg.get('max_ms') or 0.0)
@@ -6094,18 +6193,25 @@ class TeensyBridgeNode(Node):
             self._fwd_lat = s['lat_ms']
         ft = int(s.get('forwarded_total', 0))
         delta = ft - self._fwd_seen_forwarded
-        self._fwd_seen_forwarded = ft
+        if fresh:                      # a stale message's forwards are counted by the next fresh one
+            self._fwd_seen_forwarded = ft
         u0 = s.get('last_u0')
-        if delta > 0 and u0 is not None:
+        if fresh and delta > 0 and u0 is not None:
             with self._lock:           # /leg_setpoint_echo stash (read by the 100 Hz timer)
                 self._last_accepted_u0 = tuple(float(x) for x in u0)
                 self._last_accepted_u0_mono = now
                 self._last_accepted_u0_seq += delta
         self._note_forwarder_drops(s, now)
-        if s.get('enabled') and lmax * 1e-3 > self._stall_ring.threshold_s:
+        # One INFO line per loop stall, stamped with the stall's OWN end time (recorded in
+        # the forwarder), in the in-process line's format: laid against solve times.
+        for epoch, gap_ms, fwd_ms in (s.get('stalls') or ())[:_STALL_LOG_LINES_PER_TICK]:
+            fwd_txt = '' if fwd_ms is None else ' (forward gap %.1f ms)' % fwd_ms
             self.get_logger().info(
-                'forwarder loop stall: gap %.1f ms (max over the %d ms stats window ending '
-                '%.6f; forward gap %.1f ms)' % (lmax, int(0.1 * 1e3), time.time(), fmax))
+                'forwarder loop stall: gap %.1f ms ending at %.6f%s' % (gap_ms, epoch, fwd_txt))
+        if s.get('stalls_lost'):
+            self.get_logger().info(
+                'forwarder loop stall: %d older event(s) overwritten before they were logged'
+                % int(s['stalls_lost']))
 
     def _note_forwarder_drops(self, s: dict, now: float) -> None:
         """The drain-drop WARN, from the forwarder's ``last_drop`` (same text and rate
@@ -6138,22 +6244,35 @@ class TeensyBridgeNode(Node):
 
     def _fwd_gap_snapshot(self, now: float):
         """(forward, loop) GapStats over the last 1 s of forwarder windows."""
-        w = self._fwd_win
-        while w and w[0][0] < now - 1.0:
-            w.popleft()
-        if not w:
-            return EMPTY_STATS, EMPTY_STATS
-        lmax = max(x[1] for x in w)
-        fmax = max(x[2] for x in w)
-        ln = sum(x[3] for x in w)
-        fn = sum(x[4] for x in w)
+        with self._fwd_lock:
+            w = self._fwd_win
+            while w and w[0][0] < now - 1.0:
+                w.popleft()
+            if not w:
+                return EMPTY_STATS, EMPTY_STATS
+            lmax = max(x[1] for x in w)
+            fmax = max(x[2] for x in w)
+            ln = sum(x[3] for x in w)
+            fn = sum(x[4] for x in w)
         # p99 is not carried by the stats (max per 100 ms window); the max stands in for it.
         return GapStats(fn, fmax, fmax), GapStats(ln, lmax, lmax)
 
+    def _fwd_open_gap_ms(self, now_mono: float) -> float:
+        """Time since the last forward (ms) for the STOP verdict: the in-process tracker
+        with the flag off; the forwarder's reported last-forward time (CLOCK_MONOTONIC is
+        shared between processes) with it on. 0.0 before the first forward of an arm."""
+        if self._fwd is None:
+            return self._fwd_gap.open_gap_ms(now_mono)
+        with self._fwd_lock:
+            last = self._fwd_last_fwd_mono
+        return 0.0 if last is None else max(0.0, (now_mono - float(last)) * 1e3)
+
     def _fwd_link_status_values(self) -> list:
         """The forwarder's additive /link_status keys (flag on only)."""
-        s = self._fwd_stats or {}
-        lat = self._fwd_lat or {}
+        with self._fwd_lock:
+            s = self._fwd_stats or {}
+            lat = self._fwd_lat or {}
+            hist = dict(self._fwd_hist)
         fp = self._fwd
 
         def f(x, fmt='%.1f'):
@@ -6177,7 +6296,7 @@ class TeensyBridgeNode(Node):
         ]
         for e in (5, 10, 25, 50):
             kv.append(KeyValue(key='fwd_loop_gap_gt%d' % e,
-                               value=str(int(self._fwd_hist.get('gt%d' % e, 0)))))
+                               value=str(int(hist.get('gt%d' % e, 0)))))
         return kv
 
     def _svc_set_setpoint_output(self, request, response):
@@ -7653,7 +7772,7 @@ class TeensyBridgeNode(Node):
             self._sched_fall_mono = None   # once per fall
         self._sched_stops_warn_mono = t
         fwd, loop = self._gap_snap
-        open_ms = self._fwd_gap.open_gap_ms(time.monotonic())
+        open_ms = self._fwd_open_gap_ms(time.monotonic())   # flag off: _fwd_gap, as before
         # A Hand C1 stop (FW 37, fast upstroke) fires at the 50 ms cover + the
         # short C1 grace, not at the 70 ms Hand lane cover (legs 80 ms): judge against that.
         c1 = self._sched_c1_delta() > 0

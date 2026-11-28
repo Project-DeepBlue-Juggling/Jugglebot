@@ -13,8 +13,11 @@ No wall-clock assertion: every wait is a bounded poll on an observable condition
 
 from __future__ import annotations
 
+import errno
 import os
+import re
 import signal
+import threading
 import time
 
 import msgpack
@@ -312,13 +315,15 @@ def test_forwarder_stats_feed_drop_warn_and_stall_line(fwd_node):
     stats = {'enabled': True, 'dropped_total': 7, 'forwarded_total': 0, 'forwarded': 0,
              'loop_gap': {'max_ms': 47.0, 'n': 10, 'gt5': 1, 'gt10': 1, 'gt25': 1, 'gt50': 0},
              'fwd_gap_max_ms': 30.0,
+             'stalls': [[1795850001.234567, 47.0, 52.0]], 'stalls_lost': 0,
              'last_drop': {'n': 2, 'seq_first': 201, 'seq_last': 202,
                            'stamp_us': 1700000000_500000, 'lag_ms': 12.0,
                            'fwd_seq': 203, 'fwd_lag_ms': 4.0}}
     node._fwd_seen_dropped = 5           # delta 2 == last_drop['n']
     node._fwd_apply_stats(stats, 100.0)
     assert rec['WARN'][-1] == _DROP_TEXT
-    assert any(m.startswith('forwarder loop stall: gap 47.0 ms') for m in rec['INFO'])
+    assert ('forwarder loop stall: gap 47.0 ms ending at 1795850001.234567 '
+            '(forward gap 52.0 ms)') in rec['INFO']
     assert node._gap_snap is not None
     node._fwd_win.clear()
     node._fwd_win.append((time.monotonic(), 47.0, 30.0, 10, 4))
@@ -358,3 +363,209 @@ def test_spawn_failure_with_the_flag_on_refuses_to_start(monkeypatch):
     monkeypatch.setattr(sf, 'ForwarderProcess', boom)
     with pytest.raises(RuntimeError, match='could not be started'):
         _build_paired_node()
+
+
+# ── audit fixes (2026-11-29) ───────────────────────────────────────────────
+def _armed(fwd_node):
+    teensy, client, node, pub = fwd_node
+    node._start_setpoint_output()
+    assert node._fwd_enabled_sent is True
+    return node
+
+
+def test_failed_disable_is_retried_each_tick_until_delivered(fwd_node):
+    node = _armed(fwd_node)
+    rec = _rec(node)
+    fp = node._fwd
+    real, fails, sent = fp.send, {'n': 2}, []
+
+    def send(t, **f):
+        if t == 'disable' and fails['n'] > 0:
+            fails['n'] -= 1
+            raise OSError(errno.EAGAIN, 'control socket send buffer full')
+        sent.append(t)
+        return real(t, **f)
+    fp.send = send
+    node._set_mpc_active(False)
+    assert node._fwd_enabled_sent is True                 # NOT delivered: still owed
+    assert any('disable' in m for m in rec['ERROR'])      # a failed edge is an ERROR naming it
+    node._fwd_poll()                                       # retry 1 fails, retry 2 delivers
+    assert node._fwd_enabled_sent is True
+    node._fwd_poll()
+    assert node._fwd_enabled_sent is False and 'disable' in sent
+    assert fp.alive()
+    node._fwd_poll()
+    assert sent.count('disable') == 1                      # delivered once, not re-sent
+
+
+def test_unreachable_forwarder_is_killed_when_disable_cannot_be_delivered(fwd_node):
+    node = _armed(fwd_node)
+    rec = _rec(node)
+    fp = node._fwd
+
+    def send(t, **f):
+        raise OSError(errno.EAGAIN, 'control socket send buffer full')
+    fp.send = send
+    node._FWD_UNREACH_KILL_S = 0.0
+    node._set_mpc_active(False)
+    node._fwd_poll()
+    node._fwd_poll()
+    assert fp.wait(5.0)                                    # a dead forwarder is the safe state
+    assert any('killing' in m and 'disable' in m for m in rec['ERROR'])
+
+
+def test_failed_link_false_is_retried_while_the_link_is_not_allowed(fwd_node, monkeypatch):
+    teensy, client, node, pub = fwd_node
+    fp = node._fwd
+    real, fails, sent = fp.send, {'n': 1}, []
+
+    def send(t, **f):
+        if t == 'link' and f.get('allowed') is False and fails['n'] > 0:
+            fails['n'] -= 1
+            raise OSError(errno.EAGAIN, 'full')
+        sent.append((t, f))
+        return real(t, **f)
+    fp.send = send
+    monkeypatch.setattr(node._link_latch, 'command_allowed', lambda: False)
+    node._fwd_link(False)
+    assert node._fwd_link_sent is not False
+    node._fwd_poll()
+    assert node._fwd_link_sent is False and ('link', {'allowed': False}) in sent
+
+
+def test_stale_stats_do_not_restore_prev_pos_after_a_pump_reset(fwd_node):
+    teensy, client, node, pub = fwd_node
+    sent = _record_sends(node)
+    pump = node._sp_pump
+    u0_before = getattr(node, '_last_accepted_u0', None)
+    pump.reset()
+    assert sent[-1] == ('pump_reset', {'gen': 1})
+    stale = {'reset_gen': 0, 'pump_prev_pos': [1.0] * 6, 'last_u0': [2.0] * 6,
+             'forwarded_total': 5, 'enabled': False}
+    node._fwd_apply_stats(stale, 1.0)
+    assert pump._prev_pos is None
+    assert getattr(node, '_last_accepted_u0', None) == u0_before
+    fresh = dict(stale, reset_gen=1)
+    node._fwd_apply_stats(fresh, 2.0)
+    assert pump._prev_pos == [1.0] * 6
+    assert node._last_accepted_u0 == (2.0,) * 6
+
+
+def test_failed_pump_reset_send_does_not_blind_prev_pos_forever(fwd_node):
+    teensy, client, node, pub = fwd_node
+    node._fwd.send = lambda t, **f: (_ for _ in ()).throw(OSError(errno.EAGAIN, 'full'))
+    node._sp_pump.reset()
+    node._fwd_apply_stats({'reset_gen': 0, 'pump_prev_pos': [1.0] * 6}, 1.0)
+    assert node._sp_pump._prev_pos == [1.0] * 6            # forwarder never reset: its value stands
+
+
+def test_stats_state_is_taken_under_the_fwd_lock(fwd_node):
+    teensy, client, node, pub = fwd_node
+    done = {}
+
+    def run(name, fn):
+        fn()
+        done[name] = True
+    calls = {
+        'apply': lambda: node._fwd_apply_stats({'forwarded_total': 0}, time.monotonic()),
+        'snapshot': lambda: node._fwd_gap_snapshot(time.monotonic()),
+        'status': lambda: node._fwd_link_status_values(),
+    }
+    with node._fwd_lock:
+        ts = [threading.Thread(target=run, args=(k, v)) for k, v in calls.items()]
+        for t in ts:
+            t.start()
+        time.sleep(0.2)
+        assert done == {}, 'a reader/writer of the stats state ran without the lock: %r' % done
+    for t in ts:
+        t.join(5.0)
+    assert set(done) == set(calls)
+
+
+def test_stop_verdict_uses_the_forwarders_open_gap_with_the_flag_on(fwd_node, monkeypatch):
+    """The in-process path judges the OPEN forward gap from _fwd_gap; with the flag on
+    that tracker is never written, so the verdict took 0 ms for a 90 ms gap and could
+    call a dead stream clean. Same gap, same verdict text (up to the printed ms)."""
+    from teensy_link.gap_monitor import GapStats
+    teensy, client, node, pub = fwd_node
+    lines = []
+    node.get_logger().warning = lambda m, *a, **k: lines.append(str(m))
+    node._mpc_active = True
+    node._gap_snap = (GapStats(40, 30.0, 25.0), GapStats(900, 10.0, 10.0))
+    node._warn_on_sched_stop(1, now=100.0)
+    node._fwd_apply_stats({'enabled': True, 'last_fwd_mono': time.monotonic() - 0.09}, 100.0)
+    node._warn_on_sched_stop(2, now=102.0)
+    assert len(lines) == 1 and 'Candidates: emitter gap' in lines[0] and 'host stream clean' not in lines[0]
+    m = re.search(r'open (\d+\.\d)\)', lines[0])
+    assert m and 90.0 <= float(m.group(1)) < 200.0
+    # the same gap in-process (flag-off node) gives the same text
+    from tests.ros._bridge_harness import _build_paired_node, _teardown
+    monkeypatch.undo()                       # the reference node must be a flag-OFF node
+    t2, c2, n2 = _build_paired_node(boot_state_read=False)
+    try:
+        ref = []
+        n2.get_logger().warning = lambda mm, *a, **k: ref.append(str(mm))
+        n2._mpc_active = True
+        n2._gap_snap = (GapStats(40, 30.0, 25.0), GapStats(900, 10.0, 10.0))
+        n2._warn_on_sched_stop(1, now=100.0)
+        n2._fwd_gap.record(time.monotonic() - 0.09)
+        n2._warn_on_sched_stop(2, now=102.0)
+    finally:
+        _teardown(t2, c2, n2)
+    norm = lambda x: re.sub(r'open \d+\.\d', 'open N', x)
+    assert norm(lines[0]) == norm(ref[0])
+
+
+def test_stop_verdict_open_gap_is_zero_before_any_forward_and_after_arm_start(fwd_node):
+    teensy, client, node, pub = fwd_node
+    assert node._fwd_open_gap_ms(time.monotonic()) == 0.0
+    node._fwd_apply_stats({'enabled': True, 'last_fwd_mono': time.monotonic() - 5.0}, 1.0)
+    assert node._fwd_open_gap_ms(time.monotonic()) >= 5000.0
+    node._start_setpoint_output()                          # a new arm starts a new open gap
+    assert node._fwd_open_gap_ms(time.monotonic()) == 0.0
+
+
+def test_stall_lines_overflow_and_missing_forward_gap_format(fwd_node):
+    teensy, client, node, pub = fwd_node
+    rec = _rec(node)
+    node._fwd_apply_stats({'enabled': True, 'stalls': [[1795850001.5, 31.25, None]],
+                           'stalls_lost': 3}, 1.0)
+    assert 'forwarder loop stall: gap 31.2 ms ending at 1795850001.500000' in rec['INFO']
+    assert 'forwarder loop stall: 3 older event(s) overwritten before they were logged' in rec['INFO']
+
+
+def test_a_non_fifo_scheduling_class_is_a_warn_at_start(fwd_node):
+    teensy, client, node, pub = fwd_node
+    rec = _rec(node)
+    node._fwd_stats = {'sched': 'OTHER'}
+    node._fwd_log_started()
+    assert any('NOT running SCHED_FIFO' in m and 'OTHER' in m for m in rec['WARN'])
+    assert any(m.startswith('stream forwarder started') for m in rec['INFO'])
+    rec['WARN'].clear()
+    node._fwd_stats = {'sched': 'FIFO20'}
+    node._fwd_log_started()
+    assert not rec['WARN']
+
+
+def test_respawn_at_arm_passes_no_pdeathsig_the_startup_spawn_keeps_it(monkeypatch):
+    _params(monkeypatch, {'stream_forwarder': True})
+    import teensy_link.stream_forwarder as sf
+    kws = []
+    real = sf.ForwarderProcess
+
+    def spy(*a, **k):
+        kws.append(dict(k))
+        return real(*a, **k)
+    monkeypatch.setattr(sf, 'ForwarderProcess', spy)
+    teensy, client, node = _build_paired_node()
+    try:
+        assert kws[0].get('pdeathsig', True) is True
+        old = node._fwd
+        os.kill(old.pid, signal.SIGKILL)
+        assert _wait_until(lambda: not old.alive(), timeout=5.0)
+        node._set_mpc_active(False)
+        ok, why = node._fwd_ensure_running()
+        assert ok, why
+        assert kws[1]['pdeathsig'] is False
+    finally:
+        _teardown(teensy, client, node)
