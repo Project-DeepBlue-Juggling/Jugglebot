@@ -700,7 +700,7 @@ TEST_CASE("motor-feedback staleness suppresses output recoverably (not latched)"
   // Latch a (zero) setpoint so interp_have_latched() is true (the guard's pre-arm
   // gate); u0=0 so there is no max-deviation trip.
   JbUdp::SetpointPayload sp;
-  memset(&sp, 0, sizeof(sp));
+  memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
   interp_on_setpoint(0, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
   interp_isr();
   REQUIRE(interp_have_latched());
@@ -736,7 +736,7 @@ TEST_CASE("guard E-STOP / fb-stale are present-scoped and pre-arm-safe") {
     fake_set_udp_last_rx_us(fake_mono_us());
   };
   auto latch_u0 = [](float a0, float a1) {
-    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
     sp.u0[0] = a0; sp.u0[1] = a1;     // leg1 is absent in these cases
     interp_on_setpoint(0, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
     interp_isr();
@@ -790,7 +790,7 @@ TEST_CASE("guard E-STOP LATCHES until an explicit operator clear") {
     axes[0].pos_rev = 0.0f;
     axes[0].pos_timestamp_us = fake_mono_us();
     fake_set_udp_last_rx_us(fake_mono_us());
-    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
     interp_on_setpoint(0, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
     interp_isr();
     fake_set_udp_last_rx_us(fake_mono_us());   // keep the link fresh after the tick
@@ -825,7 +825,7 @@ TEST_CASE("guard E-STOP LATCHES until an explicit operator clear") {
     // A fresh setpoint does NOT release it — unlike MOTOR_FB_STALE (recoverable),
     // this is a LATCHED guard E-STOP: the stream returning is not the operator
     // saying it is safe to move again.
-    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
     interp_on_setpoint(0, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
     interp_isr();
     stamp_hb(0);
@@ -856,7 +856,7 @@ TEST_CASE("guard E-STOP LATCHES until an explicit operator clear") {
     // only the latch holds the E-stop: exactly what a per-axis clear must not release.
     // (fw52-verify 2026-11-25: the first draft cleared with the setpoint still stale,
     // so the all-axes clear re-tripped at once; a test defect, not a firmware one.)
-    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
     interp_on_setpoint(0, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
     interp_isr();
     stamp_hb(0);
@@ -914,7 +914,7 @@ TEST_CASE("guard E-STOP LATCHES until an explicit operator clear") {
 
   SUBCASE("MAX_DEVIATION latches + persists after the divergence shrinks") {
     arm();
-    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
     sp.u0[0] = 1.2f;                              // leg0 base diverges 1.2 > MAX_DEVIATION_REV (1.0, raised 0.5→1.0 on 2026-07-16)
     interp_on_setpoint(1, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
     interp_isr();
@@ -1039,7 +1039,7 @@ TEST_CASE("wall step does not perturb staleness/guard/stow (wall/mono clock sepa
       axes[i].pos_timestamp_us  = fake_mono_us();
     }
     fake_set_udp_last_rx_us(fake_mono_us());
-    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
     interp_on_setpoint(0, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));  // recv stamped micros64()
     interp_isr();
   };
@@ -1282,7 +1282,7 @@ TEST_CASE("hand deviation: observe-first reports only; `hand7 arm`ed it LATCHES 
 
   // Latch a v6 frame: legs at their encoders (dev 0), hand commanded 3.0 rev
   // from its encoder (> MAX_DEVIATION_HAND_REV 2.5).
-  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
   sp.u0[HAND_AXIS] = 3.0f;
   sp.flags = 0x4u;                                   // HAS_HAND
   interp_on_setpoint(1, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
@@ -1309,7 +1309,7 @@ TEST_CASE("hand deviation: observe-first reports only; `hand7 arm`ed it LATCHES 
   // with its next HAS_HAND frame; model that with a fresh frame here.
   interp_set_hand_dev_guard_armed(true);
   fake_advance(INTERP_PERIOD_US);
-  JbUdp::SetpointPayload sp2; memset(&sp2, 0, sizeof(sp2));
+  JbUdp::SetpointPayload sp2; memset(&sp2, 0, sizeof(sp2)); sp2.frame_knots = 3; sp2.committed_knots = 3;
   sp2.u0[HAND_AXIS] = 3.0f;
   sp2.flags = 0x4u;                                  // HAS_HAND
   interp_on_setpoint(2, reinterpret_cast<const uint8_t*>(&sp2), sizeof(sp2));
@@ -1337,7 +1337,7 @@ TEST_CASE("hand deviation: observe-first reports only; `hand7 arm`ed it LATCHES 
   // actually transmits. The clear's own output-enable is an arm edge, so the
   // lane needs a fresh HAS_HAND frame exactly as a live 40 Hz stream provides.
   fake_advance(INTERP_PERIOD_US);
-  JbUdp::SetpointPayload sp3; memset(&sp3, 0, sizeof(sp3));
+  JbUdp::SetpointPayload sp3; memset(&sp3, 0, sizeof(sp3)); sp3.frame_knots = 3; sp3.committed_knots = 3;
   sp3.u0[HAND_AXIS] = 3.0f;
   sp3.flags = 0x4u;                                  // HAS_HAND
   interp_on_setpoint(3, reinterpret_cast<const uint8_t*>(&sp3), sizeof(sp3));
@@ -1370,7 +1370,7 @@ TEST_CASE("`hand7 reset` with a banked baseline and the latch already cleared do
   // Enable output (a quiet first poll), then transmit ONE exceeding frame so
   // s_hand_dev_over_prev banks to 1 and the guard latches.
   fault_step();
-  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
   sp.u0[HAND_AXIS] = 3.0f;
   sp.flags = 0x4u;                                    // HAS_HAND
   interp_on_setpoint(1, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
@@ -1419,7 +1419,7 @@ TEST_CASE("`hand7 reset` re-baselines BOTH sides of the `>` comparison — close
   fault_step();                                       // enable output (quiet)
 
   auto exceed_tick = [&](uint16_t seq) {
-    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
     sp.u0[HAND_AXIS] = 3.0f;
     sp.flags = 0x4u;                                  // HAS_HAND
     interp_on_setpoint(seq, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
@@ -1476,7 +1476,7 @@ TEST_CASE("hand MAX_DEVIATION latch reports the TRIP's excursion, never the boot
   write_pos_vel(hand_axis(), 0.0f, 0.0f, fake_mono_us());
 
   // OBSERVE block: a 4.0 rev excursion becomes the boot-cumulative max.
-  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
   sp.u0[HAND_AXIS] = 4.0f;
   sp.flags = 0x4u;                                   // HAS_HAND
   interp_on_setpoint(1, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
@@ -1495,7 +1495,7 @@ TEST_CASE("hand MAX_DEVIATION latch reports the TRIP's excursion, never the boot
   // re-latches the lane after the fix-1 edge clear, as the live stream would.)
   interp_set_hand_dev_guard_armed(true);
   fake_advance(INTERP_PERIOD_US);
-  JbUdp::SetpointPayload sp2; memset(&sp2, 0, sizeof(sp2));
+  JbUdp::SetpointPayload sp2; memset(&sp2, 0, sizeof(sp2)); sp2.frame_knots = 3; sp2.committed_knots = 3;
   sp2.u0[HAND_AXIS] = 2.8f;
   sp2.flags = 0x4u;
   interp_on_setpoint(2, reinterpret_cast<const uint8_t*>(&sp2), sizeof(sp2));
@@ -1538,7 +1538,7 @@ static void fw27_arm_hand_session() {
   axes[HAND_AXIS].heartbeat_seen = true;
   stamp_hb(HAND_AXIS);
   write_pos_vel(hand_axis(), 0.0f, 0.0f, fake_mono_us());
-  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
   sp.flags = 0x4u;                                   // HAS_HAND, u0 = 0 = the encoder
   interp_on_setpoint(1, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
   interp_isr();
@@ -1558,7 +1558,7 @@ static void fw27_hand_tick(uint16_t seq, float cmd, float fb_ex, float fbv, uint
   stamp_hb(HAND_AXIS);
   const float fb = fb_ex - fbv * (float)((double)age_us * 1e-6);
   write_pos_vel(hand_axis(), fb, fbv, fake_mono_us() - age_us);
-  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
   sp.u0[HAND_AXIS] = cmd;
   sp.flags = 0x4u;                                   // HAS_HAND
   interp_on_setpoint(seq, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
@@ -1653,7 +1653,7 @@ TEST_CASE("FW 27: a stale hand does NOT suppress when the lane is idle or axis 6
     axes[HAND_AXIS].heartbeat_seen = true;
     stamp_hb(HAND_AXIS);
     write_pos_vel(hand_axis(), 0.0f, 0.0f, fake_mono_us());
-    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));   // no HAS_HAND
+    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;   // no HAS_HAND
     interp_on_setpoint(1, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
     interp_isr();
     REQUIRE(interp_have_latched());
@@ -1676,7 +1676,7 @@ TEST_CASE("FW 27: a stale hand does NOT suppress when the lane is idle or axis 6
     stamp_hb(0);
     axes[0].pos_timestamp_us = fake_mono_us();
     REQUIRE(axes[HAND_AXIS].pos_timestamp_us == 0u);
-    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
     sp.flags = 0x4u;                                 // HAS_HAND
     interp_on_setpoint(1, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
     interp_isr();
@@ -1704,7 +1704,7 @@ static void jb75_keep_fresh() {
   fake_set_udp_last_rx_us(fake_mono_us());
 }
 static void jb75_setpoint(uint16_t seq) {
-  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
   interp_on_setpoint(seq, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
   interp_isr();
 }
@@ -1796,7 +1796,7 @@ static void arm_streaming_leg0() {
   axes[0].pos_rev = 0.0f;
   axes[0].pos_timestamp_us = fake_mono_us();
   fake_set_udp_last_rx_us(fake_mono_us());
-  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
   sp.v0[0] = 1.0f;                                  // a real vel_ff on the wire (Taylor mode)
   interp_on_setpoint(0, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
   fault_step();
@@ -1817,7 +1817,7 @@ TEST_CASE("BUG-19: MOTOR_FB_STALE suppression flushes one vel_ff = 0 hold frame;
     fake_advance(200'000);                           // ONLY the encoder ages (> 150 ms)
     stamp_hb(0);
     fake_set_udp_last_rx_us(fake_mono_us());
-    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.v0[0] = 1.0f;
+    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3; sp.v0[0] = 1.0f;
     interp_on_setpoint(1, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));   // stream still live
     fault_step();
     REQUIRE(fault_state() == JbUdp::FaultState::MOTOR_FB_STALE);
@@ -1864,7 +1864,7 @@ static void fw47_arm() {
   axes[0].pos_rev = 0.0f;
   axes[0].pos_timestamp_us = fake_mono_us();
   fake_set_udp_last_rx_us(fake_mono_us());
-  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
   interp_on_setpoint(0, reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
   fault_step();
   REQUIRE(interp_output_enabled());
@@ -1888,7 +1888,7 @@ TEST_CASE("FW 48: a Hand stall latch holds the Legs, names HAND_STALL and releas
       stamp_hb(0);
       axes[0].pos_timestamp_us = fake_mono_us();
       fake_set_udp_last_rx_us(fake_mono_us());
-      JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+      JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
       interp_on_setpoint((uint16_t)(10 + k), reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
       fault_step();
       CHECK(fault_state() == JbUdp::FaultState::HAND_STALL);
@@ -1963,7 +1963,7 @@ static Cap stream_live_hand() {
   for (uint16_t k = 0; k < 5; ++k) {
     fake_advance(INTERP_PERIOD_US);
     keep_fresh(axes[HAND_AXIS].target_pos_rev, 0.0f);
-    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+    JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3;
     sp.u0[HAND_AXIS] = 1.0f; sp.v0[HAND_AXIS] = 4.0f;
     sp.flags = 0x4u;                                   // HAS_HAND, Taylor (no u1)
     interp_on_setpoint((uint16_t)(2 + k), reinterpret_cast<const uint8_t*>(&sp), sizeof(sp));
@@ -2329,4 +2329,115 @@ TEST_CASE("FW 53: an unblocked stow still starts in the reconnect tick, and neve
   stage_six(0xFF, 0.0f, 0.0f);
   fault_step();                                  // reconnect tick
   CHECK(s_stowing);
+}
+
+// =============================================================================
+//  FW 54 U2b, I-FW-21 (proposed amendment of I-FW-2): the leg MAX_DEVIATION
+//  reference follows the played span (knot max(k-1, 0) of the playing frame).
+//  End to end: real ISR ticks, the REAL fault_step() leg guard every 2 ms tick
+//  (stricter than its 10 Hz poll), MAX_DEVIATION_REV unchanged. Leg 0 only.
+// =============================================================================
+static void fw54_arm_leg0() {
+  reset_all();
+  fake_set_clock(10'000'000, 10'000'000);
+  fault_set_mpc_active(true);
+  axes[0].heartbeat_seen = true;
+  stamp_hb(0);
+  axes[0].pos_rev = 0.0f;
+  axes[0].vel_rps = 0.0f;
+  axes[0].pos_timestamp_us = fake_mono_us();
+  fake_set_udp_last_rx_us(fake_mono_us());
+}
+// Queue a Legs-only 7/4 frame stamped t_start, knot j at knots[j] (velocity v), past ingest.
+static void fw54_queue_legs(uint64_t t_start, const float knots[7], float v) {
+  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+  sp.frame_knots = 7; sp.committed_knots = 4; sp.flags = 0x3Bu; sp.t_origin_us = t_start;
+  float* U[7] = { sp.u0, sp.u1, sp.u2, sp.u3, sp.u4, sp.u5, sp.u6 };
+  float* V[7] = { sp.v0, sp.v1, sp.v2, sp.v3, sp.v4, sp.v5, sp.v6 };
+  for (int j = 0; j < 7; ++j) for (int i = 0; i < NUM_LEGS; ++i) { U[j][i] = knots[j]; V[j][i] = v; }
+  REQUIRE(sched_depth_valid(sp.frame_knots, sp.committed_knots, sp.flags));
+  SchedFrame f;
+  sched_frame_fill(f, sp, (int64_t)t_start, 0.0f, false);
+  uint8_t n = s_sq_n, pos = n;
+  REQUIRE(n < SCHED_QUEUE_LEN);
+  while (pos > 0 && s_sq[pos - 1].t_start_us > f.t_start_us) { s_sq[pos] = s_sq[pos - 1]; --pos; }
+  s_sq[pos] = f;
+  s_sq_n = (uint8_t)(n + 1);
+  atomic_write_u64(&s_last_setpoint_us, micros64());
+}
+// One 2 ms tick: the ISR, the encoder (following the command, or held), a fresh
+// link and heartbeat, then (if poll) the fault task's guard.
+static uint64_t s_fw54_t0 = 0;   // the followed plan: u = v (t - t0)
+static float    s_fw54_v  = 0.0f;
+static void fw54_tick(bool follow, bool poll) {
+  interp_isr();
+  if (follow) {   // perfect tracking of the constant-velocity plan (the guard reads the encoder, not the TX path)
+    const int64_t el = (int64_t)fake_wall_us() - (int64_t)s_fw54_t0;
+    axes[0].pos_rev = (el > 0) ? s_fw54_v * (float)((double)el * 1e-6) : 0.0f;
+  }
+  axes[0].pos_timestamp_us = fake_mono_us();
+  stamp_hb(0);
+  fake_set_udp_last_rx_us(fake_mono_us());
+  if (poll) fault_step();
+  fake_advance(INTERP_PERIOD_US);
+}
+
+TEST_CASE("FW 54 I-FW-21: a runaway 7-knot frame still trips MAX_DEVIATION at the same threshold, on its first span and on a later one") {
+  const float far[7] = { 1.2f, 1.2f, 1.2f, 1.2f, 1.2f, 1.2f, 1.2f };   // every knot 1.2 rev > MAX_DEVIATION_REV from the encoder
+  SUBCASE("polled on span 0") {
+    fw54_arm_leg0();
+    fw54_queue_legs(fake_wall_us(), far, 0.0f);
+    fw54_tick(false, true);
+    CHECK(fault_state() == JbUdp::FaultState::MAX_DEVIATION);
+  }
+  SUBCASE("first polled on span 4 (the reference is knot 3, still the runaway plan)") {
+    fw54_arm_leg0();
+    const uint64_t t0 = fake_wall_us();
+    fw54_queue_legs(t0, far, 0.0f);
+    while (fake_wall_us() < t0 + 110'000u) fw54_tick(false, false);
+    CHECK(interp_base_pos(0) == 1.2f);
+    fw54_tick(false, true);
+    CHECK(fault_state() == JbUdp::FaultState::MAX_DEVIATION);
+  }
+  SUBCASE("a stuck leg under a plan walking away trips once the reference knot is 1.2 rev out (FW 53's u0 = 0 never would)") {
+    fw54_arm_leg0();
+    const uint64_t t0 = fake_wall_us();
+    const float ramp[7] = { 0.0f, 0.3f, 0.6f, 0.9f, 1.2f, 1.5f, 1.8f };   // 12 rev/s; the encoder held at 0
+    fw54_queue_legs(t0, ramp, 12.0f);
+    while (fake_wall_us() < t0 + 124'000u) {
+      fw54_tick(false, true);
+      REQUIRE(fault_state() != JbUdp::FaultState::MAX_DEVIATION);   // reference knots 0..3 (<= 0.9 rev)
+    }
+    fw54_tick(false, true);                                           // 124 ms: still span 4, reference knot 3
+    CHECK(fault_state() != JbUdp::FaultState::MAX_DEVIATION);
+    fw54_tick(false, true);                                           // 126 ms: span 5, reference knot 4 = 1.2 rev
+    CHECK(fault_state() == JbUdp::FaultState::MAX_DEVIATION);
+  }
+}
+
+TEST_CASE("FW 54 I-FW-21: a Leg at 8 rev/s riding a 7-knot frame through a 150 ms-late successor never false-trips (u0 would have at 1.18 rev)") {
+  fw54_arm_leg0();
+  const uint64_t t0 = fake_wall_us() + 4'000u;
+  float k0[7], k5[7];
+  for (int j = 0; j < 7; ++j) { k0[j] = 0.2f * (float)j; k5[j] = 0.2f * (float)(5 + j); }   // 8 rev/s, knot every 25 ms
+  s_fw54_t0 = t0; s_fw54_v = 8.0f;                                    // the encoder tracks the plan exactly
+  fw54_queue_legs(t0, k0, 8.0f);
+  float worst = 0.0f;
+  while (fake_wall_us() < t0 + 148'000u) {
+    fw54_tick(true, true);
+    REQUIRE(fault_state() != JbUdp::FaultState::MAX_DEVIATION);
+    if (fake_wall_us() > t0) worst = std::max(worst, std::fabs(interp_base_pos(0) - axes[0].pos_rev));
+  }
+  // FW 53's reference (the promoted u0 = 0) against the encoder here: past the threshold.
+  CHECK(std::fabs(k0[0] - axes[0].pos_rev) > MAX_DEVIATION_REV);
+  // The successor stamped t0 + 125 lands at t0 + 148 (tentative region, same plan: accepted).
+  fw54_queue_legs(t0 + 125'000u, k5, 8.0f);
+  while (fake_wall_us() < t0 + 300'000u) {
+    fw54_tick(true, true);
+    REQUIRE(fault_state() != JbUdp::FaultState::MAX_DEVIATION);
+    worst = std::max(worst, std::fabs(interp_base_pos(0) - axes[0].pos_rev));
+  }
+  CHECK(interp_sched_refused() == 0u);
+  CHECK(interp_sched_phase(0) == 1);                                  // the successor still plays
+  CHECK(worst < 0.66f);                                               // <= 8 rev/s x (2T + 30 ms) = 0.64 rev (+ a tick)
 }

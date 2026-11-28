@@ -357,4 +357,5 @@ class RecordedThrowSource:
             v1=(0.0,) * p.NUM_AXES,
             flags=FLAG_HAS_U1 | FLAG_HAS_U2,
             t_origin_us=int(t_origin_us),
+            frame_knots=3, committed_knots=3,   # PROTOCOL 15: every frame declares its depth
         )

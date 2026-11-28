@@ -37,6 +37,21 @@ Behaviour
   it sends NOTHING (the firmware's cover STOP and 250 ms SETPOINT_STALE E-stop are
   the safe state; no other is invented here).
 * Parent death -> exit (PR_SET_PDEATHSIG + EOF on the control socket).
+
+FW 54 hold (U7, I-STREAM-2 proposed; the rules are :mod:`teensy_link.stream_hold`'s docstring)
+---------------------------------------------------------------------------------------------
+* A UDP socket bound to the can-bridge's PORT_EVENT (``--event-port``; 0 = none) is polled with
+  the SUB.  **R1:** on every wake the event socket is drained completely and every STOP_EVENT
+  is handed to :class:`~teensy_link.stream_hold.HoldLogic` BEFORE the SUB is drained or any
+  frame is sent, so after a stall of this process a queued event is handled before any queued
+  frame.  Each raw event datagram is also relayed to the parent (``stop_event``, best-effort).
+* Every pump-built frame goes through ``HoldLogic.on_frame`` (R2 pre-test / R3 hold), and
+  ``HoldLogic.tick`` adds hold frames on the 25 ms cadence.  Disabled or link-not-allowed still
+  sends nothing at all, holds included.
+* Control messages added: ``hold_clear`` {'arm_wall_us'} at the arm edge (the ONLY release of a
+  hold, and only of a hold that began before that instant), ``group_state`` (the parent's
+  heartbeat-derived lane-group state, the backstop for lost events) and the bench-only
+  ``fault_delay`` {'ms'}, refused unless the process was started with ``--allow-fault-injection``.
 """
 
 from __future__ import annotations
@@ -58,6 +73,8 @@ import msgpack
 
 from . import protocol as p
 from .setpoint_pump import SetpointPump
+from .stop_event import _gen as _udp, decode_stop_event_frame   # _udp: the generated codec (PORT_EVENT)
+from .stream_hold import HoldLogic
 
 # ── constants ────────────────────────────────────────────────────────────────
 
@@ -86,6 +103,11 @@ MSG_TORQUE_RAMP = 'torque_ramp'  # {} (bridge: restart_torque_ramp, BN:6172/6220
 MSG_HAND_FF = 'hand_ff'        # {'k': float}  (bridge: set_hand_ff_gain, BN:10637)
 MSG_SHUTDOWN = 'shutdown'      # {}
 MSG_STATS = 'stats'            # forwarder -> parent
+MSG_HOLD_CLEAR = 'hold_clear'  # {'arm_wall_us': int}  the arm edge (output enable false->true), wall us
+MSG_GROUP_STATE = 'group_state'  # heartbeat-derived lane-group state; see HoldLogic.on_group_state
+MSG_FAULT_DELAY = 'fault_delay'  # {'ms': float}  BENCH ONLY: stall the loop once at the next frame
+MSG_STOP_EVENT = 'stop_event'  # forwarder -> parent: {'raw': bytes} one STOP_EVENT datagram, as received
+FAULT_DELAY_MAX_MS = 300.0     # the bench validation injects 30-240 ms
 
 
 # ── pure helpers (unit-tested with injected clocks) ──────────────────────────
@@ -212,7 +234,10 @@ class StreamForwarder:
                  teensy_addr: Tuple[str, int], stall_file: Optional[str] = None,
                  sched_class: str = 'OTHER', max_stall_dumps: int = DEFAULT_MAX_STALL_DUMPS,
                  parent_pid: int = 0, topic: bytes = TOPIC_SETPOINT_CMD,
-                 stall_report_ms: float = LOOP_STALL_REPORT_MS):
+                 stall_report_ms: float = LOOP_STALL_REPORT_MS,
+                 event_addr: Optional[Tuple[str, int]] = None, allow_fault_injection: bool = False,
+                 hold_enabled: bool = True, wall_us: Optional[Callable[[], int]] = None,
+                 sleep: Callable[[float], None] = time.sleep):
         import zmq
         self._zmq = zmq
         self._ctl = control
@@ -224,11 +249,32 @@ class StreamForwarder:
         self._sub.setsockopt(zmq.RCVHWM, 2)
         self._sub.connect(sub_addr)
         self._sub.setsockopt(zmq.SUBSCRIBE, topic)
-        # SEAM (FW 54): the firmware event socket (PORT_EVENT) will be a second pollable
-        # socket registered here; nothing reads it yet.
         self._poller = zmq.Poller()
         self._poller.register(self._sub, zmq.POLLIN)
         self._poller.register(self._ctl.fileno(), zmq.POLLIN)
+        # FW 54: the firmware event socket (PORT_EVENT), polled with the SUB (R1: read first).
+        self._ev: Optional[socket.socket] = None
+        self.event_bind_error: Optional[str] = None
+        if event_addr is not None:
+            try:
+                # No SO_REUSEADDR: a second binder of PORT_EVENT would silently split the events;
+                # a bind failure is loud (stderr, stats 'event_socket': False) and non-fatal.
+                ev = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                ev.bind((str(event_addr[0]), int(event_addr[1])))
+                ev.setblocking(False)
+                self._ev = ev
+                self._poller.register(ev.fileno(), zmq.POLLIN)
+            except OSError as e:     # no events: R2 still runs on the exhaustion prediction
+                self.event_bind_error = repr(e)
+                sys.stderr.write('stream_forwarder: event socket %r: %r\n' % (event_addr, e))
+        self._hold = HoldLogic(enabled=hold_enabled)
+        self._wall_us = wall_us or (lambda: int(time.time() * 1_000_000))
+        self._sleep = sleep
+        self._allow_fault = bool(allow_fault_injection)
+        self._fault_delay_ms = 0.0
+        self.fault_delays_total = 0
+        self.fault_refused_total = 0
+        self.events_bad_total = 0
 
         self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._udp.setblocking(False)
@@ -306,6 +352,18 @@ class StreamForwarder:
                 self._pump.set_hand_ff_gain(float(msg['k']))
         elif t == MSG_SHUTDOWN:
             self._stop = True
+        elif t == MSG_HOLD_CLEAR:
+            self._hold.hold_clear(int(msg['arm_wall_us']), self._wall_us())
+        elif t == MSG_GROUP_STATE:
+            self._hold.on_group_state(msg, self._wall_us())
+        elif t == MSG_FAULT_DELAY:
+            ms = float(msg.get('ms', 0.0))
+            if not self._allow_fault or not (0.0 < ms <= FAULT_DELAY_MAX_MS):
+                self.fault_refused_total += 1
+                sys.stderr.write('stream_forwarder: fault_delay refused (allowed=%s, ms=%r)\n'
+                                 % (self._allow_fault, ms))
+            else:
+                self._fault_delay_ms = ms
 
     def _read_control(self) -> None:
         while True:
@@ -325,6 +383,29 @@ class StreamForwarder:
                     self._handle(msg)
             except Exception as e:  # noqa: BLE001 -- a bad control message never kills the stream
                 sys.stderr.write('stream_forwarder: bad control message: %r\n' % (e,))
+
+    # events (R1) -----------------------------------------------------------
+    def _read_events(self) -> None:
+        """Drain the event socket completely; every datagram reaches HoldLogic before any frame."""
+        if self._ev is None:
+            return
+        while True:
+            try:
+                data = self._ev.recv(2048)
+            except BlockingIOError:
+                return
+            except OSError:
+                return
+            try:
+                rec = decode_stop_event_frame(data)
+            except Exception:  # noqa: BLE001 -- a bad datagram is counted, never fatal
+                self.events_bad_total += 1
+                continue
+            self._hold.on_event(rec, self._wall_us())
+            try:
+                self._ctl.send(msgpack.packb({'t': MSG_STOP_EVENT, 'raw': data}, use_bin_type=True))
+            except (BlockingIOError, OSError):
+                pass                        # the relay is best-effort; the hold does not depend on it
 
     # sub -------------------------------------------------------------------
     def _recv_one(self) -> Optional[dict]:
@@ -369,6 +450,24 @@ class StreamForwarder:
             return
         if sp is None:
             return                          # feedback-only telemetry
+        out = self._hold.on_frame(sp, self._wall_us())     # R2 / R3
+        if out is None:
+            return                          # withheld: discontinuous with a (predicted) stop
+        if not self._send_sp(out):
+            return
+        ep = cmd.get('knot_epoch_us')
+        if ep is not None:
+            self._lat_ms.append((time.time() * 1e6 - float(ep)) / 1e3)
+
+    def _send_hold_tick(self) -> None:
+        """A hold frame due on this wake (a fresh hold, or the 25 ms cadence)."""
+        if not (self._enabled and self._link_allowed and self._pump is not None):
+            return                          # never command a disabled stream or a dead link
+        out = self._hold.tick(self._wall_us())
+        if out is not None:
+            self._send_sp(out)
+
+    def _send_sp(self, sp) -> bool:
         self.last_u0 = list(sp.u0[:p.NUM_LEGS])
         seq = self._seq
         self._seq = (seq + 1) & 0xFFFF
@@ -377,16 +476,14 @@ class StreamForwarder:
             self._udp.sendto(frame, self._teensy)
         except OSError:
             self.send_errors_total += 1
-            return
+            return False
         t_send = time.monotonic()
         self._fwd_gap.record(t_send)
         self._last_fwd_mono = t_send
         self._last_fwd_wall = time.time()
         self.forwarded_total += 1
         self._win_forwarded += 1
-        ep = cmd.get('knot_epoch_us')
-        if ep is not None:
-            self._lat_ms.append((time.time() * 1e6 - float(ep)) / 1e3)
+        return True
 
     def _note_drain(self, d: DrainResult, fwd_cmd: Optional[dict]) -> None:
         wall_us = time.time() * 1e6
@@ -443,7 +540,10 @@ class StreamForwarder:
             'frames_rejected': pump.frames_rejected if pump is not None else 0,
             'frames_without_ff': getattr(pump, 'frames_without_ff', 0) if pump is not None else 0,
             'stall_dumps': self._stall_dumps,
+            'event_socket': self._ev is not None, 'hold_events_undecodable': self.events_bad_total,
+            'fault_delays': self.fault_delays_total, 'fault_refused': self.fault_refused_total,
         }
+        st.update(self._hold.stats())
         self._win_forwarded = 0
         self._win_dropped = 0
         self._lat_ms = []
@@ -464,9 +564,13 @@ class StreamForwarder:
                     self._cancel_stall()
                 timeout = POLL_ENABLED_MS if self._enabled else POLL_DISABLED_MS
                 try:
-                    self._poller.poll(timeout)
+                    ready = dict(self._poller.poll(timeout))
                 except Exception:  # noqa: BLE001
                     break
+                if self._fault_delay_ms > 0.0 and self._sub in ready:
+                    d_ms, self._fault_delay_ms = self._fault_delay_ms, 0.0
+                    self.fault_delays_total += 1
+                    self._sleep(d_ms / 1000.0)        # BENCH ONLY: the whole loop stalls, as a GC pause would
                 now = time.monotonic()
                 if self._enabled:
                     gap = self._loop_gap.record(now)
@@ -478,6 +582,7 @@ class StreamForwarder:
                 self._read_control()
                 if self._stop:
                     break
+                self._read_events()             # R1: every queued event before any frame
                 try:
                     d = drain_newest(self._recv_one)
                 except Exception as e:  # noqa: BLE001
@@ -496,6 +601,10 @@ class StreamForwarder:
                     self.dropped_total += d.n_dropped
                     self._win_dropped += d.n_dropped
                     self._note_drain(d, d.latest)
+                try:
+                    self._send_hold_tick()
+                except Exception as e:  # noqa: BLE001
+                    sys.stderr.write('stream_forwarder: hold error: %r\n' % (e,))
                 if self._enabled:
                     self._arm_stall(time.monotonic())
                 if now >= self._next_stats:
@@ -503,6 +612,8 @@ class StreamForwarder:
                     self._send_stats()
         finally:
             self._cancel_stall()
+            if self._ev is not None:
+                self._ev.close()
             for c in (self._sub, ):
                 try:
                     c.close(0)
@@ -663,6 +774,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     help='do not set PR_SET_PDEATHSIG: it follows the spawning THREAD, so a '
                          'parent that spawns from a short-lived thread passes this (control '
                          'socket EOF and the parent-pid check remain)')
+    ap.add_argument('--event-host', default='', help="bind address of the PORT_EVENT socket ('' = all)")
+    ap.add_argument('--event-port', type=int, default=_udp.PORT_EVENT, help='0 = no event socket')
+    ap.add_argument('--allow-fault-injection', action='store_true',
+                    help='BENCH ONLY: accept the fault_delay control message')
     a = ap.parse_args(argv)
 
     if not a.no_pdeathsig:
@@ -677,7 +792,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                           teensy_addr=(a.teensy_host, a.teensy_port),
                           stall_file=a.stall_file or None, sched_class=sched,
                           max_stall_dumps=a.max_stall_dumps, parent_pid=a.parent_pid,
-                          stall_report_ms=a.stall_report_ms)
+                          stall_report_ms=a.stall_report_ms,
+                          event_addr=(a.event_host, a.event_port) if a.event_port > 0 else None,
+                          allow_fault_injection=a.allow_fault_injection)
     return fwd.run()
 
 

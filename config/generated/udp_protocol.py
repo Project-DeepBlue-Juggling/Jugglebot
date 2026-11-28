@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 
 # ── Constants ──────────────────────────────────────────────────────────
-PROTOCOL_VERSION = 14  # Bumped on any incompatible wire change (4→5: 2026-07-31 Profile gains the 3rd CAN slot can3_* — cone traffic; 5→6: 2026-09-01 Setpoint widens 6→7 — index 6 = hand — and gains the v1[7] exact-knot-velocity array, unified-7dof-planner Phase 2; 6→7: 2026-09-11 skill-stack R1 — HAND_TRAJ_CMD/HAND_SOURCE_SET/ERR_HAND_SOURCE removed, HeartbeatT2J bit 6 retired, BridgeTxDiag hand_ops counters removed; 7→8: 2026-09-14 hand C2 (can-bridge FW 22) — Setpoint GROWS 208→240 B: v2[7] (exact u2-knot velocity, flags bit4 HAS_V2) + hand_ff_gain (K, clamped [0,1.5] at ingest), flags bit5 HAS_SCHED plays the frame on its t_origin_us stamp instead of on UDP arrival; HeartbeatT2J GROWS by the scheduled-playback promotion-continuity diagnostics and flags bits 14 HAND_TORQUE_CLAMP / 15 SCHED_HOLD_LATCHED. Growing a struct is as incompatible as shrinking one: darkness against any FW ≤ 21 board is the INTENDED failure. Removing message types and shrinking a struct are incompatible wire changes: darkness against any FW ≤ 20 board is the INTENDED failure. TOTAL LINK DARKNESS against any FW ≤ 16 board until the lockstep Phase 3 flash — loud and fail-closed by design) 8→9: 2026-09-15 axis-silence watchdog (can-bridge FW 23) — HeartbeatT2J GROWS by can_fault_leg/can_fault_age_ms/can_fault_count (the CAN_BUS_DOWN trip latch: WHICH leg went silent, how stale it was, how many trips this boot) and gains flags bits 16-22 HB_STALE_MASK (per-axis ODrive heartbeat staleness at CAN_HEARTBEAT_STALE_US = 0.5 s, report-only); CacheDiag GROWS by hb_frames[7], the per-axis heartbeat-frame census beside enc_frames. Both structs grow, so this is an incompatible wire change: darkness against any FW ≤ 22 board is the INTENDED failure. 9→10: 2026-10-12 BB absolute release (can-bridge FW 29) — ArgBbThrow.delay_s (f32, relative, converted to absolute ON RECEIPT, so Jetson dispatch latency moved the release 1:1) is replaced by release_wall_us (u64, absolute, the bridge wall clock = Jetson CLOCK_REALTIME), the arg GROWS 16→20 B, BB_THROW gains ResultBbThrow (lead at receipt) and three named refusals ERR_RELEASE_PAST/TOO_SOON/TOO_FAR. A delay_s read as an epoch would throw at the wrong instant, so darkness against any FW ≤ 28 board is the INTENDED failure; 10→11: 2026-11-03 scheduled-lane observability (can-bridge FW 38, BUG-58) — HeartbeatT2J GROWS 126→158 B: five more cumulative scheduled-lane counters (sched_superseded, sched_stale, sched_hand_c1_stops, sched_future_drops, sched_q_overflow) and a per-heartbeat-window frame-age census measured in the net task at queue entry (rx_age_max_us + four buckets at 25/50/70 ms, age = bridge monotonic now − the frame's t_start). Two LANE_REFUSED ends on 2026-11-03 had a clean host stream, so the cover was expiring between the bridge's send and the firmware's promotion, where no uplinked number could see it. A 126 B heartbeat decoded as 158 B (or the reverse) would misread every counter, so darkness against any FW ≤ 37 board is the INTENDED failure; 11→12: 2026-11-06 downlink loss accounting (can-bridge FW 40, FEAT-41) — HeartbeatT2J GROWS 158→190 B by eight cumulative u32 counters (dn_rx_setpoints, dn_queue_dropped, dn_seq_gaps, dn_crc_errors, sched_frames, sp_seq_drops, sp_no_hand, sp_no_sched). The stream socket's one-packet receive queue was overwriting about 1.5 % of setpoints and nothing uplinked could count it. A 158 B heartbeat decoded as 190 B (or the reverse) would misread or reject the frame, so darkness against any FW ≤ 39 board is the INTENDED failure; 12→13: 2026-11-08 firmware STOP record (can-bridge FW 42, FEAT-46) — HeartbeatT2J GROWS 190→380 B by one STOP record per lane group (legs, Hand): the playing frame's t_start, the queue depth and head, the last four queued frames' stamp / mapped t_start / arrival, the next frame's, and the last wall-offset change > 1 ms, plus a count of records overwritten before uplink. 20 of 23 STOPs on 2026-11-07 had on-time frames and no counter moving, so a stamp gap, a mapping step and an unpromoted frame could not be told apart. A 190 B heartbeat decoded as 380 B (or the reverse) would reject the frame, so darkness against any FW ≤ 41 board is the INTENDED failure; 13→14: 2026-11-10 BUG-7 the 0x6E0 RobotState tilt fields are 0.1 mrad counts, not whole mrad. No frame layout changes, but a stale peer would read the offset ten times wrong, and darkness is the only enforced refusal because Platform and bridge FW skew are logged, never refused.
+PROTOCOL_VERSION = 15  # Bumped on any incompatible wire change (4→5: 2026-07-31 Profile gains the 3rd CAN slot can3_* — cone traffic; 5→6: 2026-09-01 Setpoint widens 6→7 — index 6 = hand — and gains the v1[7] exact-knot-velocity array, unified-7dof-planner Phase 2; 6→7: 2026-09-11 skill-stack R1 — HAND_TRAJ_CMD/HAND_SOURCE_SET/ERR_HAND_SOURCE removed, HeartbeatT2J bit 6 retired, BridgeTxDiag hand_ops counters removed; 7→8: 2026-09-14 hand C2 (can-bridge FW 22) — Setpoint GROWS 208→240 B: v2[7] (exact u2-knot velocity, flags bit4 HAS_V2) + hand_ff_gain (K, clamped [0,1.5] at ingest), flags bit5 HAS_SCHED plays the frame on its t_origin_us stamp instead of on UDP arrival; HeartbeatT2J GROWS by the scheduled-playback promotion-continuity diagnostics and flags bits 14 HAND_TORQUE_CLAMP / 15 SCHED_HOLD_LATCHED. Growing a struct is as incompatible as shrinking one: darkness against any FW ≤ 21 board is the INTENDED failure. Removing message types and shrinking a struct are incompatible wire changes: darkness against any FW ≤ 20 board is the INTENDED failure. TOTAL LINK DARKNESS against any FW ≤ 16 board until the lockstep Phase 3 flash — loud and fail-closed by design) 8→9: 2026-09-15 axis-silence watchdog (can-bridge FW 23) — HeartbeatT2J GROWS by can_fault_leg/can_fault_age_ms/can_fault_count (the CAN_BUS_DOWN trip latch: WHICH leg went silent, how stale it was, how many trips this boot) and gains flags bits 16-22 HB_STALE_MASK (per-axis ODrive heartbeat staleness at CAN_HEARTBEAT_STALE_US = 0.5 s, report-only); CacheDiag GROWS by hb_frames[7], the per-axis heartbeat-frame census beside enc_frames. Both structs grow, so this is an incompatible wire change: darkness against any FW ≤ 22 board is the INTENDED failure. 9→10: 2026-10-12 BB absolute release (can-bridge FW 29) — ArgBbThrow.delay_s (f32, relative, converted to absolute ON RECEIPT, so Jetson dispatch latency moved the release 1:1) is replaced by release_wall_us (u64, absolute, the bridge wall clock = Jetson CLOCK_REALTIME), the arg GROWS 16→20 B, BB_THROW gains ResultBbThrow (lead at receipt) and three named refusals ERR_RELEASE_PAST/TOO_SOON/TOO_FAR. A delay_s read as an epoch would throw at the wrong instant, so darkness against any FW ≤ 28 board is the INTENDED failure; 10→11: 2026-11-03 scheduled-lane observability (can-bridge FW 38, BUG-58) — HeartbeatT2J GROWS 126→158 B: five more cumulative scheduled-lane counters (sched_superseded, sched_stale, sched_hand_c1_stops, sched_future_drops, sched_q_overflow) and a per-heartbeat-window frame-age census measured in the net task at queue entry (rx_age_max_us + four buckets at 25/50/70 ms, age = bridge monotonic now − the frame's t_start). Two LANE_REFUSED ends on 2026-11-03 had a clean host stream, so the cover was expiring between the bridge's send and the firmware's promotion, where no uplinked number could see it. A 126 B heartbeat decoded as 158 B (or the reverse) would misread every counter, so darkness against any FW ≤ 37 board is the INTENDED failure; 11→12: 2026-11-06 downlink loss accounting (can-bridge FW 40, FEAT-41) — HeartbeatT2J GROWS 158→190 B by eight cumulative u32 counters (dn_rx_setpoints, dn_queue_dropped, dn_seq_gaps, dn_crc_errors, sched_frames, sp_seq_drops, sp_no_hand, sp_no_sched). The stream socket's one-packet receive queue was overwriting about 1.5 % of setpoints and nothing uplinked could count it. A 158 B heartbeat decoded as 190 B (or the reverse) would misread or reject the frame, so darkness against any FW ≤ 39 board is the INTENDED failure; 12→13: 2026-11-08 firmware STOP record (can-bridge FW 42, FEAT-46) — HeartbeatT2J GROWS 190→380 B by one STOP record per lane group (legs, Hand): the playing frame's t_start, the queue depth and head, the last four queued frames' stamp / mapped t_start / arrival, the next frame's, and the last wall-offset change > 1 ms, plus a count of records overwritten before uplink. 20 of 23 STOPs on 2026-11-07 had on-time frames and no counter moving, so a stamp gap, a mapping step and an unpromoted frame could not be told apart. A 190 B heartbeat decoded as 380 B (or the reverse) would reject the frame, so darkness against any FW ≤ 41 board is the INTENDED failure; 13→14: 2026-11-10 BUG-7 the 0x6E0 RobotState tilt fields are 0.1 mrad counts, not whole mrad. No frame layout changes, but a stale peer would read the offset ten times wrong, and darkness is the only enforced refusal because Platform and bridge FW skew are logged, never refused; 14→15: 2026-11-29 deep Setpoint frames (can-bridge FW 54, BUG-89 / FEAT-40 design A) — Setpoint GROWS 240→466 B by u3..u6 and v3..v6 (f32[7] each) and two mandatory u8 depth fields, frame_knots (knots carried, [3, 7]) and committed_knots (the leading knots the planner never changes once published, [2, frame_knots]); a frame whose depth is out of range is dropped whole like a non-finite one. A 240 B frame decoded as 466 B (or the reverse) is rejected by length, so darkness against any FW ≤ 53 board is the INTENDED failure.
 BB_RELEASE_MIN_LEAD_US = 700000  # BB_THROW: refuse a release closer than this at bridge receipt (ERR_RELEASE_TOO_SOON); BB wind-up 0.6 s + schedule margin 0.1 s
 BB_RELEASE_MAX_LEAD_US = 30000000  # BB_THROW: refuse a release further than this at bridge receipt (ERR_RELEASE_TOO_FAR); BB's 16-bit epoch-ms wrap is ±32.768 s
 PLATFORM_IMU_BATCH_MAX_FRAMES = 24  # IMU_DATA frames one PLATFORM_IMU_BATCH can carry (frames[] holds this many 8-byte records)
@@ -22,6 +22,7 @@ MAX_PAYLOAD = 1024  # Largest payload we will encode/accept
 MAX_FRAME = 1034  # HEADER_SIZE + MAX_PAYLOAD + CRC_SIZE
 PORT_STREAM = 5005  # High-rate push: setpoint dn, telem/diag/profile/heartbeat up
 PORT_RPC = 5006  # Request/response with retry-on-timeout
+PORT_EVENT = 5007  # Edge push, T→J only: STOP_EVENT (lane-group STOP / refusal / resume edges, FW 54)
 TEENSY_IP_0 = 192  # Static Teensy IP octet 0 (192.168.42.2)
 TEENSY_IP_1 = 168
 TEENSY_IP_2 = 42
@@ -63,6 +64,7 @@ class MsgType(IntEnum):
     LEG_CLAMP_DIAG = 148  # 1 Hz per-leg lead-clamp census: clamp-engaged ticks + stale-anchor ticks, cumulative since boot (STREAM, T→J)
     PLATFORM_IMU_BATCH = 149  # Platform IMU_DATA frames batched off their dedicated bridge ring at the telemetry tick, plus the ring's counters (STREAM, T→J)
     ENCODER_AGE = 150  # Per-axis encoder sample age at the TELEMETRY tick, paired 1:1 with TELEMETRY by t_teensy_us (STREAM, T→J)
+    STOP_EVENT = 151  # Lane-group STOP / refusal / resume edge, sent within 2 ms of the ISR edge and repeated at +2 and +5 ms (EVENT port, T→J)
 
 class RpcMethod(IntEnum):
     NOP = 0  # No-op (link test)
@@ -160,6 +162,24 @@ class StopRecordFlags(IntEnum):
     NEXT_VALID = 2  # bit1: the sr_next_* fields hold the first frame queued for this group after the STOP; clear = none has arrived yet
     TB_VALID = 4  # bit2: sr_tb_rel_us / sr_tb_delta_us hold the last wall-offset change larger than 1 ms (step or slew) since boot; clear = none yet, both read 0
 
+class StopEventKind(IntEnum):
+    C1_STOP = 1  # Hand C1 stop entered at cover end + HAND_C1_STOP_GRACE_US (cover exhausted, Hand fast up)
+    C2_STOP = 2  # C2 stop entered at cover end + the group's grace (cover exhausted)
+    REFUSAL = 3  # First refused promotion while the group is in STOP/HOLD (the latch's false-to-true edge); later refusals only move the counters
+    RESUME = 4  # A continuous promotion took the group out of STOP/HOLD back to PLAY (the latch clears)
+    TENT_REFUSAL_STOP = 5  # FW 54 I-FW-20: a promotion refused in the tentative region stopped the playing group at once (a stop AND a refusal; s_sched_stops does not move)
+    ENTRY_REFUSAL_STOP = 6  # FW 52 D3: a legacy-to-scheduled entry refused into a latched C2 stop from the legacy state (a stop AND a refusal)
+
+class StopEventFlags(IntEnum):
+    LATCHED = 1  # bit0: the group is latched (heartbeat bit 15 for this group) after the edge
+    OUTPUT_ENABLED = 2  # bit1: the interp output reached the wire at the edge (armed); clear = nothing was commanded
+    C1_CURVE = 4  # bit2: the curve is the Hand C1 stop (hand_c1_stop_eval at SCHED_STOP_ACCEL_HAND_RPS2 / SCHED_STOP_JERK_HAND_RPS3); clear = the C2 quintic stop_eval(entry p,v,a, stop_d_s)
+    IN_HOLD = 8  # bit3: the group was already in HOLD at the edge: entry_p = final_p, entry_v = entry_a = 0, stop_d_s = 0
+    STOP_CAPPED = 16  # bit4: the C2 stop duration hit SCHED_STOP_MAX_S
+    TIME_SYNCED = 32  # bit5: the bridge wall clock was synced at the edge (entry_wall_us and the *_wall_us stamps are on the CAN wall clock)
+    PLAY_VALID = 64  # bit6: play_t_start_wall_us holds the frame whose stop this is; clear = none (a legacy-entry refusal)
+    FRAME_VALID = 128  # bit7: edge_frame_t_start_wall_us holds the refused (REFUSAL / *_REFUSAL_STOP) or the resuming (RESUME) frame's stamp
+
 class ClockDiagFlags(IntEnum):
     STEPPED = 1  # bit0: this anchor STEPPED the offset (|err_us| > TIME_STEP_THRESHOLD_US, or the first anchor) instead of slewing the IIR. A step means the measured offset moved further in one interval than any crystal can explain (>20 ms in 30 s = >666 ppm), i.e. boot, a re-acquisition after a link gap, or a Jetson clock step — so freq_ppb over that interval is NOT a crystal reading and FREQ_VALID is cleared with it
     FIRST_ANCHOR = 2  # bit1: the FIRST anchor since boot — there was no prior offset to difference against, so err_us is reported as 0 because it does not EXIST, not because it was zero
@@ -237,10 +257,10 @@ def decode_frame(frame: bytes):
 
 # ── Payload structs ────────────────────────────────────────────────────
 # Setpoint: 40 Hz setpoint knot waypoints, 7 channels (v6, 2026-09-01: legs 0..5 + hand at index 6, unified-7dof-planner Phase 2). Legs carry motor-rev-space quantities (Jugglebot convention: positive = leg extension) exactly as motor_guard's interpolator consumed them; the hand lane is ODrive-convention absolute rev, NO sign flip — the firmware's encode_leg_setpoint already applies the per-axis wire scales (legs: negate + 1000/10000; hand: 100/1000 since FW 22, 100/100 before), so the host puts RAW rev values in this frame for every axis. The Jetson bridge does the mm→rev / pose conversions; the Teensy interpolator works purely in rev-space. `u1`/`u2`/hand/`v1` presence is signalled by the flags bits (NOT NaN sentinels). With HAS_V1 the 500 Hz Hermite endpoint velocity is transmitted exactly (float-exact for knot-aligned piecewise cubics — Phase 0 decision 2); with it clear the firmware falls back to the (u2-u1)/SEGMENT_T_S forward difference, the flown path. With HAS_HAND clear the firmware ignores index 6 and emits no hand frame.
-SETPOINT_FMT = '<fffffffffffffffffffffffffffffffffffffffffffffffffIQffffffff'
-SETPOINT_SIZE = 240
+SETPOINT_FMT = '<fffffffffffffffffffffffffffffffffffffffffffffffffIQffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffBB'
+SETPOINT_SIZE = 466
 _SETPOINT_STRUCT = struct.Struct(SETPOINT_FMT)
-assert _SETPOINT_STRUCT.size == 240
+assert _SETPOINT_STRUCT.size == 466
 
 @dataclass
 class Setpoint:
@@ -255,15 +275,25 @@ class Setpoint:
     t_origin_us: int = 0
     v2: tuple = field(default_factory=lambda: (0.0,) * 7)
     hand_ff_gain: float = 0.0
+    u3: tuple = field(default_factory=lambda: (0.0,) * 7)
+    u4: tuple = field(default_factory=lambda: (0.0,) * 7)
+    u5: tuple = field(default_factory=lambda: (0.0,) * 7)
+    u6: tuple = field(default_factory=lambda: (0.0,) * 7)
+    v3: tuple = field(default_factory=lambda: (0.0,) * 7)
+    v4: tuple = field(default_factory=lambda: (0.0,) * 7)
+    v5: tuple = field(default_factory=lambda: (0.0,) * 7)
+    v6: tuple = field(default_factory=lambda: (0.0,) * 7)
+    frame_knots: int = 0
+    committed_knots: int = 0
 
     def pack(self) -> bytes:
-        return _SETPOINT_STRUCT.pack(*self.u0, *self.u1, *self.u2, *self.v0, *self.accel, *self.torque_ff, *self.v1, self.flags, self.t_origin_us, *self.v2, self.hand_ff_gain)
+        return _SETPOINT_STRUCT.pack(*self.u0, *self.u1, *self.u2, *self.v0, *self.accel, *self.torque_ff, *self.v1, self.flags, self.t_origin_us, *self.v2, self.hand_ff_gain, *self.u3, *self.u4, *self.u5, *self.u6, *self.v3, *self.v4, *self.v5, *self.v6, self.frame_knots, self.committed_knots)
 
     @classmethod
     def unpack(cls, data: bytes) -> 'Setpoint':
-        vals = _SETPOINT_STRUCT.unpack(data[:240])
+        vals = _SETPOINT_STRUCT.unpack(data[:466])
         it = iter(vals)
-        return cls(tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), next(it), next(it), tuple(next(it) for _ in range(7)), next(it))
+        return cls(tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), next(it), next(it), tuple(next(it) for _ in range(7)), next(it), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), next(it), next(it))
 
 # HeartbeatJ2T: Jetson → Teensy liveness, ~10 Hz.
 HEARTBEAT_J2T_FMT = '<QI'
@@ -325,6 +355,50 @@ class EncoderAge:
         vals = _ENCODER_AGE_STRUCT.unpack(data[:22])
         it = iter(vals)
         return cls(next(it), tuple(next(it) for _ in range(7)))
+
+# StopEvent: One lane-group STOP / refusal / resume edge of the scheduled interp (can-bridge FW 54, U5; I-FW-22 proposed: every STOP, refusal and resume edge is sent within 2 ms of the ISR edge, carrying the stop's final position). Captured in the 500 Hz interp ISR on the tick that takes the edge (the stop curve is evaluated at its duration there, so final_p is exactly what the scheduler will hold), sent to the Jetson on PORT_EVENT by the 1 kHz net task on its next pass and repeated at +2 and +5 ms with the SAME ev_seq (the host deduplicates; a gap in ev_seq is a lost edge). The curve: kind C1 (or flags C1_CURVE) = hand_c1_stop_eval(entry_p, entry_v, t); otherwise stop_eval(entry_p, entry_v, entry_a, stop_d_s, t), t = time since entry_mono_us; IN_HOLD = rest at final_p. REFUSAL and RESUME carry the curve the group was on at the edge (the same entry as its stop event while in STOP), so any one event of a stop is enough. Axis arrays are axis-indexed (legs 0..5, Hand 6); the other group's entries are 0. The HeartbeatT2J keeps carrying every counter as the backstop; sched_stops / sched_hand_c1_stops / sched_refused are the heartbeat's counters snapshotted at the edge. Additive: no existing frame changes.
+STOP_EVENT_FMT = '<IBBBBQQQQfQQffffffffffffffffffffffffffffIIIIIIIIHHII'
+STOP_EVENT_SIZE = 216
+_STOP_EVENT_STRUCT = struct.Struct(STOP_EVENT_FMT)
+assert _STOP_EVENT_STRUCT.size == 216
+
+@dataclass
+class StopEvent:
+    ev_seq: int = 0
+    group: int = 0
+    kind: int = 0
+    flags: int = 0
+    repeat: int = 0
+    entry_wall_us: int = 0
+    entry_mono_us: int = 0
+    isr_mono_us: int = 0
+    tx_mono_us: int = 0
+    stop_d_s: float = 0.0
+    play_t_start_wall_us: int = 0
+    edge_frame_t_start_wall_us: int = 0
+    entry_p: tuple = field(default_factory=lambda: (0.0,) * 7)
+    entry_v: tuple = field(default_factory=lambda: (0.0,) * 7)
+    entry_a: tuple = field(default_factory=lambda: (0.0,) * 7)
+    final_p: tuple = field(default_factory=lambda: (0.0,) * 7)
+    sched_stops: int = 0
+    sched_hand_c1_stops: int = 0
+    sched_refused: int = 0
+    g_stops: int = 0
+    g_refused: int = 0
+    g_resumes: int = 0
+    g_tent_refused: int = 0
+    ev_overflow: int = 0
+    dn_port: tuple = field(default_factory=lambda: (0,) * 2)
+    dn_port_seq_gaps: tuple = field(default_factory=lambda: (0,) * 2)
+
+    def pack(self) -> bytes:
+        return _STOP_EVENT_STRUCT.pack(self.ev_seq, self.group, self.kind, self.flags, self.repeat, self.entry_wall_us, self.entry_mono_us, self.isr_mono_us, self.tx_mono_us, self.stop_d_s, self.play_t_start_wall_us, self.edge_frame_t_start_wall_us, *self.entry_p, *self.entry_v, *self.entry_a, *self.final_p, self.sched_stops, self.sched_hand_c1_stops, self.sched_refused, self.g_stops, self.g_refused, self.g_resumes, self.g_tent_refused, self.ev_overflow, *self.dn_port, *self.dn_port_seq_gaps)
+
+    @classmethod
+    def unpack(cls, data: bytes) -> 'StopEvent':
+        vals = _STOP_EVENT_STRUCT.unpack(data[:216])
+        it = iter(vals)
+        return cls(next(it), next(it), next(it), next(it), next(it), next(it), next(it), next(it), next(it), next(it), next(it), next(it), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), tuple(next(it) for _ in range(7)), next(it), next(it), next(it), next(it), next(it), next(it), next(it), next(it), tuple(next(it) for _ in range(2)), tuple(next(it) for _ in range(2)))
 
 # Diagnostic: Per-axis diagnostics, published on-change (delta over threshold) OR on a 1 Hz heartbeat. One axis per frame.
 DIAGNOSTIC_FMT = '<BBBBBBBBIIffffff'
