@@ -333,7 +333,11 @@ function onReplayState(s) {
  */
 function syncSpanMarkers() {
     const c = mode === 'replay' ? selectedCapture() : null;
-    const stem = c && c.wall_ok !== false ? c.stem : null;
+    const capStem = c && c.wall_ok !== false ? c.stem : null;
+    // BUG-150 (owner answer TKT-108): with no capture selected the span is the WHOLE recording, so the ODrive charts still
+    // show every Throw / Catch in their visible window, past or future of the playhead.
+    const wholeRec = !capStem && mode === 'replay' && replayRange ? replayRange : null;
+    const stem = capStem || (wholeRec ? '\u0000recording:' + wholeRec.t0 + ':' + wholeRec.t1 : null);
     if (stem === spanStem) return;
     spanStem = stem;
     const my = ++spanToken;
@@ -342,7 +346,9 @@ function syncSpanMarkers() {
     let src = null;
     try { src = replayModeRef && typeof replayModeRef.source === 'function' ? replayModeRef.source() : null; } catch { src = null; }
     if (!src) { spanStem = null; return; }
-    scanBallEvents(src, c.t_start, c.t_end, { isCancelled: () => my !== spanToken }).then((evs) => {
+    const t0 = capStem ? c.t_start : wholeRec.t0;
+    const t1 = capStem ? c.t_end : wholeRec.t1;
+    scanBallEvents(src, t0, t1, { isCancelled: () => my !== spanToken }).then((evs) => {
         if (my !== spanToken || evs === null) return;
         setSpanEvents(evs);
     }, () => { if (my === spanToken) spanStem = null; });   // a failed read leaves the playhead-driven markers; retried at the next selection

@@ -80,6 +80,21 @@ def test_imu_charts_load_the_span_markers_per_capture_and_every_chart_draws_them
     assert tc.count("getEventsInRange(") == 1          # one query path for hit-testing and painting, no per-chart opt-in
 
 
+def test_no_capture_selected_scans_the_whole_recording_so_future_markers_still_draw():
+    # BUG-150 (owner answer TKT-108): with no IMU capture selected the span list covers the whole replay range, so an
+    # event later than the playhead but inside an ODrive chart's visible window is in the one query both paint and hit-test use.
+    imu = (JS / "imu-charts.js").read_text()
+    body = imu[imu.index("function syncSpanMarkers() {"):imu.index("function resetSelection() {")]
+    assert "const wholeRec = !capStem && mode === 'replay' && replayRange ? replayRange : null;" in body
+    assert "scanBallEvents(src, t0, t1," in body and "wholeRec.t0" in body and "wholeRec.t1" in body
+    assert "if (!stem) return;" in body               # live mode (no replayRange) still clears and scans nothing
+
+
+def test_whole_recording_span_returns_a_marker_later_than_the_playhead(out):
+    # the harness stores the whole-recording scan with the playhead at the first Throw: later ones come back only via span
+    assert out["futureViaSpan"] is True and out["futureViaRing"] is False
+
+
 def test_top_handle_drag_does_not_unhide_the_odrive_grid_while_the_imu_group_is_shown():
     main = (JS / "main.js").read_text()
     assert "if (!panel.classList.contains('imu-shown')) clearChartGridHidden();" in main
