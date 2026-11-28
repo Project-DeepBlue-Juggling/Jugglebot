@@ -3352,32 +3352,37 @@ TEST_CASE("FW 54 depth gate: a 3/3 frame is accepted; an out-of-range depth is d
   CHECK(s_sq[1].nk == 3); CHECK(s_sq[1].ck == 2);
 }
 
-TEST_CASE("FW 54 TEMPORARY CAP (lifted by U2b): a structurally valid frame deeper than 3 knots is dropped at ingest, never flies") {
-  // U2b lifts SCHED_FRAME_KNOTS_ACCEPT_MAX to SCHED_MAX_FRAME_KNOTS in the same
-  // commit as the leg MAX_DEVIATION reference following the played span and the
-  // tentative-region promotion rule; this case is then rewritten to pin 7/4 accepted.
-  CHECK(SCHED_FRAME_KNOTS_ACCEPT_MAX == 3);
+TEST_CASE("FW 54 accepted depth (U2b lifted the U2a cap): every valid depth 3..7 is queued through ingest, and a 7/4 frame plays its 6T cover") {
+  // U2a held SCHED_FRAME_KNOTS_ACCEPT_MAX at 3 until the leg guard reference
+  // (I-FW-21) and the tentative-region promotion rule (I-FW-20) landed; U2b
+  // lifted it with both, so the cap no longer refuses any structurally valid frame.
+  CHECK(SCHED_FRAME_KNOTS_ACCEPT_MAX == SCHED_MAX_FRAME_KNOTS);
   reset_interp_test();
   seed_hand_encoder();
   const C2Plan P = make_c2_plan(1500.0, 12, 5.0);
   const uint64_t t0 = fake_wall_us() + 10'000u;
   uint16_t seq = 1;
-  for (uint8_t nk = 4; nk <= 7; ++nk) {
+  for (uint8_t nk = 3; nk <= 7; ++nk) {
     for (uint8_t ck = 2; ck <= nk; ++ck) {
       const uint32_t frames = interp_sched_frames();
-      const uint64_t last = interp_last_setpoint_us();
       JbUdp::SetpointPayload x = deep_payload(P, 0, t0, nk, ck);
-      REQUIRE(sched_depth_valid(x.frame_knots, x.committed_knots, x.flags));   // valid, only too deep
+      REQUIRE(sched_depth_valid(x.frame_knots, x.committed_knots, x.flags));
       interp_on_setpoint(seq++, reinterpret_cast<const uint8_t*>(&x), sizeof(x));
-      CHECK(interp_sched_frames() == frames);
-      CHECK(interp_last_setpoint_us() == last);
-      CHECK(s_sq_n == 0);
+      CHECK(interp_sched_frames() == frames + 1);
+      REQUIRE(s_sq_n == 1);
+      CHECK(s_sq[0].nk == nk);
+      CHECK(s_sq[0].ck == ck);
+      s_sq_n = 0;                                                 // drop it: the next depth queues alone
     }
   }
-  for (int j = 0; j < 50; ++j) { interp_isr(); fake_advance(INTERP_PERIOD_US); }
-  CHECK_FALSE(interp_hand_lane_active());
-  CHECK(interp_sched_phase(0) == 0);
-  CHECK(interp_sched_phase(1) == 0);
+  // A 7/4 frame through ingest plays past where a 3-knot frame runs out (70/80 ms).
+  JbUdp::SetpointPayload x = deep_payload(P, 0, t0, 7, 4);
+  interp_on_setpoint(seq++, reinterpret_cast<const uint8_t*>(&x), sizeof(x));
+  write_pos_vel(hand_axis(), (float)P.p[0], 0.0f, fake_mono_us());
+  run_ticks_to(t0 + 120'000u);
+  CHECK(interp_sched_phase(0) == 1);
+  CHECK(interp_sched_phase(1) == 1);
+  CHECK(interp_sched_stops() == 0u);
 }
 
 TEST_CASE("FW 54 fill: a 7/4 payload fills exactly its seven knots per axis (u0..u6, v0..v6) and its depth") {
@@ -3590,4 +3595,306 @@ TEST_CASE("FW 54 N=7 handover: on-time 7-knot successors hand over on the same c
   CHECK(interp_sched_stops() == 0u);
   CHECK(interp_sched_expired() == 0u);
   CHECK(interp_sched_phase(1) == 1);
+}
+
+// ═══ FW 54 U2b: the promotion rule (I-FW-20) and the leg guard reference (I-FW-21) ═══
+// Queue any payload past ingest (the real fill and ordered queue, as queue_deep_frame).
+static void queue_sp(const JbUdp::SetpointPayload& sp) {
+  REQUIRE(sched_depth_valid(sp.frame_knots, sp.committed_knots, sp.flags));
+  SchedFrame f;
+  sched_frame_fill(f, sp, (int64_t)sp.t_origin_us, 0.0f, (sp.flags & 0x4u) != 0);
+  uint8_t n = s_sq_n;
+  REQUIRE(n < SCHED_QUEUE_LEN);
+  uint8_t pos = n;
+  while (pos > 0 && s_sq[pos - 1].t_start_us > f.t_start_us) { s_sq[pos] = s_sq[pos - 1]; --pos; }
+  s_sq[pos] = f;
+  s_sq_n = (uint8_t)(n + 1);
+  atomic_write_u64(&s_last_setpoint_us, micros64());
+}
+// A Legs-only frame (no HAS_HAND): every leg on u = 0.5 + v t, knot k+j at t = (k+j)T,
+// plus `off` on every knot index >= off_from (a re-aim that moved those knots).
+static float leg_knot(int kk, float v, float off, int off_from) {
+  return 0.5f + v * 0.025f * (float)kk + ((kk >= off_from) ? off : 0.0f);
+}
+static JbUdp::SetpointPayload leg_payload(int k, uint64_t t0, uint8_t nk, uint8_t ck, float v,
+                                          float off = 0.0f, int off_from = 1000) {
+  JbUdp::SetpointPayload sp;
+  memset(&sp, 0, sizeof(sp));
+  sp.frame_knots = nk; sp.committed_knots = ck;
+  float* U[7] = { sp.u0, sp.u1, sp.u2, sp.u3, sp.u4, sp.u5, sp.u6 };
+  float* V[7] = { sp.v0, sp.v1, sp.v2, sp.v3, sp.v4, sp.v5, sp.v6 };
+  for (int j = 0; j < nk; ++j)
+    for (int i = 0; i < 6; ++i) { U[j][i] = leg_knot(k + j, v, off, off_from); V[j][i] = v; }
+  sp.flags = 0x3Bu;                                               // HAS_U1|U2|V1|V2|SCHED, no HAS_HAND
+  sp.t_origin_us = t0 + (uint64_t)k * 25'000u;
+  return sp;
+}
+// Armed without an edge (as the FW 37 refusal case): refusals need the output on.
+static void u2b_arm(const C2Plan& P, uint64_t& t0) {
+  reset_interp_test();
+  seed_hand_encoder();
+  t0 = fake_wall_us() + 4'000u;
+  write_pos_vel(hand_axis(), (float)P.p[0], 0.0f, fake_mono_us());
+  s_output_enabled = true;
+  s_output_enabled_prev = true;
+}
+static void u2b_disarm() { s_output_enabled = false; s_output_enabled_prev = false; }
+
+// I-FW-20 on the HAND group. Frame F stamped t0, 7/4: committed knots u0..u3 (to
+// 75 ms), tentative u4..u6. The Hand's committed region plus grace ends at
+// 3T + 20 ms = 95 ms. THE TICK ACROSS THE BOUNDARY: ticks fall every 2 ms from t0,
+// so 94 ms is the last committed tick and 96 ms the first tentative one. What must
+// hold: a successor whose plan moved knots >= 4 (Q, +0.3 rev: a re-aim the stalled
+// stream never delivered) is promoted at 94 ms exactly as FW 53 promotes inside its
+// grace (PLAY, no refusal; the step counted in promo_step, the F2 class), and the
+// same successor at 96 ms is REFUSED: the group stops at once from F's own state at
+// 96 ms, latches, the refused u0 becomes the base command, s_sched_refused and
+// tent_refused move by one. A same-plan successor in the tentative region passes
+// the RESUME test and plays on; with no successor F runs out on its own clock.
+TEST_CASE("FW 54 deep cover (I-FW-20), Hand: committed region accepts, tentative region resume-tests, exhaustion at 6T+grace") {
+  const C2Plan P = make_c2_plan(1500.0, 12, 5.0);
+  C2Plan Q = P;
+  for (int k = 4; k < 64; ++k) Q.p[k] += 0.3;
+  uint64_t t0 = 0;
+  SUBCASE("94 ms: committed region plus grace, a discontinuous successor is promoted (a counted step)") {
+    u2b_arm(P, t0);
+    queue_deep_frame(P, 0, t0, 7, 4);
+    run_ticks_to(t0 + 94'000u);
+    queue_deep_frame(Q, 3, t0, 7, 4);
+    interp_isr();
+    CHECK(interp_sched_phase(1) == 1);
+    CHECK(s_sg[SG_HAND].frame_t_start_us == (int64_t)(t0 + 75'000u));
+    CHECK(interp_sched_refused() == 0u);
+    CHECK(interp_sched_tent_refused(1) == 0u);
+    CHECK(interp_sched_promo_step(1) == 1u);
+    CHECK_FALSE(interp_sched_hold_latched());
+    u2b_disarm();
+  }
+  SUBCASE("96 ms: tentative region, the same successor is refused into a latched stop from F's state") {
+    u2b_arm(P, t0);
+    queue_deep_frame(P, 0, t0, 7, 4);
+    run_ticks_to(t0 + 96'000u);
+    queue_deep_frame(Q, 3, t0, 7, 4);
+    interp_isr();
+    CHECK(interp_sched_phase(1) == 2);
+    CHECK(interp_sched_hold_latched());
+    CHECK(interp_sched_refused() == 1u);
+    CHECK(interp_sched_tent_refused(1) == 1u);
+    CHECK(interp_sched_promo_step(1) == 0u);
+    CHECK(interp_base_pos(HAND_AXIS) == (float)Q.p[3]);           // the refused u0 (the latched Hand guard reads it)
+    CHECK(s_sg[SG_HAND].frame_t_start_us == (int64_t)t0);         // still keyed to F (FW 53 latched hold)
+    CHECK(s_sg[SG_HAND].t0_us == (int64_t)(t0 + 96'000u));        // the stop starts at the refusing tick
+    double pr, vr, ar;
+    plan_ref(P, t0, t0 + 96'000u, pr, vr, ar);
+    CHECK(std::fabs(s_sg[SG_HAND].ep[HAND_AXIS] - pr) < 2e-3);    // ... from F's own state there
+    CHECK(std::fabs(s_sg[SG_HAND].ev[HAND_AXIS] - vr) < 2e-2);
+    CHECK_FALSE(s_sg[SG_HAND].c1_stop);                           // +30 rev/s there: the C2 stop
+    for (const auto& h : run_ticks_to(t0 + 100'000u)) CHECK(h.phase >= 2);
+    // A later discontinuous frame meets FW 53's latched-hold rule (not the tentative one).
+    queue_deep_frame(Q, 4, t0, 7, 4);
+    interp_isr();
+    CHECK(interp_sched_hold_latched());
+    CHECK(interp_sched_refused() == 2u);
+    CHECK(interp_sched_tent_refused(1) == 1u);
+    u2b_disarm();
+  }
+  SUBCASE("120 ms: tentative region, a same-plan successor passes the RESUME test and plays on") {
+    u2b_arm(P, t0);
+    queue_deep_frame(P, 0, t0, 7, 4);
+    run_ticks_to(t0 + 120'000u);
+    queue_deep_frame(P, 4, t0, 7, 4);
+    interp_isr();
+    CHECK(interp_sched_phase(1) == 1);
+    CHECK(s_sg[SG_HAND].frame_t_start_us == (int64_t)(t0 + 100'000u));
+    CHECK(interp_sched_refused() == 0u);
+    CHECK(interp_sched_promo_step(1) == 0u);
+    u2b_disarm();
+  }
+  SUBCASE("no successor: PLAY until the last span's C1 instant, 6T + 14 ms (the Hand moves up at ~68 rev/s there)") {
+    u2b_arm(P, t0);
+    queue_deep_frame(P, 0, t0, 7, 4);
+    for (const auto& h : run_ticks_to(t0 + 164'000u)) if (h.now >= t0) CHECK(h.phase == 1);
+    interp_isr();
+    CHECK(interp_sched_phase(1) == 2);
+    CHECK(s_sg[SG_HAND].c1_stop);
+    CHECK(interp_sched_refused() == 0u);
+    u2b_disarm();
+  }
+}
+
+// I-FW-20 on the LEG group: Legs-only 7/4 frames at 2 rev/s. The Legs' committed
+// region plus grace ends at 3T + 30 ms = 105 ms (104 ms committed, 106 ms tentative).
+// The changed plan moves knots >= 4 by 0.05 rev (> the Legs' RESUME position tolerance).
+TEST_CASE("FW 54 deep cover (I-FW-20), Legs: committed region accepts to 3T + 30 ms, tentative region resume-tests, exhaustion at 6T + 30 ms") {
+  const C2Plan P = make_c2_plan(0.0, 12, 0.0);                    // the Hand is not in these frames
+  uint64_t t0 = 0;
+  auto start = [&]() { u2b_arm(P, t0); queue_sp(leg_payload(0, t0, 7, 4, 2.0f)); };
+  SUBCASE("104 ms: promoted with a counted step") {
+    start();
+    run_ticks_to(t0 + 104'000u);
+    queue_sp(leg_payload(3, t0, 7, 4, 2.0f, 0.05f, 4));
+    interp_isr();
+    CHECK(interp_sched_phase(0) == 1);
+    CHECK(interp_sched_promo_step(0) == 1u);
+    CHECK(interp_sched_refused() == 0u);
+    u2b_disarm();
+  }
+  SUBCASE("106 ms: refused, latched; the refused u0 is the leg guard's reference through the stop") {
+    start();
+    run_ticks_to(t0 + 106'000u);
+    const JbUdp::SetpointPayload q = leg_payload(3, t0, 7, 4, 2.0f, 0.05f, 4);
+    queue_sp(q);
+    interp_isr();
+    CHECK(interp_sched_phase(0) == 2);
+    CHECK(interp_sched_hold_latched());
+    CHECK(interp_sched_refused() == 1u);
+    CHECK(interp_sched_tent_refused(0) == 1u);
+    CHECK(interp_sched_phase(1) == 0);
+    for (int i = 0; i < 6; ++i) CHECK(interp_base_pos(i) == q.u0[i]);
+    run_ticks_to(t0 + 300'000u);
+    CHECK(interp_sched_phase(0) == 3);
+    for (int i = 0; i < 6; ++i) CHECK(interp_base_pos(i) == q.u0[i]);
+    u2b_disarm();
+  }
+  SUBCASE("130 ms: a same-plan successor plays on") {
+    start();
+    run_ticks_to(t0 + 130'000u);
+    queue_sp(leg_payload(4, t0, 7, 4, 2.0f));
+    interp_isr();
+    CHECK(interp_sched_phase(0) == 1);
+    CHECK(interp_sched_refused() == 0u);
+    CHECK(interp_sched_promo_step(0) == 0u);
+    u2b_disarm();
+  }
+  SUBCASE("no successor: PLAY at 178 ms, stopped at 180 ms") {
+    start();
+    run_ticks_to(t0 + 180'000u);
+    CHECK(interp_sched_phase(0) == 1);
+    interp_isr();
+    CHECK(interp_sched_phase(0) >= 2);
+    CHECK(interp_sched_stops() == 1u);
+    CHECK(interp_sched_refused() == 0u);
+    u2b_disarm();
+  }
+}
+
+// A 60 ms- and a 120 ms-late successor at N=7/C=4 (design A.5 ii/iii). F, stamped
+// t0, plays alone through a stall; the newest frame at the stall's end:
+//   60 ms late:  stamped t0 + 75 (k = 3), lands at t0 + 88  (88 < 95: committed + grace);
+//   120 ms late: stamped t0 + 125 (k = 5), lands at t0 + 148 (148 >= 95: tentative).
+// (i) unchanged plan: no STOP, and p, v, a at every tick from 6 ms before the
+//     landing through 10 ms after equal the analytic plan (the same cubic: the
+//     promotion is continuous in all three);
+// (ii) the plan's knots >= 4 moved inside the stall: at 60 ms late the successor
+//     is promoted with a counted step (the committed region: FW 53's grace class,
+//     F2, no STOP); at 120 ms late it is refused into a latched stop at the landing
+//     tick, p and v continuous with F there.
+TEST_CASE("FW 54 late successor at N=7/C=4 (Hand): 60 ms late rides the committed region, 120 ms late is resume-tested") {
+  const C2Plan P = make_c2_plan(1500.0, 12, 5.0);
+  C2Plan Q = P;
+  for (int k = 4; k < 64; ++k) Q.p[k] += 0.3;
+  struct Late { int k; uint64_t land; bool tentative; };
+  const Late cases[] = { {3, 88'000u, false}, {5, 148'000u, true} };
+  for (const Late& c : cases) {
+    for (int changed = 0; changed < 2; ++changed) {
+      CAPTURE(c.k);
+      CAPTURE(changed);
+      uint64_t t0 = 0;
+      u2b_arm(P, t0);
+      queue_deep_frame(P, 0, t0, 7, 4);
+      auto ticks = run_ticks_to(t0 + c.land);
+      queue_deep_frame(changed ? Q : P, c.k, t0, 7, 4);
+      for (const auto& h : run_ticks_to(t0 + c.land + 10'000u)) ticks.push_back(h);
+      if (!changed) {
+        CHECK(interp_sched_phase(1) == 1);
+        CHECK(s_sg[SG_HAND].frame_t_start_us == (int64_t)(t0 + (uint64_t)c.k * 25'000u));
+        CHECK(interp_sched_promo_step(1) == 0u);
+        CHECK(interp_sched_refused() == 0u);
+        CHECK(interp_sched_stops() == 0u);
+        float max_da = 0.0f;
+        int n = 0;
+        for (size_t j = 0; j < ticks.size(); ++j) {
+          const HandTick& h = ticks[j];
+          if (h.now + 6'000u < t0 + c.land) continue;
+          double pr, vr, ar;
+          plan_ref(P, t0, h.now, pr, vr, ar);
+          CHECK(std::fabs(h.p - pr) < 2e-3);
+          CHECK(std::fabs(h.v - vr) < 2e-2);
+          CHECK(std::fabs(h.a - ar) < 1.0);
+          if (n++ > 0) max_da = std::max(max_da, std::fabs(h.a - ticks[j - 1].a));
+        }
+        CHECK(n >= 8);
+        CHECK(max_da < 70.0f);                                    // jerk * 2 ms, as the U2a handover case
+      } else if (!c.tentative) {
+        CHECK(interp_sched_phase(1) == 1);
+        CHECK(interp_sched_promo_step(1) == 1u);
+        CHECK(interp_sched_refused() == 0u);
+        CHECK_FALSE(interp_sched_hold_latched());
+      } else {
+        CHECK(interp_sched_phase(1) >= 2);
+        CHECK(interp_sched_hold_latched());
+        CHECK(interp_sched_refused() == 1u);
+        CHECK(interp_sched_tent_refused(1) == 1u);
+        CHECK(interp_base_pos(HAND_AXIS) == (float)Q.p[c.k]);
+        const HandTick* before = nullptr;
+        const HandTick* at = nullptr;
+        for (const auto& h : ticks) {
+          if (h.now + 2'000u == t0 + c.land) before = &h;
+          if (h.now == t0 + c.land) at = &h;
+        }
+        REQUIRE(before != nullptr);
+        REQUIRE(at != nullptr);
+        CHECK(at->phase == 2);                                    // stopping AT the landing tick
+        CHECK(std::fabs(at->p - before->p - before->v * 0.002f) < 0.01f);
+        CHECK(std::fabs(at->v - before->v) < 1.0f);
+      }
+      u2b_disarm();
+    }
+  }
+}
+
+// I-FW-21 (proposed amendment of I-FW-2): interp_base_pos() is the leg guard's whole
+// input (fault_machine.cpp compares it with the encoder). Legs at 4 rev/s.
+// (a) 3-knot frames, on time and then stalled through span 1, the grace, the stop
+//     and the hold: the reference is the promoted u0 at EVERY tick (FW 53's).
+// (b) one 7/4 frame alone: knot max(k-1, 0) while span k plays, knot 4 through the
+//     last span's grace, kept through STOP and HOLD.
+TEST_CASE("FW 54 leg guard reference (I-FW-21): u0 for every 3-knot instant; knot max(k-1,0) while a 7-knot frame plays span k") {
+  const C2Plan P = make_c2_plan(0.0, 12, 0.0);
+  uint64_t t0 = 0;
+  SUBCASE("3/3: the promoted u0, on time and through a stall (FW 53 bit for bit)") {
+    u2b_arm(P, t0);
+    for (int k = 0; k < 4; ++k) queue_sp(leg_payload(k, t0, 3, 3, 4.0f));
+    int checked = 0;
+    while (fake_wall_us() < t0 + 300'000u) {
+      interp_isr();
+      if (fake_wall_us() >= t0) {
+        const int kp = std::min(3, (int)((fake_wall_us() - t0) / 25'000u));
+        for (int i = 0; i < 6; ++i) CHECK(interp_base_pos(i) == leg_knot(kp, 4.0f, 0.0f, 1000));
+        ++checked;
+      }
+      fake_advance(INTERP_PERIOD_US);
+    }
+    CHECK(checked >= 148);
+    CHECK(interp_sched_phase(0) == 3);                            // ran out at 75 + 80 ms and holds
+    u2b_disarm();
+  }
+  SUBCASE("7/4 alone: the knot before the played span, kept through STOP/HOLD") {
+    u2b_arm(P, t0);
+    queue_sp(leg_payload(0, t0, 7, 4, 4.0f));
+    int checked = 0;
+    while (fake_wall_us() < t0 + 300'000u) {
+      interp_isr();
+      if (fake_wall_us() >= t0) {
+        const int span = std::min(5, (int)((fake_wall_us() - t0) / 25'000u));
+        const int r = std::max(span - 1, 0);
+        for (int i = 0; i < 6; ++i) CHECK(interp_base_pos(i) == leg_knot(r, 4.0f, 0.0f, 1000));
+        ++checked;
+      }
+      fake_advance(INTERP_PERIOD_US);
+    }
+    CHECK(checked >= 148);
+    CHECK(interp_sched_phase(0) == 3);
+    u2b_disarm();
+  }
 }

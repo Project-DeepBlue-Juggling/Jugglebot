@@ -413,8 +413,8 @@ struct SchedFrame {
   float   p[SCHED_MAX_FRAME_KNOTS][NUM_AXES], v[SCHED_MAX_FRAME_KNOTS][NUM_AXES];
   float   torque[NUM_AXES], accel[NUM_AXES];
   float   hand_ff_gain;
-  uint8_t nk;                 // frame_knots, [SCHED_MIN_FRAME_KNOTS, SCHED_FRAME_KNOTS_ACCEPT_MAX]
-  uint8_t ck;                 // committed_knots (FW 54: stored, not yet read; U2b's promotion rule)
+  uint8_t nk;                 // frame_knots, [SCHED_MIN_FRAME_KNOTS, SCHED_FRAME_KNOTS_ACCEPT_MAX (= SCHED_MAX_FRAME_KNOTS)]
+  uint8_t ck;                 // committed_knots: read by the promotion rule (I-FW-20, sched_apply)
   bool    has_hand;
 };
 static SchedFrame s_sq[SCHED_QUEUE_LEN];   // ordered by t_start (index 0 = oldest stamp)
@@ -436,6 +436,8 @@ struct SchedGroup {
   float    hand_ff_gain;
   float    dp_max, dv_max, da_max;                     // promotion continuity, this armed session
   uint32_t promo_over;                                 // over-tolerance promotions (cumulative)
+  uint32_t promo_step;      // FW 54 (F2): PLAY promotions ACCEPTED beyond the RESUME tolerances (committed region; count only)
+  uint32_t tent_refused;    // FW 54 (I-FW-20): promotions refused in the tentative region (a subset of s_sched_refused)
 };
 static SchedGroup s_sg[2];
 static constexpr uint8_t SG_LEGS = 0, SG_HAND = 1;
@@ -463,13 +465,23 @@ static constexpr int64_t sched_exhaust_us(uint8_t first_or_axis, uint8_t nk) {
 static constexpr float sched_s_max(uint8_t first_or_axis) {
   return (first_or_axis >= HAND_AXIS) ? SCHED_S_MAX_HAND : SCHED_S_MAX_LEG;
 }
+// FW 54 (I-FW-20): the end of the playing frame's COMMITTED region plus the
+// group's grace, (ck-1)T + grace. Before it a successor is promoted exactly as FW
+// 53 promotes one (no continuity test); from it on, a successor must pass the
+// RESUME test. Read only when ck < nk: a frame whose knots are all committed (3/3,
+// FW 53's frame) has no tentative region, so FW 53's rule holds bit for bit.
+static constexpr int64_t sched_committed_end_us(uint8_t first_or_axis, uint8_t ck) {
+  return sched_cover_us(ck) + ((first_or_axis >= HAND_AXIS) ? SCHED_GRACE_HAND_US : SCHED_GRACE_LEG_US);
+}
 static constexpr int64_t hand_c1_decide_us(uint8_t nk) { return sched_cover_us(nk) + (int64_t)HAND_C1_STOP_GRACE_US; }   // cover + short grace
 static constexpr int64_t HAND_C1_DECIDE_US = hand_c1_decide_us(SCHED_MIN_FRAME_KNOTS);   // the 3-knot frame's (64 ms)
 static constexpr float   HAND_C1_S = 1.0f + ((float)HAND_C1_STOP_GRACE_US * 1e-6f) / SEGMENT_T_S;  // last-span s there (any nk)
 // The 3-knot instants are FW 53's exactly (behaviour identity at frame_knots = 3).
 static_assert(sched_exhaust_us(HAND_AXIS, 3) == SCHED_EXHAUST_HAND_US && sched_exhaust_us(0, 3) == SCHED_EXHAUST_LEG_US &&
               sched_exhaust_us(HAND_AXIS, 3) == 70'000 && sched_exhaust_us(0, 3) == 80'000 &&
-              hand_c1_decide_us(3) == 64'000 && sched_cover_us(7) == 150'000,
+              hand_c1_decide_us(3) == 64'000 && sched_cover_us(7) == 150'000 &&
+              sched_committed_end_us(HAND_AXIS, 4) == 95'000 && sched_committed_end_us(0, 4) == 105'000 &&
+              sched_committed_end_us(HAND_AXIS, 3) == sched_exhaust_us(HAND_AXIS, 3),
               "FW 54 cover arithmetic: 3 knots = FW 53's 50/70/80/64 ms; 7 knots = 150 ms of plan");
 
 // Counters (census idiom: cumulative, single writer, consumer differences).
@@ -842,8 +854,35 @@ static void sched_eval_axis(const SchedGroup& g, uint8_t i, int64_t now, float& 
 // faster than HAND_C1_STOP_MIN_UP_VEL_RPS enters the C1 stop at that instant
 // instead (see hand_c1_stop_eval). The check repeats each tick until exhaustion
 // but reads the same fixed instant, so its answer cannot change.
+// FW 54 (I-FW-21, proposed amendment of I-FW-2): the LEG MAX_DEVIATION reference
+// (s_base_pos[0..5] = interp_base_pos(), read by fault_machine.cpp's leg guard)
+// follows the playing frame: while span k is played it is knot max(k-1, 0) of the
+// frame, i.e. u0 through spans 0 and 1 (FW 53's whole 3-knot cover, grace and
+// stop), then the start knot of the span BEFORE the one being played. It stays
+// "a knot of the incoming plan against the encoder", and its staleness behind the
+// command never exceeds FW 53's own (one span start + up to 2T + grace of play:
+// at most 80 ms on the legs, the same instant FW 53's u0 reaches at 3-knot
+// exhaustion). At frame_knots = 3 the index is always 0, so the reference is the
+// promoted u0 at every instant, bit-identical to FW 53 (on-time or late).
+// Why not the start knot of the span being played (the design's A.3 wording):
+// at 3/3 it moves the reference from u0 to u1 during a late successor (span 1 and
+// the grace), which loosens the guard by |u1-u0| (v x 25 ms) against a Leg running
+// AHEAD of its plan; the lag-one index never differs from FW 53 at 3/3. In STOP /
+// HOLD the reference stays where PLAY left it; a refusal overwrites it with the
+// refused u0 (the latched-hold rule), a promotion with the new u0. Legs only: the
+// Hand guard reads the interpolated command (and the refused u0 while latched).
+static void leg_guard_ref_follow(const SchedGroup& g, int64_t now) {
+  int64_t el = now - g.t0_us;
+  if (el < 0) el = 0;
+  int64_t span = el / SCHED_SEG_US;
+  if (span > (int64_t)g.nk - 2) span = (int64_t)g.nk - 2;   // the grace continues the last span
+  const uint8_t r = (span >= 1) ? (uint8_t)(span - 1) : (uint8_t)0;
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) s_base_pos[i] = g.p[r][i];
+}
+
 static void sched_advance(SchedGroup& g, uint8_t first, uint8_t last, int64_t now, float A, float J) {
   const uint8_t L = (uint8_t)(g.nk - 2);   // the playing frame's last span: knots L, L+1
+  if (first == 0 && g.phase == SCHED_PLAY) leg_guard_ref_follow(g, now);   // I-FW-21 (before any exhaustion below)
   if (first == HAND_AXIS && g.phase == SCHED_PLAY && (now - g.t0_us) >= hand_c1_decide_us(g.nk)) {
     bool fast_up = true;
     for (uint8_t i = first; i < last; ++i) {
@@ -891,6 +930,38 @@ static void sched_advance(SchedGroup& g, uint8_t first, uint8_t last, int64_t no
     }
     g.phase = SCHED_HOLD;
   }
+}
+
+// FW 54 (I-FW-20): a promotion refused in the TENTATIVE region stops the PLAYING
+// group at once, from the playing frame's own state at t_e (the handover instant
+// sched_apply measured against), with the stop the group would take at
+// exhaustion: the Hand's C1 stop when every hand axis there moves up faster than
+// HAND_C1_STOP_MIN_UP_VEL_RPS (the BUG-55 rule, judged on the state the stop
+// starts from), else the C2 stop. Not an exhaustion, so s_sched_stops and the
+// STOP record do not move; the caller counts the refusal.
+static void sched_stop_now(SchedGroup& g, uint8_t first, uint8_t last, int64_t t_e) {
+  for (uint8_t i = first; i < last; ++i) sched_eval_axis(g, i, t_e, g.ep[i], g.ev[i], g.ea[i]);
+  bool fast_up = (first == HAND_AXIS);
+  for (uint8_t i = first; i < last && fast_up; ++i) if (!(g.ev[i] > HAND_C1_STOP_MIN_UP_VEL_RPS)) fast_up = false;
+  if (fast_up) {
+    float D = 0.0f;
+    for (uint8_t i = first; i < last; ++i) {
+      const float Di = hand_c1_stop_duration(g.ev[i], SCHED_STOP_ACCEL_HAND_RPS2, SCHED_STOP_JERK_HAND_RPS3);
+      if (Di > D) D = Di;
+    }
+    g.stop_D = D;
+    g.c1_stop = true;
+  } else {
+    const bool hand = (first == HAND_AXIS);
+    bool capped = false;
+    g.stop_D = stop_duration(g, first, last,
+                             hand ? SCHED_STOP_ACCEL_HAND_RPS2 : SCHED_STOP_ACCEL_LEG_RPS2,
+                             hand ? SCHED_STOP_JERK_HAND_RPS3 : SCHED_STOP_JERK_LEG_RPS3, capped);
+    if (capped) ++s_sched_stop_capped;
+    g.c1_stop = false;
+  }
+  g.t0_us = t_e;
+  g.phase = SCHED_STOP;
 }
 
 static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8_t last,
@@ -966,6 +1037,24 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
     }
     const bool over      = (dp > tol_p) || (dv > tol_v) || (da > tol_a);          // diagnostic (counted)
     const bool resume_ok = (dp <= rtol_p) && (dv <= rtol_v) && (da <= rtol_a);   // accept out of stop/hold
+    // FW 54 (I-FW-20) PROMOTION RULE. While the playing frame is inside its
+    // committed region plus grace (t_cmp - t0 < (ck-1)T + grace) a successor is
+    // promoted as FW 53 promotes one. From there on (its tentative spans and the
+    // final grace) the plan the frame plays may no longer be the planner's, so a
+    // successor must pass the RESUME test; one that does not stops the group at
+    // once from its current state and LATCHES with the FW 53 refusal semantics
+    // (s_base_pos = the refused u0, heartbeat bit 15, s_sched_refused), exactly as
+    // if it had met a stop. ck == nk (every 3/3 frame) never enters this branch.
+    const bool tentative = (g.phase == SCHED_PLAY) && (g.ck < g.nk) &&
+                           (t_cmp - g.t0_us) >= sched_committed_end_us(first, g.ck);
+    if (tentative && !resume_ok && out_en) {
+      sched_stop_now(g, first, last, t_cmp);
+      g.latched = true;
+      ++s_sched_refused;
+      ++g.tent_refused;
+      for (uint8_t i = first; i < last; ++i) s_base_pos[i] = f.p[0][i];
+      return;
+    }
     if (g.phase != SCHED_PLAY && !resume_ok && out_en) {
       // The latched hold (see the block comment): keep holding, stay loud.
       g.latched = true;
@@ -978,6 +1067,10 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
       if (dv > g.dv_max) g.dv_max = dv;
       if (da > g.da_max) g.da_max = da;
       if (over) ++g.promo_over;
+      // FW 54 (F2): a PLAY promotion accepted although it fails the RESUME test,
+      // i.e. a spliced successor promoted with a step inside the committed region
+      // plus grace (FW 53 accepts these too). Count only: behaviour is unchanged.
+      if (g.phase == SCHED_PLAY && !resume_ok) ++g.promo_step;
     }
     if (g.phase != SCHED_PLAY) ++s_sched_resumes;
   } else if (g.active && g.restart && first == 0 && counts) {
@@ -1159,10 +1252,10 @@ void interp_on_setpoint(uint16_t seq, const uint8_t* payload, uint16_t len) {
   // An out-of-range declaration is a malformed frame: DROPPED WHOLE exactly like
   // the non-finite frame below (no counter beyond the rx ledger's remainder; does
   // NOT feed the staleness clock or the seq high-water). So is a frame deeper
-  // than this image accepts (SCHED_FRAME_KNOTS_ACCEPT_MAX, canbridge_config.h):
-  // until U2b moves the leg guard reference and lands the tentative-region
-  // promotion rule, a deep frame must never fly, and a stream of them starves
-  // into SETPOINT_STALE loudly rather than play 3 of its knots silently.
+  // than this image accepts (SCHED_FRAME_KNOTS_ACCEPT_MAX, canbridge_config.h;
+  // SCHED_MAX_FRAME_KNOTS since U2b, so today this second test cannot fire: it
+  // stays as the one place a future lower cap would act, starving a stream of
+  // too-deep frames into SETPOINT_STALE loudly rather than playing 3 knots).
   const uint8_t nk = sp.frame_knots;
   if (!sched_depth_valid(nk, sp.committed_knots, sp.flags)) return;
   if (nk > SCHED_FRAME_KNOTS_ACCEPT_MAX) return;
@@ -2425,7 +2518,8 @@ static void hand7_print_status() {
                 " dev_cmd=%.4f dev_fb=%.4f"
                 " sched=%s promo_dp=%.5f promo_dv=%.4f promo_da=%.3f promo_over=%lu"
                 " stops=%lu refused=%lu expired=%lu demoted=%lu xfer=%lu held=%lu"
-                " tau=%.4f tau_max=%.4f ks=%.3f fade=%.2f tclamp=%lu tfade=%lu drain=%lu\n",
+                " tau=%.4f tau_max=%.4f ks=%.3f fade=%.2f tclamp=%lu tfade=%lu drain=%lu"
+                " pstep=%lu/%lu tref=%lu/%lu\n",
                 s_hand_dev_guard_armed ? "ARMED" : "observe",
                 s_hand_active ? "active" : "idle",
                 (unsigned long)s_hand_sent,
@@ -2447,7 +2541,10 @@ static void hand7_print_status() {
                 (unsigned long)s_sched_held_offset,  // FW 52 (BUG-99 D3)
                 (double)s_hand_tau_cmd, (double)s_hand_tau_max_abs, (double)s_hand_ff_ks,
                 (double)s_hand_ff_fade, (unsigned long)s_hand_tau_clamp_ticks,
-                (unsigned long)s_hand_tau_fade_ticks, (unsigned long)s_hand_drain_frames);
+                (unsigned long)s_hand_tau_fade_ticks, (unsigned long)s_hand_drain_frames,
+                // FW 54, hand/legs: F2 steps accepted in the committed region; I-FW-20 tentative refusals
+                (unsigned long)s_sg[SG_HAND].promo_step, (unsigned long)s_sg[SG_LEGS].promo_step,
+                (unsigned long)s_sg[SG_HAND].tent_refused, (unsigned long)s_sg[SG_LEGS].tent_refused);
 }
 
 // Zero every counter and residual the [hand7] line prints, so a stage can be
@@ -2477,6 +2574,7 @@ void interp_hand_counters_reset() {
   // FW 22: the scheduled-playback fields the [hand7] line prints.
   s_sg[SG_HAND].dp_max = 0.0f; s_sg[SG_HAND].dv_max = 0.0f; s_sg[SG_HAND].da_max = 0.0f;
   s_sg[SG_HAND].promo_over = 0;
+  for (uint8_t gi = 0; gi < 2; ++gi) { s_sg[gi].promo_step = 0; s_sg[gi].tent_refused = 0; }   // FW 54: printed on [hand7]
   s_sched_stops = 0; s_sched_hand_c1_stops = 0; s_sched_refused = 0; s_sched_expired = 0; s_sched_demoted = 0;
   s_sched_mode_xfers = 0;   // FW 50: printed on [hand7], so `hand7 reset` zeroes it
   s_sched_held_offset = 0;  // FW 52: printed on [hand7] too
@@ -2516,6 +2614,8 @@ void     interp_sched_promo_max(uint8_t g, float* dp, float* dv, float* da) {
   if (da) *da = s_sg[k].da_max;
 }
 uint32_t interp_sched_promo_over(uint8_t g) { return s_sg[(g > 1) ? 1 : g].promo_over; }
+uint32_t interp_sched_promo_step(uint8_t g) { return s_sg[(g > 1) ? 1 : g].promo_step; }
+uint32_t interp_sched_tent_refused(uint8_t g) { return s_sg[(g > 1) ? 1 : g].tent_refused; }
 uint32_t interp_sched_frames()   { return s_sched_frames; }
 uint32_t interp_sp_seq_drops()   { return s_sp_seq_drops; }
 uint32_t interp_sp_no_hand()     { return s_sp_no_hand; }

@@ -2330,3 +2330,114 @@ TEST_CASE("FW 53: an unblocked stow still starts in the reconnect tick, and neve
   fault_step();                                  // reconnect tick
   CHECK(s_stowing);
 }
+
+// =============================================================================
+//  FW 54 U2b, I-FW-21 (proposed amendment of I-FW-2): the leg MAX_DEVIATION
+//  reference follows the played span (knot max(k-1, 0) of the playing frame).
+//  End to end: real ISR ticks, the REAL fault_step() leg guard every 2 ms tick
+//  (stricter than its 10 Hz poll), MAX_DEVIATION_REV unchanged. Leg 0 only.
+// =============================================================================
+static void fw54_arm_leg0() {
+  reset_all();
+  fake_set_clock(10'000'000, 10'000'000);
+  fault_set_mpc_active(true);
+  axes[0].heartbeat_seen = true;
+  stamp_hb(0);
+  axes[0].pos_rev = 0.0f;
+  axes[0].vel_rps = 0.0f;
+  axes[0].pos_timestamp_us = fake_mono_us();
+  fake_set_udp_last_rx_us(fake_mono_us());
+}
+// Queue a Legs-only 7/4 frame stamped t_start, knot j at knots[j] (velocity v), past ingest.
+static void fw54_queue_legs(uint64_t t_start, const float knots[7], float v) {
+  JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp));
+  sp.frame_knots = 7; sp.committed_knots = 4; sp.flags = 0x3Bu; sp.t_origin_us = t_start;
+  float* U[7] = { sp.u0, sp.u1, sp.u2, sp.u3, sp.u4, sp.u5, sp.u6 };
+  float* V[7] = { sp.v0, sp.v1, sp.v2, sp.v3, sp.v4, sp.v5, sp.v6 };
+  for (int j = 0; j < 7; ++j) for (int i = 0; i < NUM_LEGS; ++i) { U[j][i] = knots[j]; V[j][i] = v; }
+  REQUIRE(sched_depth_valid(sp.frame_knots, sp.committed_knots, sp.flags));
+  SchedFrame f;
+  sched_frame_fill(f, sp, (int64_t)t_start, 0.0f, false);
+  uint8_t n = s_sq_n, pos = n;
+  REQUIRE(n < SCHED_QUEUE_LEN);
+  while (pos > 0 && s_sq[pos - 1].t_start_us > f.t_start_us) { s_sq[pos] = s_sq[pos - 1]; --pos; }
+  s_sq[pos] = f;
+  s_sq_n = (uint8_t)(n + 1);
+  atomic_write_u64(&s_last_setpoint_us, micros64());
+}
+// One 2 ms tick: the ISR, the encoder (following the command, or held), a fresh
+// link and heartbeat, then (if poll) the fault task's guard.
+static uint64_t s_fw54_t0 = 0;   // the followed plan: u = v (t - t0)
+static float    s_fw54_v  = 0.0f;
+static void fw54_tick(bool follow, bool poll) {
+  interp_isr();
+  if (follow) {   // perfect tracking of the constant-velocity plan (the guard reads the encoder, not the TX path)
+    const int64_t el = (int64_t)fake_wall_us() - (int64_t)s_fw54_t0;
+    axes[0].pos_rev = (el > 0) ? s_fw54_v * (float)((double)el * 1e-6) : 0.0f;
+  }
+  axes[0].pos_timestamp_us = fake_mono_us();
+  stamp_hb(0);
+  fake_set_udp_last_rx_us(fake_mono_us());
+  if (poll) fault_step();
+  fake_advance(INTERP_PERIOD_US);
+}
+
+TEST_CASE("FW 54 I-FW-21: a runaway 7-knot frame still trips MAX_DEVIATION at the same threshold, on its first span and on a later one") {
+  const float far[7] = { 1.2f, 1.2f, 1.2f, 1.2f, 1.2f, 1.2f, 1.2f };   // every knot 1.2 rev > MAX_DEVIATION_REV from the encoder
+  SUBCASE("polled on span 0") {
+    fw54_arm_leg0();
+    fw54_queue_legs(fake_wall_us(), far, 0.0f);
+    fw54_tick(false, true);
+    CHECK(fault_state() == JbUdp::FaultState::MAX_DEVIATION);
+  }
+  SUBCASE("first polled on span 4 (the reference is knot 3, still the runaway plan)") {
+    fw54_arm_leg0();
+    const uint64_t t0 = fake_wall_us();
+    fw54_queue_legs(t0, far, 0.0f);
+    while (fake_wall_us() < t0 + 110'000u) fw54_tick(false, false);
+    CHECK(interp_base_pos(0) == 1.2f);
+    fw54_tick(false, true);
+    CHECK(fault_state() == JbUdp::FaultState::MAX_DEVIATION);
+  }
+  SUBCASE("a stuck leg under a plan walking away trips once the reference knot is 1.2 rev out (FW 53's u0 = 0 never would)") {
+    fw54_arm_leg0();
+    const uint64_t t0 = fake_wall_us();
+    const float ramp[7] = { 0.0f, 0.3f, 0.6f, 0.9f, 1.2f, 1.5f, 1.8f };   // 12 rev/s; the encoder held at 0
+    fw54_queue_legs(t0, ramp, 12.0f);
+    while (fake_wall_us() < t0 + 124'000u) {
+      fw54_tick(false, true);
+      REQUIRE(fault_state() != JbUdp::FaultState::MAX_DEVIATION);   // reference knots 0..3 (<= 0.9 rev)
+    }
+    fw54_tick(false, true);                                           // 124 ms: still span 4, reference knot 3
+    CHECK(fault_state() != JbUdp::FaultState::MAX_DEVIATION);
+    fw54_tick(false, true);                                           // 126 ms: span 5, reference knot 4 = 1.2 rev
+    CHECK(fault_state() == JbUdp::FaultState::MAX_DEVIATION);
+  }
+}
+
+TEST_CASE("FW 54 I-FW-21: a Leg at 8 rev/s riding a 7-knot frame through a 150 ms-late successor never false-trips (u0 would have at 1.18 rev)") {
+  fw54_arm_leg0();
+  const uint64_t t0 = fake_wall_us() + 4'000u;
+  float k0[7], k5[7];
+  for (int j = 0; j < 7; ++j) { k0[j] = 0.2f * (float)j; k5[j] = 0.2f * (float)(5 + j); }   // 8 rev/s, knot every 25 ms
+  s_fw54_t0 = t0; s_fw54_v = 8.0f;                                    // the encoder tracks the plan exactly
+  fw54_queue_legs(t0, k0, 8.0f);
+  float worst = 0.0f;
+  while (fake_wall_us() < t0 + 148'000u) {
+    fw54_tick(true, true);
+    REQUIRE(fault_state() != JbUdp::FaultState::MAX_DEVIATION);
+    if (fake_wall_us() > t0) worst = std::max(worst, std::fabs(interp_base_pos(0) - axes[0].pos_rev));
+  }
+  // FW 53's reference (the promoted u0 = 0) against the encoder here: past the threshold.
+  CHECK(std::fabs(k0[0] - axes[0].pos_rev) > MAX_DEVIATION_REV);
+  // The successor stamped t0 + 125 lands at t0 + 148 (tentative region, same plan: accepted).
+  fw54_queue_legs(t0 + 125'000u, k5, 8.0f);
+  while (fake_wall_us() < t0 + 300'000u) {
+    fw54_tick(true, true);
+    REQUIRE(fault_state() != JbUdp::FaultState::MAX_DEVIATION);
+    worst = std::max(worst, std::fabs(interp_base_pos(0) - axes[0].pos_rev));
+  }
+  CHECK(interp_sched_refused() == 0u);
+  CHECK(interp_sched_phase(0) == 1);                                  // the successor still plays
+  CHECK(worst < 0.66f);                                               // <= 8 rev/s x (2T + 30 ms) = 0.64 rev (+ a tick)
+}

@@ -218,6 +218,8 @@ uint8_t  interp_sched_phase(uint8_t group);
 bool     interp_sched_hold_latched();            // either group refusing a discontinuous resume
 void     interp_sched_promo_max(uint8_t group, float* dp, float* dv, float* da);   // session max
 uint32_t interp_sched_promo_over(uint8_t group);
+uint32_t interp_sched_promo_step(uint8_t group);     // FW 54 (F2): PLAY promotions accepted beyond the RESUME tolerances (cumulative; console only)
+uint32_t interp_sched_tent_refused(uint8_t group);   // FW 54 (I-FW-20): tentative-region refusals (cumulative; subset of interp_sched_refused)
 uint32_t interp_sched_frames();      // accepted as scheduled (cumulative)
 uint32_t interp_sp_seq_drops();      // FW 40: setpoints dropped by the monotonic-seq guard (cumulative)
 uint32_t interp_sp_no_hand();        // FW 40: setpoints parsed with HAS_HAND clear (cumulative)

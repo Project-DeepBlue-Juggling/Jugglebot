@@ -217,7 +217,7 @@ struct SetpointPayload {
   float v4[7];  // Exact velocity at the u4 knot (rev/s); valid iff frame_knots > 4 (v15, FW 54 deep cover)
   float v5[7];  // Exact velocity at the u5 knot (rev/s); valid iff frame_knots > 5 (v15, FW 54 deep cover)
   float v6[7];  // Exact velocity at the u6 knot (rev/s); valid iff frame_knots > 6 (v15, FW 54 deep cover)
-  uint8_t frame_knots;  // Knots this frame carries, MANDATORY on every frame, in [3, 7] (v15): u0..u[frame_knots-1] and v0..v[frame_knots-1] are the plan; a frame deeper than 3 also needs HAS_U1|HAS_U2|HAS_V1|HAS_V2. Out of range: dropped whole like a non-finite frame. FW 54 also drops frame_knots > SCHED_FRAME_KNOTS_ACCEPT_MAX (3 until the deep-cover promotion rule and the leg-guard reference land)
+  uint8_t frame_knots;  // Knots this frame carries, MANDATORY on every frame, in [3, 7] (v15): u0..u[frame_knots-1] and v0..v[frame_knots-1] are the plan; a frame deeper than 3 also needs HAS_U1|HAS_U2|HAS_V1|HAS_V2. Out of range: dropped whole like a non-finite frame. FW 54 accepts every depth up to SCHED_FRAME_KNOTS_ACCEPT_MAX (7 since U2b: the deep-cover promotion rule I-FW-20 and the leg-guard reference I-FW-21)
   uint8_t committed_knots;  // Leading knots the planner guarantees never to change once published, MANDATORY on every frame, in [2, frame_knots] (v15); the rest are tentative
 };
 static_assert(sizeof(SetpointPayload) == 466, "SetpointPayload size drift");
