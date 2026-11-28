@@ -88,4 +88,4 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
 ## Questions a Sitting can answer
 
-- TKT-110 BUG-75: refused second re-aims cost no Catch in the logs; close it as accepted, decline them before the solve, or measure the wasted solve first? (parent BUG-75)
+- none
