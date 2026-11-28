@@ -597,13 +597,13 @@ def test_the_learner_lateral_authority_parameter_defaults_to_thirty():
     assert node.get_parameter('learner_lateral_authority_mm').value == 30.0
 
 
-def test_the_catch_outward_authority_parameter_defaults_to_ten_and_plumbs():
-    """2026-10-12: outward tracker re-aims are capped at 10 mm (replay: passes
-    with >= 2 % margin to 10 mm, refuses at the symmetric 20 mm); the helper
-    returns metres and floors a negative value at 0."""
+def test_the_catch_outward_authority_parameter_defaults_to_15_and_plumbs():
+    """BUG-163 (owner, 2026-11-29): the default outward authority is 15 mm (10
+    before; the 2026-10-12 replay passed to 10 mm); the helper returns metres
+    and floors a negative value at 0."""
     node, _client = _node_with_client()
-    assert node.get_parameter('catch_outward_authority_mm').value == 10.0
-    assert node._catch_outward_authority_m() == pytest.approx(0.010)
+    assert node.get_parameter('catch_outward_authority_mm').value == 15.0
+    assert node._catch_outward_authority_m() == pytest.approx(0.015)
     node._params['catch_outward_authority_mm'] = -5.0
     assert node._catch_outward_authority_m() == 0.0
 

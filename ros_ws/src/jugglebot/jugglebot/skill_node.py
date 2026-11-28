@@ -1459,8 +1459,10 @@ class SkillNode(Node):
         # and 2 of the 2026-10-11 sitting's 3 LIMIT refusals were exactly that;
         # offline replay (q_drive) passes with >= 2 % margin to 10 mm, fails
         # at 20. Inward re-aims keep the full authority. >= the lateral
-        # authority = symmetric (no effect).
-        self.declare_parameter('catch_outward_authority_mm', 10.0)
+        # authority = symmetric (no effect). 2026-11-29 (BUG-163, owner): the
+        # default is 15 and a value above 15 is REFUSED at nomination
+        # (executor.CATCH_OUTWARD_AUTHORITY_CAP_MM), never clamped.
+        self.declare_parameter('catch_outward_authority_mm', 15.0)
         # How far (mm) a CATCH aim -- the dispatch prior or a tracker re-aim
         # -- may move the landing INWARD, toward the pattern's other site,
         # about the schedule's landing (executor.catch_inward_authority_m;
@@ -4882,6 +4884,12 @@ class SkillNode(Node):
         ws = self._workspace_refusal(config)
         if ws is not None:
             return SimpleNamespace(ok=False, summary=ws, lines=[ws],
+                                   report=None, seconds=0.0)
+        # BUG-163: an outward authority above the cap is refused, not clamped
+        raw_out = float(self.get_parameter('catch_outward_authority_mm').value)
+        auth = ex.outward_authority_refusal(raw_out)
+        if auth is not None:
+            return SimpleNamespace(ok=False, summary=auth, lines=[auth],
                                    report=None, seconds=0.0)
         t0 = time.perf_counter()
         try:

@@ -529,3 +529,37 @@ def test_accept_never_walks_the_aim_figure_and_the_service_does_not_while_busy()
                       lambda *a, **k: walked.append(1)):
         res = _nominate_req(node, 'hop,apex_m=0.9,separation_mm=250')
     assert walked == [] and 'unavailable' in res.message
+
+
+def test_the_outward_authority_above_15_is_refused_at_nomination_and_15_is_accepted():
+    """BUG-163 (owner, 2026-11-29): the cap is the one executor constant; a
+    live ``catch_outward_authority_mm`` above it is REFUSED (reason string,
+    no solve), never clamped; exactly 15 passes the check and reaches the
+    nomination."""
+    from jugglebot.motion.skills import executor as ex
+    assert ex.CATCH_OUTWARD_AUTHORITY_CAP_MM == 15.0
+    assert ex.LAUNCH_LATERAL_AUTHORITY_MM['catch_outward_authority_mm'] == 15.0
+    assert ex.outward_authority_refusal(15.0) is None
+    assert ex.outward_authority_refusal(15.01) is not None
+    nom.clear_cache()
+    node, _client = _ready_node('auth_cap')
+    cfg = node._nomination_config('hop', 0.9, 250.0, 0.27)
+    solved = []
+    real = nom.nominate
+
+    def spy(*a, **kw):
+        solved.append(1)
+        return real(*a, **kw)
+    with patch.object(sn.nom, 'nominate', spy):
+        node._params['catch_outward_authority_mm'] = 25.0
+        res = node._nominate(cfg)
+        assert not res.ok and solved == []
+        assert 'catch_outward_authority_mm' in res.summary
+        assert '25.0 mm is above the 15 mm cap' in res.summary
+        accept = sn.SkillNode._nominate_at_accept(node, 'hop', 0.9, 250.0, 0.27)
+        assert accept is not None and not accept.success
+        assert 'above the 15 mm cap' in accept.message and solved == []
+        node._params['catch_outward_authority_mm'] = 15.0
+        res = node._nominate(cfg)
+        assert solved == [1]
+        assert 'above the 15 mm cap' not in res.summary

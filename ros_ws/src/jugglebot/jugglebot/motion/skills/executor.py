@@ -422,9 +422,34 @@ AIM_SCHEDULE_LEARNED = 'schedule:learned'
 #: drift from it (``skill_node`` imports rclpy, so it cannot import this).
 LAUNCH_LATERAL_AUTHORITY_MM = {
     'learner_lateral_authority_mm': 30.0,
-    'catch_outward_authority_mm': 10.0,
+    'catch_outward_authority_mm': 15.0,
     'catch_inward_authority_mm': 35.0,
 }
+
+
+#: The largest Catch outward authority (mm) a nomination accepts; a larger
+#: ``catch_outward_authority_mm`` is REFUSED at nomination (never clamped).
+#: BUG-163 (owner decision 2026-11-29): a late Catch re-aim (30.8 mm, clamped
+#: from 51.5) at 25 mm outward authority passed every Leg limit yet lifted
+#: Leg 1 off its Base joint (realized Leg acc 5015 mm/s^2), and 10 mm
+#: authority had a near-miss at 5754 mm/s^2; the benign envelope at 15 mm is
+#: a Leg acc of at most 4394 mm/s^2.  Paired with the 4500 mm/s^2 launch Leg
+#: acceleration Sitting limit (``hardware_config.yaml``).
+CATCH_OUTWARD_AUTHORITY_CAP_MM = 15.0
+
+
+def outward_authority_refusal(outward_mm: float) -> Optional[str]:
+    """One-line refusal reason when ``outward_mm`` exceeds
+    :data:`CATCH_OUTWARD_AUTHORITY_CAP_MM`, else ``None``.  Exactly the cap
+    is accepted."""
+    if float(outward_mm) > CATCH_OUTWARD_AUTHORITY_CAP_MM + 1e-9:
+        return ('catch_outward_authority_mm %.1f mm is above the %.0f mm cap '
+                '(BUG-163: a larger outward Catch re-aim can lift a Leg off '
+                'its Base joint while passing every Leg limit); set it to '
+                '%.0f or less'
+                % (float(outward_mm), CATCH_OUTWARD_AUTHORITY_CAP_MM,
+                   CATCH_OUTWARD_AUTHORITY_CAP_MM))
+    return None
 
 
 def _aim_dependent_refusal(code) -> bool:

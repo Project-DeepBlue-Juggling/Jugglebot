@@ -2,9 +2,9 @@
 id: BUG-163
 kind: bug
 title: 'A Catch re-aim that passes every Leg limit can lift a Leg off the Base: the gate checks along-Leg motion, not the load at the Base joint'
-status: inbox
+status: complete
 created: '2026-11-29'
-updated: '2026-11-28T14:23:56Z'
+updated: '2026-11-28T18:13:54Z'
 owners: []
 priority: high
 effort: m
@@ -17,6 +17,7 @@ blocked_by: []
 links:
 - bug-two-ball-columns-runs-end-on-a-missed-catch-of-ball-2-with
 - logbook/2026-11-28-sitting-debrief-evening.md
+- logbook/2026-11-29-catch-authority-15-and-leg-acc-4500.md
 parent: learner-generalisation
 filed_by: claude
 ---

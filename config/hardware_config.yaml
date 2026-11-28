@@ -918,7 +918,10 @@ trajectory_op:
   # 600/8000/200000 and the acceleration ceiling 5000 -> 10000. The box was re-swept
   # as one full round plus a byte-for-byte spot check (owner, 2026-11-03).
   leg_vel_limit_mmps: 600.0        # Session leg velocity limit {mm/s} at launch (set_limits to change)
-  leg_acc_limit_mmps2: 8000.0      # Session leg acceleration limit {mm/s^2} at launch
+  # BUG-163 (owner, 2026-11-29): 8000 -> 4500. A late Catch re-aim at 25 mm outward authority
+  # passed every limit yet lifted Leg 1 off its Base joint at a realized Leg acc of 5015 mm/s^2
+  # (near-miss 5754 at 10 mm); the benign envelope at 15 mm is <= 4394.
+  leg_acc_limit_mmps2: 4500.0      # Session leg acceleration limit {mm/s^2} at launch
   leg_jerk_limit_mmps3: 200000.0   # Session leg jerk limit {mm/s^3} at launch — the binding constraint
   # Ceilings OPENED 280/4000/200000 → 5000/5000/200000 (2026-07-16, operator decision):
   # they are now ADMINISTRATIVE clamps, deliberately ABOVE both the drive-trackable

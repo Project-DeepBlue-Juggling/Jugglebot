@@ -607,7 +607,7 @@ def test_shipped_trajectory_defaults_are_the_r5_working_point():
     -1.0 (defer-to-config): without it the YAML gain is unreachable by
     default-constructed requests (the 2026-07-17 lesson)."""
     assert hw.JB_TRAJ_LEG_VEL_LIMIT_MMPS == pytest.approx(600.0)
-    assert hw.JB_TRAJ_LEG_ACC_LIMIT_MMPS2 == pytest.approx(8000.0)
+    assert hw.JB_TRAJ_LEG_ACC_LIMIT_MMPS2 == pytest.approx(4500.0)  # BUG-163
     assert hw.JB_TRAJ_LEG_JERK_LIMIT_MMPS3 == pytest.approx(200000.0)
     assert hw.JB_TRAJ_LEAN_GAIN == pytest.approx(0.6)
     import re
