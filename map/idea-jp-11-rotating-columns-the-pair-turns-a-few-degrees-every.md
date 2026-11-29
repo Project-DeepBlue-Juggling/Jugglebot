@@ -44,7 +44,7 @@ Blocked on per-Beat Sites: the executor, admissible box and learner all assume a
 - setup: level, armed, bb-fed
 - why: plan pattern-progression.md step P8, the JP-11 Rung: does two-ball Columns keep catching while its Site pair turns about the Platform centre every Beat. First flight of the `columns_rotating` Pattern and of its command-time check (I-ADMIT-1 rule iv).
 - do:
-  - Rehearse each step, nothing moves, and wait for each reply (up to several minutes on a loaded box): `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'columns_rotating,apex_m=0.95,separation_mm=125,dwell_s=0.27,num_cycles=38,step_deg=10'}"`, then the same with `num_cycles=74,step_deg=5` and with `num_cycles=20,step_deg=20`. Each must reply success: True. The goal's accept reuses these, so the counts below must match.
+  - Rehearse each step, nothing moves, and wait for each reply (under a minute each; BUG-155 was the command line, not the node): `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'columns_rotating,apex_m=0.95,separation_mm=125,dwell_s=0.27,num_cycles=38,step_deg=10'}"`, then the same with `num_cycles=74,step_deg=5` and with `num_cycles=20,step_deg=20`. Each must reply success: True. The goal's accept reuses these, so the counts below must match.
   - Fly one straight Columns control: GUI Columns, Sep. 125, Apex 0.95, Dwell 0.27, Throws 21.
   - `ros2 param set /skill_node columns_angle_deg 0.0` then `ros2 param set /skill_node columns_step_deg 5.0`
   - `ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: columns_rotating, apex_m: 0.95, separation_mm: 125.0, dwell_s: 0.27, num_cycles: 74}" --feedback`, up to 3 Attempts.

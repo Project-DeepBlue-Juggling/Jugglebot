@@ -3970,7 +3970,40 @@ def _main_nominate(p, args) -> int:
     return 0 if rep.ok else 1
 
 
+def _one_blas_thread():
+    """A context that holds this process's BLAS pool at ONE thread, the cap the
+    launch gives every planner node and ``run_tests.sh`` gives the gate.
+
+    A plan is thousands of small numpy calls; on the default six-thread pool
+    the idle workers busy-spin and, on a loaded box, every call pays a
+    scheduler round trip (the table in ``jugglebot_launch.py``).  Measured
+    2026-11-29 on a loaded box, ``--nominate --pattern columns_rotating
+    --step-deg 10 --n-throws 38 --no-search``: 0.035 s a solve capped against
+    2.6 s uncapped, identical margins to 1e-9; the whole nomination 9.7 s
+    against the 6 min 48 s BUG-155 was filed on.
+
+    threadpoolctl, not the environment: numpy is already loaded by the time
+    ``main`` runs, and setting the variable at import would cap whatever test
+    process imports this module (BUG-162).  Without threadpoolctl the run
+    goes ahead uncapped and says so on stderr."""
+    try:
+        from threadpoolctl import threadpool_limits
+    except Exception:                               # pragma: no cover
+        print('skills_gate: threadpoolctl unavailable, BLAS pool NOT capped; '
+              'set OPENBLAS_NUM_THREADS=1 or this run is slow under load',
+              file=sys.stderr)
+        import contextlib
+        return contextlib.nullcontext()
+    return threadpool_limits(limits=1)
+
+
 def main(argv=None) -> int:
+    """The CLI, under :func:`_one_blas_thread` (BUG-155)."""
+    with _one_blas_thread():
+        return _main(argv)
+
+
+def _main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     p.add_argument('--seeds', type=int, nargs='+', default=None,
                    help='override the default five seeds (0..4)')
