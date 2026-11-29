@@ -23,7 +23,7 @@ Plan `plans/active/stream-delivery-contract.md`, phase PS6. FW 54 / PROTOCOL 15 
 
 Offline, on the twin and the host-compiled firmware, no delivery delay up to 66 ms stops the Hand and no stall of 60 to 240 ms latches the Guard. This bench run confirms both on the real board before the robot flies it.
 
-Everything is on the held branch `offline/stall-fw54-int`; the runbook is `tests/hardware/session_fw54_bench_b1.md` on that branch.
+Everything is on the held branch `offline/stall-fw54-int` (on origin since 2026-11-29); the runbook is `tests/hardware/session_fw54_bench_b1.md` on that branch.
 
 ## Sitting
 

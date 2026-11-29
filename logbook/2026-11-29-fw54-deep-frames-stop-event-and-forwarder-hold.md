@@ -224,6 +224,27 @@ the bench rig, the probe `tools/probes/fw54_bench_stall.py` with a dry run, and 
 
 GATE AFTER BENCH TOOLING (2026-11-29, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`, held branch tip with the bench tooling): **12112 passed, 52 skipped, 3 xfailed in 869.73 s parallel; serial 18 passed in 62.31 s; RESULT PASS, total 952 s.**
 
+## Addendum 2026-11-30: owner decisions and the bench launch gap
+
+- Fresh REST: the owner accepted the residual (2026-11-29). The I-WIRE-8 row states it, the strict
+  expected-failure test now pins both sides, and two twin tests show the worst case: a rewrite of 0.0689 rev after a
+  stall of 100 or 120 ms is refused, the Hand (at rest) stops with zero travel, the hold ends at the held position
+  and the Guard does not latch (peak deviation 0.069 rev against 2.5). At 0.046 rev the frame is accepted.
+- Bench launch gap, found by reading the code against the runbook: trajectory_node binds :5557 at startup in every
+  mode, so the probe's bind would have failed after validate-only had passed. New launch argument
+  bench_stream_probe (bench only, default false) starts neither trajectory_node nor skill_node, and the probe's
+  preflight trial-binds the port. The runbook needs no STANDBY: /hand_move_to runs the Hand activate ladder and the
+  probe arms the output itself; a zero check at the bottom stop was added because /hand_move_to has no homed gate.
+- A test of the Hand lane across a deliberate stop was written and removed: it compared two scenarios with
+  different clock origins and failed for that reason alone. The question stays open (plan section 6, item 7).
+- Emit tick CPU re-measured 2026-11-30 after the gate (`pytest tests/motion/test_frame_depth_emit.py -q -s -k cpu`):
+  1.07 ms median at 3 Knots; 1.86 ms median and 1.97 ms p99 at 7, against the 2 ms budget. Still tight.
+- The two other expected failures in the gate are older tests on main (FEAT-32 ZVD row; a plant-model test).
+- The held branch is on origin as offline/stall-fw54-int.
+
+GATE (2026-11-30, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`, held branch tip): **12119 passed,
+52 skipped, 2 xfailed in 918.33 s; serial 18 passed in 62.10 s; RESULT PASS.**
+
 ## Outcome
 
 Not yet. The design is built and agrees with the real firmware build on the twin. It has not run on a Teensy, and
@@ -242,7 +263,6 @@ the first tolerance check on a bench-stroke plan came in 2 ms short of the 140 m
 - Bench validation, plan phase PS6. The 2 ms miss at peak-up on the bench stroke must be explained (stroke shape, or
   the 140 ms criterion) before the bench or by it.
 - The flight, plan phase PS7.
-- The fresh-REST decision (bound 0.0506 / 0.0689 rev against 0.05 rev), strict expected-failure test pending.
 - Emit tick CPU at 7 Knots on a quiet box against the 2 ms budget (2.08 ms p99 loaded).
 - The pre-existing C1 grace overrun at high Apex (-1.228 rev at Apex 1.42 on FW 53 today), to be filed as a Bug.
 - The first flight of the stall instruments on FW 53 (FEAT-72), which gives the delivery latency l the tolerance

@@ -272,13 +272,25 @@ flip the defaults, close BUG-89, BUG-58 and FEAT-40, decide FEAT-31 on the solve
    are 5 committed Knots or moving the emitter into the stream process. Not designed here.
 4. **Accepted steps today.** FW 53 accepts a spliced successor inside the grace window with a small
    step. FW 54 keeps that and counts it; PS7 reports the count.
-5. **Fresh REST against the resume tolerance: OPEN.** An un-rebased fresh REST may rewrite rest
-   Knots already published by up to 0.0506 rev at 3 committed Knots and 0.0689 rev at 4, against
-   the firmware 0.05 rev resume tolerance. Inside the committed window the successor is accepted
-   regardless. Past it (a frame over 95 ms late during a fresh REST) the firmware stops a Hand that
-   is at rest and the forwarder holds. Options: accept as a documented residual, always rebase, or
-   tighten the rebase threshold with depth. Pinned by a strict expected-failure test meanwhile.
+5. **Fresh REST against the resume tolerance: accepted as a residual (owner, 2026-11-29).** An
+   un-rebased fresh REST may rewrite rest Knots already published by up to 0.0506 rev at 3
+   committed Knots and 0.0689 rev at 4 (envelope; measured 0.035 and 0.046), against the firmware
+   0.05 rev resume tolerance. Inside the committed window the successor is accepted regardless.
+   Past it (a frame over 95 ms late during a fresh REST) the firmware may stop a Hand that is at
+   rest and the forwarder holds: an Attempt ends LANE_REFUSED, with no Guard latch. Stated in the
+   I-WIRE-8 row and pinned by tests on the held branch.
 6. **Stops from the end of the grace window: BUG-166.** Pre-existing on FW 53; not in this plan.
+7. **The Hand lane across a deliberate stop.** A hold or graceful stop publishes frames without the
+   Hand lane, so a Hand that is mid-stroke plays its last frame out and then stops at cover
+   exhaustion. The twin shows the same Hand frames before and after the stop-seed change. Two
+   things are unchecked: whether the real firmware decays or stops there in scheduled mode, and
+   that on FW 54 the STOP event then starts a forwarder hold on a stop the host asked for. Read
+   both at the PS7 dress rehearsal.
+8. **The bench launch.** trajectory_node binds :5557 in every mode, so the bench probe could not
+   run beside it. The held branch adds the launch argument bench_stream_probe (bench only: it
+   starts neither trajectory_node nor skill_node) and the probe refuses if the port is taken.
+9. **The held branch is on origin** as offline/stall-fw54-int since 2026-11-29. It merges into main
+   only with the FW 54 flash: main's host expects FW 53 and a mismatched pair has no heartbeat.
 
 ## 7. What this plan does not do
 

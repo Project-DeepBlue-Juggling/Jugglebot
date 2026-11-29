@@ -4,7 +4,7 @@ kind: bug
 title: teensy_bridge_node forwards only the newest waiting knot; harmless at emit lead 0, but the cover has 7-14 ms of margin against a stall
 status: in_progress
 created: '2026-11-13'
-updated: '2026-11-28T02:07:51Z'
+updated: '2026-11-29T12:50:22Z'
 owners: []
 priority: high
 effort: s
@@ -20,6 +20,7 @@ links:
 - logbook/2026-11-18-sitting-debrief.md
 - logbook/2026-11-18-leg-scheduler-grace-30ms.md
 - logbook/2026-11-20-sitting-debrief.md
+- logbook/2026-11-29-bridge-stall-chain-and-the-stream-delivery-contract.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-11-26'
@@ -81,3 +82,4 @@ On 2026-11-13 both LANE_REFUSED ends (11:46:53, 11:49:33) followed a :5557 drain
 - 2026-11-25: census over 54 min of Attempts: 192 frames dropped (3.6 per minute); at lead 0 every drop opens a hole (p50 7.6 ms, 38 of 183 over 14 ms), and 283 more frames arrived 25 to 50 ms old. Lead 1 leaves 8 of 183 drops with a hole; the due-aware rule shortens 3 of them. Cost: one more wire-read knot, 25 ms off every splice budget.
 - 2026-11-25: emit lead 1 cost measured offline (logbook 2026-11-25-emit-lead-p2-measurements): sim at lead 0 and 1 over 440 Catches each, no drop and no re-aim lost to the earlier fences; handoffs unconverged at dispatch 95 to 100 percent; about 40 percent of recorded fresh RESTs would be newly rebased (proxy). Unmeasured: real tracker noise, real solve times, the Hand.
 - 2026-11-28: three more Hand MAX_DEVIATION ends (Attempts 7, 3 and 7 of the two Sittings) with the same chain: bridge loop gap 34-58 ms, newer knot forwarded at lag 46-52 ms, firmware STOP stamp gap, refused plan, guard trip. Hand current under 4 A, not the motor. Base rate about 0.10 per Attempt since 2026-11-18 (15 in about 149).
+- 2026-11-29: Now owned by PWAY-12 (plan stream-delivery-contract.md). The newest-only drain is replaced by a forwarder process without rclpy (on main, flag off, flies at FEAT-72) and by 7-Knot frames with 4 committed in FW 54 (held branch offline/stall-fw54-int, bench at FEAT-73). Closes with the FW 54 flight.
