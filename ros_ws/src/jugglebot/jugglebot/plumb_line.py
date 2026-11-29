@@ -12,7 +12,7 @@ tip, on the string axis. All four arrive UNLABELLED in the Mocap frame (mm,
 Three layers, all pure functions and dataclasses (no ROS, numpy only):
 
 1. :func:`find_plumb_line` -- one frame. The bracket is the one marker triple
-   whose three side lengths match the template (the sides differ by >= 6.3 mm,
+   whose three side lengths match the template (the sides differ by >= 7.5 mm,
    so side length fixes which marker is M1/M2/M3 and with it the rigid fit and
    its handedness). The suspension point is reconstructed from the fit. The tip
    is the single other marker within a cone of Mocap -z below the suspension
@@ -62,10 +62,10 @@ from .tracking.ballistics import GRAVITY_MMPS2
 # ---------------------------------------------------------------------------
 
 #: Side-length tolerance (mm) of the bracket triple match. The smallest
-#: difference between two template sides is 6.3 mm (84.491 vs 90.812). At 0.3 mm
+#: difference between two template sides is 7.5 mm (82.373 vs 89.879). At 0.3 mm
 #: per-axis scatter a side (difference of two markers) has sigma ~0.42 mm, so
 #: 1.5 mm is ~3.5 sigma (a true side is missed only on a rare outlier frame),
-#: while the nearest wrong side is 6.3 mm away (a quarter of the gap is 1.5 mm).
+#: while the nearest wrong side is 7.5 mm away (a fifth of the gap is 1.5 mm).
 SIDE_TOL_MM = 1.5
 #: Tip cone half-angle about Mocap -z (deg). The frame's known tilt is ~0.55 deg
 #: and the plumb line hangs along true gravity, so 3 deg leaves a factor ~5.

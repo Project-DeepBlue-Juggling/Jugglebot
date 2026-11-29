@@ -6,9 +6,9 @@
   "markers": [
     {"id": "M1", "xyz_mm": [0.0, 0.0, 0.0]},
     {"id": "M2", "xyz_mm": [48.946, 0.0, 0.0]},
-    {"id": "M3", "xyz_mm": [13.154, 83.461, 0.0]}
+    {"id": "M3", "xyz_mm": [11.265, 81.599, 0.0]}
   ],
-  "sides_mm": {"M1_M2": 48.946, "M1_M3": 84.491, "M2_M3": 90.812},
+  "sides_mm": {"M1_M2": 48.946, "M1_M3": 82.373, "M2_M3": 89.879},
   "suspension_mm": [-19.673, 75.509, 7.880],
   "hole_top_mm": [-21.644, 80.034, 0.773],
   "design_down": [0.227789, -0.522956, 0.821358],
@@ -22,6 +22,7 @@
     "source": "CAD export 'Mocap Plumb Line Assem.step' and 'Mocap Plumb Line Assem.glb', exported 2026-11-29",
     "verified": "STEP coordinates agree with the GLB to 0.001 mm",
     "suspension": "bottom exit of the string hole; design_down is the hole axis (hole_top to suspension), toward the weight",
-    "tip": "tip marker centre lies on the string axis (0.000 mm lateral offset in CAD)"
+    "tip": "tip marker centre lies on the string axis (0.000 mm lateral offset in CAD)",
+    "as_built": "M3 is the bracket AS BUILT, not the CAD: bag 2026-11-29_23-35-21 (107 s, line still) measured M1-M3 82.373 mm (sd 0.144) and M2-M3 89.879 mm (sd 0.046) against the CAD's 84.491 and 90.812, with M1-M2 49.062 against 48.946. M3 was moved IN THE BRACKET PLANE to match those two distances from the CAD M1 and M2 (CAD M3 was [13.154, 83.461, 0.0], 2.65 mm away). M1, M2, the suspension point, the hole and design_down are the CAD's (owner, 2026-11-30: trust M1 and M2). M1 and M2 then fix the bracket's position and two rotations and M3 only its roll about the M1-M2 edge; side lengths cannot show an out-of-plane error at M3, which would cost about 0.6 mrad of lean per mm."
   }
 }
