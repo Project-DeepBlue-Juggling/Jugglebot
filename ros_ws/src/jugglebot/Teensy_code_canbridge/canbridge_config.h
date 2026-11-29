@@ -567,6 +567,19 @@ constexpr uint8_t  SCHED_MIN_COMMITTED_KNOTS = 2;
 //  2. I-FW-20: a successor promoted past the committed region plus grace is
 //     resume-tested, and a discontinuous one stops and latches (sched_apply).
 constexpr uint8_t  SCHED_FRAME_KNOTS_ACCEPT_MAX = SCHED_MAX_FRAME_KNOTS;
+// The largest committed_knots this image ACCEPTS at ingest (FW 54 audit fix).
+// A successor is promoted WITHOUT a continuity test while the playing frame is
+// inside (C-1)T + grace of its stamp (I-FW-20), so C bounds how long a stalled
+// group can play a plan the host may already have abandoned and still accept a
+// stepped successor: C = 4 is 3T + grace = 95 ms (Hand) / 105 ms (Legs), and
+// 3/3 frames (C = 3) keep FW 53's 2T + grace exactly. A 7/7 frame would turn the
+// promotion rule off and accept steps without a test up to 6T + grace = 170 /
+// 180 ms. A frame with C above this cap is dropped whole at ingest like any
+// other invalid depth (not queued, no staleness feed, no seq high-water).
+constexpr uint8_t  SCHED_COMMITTED_KNOTS_ACCEPT_MAX = 4;
+static_assert(SCHED_COMMITTED_KNOTS_ACCEPT_MAX >= SCHED_MIN_FRAME_KNOTS &&
+              SCHED_COMMITTED_KNOTS_ACCEPT_MAX <= SCHED_MAX_FRAME_KNOTS,
+              "every 3/3 frame must stay acceptable, and the cap must be a depth the wire can carry");
 static_assert(SCHED_MIN_FRAME_KNOTS == 3 && SCHED_MAX_FRAME_KNOTS == 7,
               "the Setpoint wire carries u0..u6 / v0..v6 (PROTOCOL 15): re-generate the wire with the depth");
 static_assert(SCHED_FRAME_KNOTS_ACCEPT_MAX >= SCHED_MIN_FRAME_KNOTS &&

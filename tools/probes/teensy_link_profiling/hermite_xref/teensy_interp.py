@@ -162,6 +162,9 @@ HAND_C1_DECIDE_US = SCHED_COVER_US + HAND_C1_STOP_GRACE_US
 # functions below shift them by (nk-3) spans and read these module constants, so a
 # test that patches a 3-knot constant still moves every 3-knot instant.
 SCHED_MIN_COMMITTED_KNOTS = 2
+# FW 54 audit fix 3 (canbridge_config.h SCHED_COMMITTED_KNOTS_ACCEPT_MAX): a frame whose committed
+# count exceeds this is dropped whole at ingest (C bounds the untested-promotion window).
+SCHED_COMMITTED_KNOTS_ACCEPT_MAX = 4
 # FW 27 HAND_DEV_FRESH_US: an exceed tick counts toward the MAX_DEVIATION latch only on an
 # encoder anchor at most this old.
 HAND_DEV_FRESH_S = 0.030
@@ -903,7 +906,8 @@ class TeensyLegInterp:
         FW 54 (PROTOCOL 15): ``frame_knots`` N in [3, 7] and ``committed_knots`` C in [2, N]
         are mandatory on the wire (here defaulting to 3/3, FW 53's frame).  Knots 3..N-1 come
         in ``knots_u`` / ``knots_v``: lists of N-3 7-wide lists.  An out-of-range depth, a deep
-        frame without the full knot set, a missing/short deep array, or a non-finite deep knot
+        frame without the full knot set, a committed count above SCHED_COMMITTED_KNOTS_ACCEPT_MAX,
+        a missing/short deep array, or a non-finite deep knot
         is dropped whole (verdict ``'invalid'``, ``sched_depth_drops``), before any lane logic,
         like leg_interp.cpp's depth gate."""
         nk, ck = int(frame_knots), int(committed_knots)
@@ -911,6 +915,7 @@ class TeensyLegInterp:
         deep_v = [list(map(float, r)) for r in (knots_v or [])]
         if (nk < SCHED_MIN_FRAME_KNOTS or nk > SCHED_MAX_FRAME_KNOTS
                 or ck < SCHED_MIN_COMMITTED_KNOTS or ck > nk
+                or ck > SCHED_COMMITTED_KNOTS_ACCEPT_MAX
                 or (nk > SCHED_MIN_FRAME_KNOTS and not full)
                 or len(deep_u) != nk - SCHED_MIN_FRAME_KNOTS
                 or len(deep_v) != nk - SCHED_MIN_FRAME_KNOTS

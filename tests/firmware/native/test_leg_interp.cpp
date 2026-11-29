@@ -3364,6 +3364,7 @@ TEST_CASE("FW 54 accepted depth (U2b lifted the U2a cap): every valid depth 3..7
   uint16_t seq = 1;
   for (uint8_t nk = 3; nk <= 7; ++nk) {
     for (uint8_t ck = 2; ck <= nk; ++ck) {
+      if (ck > SCHED_COMMITTED_KNOTS_ACCEPT_MAX) continue;        // the committed cap: its own case below
       const uint32_t frames = interp_sched_frames();
       JbUdp::SetpointPayload x = deep_payload(P, 0, t0, nk, ck);
       REQUIRE(sched_depth_valid(x.frame_knots, x.committed_knots, x.flags));
@@ -3383,6 +3384,52 @@ TEST_CASE("FW 54 accepted depth (U2b lifted the U2a cap): every valid depth 3..7
   CHECK(interp_sched_phase(0) == 1);
   CHECK(interp_sched_phase(1) == 1);
   CHECK(interp_sched_stops() == 0u);
+}
+
+// FW 54 audit fix 3: committed_knots above SCHED_COMMITTED_KNOTS_ACCEPT_MAX (4) is
+// dropped at the REAL ingest (interp_on_setpoint) like any invalid depth: not queued,
+// the staleness clock and the seq high-water untouched (the same seq is then
+// accepted, so the high-water did not move). 3/3 and 7/4 pass.
+TEST_CASE("FW 54 committed-count cap: C > 4 is dropped whole at ingest (5/5, 7/5, 7/7); 3/3, 4/4 and 7/4 are queued") {
+  CHECK(SCHED_COMMITTED_KNOTS_ACCEPT_MAX == 4);
+  reset_interp_test();
+  seed_hand_encoder();
+  const C2Plan P = make_c2_plan(1500.0, 12, 5.0);
+  const uint64_t t0 = fake_wall_us() + 10'000u;
+  uint16_t seq = 10;
+  struct D { uint8_t nk, ck; };
+  const D bad[] = { {5, 5}, {6, 5}, {7, 5}, {7, 6}, {7, 7} };
+  {   // seed the high-water and the staleness clock with one accepted frame
+    JbUdp::SetpointPayload x = deep_payload(P, 0, t0, 3, 3);
+    interp_on_setpoint(seq, reinterpret_cast<const uint8_t*>(&x), sizeof(x));
+    REQUIRE(s_sq_n == 1);
+    s_sq_n = 0;
+  }
+  for (const D& b : bad) {
+    CAPTURE((int)b.nk); CAPTURE((int)b.ck);
+    fake_advance(1'000);
+    const uint32_t frames = interp_sched_frames();
+    const uint64_t last = interp_last_setpoint_us();
+    JbUdp::SetpointPayload x = deep_payload(P, 0, t0, b.nk, b.ck);
+    REQUIRE(sched_depth_valid(x.frame_knots, x.committed_knots, x.flags));   // structurally valid ...
+    interp_on_setpoint((uint16_t)(seq + 1), reinterpret_cast<const uint8_t*>(&x), sizeof(x));
+    CHECK(interp_sched_frames() == frames);                     // ... but not accepted
+    CHECK(s_sq_n == 0);
+    CHECK(interp_last_setpoint_us() == last);
+    CHECK(s_last_sp_seq == seq);                                // high-water unmoved
+  }
+  const D good[] = { {3, 3}, {4, 4}, {7, 4} };
+  for (const D& g : good) {
+    CAPTURE((int)g.nk); CAPTURE((int)g.ck);
+    fake_advance(1'000);
+    JbUdp::SetpointPayload x = deep_payload(P, 0, t0, g.nk, g.ck);
+    ++seq;
+    interp_on_setpoint(seq, reinterpret_cast<const uint8_t*>(&x), sizeof(x));
+    REQUIRE(s_sq_n == 1);
+    CHECK(s_sq[0].ck == g.ck);
+    CHECK(s_last_sp_seq == seq);
+    s_sq_n = 0;
+  }
 }
 
 TEST_CASE("FW 54 fill: a 7/4 payload fills exactly its seven knots per axis (u0..u6, v0..v6) and its depth") {

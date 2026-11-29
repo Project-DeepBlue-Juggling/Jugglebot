@@ -280,12 +280,13 @@ def _lane(nk, ck, base=100.0, slope=0.0, t0=1_000_000_000):
 
 
 def test_ingest_validation_drops_bad_depth_whole():
-    for nk, ck in [(2, 2), (8, 4), (5, 1), (5, 6)]:
+    for nk, ck in [(2, 2), (8, 4), (5, 1), (5, 6), (5, 5), (7, 5), (7, 7)]:   # C > 4: the committed cap (audit fix 3)
         it2 = ti.TeensyLegInterp([-1e9] * 6, [1e9] * 6)
         L = lambda x: [x] * 7
         assert it2.sched_on_setpoint(1, 1, L(0), L(0), L(0), L(0), L(0), L(0), has_hand=True, frame_knots=nk, committed_knots=ck) == "invalid"
         assert it2.sched_depth_drops == 1 and it2.sched_frames == 0 and not it2._sq
-    assert _lane(7, 4)[1] == "sched"
+    assert _lane(7, 4)[1] == "sched" and _lane(3, 3)[1] == "sched" and _lane(4, 4)[1] == "sched"
+    assert ti.SCHED_COMMITTED_KNOTS_ACCEPT_MAX == 4
     it = ti.TeensyLegInterp([-1e9] * 6, [1e9] * 6)
     L = lambda x: [x] * 7
     nan = L(0.0)

@@ -1379,6 +1379,9 @@ void interp_on_setpoint(uint16_t seq, const uint8_t* payload, uint16_t len) {
   const uint8_t nk = sp.frame_knots;
   if (!sched_depth_valid(nk, sp.committed_knots, sp.flags)) return;
   if (nk > SCHED_FRAME_KNOTS_ACCEPT_MAX) return;
+  // FW 54 audit fix: the committed count is capped too (SCHED_COMMITTED_KNOTS_ACCEPT_MAX,
+  // canbridge_config.h): a 7/7 frame would accept stepped successors untested to 170/180 ms.
+  if (sp.committed_knots > SCHED_COMMITTED_KNOTS_ACCEPT_MAX) return;
 
   // ── isfinite trust-boundary drop ────────────────────────────────────────────
   // A NaN/Inf field survives BOTH the lead clamp and the stroke clamp (a NaN fails
