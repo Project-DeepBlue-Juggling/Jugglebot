@@ -29,7 +29,7 @@ after the install and the comparison instant is >= 12 ms past the first changed 
 THE X TABLE is printed (pytest -s) and written to temp/probes/stream_stall_X_table.txt: per phase
 the smallest delay (2 ms steps, off 0 = the worst phase, lead 0, newest-only drain) at which a Hand
 STOP appears, with no install and with the worst of installs at 0/20/40/60 ms into the stall, for
-7/4, 7/5 and 3/3.  The 3/3 row reproduces the FW 53 thresholds measured by
+7/4, 7/3 and 3/3.  The 3/3 row reproduces the FW 53 thresholds measured by
 tests/firmware/test_stall_stop_guard_chain.py (peak-up C1 38 ms, slow-top 46, down 46): the whole
 improvement comes from the frame depth, not from a grace or tolerance change.
 
@@ -65,7 +65,7 @@ GUARD_MS = 4.0
 HORIZON_MS = 60.0                                   # STOP / no-STOP cells only: the chain's tail is another test
 PHASES = list(sc.QuinticStroke.PHASES)
 J = {ph: sc.frame_for_stop(t) for ph, t in sc.QuinticStroke.PHASES.items()}
-CONFIGS = [(7, 4), (7, 5), (3, 3)]
+CONFIGS = [(7, 4), (7, 3), (3, 3)]   # 7/5 is no longer accepted (committed cap 4, FW 54 audit fix 3)
 INSTALL_MS = (0.0, 20.0, 40.0, 60.0)                # an install landing this long into the stall
 STROKE = sc.QuinticStroke()
 
@@ -223,13 +223,13 @@ def test_x_table(nk, ck):
 
 def test_depth_is_the_whole_improvement():
     """Same grace, same tolerances, same stall: 7/4 tolerates >= 100 ms more than 3/3 at every phase,
-    and 7/5 raises only X_g, not X_c."""
+    and lowering C (7/3) moves only X_g, not X_c (7/5, used before the committed cap, is not accepted)."""
     for ph in PHASES:
         x33 = first_stop(ph, 3, 3)
         x74 = first_stop(ph, 7, 4)
-        x75 = first_stop(ph, 7, 5)
+        x73 = first_stop(ph, 7, 3)
         assert x74 - x33 >= 100, (ph, x33, x74)
-        assert abs(x75 - x74) <= 2, (ph, x74, x75)
+        assert abs(x73 - x74) <= 2, (ph, x74, x73)
     # an install changes the answer only for C < N and only past X_g
     assert first_stop("peak_up", 3, 3, 0.0) == first_stop("peak_up", 3, 3)
 
