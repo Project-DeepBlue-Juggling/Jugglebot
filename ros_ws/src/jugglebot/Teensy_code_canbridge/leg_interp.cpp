@@ -904,6 +904,16 @@ static uint32_t          s_ev_g_resumes[2] = { 0, 0 };
 // ISR. `g` is in STOP or HOLD (every edge kind leaves or finds it there; a
 // RESUME is captured before the promotion overwrites it). `frame_t_start` is the
 // refused / resuming frame's t_start, `frame_valid` says whether there is one.
+// READING THE EVENT (FW 54 audit fix 8; the wire is unchanged, the generated
+// udp_protocol.h flag comment is terse):
+//  * STOP_CAPPED means the C2 stop's DURATION D reached SCHED_STOP_MAX_S (0.5 s,
+//    stop_duration's cap), never that a position reached the stroke clip; the C1
+//    curve and a HOLD never set it.
+//  * final_p is the SCHEDULER's hold position (stop_eval / hand_c1_stop_eval at D),
+//    UNCLIPPED. The Hand output path clamps every command to the stroke clip
+//    [0, HAND_MOTOR_MAX_POSITION = 10.501 rev] at TX, so where final_p[6] lies past it
+//    the Hand is actually commanded to (and holds) the clip, less than final_p.
+//    Leg outputs are clamped to STROKE_MIN/MAX_REV likewise.
 static void ev_emit(uint8_t gi, uint8_t kind, const SchedGroup& g, int64_t now,
                     bool frame_valid, int64_t frame_t_start, bool play_valid) {
   if (++s_ev_seq == 0) s_ev_seq = 1;

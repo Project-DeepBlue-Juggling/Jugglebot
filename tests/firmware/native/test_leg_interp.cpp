@@ -4482,3 +4482,40 @@ TEST_CASE("FW 54 audit fix 4: the arm-edge restart out of HOLD emits RESUME for 
   CHECK_FALSE(u5::has(u5::firsts(1)[1], JbUdp::StopEventFlags::PLAY_VALID));    // the Hand group had died
   u2b_disarm();
 }
+
+// FW 54 audit fix 8: StopEventTx evicts the oldest slot when more than
+// STOP_EVENT_TX_SLOTS events are popped in one pass (the ISR can preempt the pop
+// loop and push more). An event evicted in the SAME pass it was popped had not
+// had its first copy yet; it now gets that copy at eviction, so every edge is sent
+// at least once (its repeats are what is abandoned, counted in repeats_dropped).
+namespace fix8 {
+static uint32_t next_seq = 0, last_seq = 0;
+static bool pop(JbUdp::StopEventPayload* out) {
+  if (next_seq > last_seq) return false;
+  memset(out, 0, sizeof(*out));
+  out->ev_seq = next_seq++;
+  return true;
+}
+}  // namespace fix8
+TEST_CASE("FW 54 audit fix 8: more than 8 edges popped in one net-task pass are each sent at least once") {
+  u5::reset();
+  fix8::next_seq = 1; fix8::last_seq = 11;                        // 11 edges in one pass
+  u5::tx.service(1'000'000u, fix8::pop, u5::capture);
+  for (uint32_t s = 1; s <= 11; ++s) {
+    CAPTURE(s);
+    int firsts = 0;
+    for (const auto& e : u5::sent) if (e.ev_seq == s && e.repeat == 0) ++firsts;
+    CHECK(firsts == 1);
+  }
+  CHECK(u5::tx.repeats_dropped == 3u);
+  CHECK(u5::tx.n == STOP_EVENT_TX_SLOTS);
+  // The 8 kept events still get their +2 / +5 ms repeats.
+  u5::tx.service(1'002'000u, fix8::pop, u5::capture);
+  u5::tx.service(1'005'000u, fix8::pop, u5::capture);
+  for (uint32_t s = 4; s <= 11; ++s) {
+    int n = 0;
+    for (const auto& e : u5::sent) if (e.ev_seq == s) ++n;
+    CHECK(n == 3);
+  }
+  u5::reset();
+}

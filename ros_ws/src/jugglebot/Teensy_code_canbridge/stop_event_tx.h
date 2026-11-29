@@ -35,7 +35,15 @@ struct StopEventTx {
   void service(uint64_t now_us, PopFn pop, SendFn send) {
     JbUdp::StopEventPayload p;
     while (pop(&p)) {
-      if (n == STOP_EVENT_TX_SLOTS) {   // the oldest event's first copy has gone; drop its repeats
+      if (n == STOP_EVENT_TX_SLOTS) {   // evict the oldest event: drop its repeats
+        // FW 54 audit fix 8: more than STOP_EVENT_TX_SLOTS pops in one pass (the
+        // ISR can preempt this loop) would evict an event popped in THIS pass, whose
+        // first copy has not gone: send it now, so every edge leaves at least once.
+        if (slot[0].sent == 0) {
+          slot[0].p.repeat = 0;
+          slot[0].p.tx_mono_us = now_us;
+          if (!send(&slot[0].p)) ++send_fails;
+        }
         for (uint8_t j = 1; j < n; ++j) slot[j - 1] = slot[j];
         --n;
         ++repeats_dropped;
