@@ -184,6 +184,25 @@ def preflight(kv: Dict[str, str]) -> List[str]:
     return out
 
 
+def funnel_refusals(pub_addr: str) -> List[str]:
+    """The probe must be the ONLY binder of the :5557 Setpoint funnel.  trajectory_node binds it at
+    startup in every mode, so the launch must carry ``bench_stream_probe:=true`` (which starts neither
+    trajectory_node nor skill_node).  Checked by a trial bind, released at once."""
+    import zmq
+    ctx = zmq.Context()
+    s = ctx.socket(zmq.PUB)
+    s.setsockopt(zmq.LINGER, 0)
+    try:
+        s.bind(pub_addr)
+    except zmq.ZMQError as e:
+        return ["cannot bind %s (%s): another publisher owns the Setpoint funnel; relaunch with "
+                "bench_stream_probe:=true so trajectory_node and skill_node are not started" % (pub_addr, e)]
+    finally:
+        s.close()
+        ctx.term()
+    return []
+
+
 def twin_kv() -> Dict[str, str]:
     return {"bridge_fw_version": "%d (proto %d)" % (EXPECT_FW, EXPECT_PROTO), "stream_forwarder": "1",
             "fwd_alive": "1", "fwd_fault_injection": "1", "rig_bench": "1", "fault_state": "NONE",
@@ -473,6 +492,7 @@ def run_real(a) -> int:                                    # pragma: no cover  (
         if io.kv:
             break
     refusals = preflight(io.kv) + ["pump rejected " + b for b in bad[:3]]
+    refusals += funnel_refusals(a.pub_addr)
     print("stroke: %.2f -> %.2f rev (top stop %.2f), peak %.1f rev/s, accel %.0f, %.2f s; phases %s"
           % (stroke.start, stroke.top, a.top_stop, stroke.peak_vel, stroke.accel, stroke.duration,
              {k: round(v, 3) for k, v in stroke.phase_t.items()}))

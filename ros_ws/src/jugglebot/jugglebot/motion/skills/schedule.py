@@ -2441,10 +2441,13 @@ def fresh_rest_rewrite_bound_rev(committed_knots: int = None) -> float:
     ``executor.install_segment`` with the solve inside :data:`FRESH_REST_REBASE_S`) rewrites held
     rest Knots a published frame already carries: ``_ONSET_KP * a * delta**2`` with
     ``delta = FRESH_REST_REBASE_S + (EMIT_LEAD_KNOTS + C)*dt``.  0.0506 rev at C=3, 0.0689 rev at C=4,
-    0.141 rev at C=7.  It must stay under the firmware's Hand RESUME position tolerance
-    (``teensy_link.stop_curve.SCHED_RESUME_TOL_HAND[0]``): that comparison lives in
-    ``tests/motion/test_committed_knots_contract.py``, not here, because ``motion/`` never imports
-    ``teensy_link`` (the repo-root package the ROS package does not install)."""
+    0.141 rev at C=7.  The envelope is OVER the firmware's Hand RESUME position tolerance
+    (``teensy_link.stop_curve.SCHED_RESUME_TOL_HAND[0]``, 0.05 rev) at both accepted depths; the
+    measured rewrite (0.035 / 0.046 rev) is under it.  Accepted as a residual by the owner
+    2026-11-29 (I-WIRE-8): the worst case is a stop of a Hand at rest plus the forwarder hold, no
+    Guard latch.  The comparison is pinned in ``tests/motion/test_committed_knots_contract.py``,
+    not here, because ``motion/`` never imports ``teensy_link`` (the repo-root package the ROS
+    package does not install)."""
     c = COMMITTED_KNOTS if committed_knots is None else int(committed_knots)
     delta = FRESH_REST_REBASE_S + (EMIT_LEAD_KNOTS + c) * float(hw.JB_TRAJ_KNOT_DT_S)
     return _ONSET_KP * REST_RETURN_HAND_ACC_LIMIT_RPS2 * delta ** 2

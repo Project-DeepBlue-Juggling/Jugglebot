@@ -35,7 +35,7 @@ with this framing, that is load-bearing signal, say so.
 | R2 | The gating tests | `pytest tests/ros/test_teensy_bridge_node_fault_injection.py tests/motion/test_fw54_bench_stall_probe.py tests/teensy_link/test_stream_forwarder.py tests/teensy_link/test_stream_forwarder_hold.py -q` | All pass. |
 | R3 | Injection REFUSED without the marker | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true stream_forwarder_fault_injection:=true` | The bridge node exits at startup with `stream_forwarder_fault_injection='true' REFUSED`. |
 | R4 | Injection off by default | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true` then `ros2 service list \| grep fwd_fault` | No `/fwd_fault_delay`; `/link_status` `fwd_fault_injection: 0`. |
-| R5 | Validate-only against the live bridge (launch UP, bench board powered, motor power OFF) | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true stream_forwarder_fault_injection:=bench-only-i-understand`, then `python tools/probes/fw54_bench_stall.py --validate-only --top-stop <T>` | Prints the stroke and `validate-only: all preflight checks pass`; any refusal (FW identity, `fwd_fault_injection`, `rig_bench`, `fault_state`, no event socket) is listed ALL AT ONCE. A rung that has not passed R5 on the loaded Jetson (bag recording, GUI up) is not on the sheet. |
+| R5 | Validate-only against the live bridge (launch UP, bench board powered, motor power OFF) | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true stream_forwarder_fault_injection:=bench-only-i-understand bench_stream_probe:=true`, then `python tools/probes/fw54_bench_stall.py --validate-only --top-stop <T>` | Prints the stroke and `validate-only: all preflight checks pass`; any refusal (FW identity, `fwd_fault_injection`, `rig_bench`, `fault_state`, no event socket, `:5557` already bound) is listed ALL AT ONCE. A rung that has not passed R5 on the loaded Jetson (bag recording, GUI up) is not on the sheet. |
 
 Rule for criterion 2: the bound is `--unchanged-bound-ms` (default 140). If the bench shows a STOP only
 at a cell the R1 table also shows a STOP, that is the prediction confirmed, not a defect; any STOP the
@@ -45,15 +45,23 @@ R1 table does not predict is a FAIL.
 
 | # | Step | Receipt |
 |---|---|---|
+| 0 | Check the ZERO: Hand de-energised, carriage resting on the bottom stop, read the encoder (`/robot_state` or the console `hand7` line). | 0.00 +- 0.05 rev. If not, the Hand is not homed: home it the usual way before going on (`/hand_move_to` has no homed gate and would move in the wrong frame). |
 | 1 | Find the TOP STOP: Hand de-energised, slide the carriage to the top stop by hand, read the encoder (`/robot_state` or the console `hand7` line). Record `T` rev. | Bench span shorter than the robot's 10.81 rev. Use `--top-stop T` everywhere below. |
 | 2 | `cd ~/Desktop/Jugglebot/ros_ws/src/jugglebot/Teensy_code_canbridge` (the held branch's checkout) | |
 | 3 | `pio run -e teensy41 -t upload` (bare, no compound line; the only USB Teensy is the bridge; NEVER the bench-sysid image) | Upload completes. |
-| 4 | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true stream_forwarder_fault_injection:=bench-only-i-understand` (motor power OFF); `timeout 5 ros2 topic echo /link_status \| head -120` | `bridge_fw_version: 54 (proto 15)`, `BRIDGE_FW_CHECK: OK`, `rig_bench: 1`, `fwd_fault_injection: 1`, `fwd_event_socket: 1`, `fault_state` NONE. Fresh WARN `FAULT INJECTION ARMED` in the log. |
+| 4 | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true stream_forwarder_fault_injection:=bench-only-i-understand bench_stream_probe:=true` (motor power OFF); `timeout 5 ros2 topic echo /link_status \| head -120` | `bridge_fw_version: 54 (proto 15)`, `BRIDGE_FW_CHECK: OK`, `rig_bench: 1`, `fwd_fault_injection: 1`, `fwd_event_socket: 1`, `fault_state` NONE. Fresh WARN `FAULT INJECTION ARMED` in the log. |
 
-## 3. Bench rows (motor power ON, bench Hand homed and Closed-loop as the last bench Sitting did)
+## 3. Bench rows (motor power ON, `rig_bench: 1`, bottom stop reads zero per step 0)
+
+Nothing needs STANDBY here. Row 6's `/hand_move_to` runs the firmware's own activate ladder for the
+Hand and leaves it in Closed-loop at the target; the probe then arms and disarms the Setpoint output
+itself (`/set_setpoint_output`), and the bridge's arm check does not consult the orchestrator mode.
 
 Console captured to `temp/logs/` for the whole run; launch UP with the bag recording. Probe outputs
-land in `temp/probes/`. The probe owns `:5557`: trajectory_node must NOT be publishing.
+land in `temp/probes/`. The probe owns `:5557`. trajectory_node binds that
+port at startup in every mode, so the launch carries `bench_stream_probe:=true`, which starts neither
+trajectory_node nor skill_node; the probe's preflight trial-binds the port and refuses otherwise.
+BENCH ONLY: with that argument nothing on the host plans or streams.
 
 | # | Row | Command | Pass |
 |---|---|---|---|

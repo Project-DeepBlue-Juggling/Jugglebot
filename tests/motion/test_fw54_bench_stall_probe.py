@@ -65,3 +65,24 @@ def test_verdict_flags_each_criterion_and_excludes_not_possible_rows():
     assert not fb.verdict([dict(base, latch=1)])[0]
     assert not fb.verdict([dict(base, rearm_ok=0)])[0]
     assert fb.verdict([base, dict(base, status="NOT POSSIBLE ON BENCH", latch=1)])[0]
+
+
+
+def test_the_preflight_refuses_when_another_publisher_owns_the_setpoint_funnel():
+    """trajectory_node binds :5557 at startup in every mode, so on a plain launch the probe's own
+    bind would fail AFTER validate-only had passed.  ``funnel_refusals`` trial-binds the address and
+    names the cure (``bench_stream_probe:=true``); a free address gives no refusal and is left free."""
+    import zmq
+    ctx = zmq.Context()
+    owner = ctx.socket(zmq.PUB)
+    owner.setsockopt(zmq.LINGER, 0)
+    port = owner.bind_to_random_port("tcp://127.0.0.1")
+    addr = "tcp://127.0.0.1:%d" % port
+    try:
+        out = fb.funnel_refusals(addr)
+        assert len(out) == 1 and "bench_stream_probe:=true" in out[0]
+    finally:
+        owner.close()
+        ctx.term()
+    assert fb.funnel_refusals(addr) == []
+    assert fb.funnel_refusals(addr) == []                 # the trial bind released it

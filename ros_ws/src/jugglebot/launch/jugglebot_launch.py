@@ -470,6 +470,13 @@ def generate_launch_description():
                     'spawns the forwarder with --allow-fault-injection and creates the '
                     '/fwd_fault_delay service (still refused unless the firmware reports '
                     'RIG_BENCH). Any other value stops the node at startup.')
+    bench_stream_probe = LaunchConfiguration('bench_stream_probe')
+    bench_stream_probe_arg = DeclareLaunchArgument(
+        'bench_stream_probe', default_value='false',
+        description='BENCH ONLY. true -> trajectory_node and skill_node are NOT started, '
+                    'so a bench probe (tools/probes/fw54_bench_stall.py) can bind the :5557 '
+                    'Setpoint funnel that trajectory_node otherwise owns. Nothing plans or '
+                    'streams on the host in this mode: never use it on the robot.')
     cpu_partition = LaunchConfiguration('cpu_partition')
     cpu_partition_arg = DeclareLaunchArgument(
         'cpu_partition', default_value='false',
@@ -633,6 +640,7 @@ def generate_launch_description():
     trajectory_node = Node(
         package='jugglebot',
         executable='trajectory_node',
+        condition=UnlessCondition(bench_stream_probe),  # BENCH ONLY: the probe owns :5557
         name='trajectory_node',
         # 'both', not 'screen': 'screen' kept this node's lines OUT of
         # ~/.ros/log/<run>/launch.log (it wrote only to the terminal), so the
@@ -685,6 +693,7 @@ def generate_launch_description():
     skill_node = Node(
         package='jugglebot',
         executable='skill_node',
+        condition=UnlessCondition(bench_stream_probe),  # BENCH ONLY: the probe owns :5557
         parameters=[{
             'records_path': _rtp.runtime_records_path(_repo_root()),
             'records_tracked_path': _rtp.tracked_records_path(_repo_root()),
@@ -1061,6 +1070,7 @@ def generate_launch_description():
         gc_freeze_arg,      # BUG-58 opt-in cures (default off)
         stream_forwarder_arg,  # I-STREAM-3 / U6b (default off)
         stream_forwarder_fault_injection_arg,  # BENCH ONLY FW 54 stall hook (default off)
+        bench_stream_probe_arg,  # BENCH ONLY: no trajectory_node / skill_node (default off)
         cpu_partition_arg,
         hand_capture_arg,  # TEMPORARY (BUG-57 diagnostic capture)
         shm_clean_arg,     # BUG-129 experiment

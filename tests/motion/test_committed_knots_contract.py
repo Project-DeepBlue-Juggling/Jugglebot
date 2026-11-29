@@ -403,20 +403,22 @@ def test_an_unrebased_fresh_rest_rewrites_held_knots_only_inside_its_onset(
     assert w['hand'] < tol, (w['hand'], tol)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "OPEN 2026-11-29: the envelope _ONSET_KP*a*delta**2 is 0.0506 rev at C=3 (the FW 53 operating "
-    "point) and 0.0689 at C=4, over the 0.05 rev Hand RESUME tolerance; an earlier draft claimed "
-    "0.035/0.046. The envelope is conservative; the owner decides measured-vs-envelope."))
-def test_the_fresh_rest_rewrite_bound_stays_under_the_firmware_resume_tolerance():
-    """The depths the generator accepts (C = 3 or 4) keep the un-rebased fresh REST's worst-case
-    rewrite under the firmware's Hand RESUME position tolerance; a deeper C (0.141 rev at C=7)
-    would not, which is why ``generate_config.py`` refuses it.  The comparison lives here and not
-    as an import-time assert in schedule.py because ``motion/`` never imports ``teensy_link`` (the
-    repo-root package the ROS package does not install)."""
+def test_the_fresh_rest_rewrite_envelope_exceeds_the_resume_tolerance_by_design():
+    """A DOCUMENTED, ACCEPTED RESIDUAL (owner decision 2026-11-29), pinned so that a change to either
+    side forces a re-decision.  The conservative envelope ``_ONSET_KP*a*delta**2`` of an un-rebased
+    fresh REST's rewrite of held-rest Knots is 0.0506 rev at C=3 and 0.0689 rev at C=4, OVER the
+    firmware Hand RESUME position tolerance (0.05 rev); the MEASURED rewrite (0.035 / 0.046 rev,
+    ``test_an_unrebased_fresh_rest_rewrites_held_knots_only_inside_its_onset``) is under it.  Consequence if
+    a delivery stall long enough to promote tentative Knots ever coincides with a rewrite over the
+    tolerance: the firmware refuses the resume and stops the Hand from rest (travel ~0), the forwarder
+    hold keeps it there and the Attempt ends LANE_REFUSED, no Guard latch -- exercised on the twin in
+    ``tests/firmware/test_stream_stall_twin.py::test_a_fresh_rest_rewrite_over_the_resume_tolerance_stops_the_hand_from_rest_without_a_latch``.
+    Not changed: the rebase threshold, the tolerance, or C.  A deeper C (0.141 rev at C=7) is refused by
+    ``generate_config.py``."""
     from teensy_link import stop_curve as stc
     tol = stc.SCHED_RESUME_TOL_HAND[0]
-    for c in (3, 4):
-        b = sc.fresh_rest_rewrite_bound_rev(c)
-        print('C=%d: rewrite bound %.4f rev vs tolerance %.3f rev, margin %.4f rev' % (c, b, tol, tol - b))
-        assert b < tol, (c, b, tol)
+    assert tol == pytest.approx(0.05)
+    assert sc.fresh_rest_rewrite_bound_rev(3) == pytest.approx(0.050625, abs=1e-6)
+    assert sc.fresh_rest_rewrite_bound_rev(4) == pytest.approx(0.068906, abs=1e-6)
+    assert sc.fresh_rest_rewrite_bound_rev(3) > tol and sc.fresh_rest_rewrite_bound_rev(4) > tol
     assert sc.fresh_rest_rewrite_bound_rev(7) > tol          # the guard is not vacuous

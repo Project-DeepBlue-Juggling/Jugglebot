@@ -402,3 +402,54 @@ def test_refused_deep_frame_guard_reference_is_its_i_fw_21_knot():
     g = it._sg[0]
     assert g.tent_refused == 1 and g.latched
     assert it.leg_guard_ref[0] == pytest.approx(Q[3][0]) and it.base_pos[0] == pytest.approx(Q[3][0])
+
+
+# ── the fresh-REST residual (I-WIRE-8, owner decision 2026-11-29) ───────────────────────────────
+_REST_P0 = 5.0                                      # the Hand's held-REST position (rev)
+
+
+def _rewrite_stall(monkeypatch, delta_rev, delay_ms):
+    """7/4 closed loop (emitter -> HoldLogic -> twin lane): the Hand at held REST at ``_REST_P0``, the emitter
+    stalls ``delay_ms``, and the frame delivered at its end carries every Knot displaced by ``delta_rev`` from
+    the held position (v = 0 at the displaced Knots, the onset's rate is below the 8 rev/s RESUME tolerance),
+    exactly the shape of an un-rebased fresh REST's rewrite of held-rest Knots.  The displacement starts at the
+    first Knot the stalled frame carries, so the comparison instant sees all of ``delta_rev`` (a rewrite that
+    only starts later in the frame shows less)."""
+    def displaced(plan, j, lead, off_us, install_ms, ck):
+        at = (j * sc.T_US - lead * sc.T_US + sc.L0 + off_us) * 1e-6 + install_ms * 1e-3
+        return sc.Install(at, lambda t: (_REST_P0 + delta_rev, 0.0))
+    monkeypatch.setattr(sc, "make_install", displaced)
+    return sc.run_closed_loop(200, delay_ms, "emitter", plan=lambda t: (_REST_P0, 0.0),
+                              install_ms=-2.0, nk=7, ck=4)
+
+
+@pytest.mark.parametrize("delay_ms", (100, 120))
+def test_a_fresh_rest_rewrite_over_the_resume_tolerance_stops_the_hand_from_rest_without_a_latch(monkeypatch, delay_ms):
+    """The documented residual: a stall past the promotion window ((C-1)T + g = 95 ms for the Hand at C=4) that
+    coincides with an un-rebased fresh REST whose rewrite is the C=4 envelope (0.0689 rev, over the 0.05 rev
+    Hand RESUME tolerance).  Measured on the twin 2026-11-29: the successor is refused in the tentative spans
+    (TENT_REFUSAL_STOP, tent_refused), the Hand stops AT ONCE from rest (stop travel 0.000 rev, so there is
+    no motion to stop), the forwarder hold (HoldLogic, driven from the STOP event) keeps the Hand at the held
+    position, and the Guard never latches: peak commanded-vs-actual deviation 0.0689 rev against the 2.5 rev
+    MAX_DEVIATION (a 36x margin).  The Attempt ends as LANE_REFUSED upstream; this test pins the firmware
+    and forwarder half, and fails if the envelope ever buys a larger consequence."""
+    delta = 0.06890625          # fresh_rest_rewrite_bound_rev(4), pinned in test_committed_knots_contract
+    r = _rewrite_stall(monkeypatch, delta, delay_ms)
+    assert r.stop and r.kind == "TENT_REFUSAL_STOP", r
+    assert abs(r.final_p - _REST_P0) < 1e-6, ("a stop from rest travels nothing", r.final_p)
+    assert r.hold_frames > 0 and r.hold_err is not None and r.hold_err < 1e-6, r.hold_frames
+    assert not r.latched, "the MAX_DEVIATION Guard latched"
+    assert r.exceed_after_stop == 0
+    assert r.dev_max == pytest.approx(delta, abs=1e-3) and r.dev_max < sc.GUARD_REV / 30, r.dev_max
+    print("fresh-REST over-tolerance rewrite, delay %d ms: %s, stop travel %.6f rev, dev_max %.4f rev, "
+          "hold frames %d" % (delay_ms, r.kind, r.final_p - _REST_P0, r.dev_max, r.hold_frames))
+
+
+@pytest.mark.parametrize("delay_ms", (100, 120, 140))
+def test_a_fresh_rest_rewrite_under_the_resume_tolerance_is_accepted_and_nothing_stops(monkeypatch, delay_ms):
+    """The mirror: the MEASURED C=4 rewrite (0.046 rev, under the 0.05 rev tolerance) in the same stall is
+    accepted (promoted past the tentative spans), no STOP, no refusal, no hold frame, no latch."""
+    r = _rewrite_stall(monkeypatch, 0.046, delay_ms)
+    assert not r.stop and r.kind is None, r
+    assert r.hold_frames == 0 and r.withheld == 0 and not r.latched and not r.ever_latched, r
+    assert r.dev_max == pytest.approx(0.046, abs=1e-3) and r.dev_max < ti.SCHED_RESUME_TOL_HAND[0]
