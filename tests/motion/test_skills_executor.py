@@ -94,6 +94,11 @@ R5_SEPARATION_MM = 125.0
 #: the schedule starts at t = 0 (the robot's is the CAN wall clock).
 T0_ABS = 100.0
 DT = float(hw.JB_TRAJ_KNOT_DT_S)
+#: Knots of wire read beyond the committed-depth-3, emit-lead-0 baseline of 3:
+#: ``WIRE_READ_KNOTS = COMMITTED_KNOTS + EMIT_LEAD_KNOTS`` (I-WIRE-8 proposed), so it is
+#: 1 at C=4 (or at emit lead 1) and 0 at the configured 3/3.  Every expectation below that
+#: was written at 3/3 and counts knots off the wire horizon shifts by exactly this.
+WIRE_EXTRA_KNOTS = ex.WIRE_READ_KNOTS - 3
 #: The ball's arrival speed for a ``FLIGHT_S`` vertical flight.
 LAND_VEL = np.array([0.0, 0.0, -FLIGHT_S / 2.0 * 9806.0])
 
@@ -237,9 +242,11 @@ def test_a_catch_during_the_throw_splices_at_the_first_knot_past_the_lead(
     want_k = uc.splice_knot(old.meta, tau, ex.LEAD_S)
 
     assert res.accepted, res.message
-    # 25 at emit lead 0; LEAD_S is one knot longer per lead knot, so the first
-    # knot past it moves with it
-    assert res.splice_k == want_k == 25 + ex.EMIT_LEAD_KNOTS
+    # 25 at 3/3; LEAD_S = (WIRE_READ_KNOTS + SOLVE_BUDGET_KNOTS)*dt is one knot longer
+    # per knot of wire read (emit lead OR committed depth), so the first knot past
+    # it moves with it: 25 + (WIRE_READ_KNOTS - 3).  A planner whose lead did not
+    # follow the wire horizon would splice at 25 and be refused SPLICE_TOO_LATE.
+    assert res.splice_k == want_k == 25 + WIRE_EXTRA_KNOTS
     assert res.t0_s == old.t0_s          # the origin never moves on a splice
     assert new.t0_s == old.t0_s
     k = res.splice_k
@@ -8153,10 +8160,10 @@ def test_a_slow_solve_of_a_band_rest_rebases_instead_of_splice_too_late(
     now the REST REBASES (exact-rest seed: the same motion later), and its
     origin is still never before the record's end."""
     record, term, t_now = _bug95_band(limits, geom, sites)
-    # a 490 ms solve at emit lead 0; the lead-0 instant less EMIT_LEAD_KNOTS*dt
+    # a 490 ms solve at 3/3; the 3/3 instant less WIRE_EXTRA_KNOTS*dt
     # keeps the slide at 7 knots (the slide is floor(past/dt) + WIRE + 1 and
-    # WIRE_READ_KNOTS grows by the same knots)
-    t_inst = record.end_s + 0.09 - ex.EMIT_LEAD_KNOTS * DT
+    # WIRE_READ_KNOTS grows by the same knots, from the emit lead or from C)
+    t_inst = record.end_s + 0.09 - WIRE_EXTRA_KNOTS * DT
     new, res, _seg = ex.install_segment(
         record, None, sg.REST, term, t_now, limits=limits, geom=geom,
         t_install_s=t_inst)
@@ -8192,11 +8199,13 @@ def test_a_band_rest_slides_by_the_fewest_whole_knots_that_keep_knot_0_ahead(
     old clamped splice accepted); past that it slides ``floor((t_inst -
     E)/dt) + WIRE_READ_KNOTS + 1`` whole knots, so no knot of the plan is ever
     behind the wire and the origin stays on the grid."""
-    # `past_end_s` and `knots` are the emit-lead-0 boundary pairs: the slide is
+    # `past_end_s` and `knots` are the 3/3 boundary pairs: the slide is
     # floor(past/dt) + WIRE_READ_KNOTS + 1, and WIRE_READ_KNOTS grows by
-    # EMIT_LEAD_KNOTS, so shifting the solve's end EARLIER by the same knots
-    # keeps every pair on its boundary at any lead.
-    past_end_s = past_end_s - ex.EMIT_LEAD_KNOTS * DT
+    # WIRE_EXTRA_KNOTS (emit lead or committed depth), so shifting the solve's end
+    # EARLIER by the same knots keeps every pair on its boundary at any lead and
+    # depth.  Worked at C=4: past 0.0 -> slide 0 + 4 + 1 = 5 knots, not 4 (at 4 knots
+    # the wire's newest knot would be floor(-4) + 4 = 0, i.e. knot 0 behind it).
+    past_end_s = past_end_s - WIRE_EXTRA_KNOTS * DT
     record, new, res = _bug95_slide(limits, geom, sites, past_end_s)
     assert res.accepted, res.message
     assert new.t0_s - record.end_s == pytest.approx(knots * DT, abs=1e-9)
@@ -8218,7 +8227,7 @@ def test_a_band_rest_rebased_exactly_to_the_slide_cap_is_accepted(
     the cap (``floor(0.120/dt) + WIRE_READ_KNOTS + 1`` = 8) -- installed, on
     the grid, the same motion later."""
     record, new, res = _bug95_slide(limits, geom, sites,
-                                     0.120 - ex.EMIT_LEAD_KNOTS * DT)
+                                     0.120 - WIRE_EXTRA_KNOTS * DT)
     assert res.accepted, res.message
     assert 'REBASED +0.200 s' in res.message, res.message
     assert new.t0_s - record.end_s == pytest.approx(
@@ -8233,7 +8242,7 @@ def test_a_band_rest_one_knot_past_the_slide_cap_is_refused_splice_too_late(
     one knot over the cap, and is refused SPLICE_TOO_LATE -- the code the
     pre-BUG-95 clamped splice gave for this solve -- with the record kept."""
     record, new, res = _bug95_slide(limits, geom, sites,
-                                     0.140 - ex.EMIT_LEAD_KNOTS * DT)
+                                     0.140 - WIRE_EXTRA_KNOTS * DT)
     assert not res.accepted
     assert res.code == ex.SPLICE_TOO_LATE, res.message
     assert 'slide cap' in res.message

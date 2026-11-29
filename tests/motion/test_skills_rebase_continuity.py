@@ -108,9 +108,10 @@ def test_an_in_motion_seed_is_propagated_over_the_slide(limits, geom):
     _r, res0, seg0 = _install(limits, geom, seed, 0.0)       # same solve, no slide
     rec, res, seg = _install(limits, geom, seed, SLOW_SOLVE_S)
     assert res.accepted, res.message
-    # 7 knots at emit lead 0 (+0.175 s), 8 at lead 1 (+0.200 s): derived
+    # 7 knots at 3/3 (+0.175 s), one more per knot of wire read (emit lead 1 or
+    # committed depth 4: +0.200 s): ceil((solve + WIRE_READ_KNOTS*dt)/dt) = 4 + WIRE_READ_KNOTS
     k = int(math.ceil((SLOW_SOLVE_S + WIRE_MARGIN_S) / DT - 1e-9))
-    assert k == (7 if ex.EMIT_LEAD_KNOTS == 0 else 8)
+    assert k == 7 + (ex.WIRE_READ_KNOTS - 3)
     assert 'REBASED' in res.message and '%d knot(s) dropped' % k in res.message
     assert res.t0_s == pytest.approx(T0_ABS + k * DT, abs=1e-12)
     assert res.t0_s >= T0_ABS + SLOW_SOLVE_S + WIRE_MARGIN_S - 1e-12
