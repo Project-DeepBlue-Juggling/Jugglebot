@@ -284,18 +284,27 @@ def constant_velocity_grace():
     continues at the end-knot velocity instead of the continued cubic.  Swaps
     the twin's ``span_eval`` (which play_eval, the C1 decision and the stop
     entry all call), so the grace, the C1 stop and the promotion check all see
-    the constant-velocity state.  Legs carry zeros in this replay."""
+    the constant-velocity state.  Legs carry zeros in this replay.
+
+    Since 2026-11-29 (U7) the stop/eval math lives in ``teensy_link.stop_curve`` and the twin only
+    RE-EXPORTS ``span_eval``: ``play_eval_n``, ``stop_eval`` and the C1 stop resolve ``span_eval`` in
+    the ``stop_curve`` module globals, so patching ``ti.span_eval`` alone left the scenario equal
+    to the flown one.  Both names are swapped."""
+    import teensy_link.stop_curve as sc
     orig = ti.span_eval
+    orig_sc = sc.span_eval
 
     def cv(P0, V0, P1, V1, s):
         if s <= 1.0:
             return orig(P0, V0, P1, V1, s)
         return P1 + V1 * (s - 1.0) * T_S, V1, 0.0
     ti.span_eval = cv
+    sc.span_eval = cv
     try:
         yield
     finally:
         ti.span_eval = orig
+        sc.span_eval = orig_sc
 
 
 def replay(q, v, origin_us, arrivals, t_from_us, t_to_us, tick_phase_us, epoch_us,
