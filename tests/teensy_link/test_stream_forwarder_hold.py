@@ -192,6 +192,31 @@ def test_e_late_copy_of_an_older_edge_does_not_clear_a_newer_stop():
     assert lg.stop[1] is not None and lg.events_stale == 1
 
 
+def test_e_without_hold_clear_or_group_state_a_hold_is_never_released():
+    """The bridge (stream_forwarder flag on) does not yet send hold_clear or group_state (a later unit).
+    Without them the forwarder's safe behaviour is: a stop that holds stays held for ever -- not by
+    ticking time, not by RESUME events, duplicates, or a later (different) stop event -- and the hold
+    frames keep their 25 ms cadence. The only release is hold_clear."""
+    lg = sh.HoldLogic()
+    lg.on_event(_rec(1, 1, gen.StopEventKind.TENT_REFUSAL_STOP, final=4.0, entry_us=1_000), 2_000)
+    assert lg.hold[1]
+    src = gen.Setpoint()
+    lg.last_emitter, lg.last_emitter_us = src, 2_000
+    lg.last_sent, lg.last_send_us = src, 2_000
+    sent = 0
+    for k in range(1, 400):                          # 10 s of wakes at 25 ms
+        now = 2_000 + k * 25_000
+        if lg.tick(now) is not None:
+            sent += 1
+        if k == 100:
+            lg.on_event(_rec(2, 1, gen.StopEventKind.RESUME), now)
+        if k == 200:
+            lg.on_event(_rec(3, 1, gen.StopEventKind.C2_STOP, final=9.0), now)
+        assert lg.hold[1], k
+    assert lg.hold_clears == 0
+    assert lg.hold_final[1][6] in (4.0, 9.0)
+
+
 # ── (f) the regression proof: with the hold logic off, the same scenarios latch ────────────────────
 @pytest.mark.parametrize("where", ("forwarder", "emitter"))
 @pytest.mark.parametrize("phase", ("peak_up", "down"))
@@ -231,7 +256,8 @@ def test_g_events_are_processed_before_frames(tmp_path):
     frames = [{'seq': 7}]
     fwd._recv_one = lambda: frames.pop(0) if frames else None
     fwd._enabled, fwd._link_allowed = True, True
-    fwd._pump = types.SimpleNamespace(_prev_pos=None, frames_built=0, frames_rejected=0)
+    fwd._pump = types.SimpleNamespace(_prev_pos=None, frames_built=0, frames_rejected=0,
+                                     _ff_frames=0)
     fwd._send_hold_tick = lambda: None
     raw = _encode_event(42)
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
