@@ -373,7 +373,14 @@ class PlumbLineMonitor:
         age = None
         if self._latest_mono is not None:
             age = self._clock() - self._latest_mono
+        def xyz(v):
+            if v is None or not np.all(np.isfinite(v)):
+                return ''
+            return ','.join(f'{float(c):.1f}' for c in v)
+        susp = num.suspension_mm if num else None
+        tip = (num.suspension_mm + num.direction * num.line_length_mm) if num else None
         return {
+            'suspension_mm': xyz(susp), 'tip_mm': xyz(tip),
             'state': self._state,
             'gx': f(r.gx_mmps2, '.2f'), 'gy': f(r.gy_mmps2, '.2f'),
             'measured_gx': f(good.gx_mmps2 if good else None, '.2f'),

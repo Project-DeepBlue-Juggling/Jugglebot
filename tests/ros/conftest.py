@@ -933,7 +933,17 @@ class MockNode:
         return self._clock
 
     def declare_parameter(self, name, default_value):
+        """As rclpy (Foxy): declaring a parameter runs every registered
+        on-set-parameters callback with it, and a refusal raises. So a callback
+        that reads node state set up AFTER the declare fails here as it does on
+        the robot (ball_tracker_node died at start-up that way, 2026-11-29)."""
         self._params[name] = default_value
+        for cb in list(self._param_set_callbacks):
+            result = cb([_MockParameter(default_value, name=name)])
+            if result is not None and not getattr(result, 'successful', True):
+                raise ValueError(
+                    f'declare_parameter({name!r}) refused by an on-set-parameters callback: '
+                    f'{getattr(result, "reason", "")}')
         return _MockParameter(default_value)
 
     def get_parameter(self, name):

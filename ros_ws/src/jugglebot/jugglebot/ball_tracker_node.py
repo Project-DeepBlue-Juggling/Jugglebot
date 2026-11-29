@@ -190,10 +190,13 @@ class BallTrackerNode(Node):
         # start-up from the last accepted record). `plumb_line_gravity` False
         # ignores it (the Sitting's on/off arms); a later `ros2 param set
         # gravity_world_xy_mmps2` still wins (last writer).
-        self.declare_parameter('plumb_line_gravity', True)
+        # The state comes BEFORE the declare: rclpy runs the set-parameters
+        # callback inside declare_parameter, and _on_plumb_toggle reads it
+        # (the Tracker died at start-up on 2026-11-29 with the order reversed).
         self._plumb_pending = None              # (gx, gy) waiting for a frame with no flight in progress
         self._pending_label = ''                # what the INFO line says it came from
         self._plumb_last = None                 # last VALID plumb vector, kept while the bool is False
+        self.declare_parameter('plumb_line_gravity', True)
         self._plumb_gravity_sub = self.create_subscription(
             Vector3Stamped, 'plumb_line/gravity_world_xy', self._on_plumb_gravity,
             QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,

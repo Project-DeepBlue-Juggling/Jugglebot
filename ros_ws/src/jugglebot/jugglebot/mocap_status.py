@@ -80,6 +80,11 @@ KEY_PLUMB_LINE_LENGTH_MM = 'plumb_line_length_mm'
 KEY_PLUMB_LINE_SWING_MM = 'plumb_line_swing_mm'
 KEY_PLUMB_LINE_REASON = 'plumb_line_reason'
 KEY_PLUMB_LINE_AGE_S = 'plumb_line_age_s'
+#: Where the line is, for the GUI's 3D scene: 'x,y,z' mm in the Mocap frame of
+#: the suspension point and of the mean tip marker, from the latest window that
+#: produced numbers (empty until one has).
+KEY_PLUMB_LINE_SUSPENSION_MM = 'plumb_line_suspension_mm'
+KEY_PLUMB_LINE_TIP_MM = 'plumb_line_tip_mm'
 
 #: A ``mocap/status`` sample older than this counts as no signal at all. The
 #: publisher runs at 5 Hz, so 1.0 s is five consecutive missed cycles — far

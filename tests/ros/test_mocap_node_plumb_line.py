@@ -45,7 +45,8 @@ PLUMB_KEYS = (ms.KEY_PLUMB_LINE_STATE, ms.KEY_PLUMB_LINE_GX, ms.KEY_PLUMB_LINE_G
               ms.KEY_PLUMB_LINE_MEASURED_GX, ms.KEY_PLUMB_LINE_MEASURED_GY,
               ms.KEY_PLUMB_LINE_TILT_MRAD, ms.KEY_PLUMB_LINE_DELTA_MRAD,
               ms.KEY_PLUMB_LINE_LENGTH_MM, ms.KEY_PLUMB_LINE_SWING_MM,
-              ms.KEY_PLUMB_LINE_REASON, ms.KEY_PLUMB_LINE_AGE_S)
+              ms.KEY_PLUMB_LINE_REASON, ms.KEY_PLUMB_LINE_AGE_S,
+              ms.KEY_PLUMB_LINE_SUSPENSION_MM, ms.KEY_PLUMB_LINE_TIP_MM)
 
 
 @pytest.fixture
@@ -394,6 +395,13 @@ def test_status_keys_are_present_and_change_nothing_the_gates_read(monkeypatch, 
     assert float(kv[ms.KEY_PLUMB_LINE_TILT_MRAD]) > 5.0
     assert float(kv[ms.KEY_PLUMB_LINE_MEASURED_GX]) == pytest.approx(float(kv[ms.KEY_PLUMB_LINE_GX]), abs=1.0)
     assert float(kv[ms.KEY_PLUMB_LINE_AGE_S]) >= 0.0
+    # Where the line is, for the GUI: the tip hangs line-length below the suspension point,
+    # displaced along the measured lean (MOVED_DOWN leans 8 mrad further in x).
+    susp = np.array([float(c) for c in kv[ms.KEY_PLUMB_LINE_SUSPENSION_MM].split(',')])
+    tip = np.array([float(c) for c in kv[ms.KEY_PLUMB_LINE_TIP_MM].split(',')])
+    assert np.linalg.norm(tip - susp) == pytest.approx(float(kv[ms.KEY_PLUMB_LINE_LENGTH_MM]), abs=0.2)
+    assert tip[2] < susp[2] - 1700.0
+    assert (tip - susp)[:2] / np.linalg.norm(tip - susp) == pytest.approx(MOVED_DOWN[:2], abs=5e-4)
 
 
 def test_status_before_anything_is_evaluated(monkeypatch, tmp_path, logs):
@@ -403,7 +411,8 @@ def test_status_before_anything_is_evaluated(monkeypatch, tmp_path, logs):
     assert (kv[ms.KEY_PLUMB_LINE_GX], kv[ms.KEY_PLUMB_LINE_GY]) == ('43.00', '83.00')
     for k in (ms.KEY_PLUMB_LINE_MEASURED_GX, ms.KEY_PLUMB_LINE_MEASURED_GY, ms.KEY_PLUMB_LINE_TILT_MRAD,
               ms.KEY_PLUMB_LINE_DELTA_MRAD, ms.KEY_PLUMB_LINE_LENGTH_MM, ms.KEY_PLUMB_LINE_SWING_MM,
-              ms.KEY_PLUMB_LINE_AGE_S, ms.KEY_PLUMB_LINE_REASON):
+              ms.KEY_PLUMB_LINE_AGE_S, ms.KEY_PLUMB_LINE_REASON,
+              ms.KEY_PLUMB_LINE_SUSPENSION_MM, ms.KEY_PLUMB_LINE_TIP_MM):
         assert kv[k] == ''
 
 

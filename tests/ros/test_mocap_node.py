@@ -130,6 +130,7 @@ def test_status_publishes_all_keys(node):
         ms.KEY_PLUMB_LINE_TILT_MRAD, ms.KEY_PLUMB_LINE_DELTA_MRAD,
         ms.KEY_PLUMB_LINE_LENGTH_MM, ms.KEY_PLUMB_LINE_SWING_MM,
         ms.KEY_PLUMB_LINE_REASON, ms.KEY_PLUMB_LINE_AGE_S,
+        ms.KEY_PLUMB_LINE_SUSPENSION_MM, ms.KEY_PLUMB_LINE_TIP_MM,
     }
 
 

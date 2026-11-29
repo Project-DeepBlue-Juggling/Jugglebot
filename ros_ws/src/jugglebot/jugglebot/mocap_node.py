@@ -752,7 +752,9 @@ class MocapNode(Node):
             (mocap_st.KEY_PLUMB_LINE_LENGTH_MM, 'length_mm'),
             (mocap_st.KEY_PLUMB_LINE_SWING_MM, 'swing_mm'),
             (mocap_st.KEY_PLUMB_LINE_REASON, 'reason'),
-            (mocap_st.KEY_PLUMB_LINE_AGE_S, 'age_s'))]
+            (mocap_st.KEY_PLUMB_LINE_AGE_S, 'age_s'),
+            (mocap_st.KEY_PLUMB_LINE_SUSPENSION_MM, 'suspension_mm'),
+            (mocap_st.KEY_PLUMB_LINE_TIP_MM, 'tip_mm'))]
 
     def _robot_feed_due(self, frame_ros_ns) -> bool:
         """Whether _feed_robot_frame would fit this frame: once per
