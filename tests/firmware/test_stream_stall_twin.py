@@ -375,3 +375,30 @@ def test_tentative_refusal_past_the_c1_decision_takes_the_c1_path():
     assert _c1_lane(167) == ordinary
     before = _c1_lane(163)
     assert before[0] == 163_000 and before[3] and before[4] < ordinary[4]
+
+
+def test_refused_deep_frame_guard_reference_is_its_i_fw_21_knot():
+    """Audit fix 2, twin side: a refusal leaves the refused frame's Knot sched_guard_ref_knot(nk, now - t_start)
+    as the guard reference (Knot 3 at 101 ms into a 7-Knot frame), and u0 at every instant of a 3-Knot frame."""
+    assert [ti.sched_guard_ref_knot(3, e) for e in range(0, 50_000, 1_000)] == [0] * 50
+    assert [ti.sched_guard_ref_knot(7, e * 1000) for e in (0, 49, 50, 74, 75, 101, 149)] == [0, 0, 1, 1, 2, 3, 4]
+    t0 = 1_000_000_000
+    it = ti.TeensyLegInterp([-1e9] * 6, [1e9] * 6)
+    L = lambda x: [x] * 7
+
+    def line(k, off=0.0):
+        return [L(0.5 + 8.0 * 0.025 * (k + j) + (off if k + j >= 5 else 0.0)) for j in range(7)]
+    V = [L(8.0)] * 7
+    P = line(0)
+    assert it.sched_on_setpoint(t0, t0, P[0], P[1], P[2], V[0], V[1], V[2], frame_knots=7, committed_knots=4,
+                                knots_u=P[3:], knots_v=V[3:]) == "sched"
+    for ms in range(0, 126, 2):
+        it.tick((t0 + ms * 1000) / 1e6, [0.0] * 6)
+    Q = line(1, 0.05)
+    st = t0 + 25_000
+    assert it.sched_on_setpoint(st, st, Q[0], Q[1], Q[2], V[0], V[1], V[2], frame_knots=7, committed_knots=4,
+                                knots_u=Q[3:], knots_v=V[3:]) == "sched"
+    it.tick((t0 + 126_000) / 1e6, [0.0] * 6)
+    g = it._sg[0]
+    assert g.tent_refused == 1 and g.latched
+    assert it.leg_guard_ref[0] == pytest.approx(Q[3][0]) and it.base_pos[0] == pytest.approx(Q[3][0])

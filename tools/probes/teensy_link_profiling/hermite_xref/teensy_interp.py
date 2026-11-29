@@ -211,6 +211,13 @@ def hand_c1_decide_us(nk=SCHED_MIN_FRAME_KNOTS):
     return HAND_C1_DECIDE_US + (nk - SCHED_MIN_FRAME_KNOTS) * SCHED_SEG_US
 
 
+def sched_guard_ref_knot(nk, el_us):
+    """leg_interp.cpp sched_guard_ref_knot: the Knot I-FW-21 reads for a frame of ``nk`` Knots ``el_us``
+    after its stamp -- max(span-1, 0) of the span played (the grace continues the last span); 0 at 3 Knots."""
+    span = min(max(int(el_us), 0) // SCHED_SEG_US, nk - 2)
+    return span - 1 if span >= 1 else 0
+
+
 def sched_s_max(first_or_axis):
     """The group's span-2 s at exhaustion (leg_interp.cpp sched_s_max)."""
     return SCHED_S_MAX_HAND if first_or_axis >= HAND_AXIS else SCHED_S_MAX_LEG
@@ -1011,9 +1018,7 @@ class TeensyLegInterp:
     def _leg_guard_ref_follow(self, g, now_us):
         """FW 54 (I-FW-21): while span k of the playing frame plays the leg guard reference is
         knot max(k-1, 0) -- u0 through spans 0-1, so every 3-knot frame keeps FW 53's u0."""
-        el = max(now_us - g.t0_us, 0)
-        span = min(el // SCHED_SEG_US, g.nk - 2)
-        r = span - 1 if span >= 1 else 0
+        r = sched_guard_ref_knot(g.nk, now_us - g.t0_us)
         for i in range(NUM_LEGS):
             self.leg_guard_ref[i] = g.P[r][i]
 
@@ -1128,7 +1133,7 @@ class TeensyLegInterp:
                         g.ep[i] = self._lg_p[i] + self._lg_v[i] * dt
                         g.ev[i] = self._lg_v[i]
                         g.ea[i] = 0.0
-                    self._sched_set_base_pos(g, f)
+                    self._sched_set_base_pos(g, f, now_us)   # audit fix 2: the refused frame's guard Knot
                     g.stop_D, capped = stop_duration(g.ev[g.first:g.last], g.ea[g.first:g.last],
                                                      g.accel_limit, g.jerk_limit)
                     if capped:
@@ -1180,12 +1185,12 @@ class TeensyLegInterp:
                 g.latched = True
                 self.sched_refused += 1
                 g.tent_refused += 1
-                self._sched_set_base_pos(g, f)
+                self._sched_set_base_pos(g, f, now_us)   # audit fix 2: the refused frame's guard Knot
                 return
             if g.phase != SCHED_PLAY and not resume_ok and out_en:
                 g.latched = True
                 self.sched_refused += 1
-                self._sched_set_base_pos(g, f)
+                self._sched_set_base_pos(g, f, now_us)   # audit fix 2: the refused frame's guard Knot
                 return
             if counts:
                 g.dp_max = max(g.dp_max, dp)
@@ -1222,13 +1227,17 @@ class TeensyLegInterp:
         if g.first == 0:
             self.legs_latched = True
 
-    def _sched_set_base_pos(self, g, f):
+    def _sched_set_base_pos(self, g, f, refused_at_us=None):
+        """A promotion writes u0; a REFUSAL at ``refused_at_us`` writes the refused frame's Knot
+        sched_guard_ref_knot(nk, now - t_start) (leg_interp.cpp sched_set_refused_ref, audit fix 2):
+        u0 at every instant of a 3-Knot frame."""
+        r = 0 if refused_at_us is None else sched_guard_ref_knot(f['nk'], refused_at_us - f['t_start_us'])
         if g.first == 0:
             for i in range(NUM_LEGS):
-                self.base_pos[i] = f['P'][0][i]
-                self.leg_guard_ref[i] = f['P'][0][i]
+                self.base_pos[i] = f['P'][r][i]
+                self.leg_guard_ref[i] = f['P'][r][i]
         else:
-            self.hand_base_pos = f['P'][0][HAND_AXIS]
+            self.hand_base_pos = f['P'][r][HAND_AXIS]
 
     def sched_step(self, now_us):
         """leg_interp.cpp sched_tick_begin — once per tick (idempotent per now_us)."""

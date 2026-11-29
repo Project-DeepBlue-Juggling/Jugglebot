@@ -4021,6 +4021,78 @@ TEST_CASE("FW 54 leg guard reference (I-FW-21): u0 for every 3-knot instant; kno
   }
 }
 
+// FW 54 audit fix 2: the base command a REFUSAL leaves (fault_machine.cpp's leg
+// guard compares interp_base_pos() with the encoder, MAX_DEVIATION_REV 1.0) is the
+// refused frame's knot sched_guard_ref_knot(nk, now - t_start), not its u0. Legs at
+// 8 rev/s: F (7/4, stamped t0) plays; Q (stamped t0 + 25 ms, a re-aim 0.05 rev off
+// from absolute knot 5 on) lands el ms after its stamp in F's tentative region and is
+// refused. The encoder is modelled as tracking the scheduled command exactly; the
+// deviation is the max over the stop and 100 ms of hold. `off_all` moves every knot
+// of Q (a plan genuinely far from the encoder).
+struct Fix2Out { float ref, dev, dev_u0; };
+static Fix2Out fix2_run(uint64_t el_us, float off_all) {
+  const C2Plan P = make_c2_plan(0.0, 12, 0.0);
+  uint64_t t0 = 0;
+  u2b_arm(P, t0);
+  queue_sp(leg_payload(0, t0, 7, 4, 8.0f));
+  run_ticks_to(t0 + 25'000u + el_us);
+  JbUdp::SetpointPayload q = leg_payload(1, t0, 7, 4, 8.0f, 0.05f, 5);
+  if (off_all != 0.0f) q = leg_payload(1, t0, 7, 4, 8.0f, off_all, 0);
+  queue_sp(q);
+  interp_isr();
+  REQUIRE(interp_sched_tent_refused(0) == 1u);
+  Fix2Out o{interp_base_pos(0), 0.0f, 0.0f};
+  while (interp_sched_phase(0) != 3) {
+    float p, v, a;
+    sched_eval_axis(s_sg[SG_LEGS], 0, (int64_t)fake_mono_us(), p, v, a);
+    o.dev = std::max(o.dev, std::fabs(interp_base_pos(0) - p));
+    o.dev_u0 = std::max(o.dev_u0, std::fabs(q.u0[0] - p));         // FW 54 as reviewed: the refused u0
+    CHECK(interp_base_pos(0) == o.ref);                             // held through the stop
+    fake_advance(INTERP_PERIOD_US);
+    interp_isr();
+  }
+  o.dev = std::max(o.dev, std::fabs(interp_base_pos(0) - s_sg[SG_LEGS].ep[0]));
+  o.dev_u0 = std::max(o.dev_u0, std::fabs(q.u0[0] - s_sg[SG_LEGS].ep[0]));
+  u2b_disarm();
+  return o;
+}
+TEST_CASE("FW 54 audit fix 2: a refused deep frame's guard reference is its I-FW-21 knot (no false trip); a far plan still trips; 3/3 reads u0") {
+  SUBCASE("7/4 refused 100 ms after its stamp at 8 rev/s: knot 3 of Q, inside the guard") {
+    const Fix2Out o = fix2_run(100'000u, 0.0f);
+    CHECK(o.ref == leg_knot(1 + 3, 8.0f, 0.05f, 5));               // span 4 played -> knot 3
+    CHECK(o.dev < MAX_DEVIATION_REV);
+    CHECK(o.dev < o.dev_u0 - 0.5f);
+    fprintf(stderr, "[fix2] el 100 ms: ref %.3f dev %.3f rev (refused u0 would be %.3f)\n", o.ref, o.dev, o.dev_u0);
+  }
+  SUBCASE("7/4 refused 140 ms after its stamp: the refused u0 would trip (> 1.0), knot 4 does not") {
+    const Fix2Out o = fix2_run(140'000u, 0.0f);
+    CHECK(o.ref == leg_knot(1 + 4, 8.0f, 0.05f, 5));
+    CHECK(o.dev_u0 > MAX_DEVIATION_REV);
+    CHECK(o.dev < MAX_DEVIATION_REV);
+    fprintf(stderr, "[fix2] el 140 ms: ref %.3f dev %.3f rev (refused u0 would be %.3f)\n", o.ref, o.dev, o.dev_u0);
+  }
+  SUBCASE("a refused plan 1.5 rev from the encoder still trips at the unchanged threshold") {
+    const Fix2Out o = fix2_run(100'000u, 1.5f);
+    CHECK(o.dev > MAX_DEVIATION_REV);
+    fprintf(stderr, "[fix2] far plan: ref %.3f dev %.3f rev\n", o.ref, o.dev);
+  }
+  SUBCASE("3/3: a frame refused in the stop is read at its u0 (FW 53)") {
+    const C2Plan P = make_c2_plan(0.0, 12, 0.0);
+    uint64_t t0 = 0;
+    u2b_arm(P, t0);
+    queue_sp(leg_payload(0, t0, 3, 3, 8.0f));
+    run_ticks_to(t0 + 90'000u);                                     // exhausted at 80 ms: in the stop
+    REQUIRE(interp_sched_phase(0) == 2);
+    const JbUdp::SetpointPayload q = leg_payload(2, t0, 3, 3, 8.0f, 0.05f, 0);   // stamped 50 ms, el 40 ms
+    queue_sp(q);
+    interp_isr();
+    CHECK(interp_sched_hold_latched());
+    for (int i = 0; i < 6; ++i) CHECK(interp_base_pos(i) == q.u0[i]);
+    for (uint64_t el = 0; el < 50'000u; el += 1'000u) CHECK(sched_guard_ref_knot(3, (int64_t)el) == 0);
+    u2b_disarm();
+  }
+}
+
 // ═══ FW 54 (U5) STOP_EVENT, proposed I-FW-22 ═════════════════════════════════
 // "Every STOP, refusal and resume edge MUST be sent on the event port within
 // 2 ms of the ISR edge, carrying the stop's final position." Driven end to end

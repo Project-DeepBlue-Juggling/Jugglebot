@@ -973,15 +973,33 @@ static void ev_emit(uint8_t gi, uint8_t kind, const SchedGroup& g, int64_t now,
 // the grace), which loosens the guard by |u1-u0| (v x 25 ms) against a Leg running
 // AHEAD of its plan; the lag-one index never differs from FW 53 at 3/3. In STOP /
 // HOLD the reference stays where PLAY left it; a refusal overwrites it with the
-// refused u0 (the latched-hold rule), a promotion with the new u0. Legs only: the
+// refused frame's sched_guard_ref_knot (its u0 for a 3-knot frame; audit fix 2,
+// sched_set_refused_ref), a promotion with the new u0. Legs only: the
 // Hand guard reads the interpolated command (and the refused u0 while latched).
-static void leg_guard_ref_follow(const SchedGroup& g, int64_t now) {
-  int64_t el = now - g.t0_us;
+// The knot I-FW-21 reads for a frame of nk knots, el us after its stamp: max(span-1, 0)
+// of the span being played (the grace continues the last span). 0 for every instant
+// of a 3-knot frame. Behind the plan at el by less than 2T (50 ms) whenever el < (nk-1)T.
+static inline uint8_t sched_guard_ref_knot(uint8_t nk, int64_t el) {
   if (el < 0) el = 0;
   int64_t span = el / SCHED_SEG_US;
-  if (span > (int64_t)g.nk - 2) span = (int64_t)g.nk - 2;   // the grace continues the last span
-  const uint8_t r = (span >= 1) ? (uint8_t)(span - 1) : (uint8_t)0;
+  if (span > (int64_t)nk - 2) span = (int64_t)nk - 2;
+  return (span >= 1) ? (uint8_t)(span - 1) : (uint8_t)0;
+}
+static void leg_guard_ref_follow(const SchedGroup& g, int64_t now) {
+  const uint8_t r = sched_guard_ref_knot(g.nk, now - g.t0_us);
   for (uint8_t i = 0; i < NUM_LEGS; ++i) s_base_pos[i] = g.p[r][i];
+}
+// FW 54 audit fix 2: the base command a REFUSAL leaves (the latched-hold rule: the
+// guards see the plan the host is streaming walk away). FW 53 wrote the refused u0,
+// at most 2T old (a 3-knot frame expires at 2T). A deep frame is promotable until
+// its own (nk-1)T, so its u0 could be 150 ms old and false-trip MAX_DEVIATION on a
+// fast group; the reference is the refused frame's knot sched_guard_ref_knot(nk, now
+// - t_start) instead, the knot I-FW-21 would read were that frame playing: less than
+// 2T behind the plan at `now`, FW 53's own bound, and u0 at every instant of a 3-knot
+// frame (3/3 bit-identical to FW 53).
+static void sched_set_refused_ref(const SchedFrame& f, uint8_t first, uint8_t last, int64_t now) {
+  const uint8_t r = sched_guard_ref_knot(f.nk, now - f.t_start_us);
+  for (uint8_t i = first; i < last; ++i) s_base_pos[i] = f.p[r][i];
 }
 
 // The Hand C1 decision (BUG-55), at the playing frame's FIXED instant
@@ -1121,8 +1139,8 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
       if (!((dp <= rtol_p) && (dv <= rtol_v))) {
         for (uint8_t i = first; i < last; ++i) {
           g.ep[i] = s_lg_p[i] + s_lg_v[i] * dt; g.ev[i] = s_lg_v[i]; g.ea[i] = 0.0f;
-          s_base_pos[i] = f.p[0][i];
         }
+        sched_set_refused_ref(f, first, last, now);   // audit fix 2 (u0 for a 3-knot frame)
         bool capped = false;
         const bool hand = (first == HAND_AXIS);
         g.stop_D = stop_duration(g, first, last,
@@ -1170,7 +1188,8 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
     // final grace) the plan the frame plays may no longer be the planner's, so a
     // successor must pass the RESUME test; one that does not stops the group at
     // once from its current state and LATCHES with the FW 53 refusal semantics
-    // (s_base_pos = the refused u0, heartbeat bit 15, s_sched_refused), exactly as
+    // (s_base_pos = the refused frame's guard knot, sched_set_refused_ref: its u0 at
+    // 3 knots; heartbeat bit 15, s_sched_refused), exactly as
     // if it had met a stop. ck == nk (every 3/3 frame) never enters this branch.
     const bool tentative = (g.phase == SCHED_PLAY) && (g.ck < g.nk) &&
                            (t_cmp - g.t0_us) >= sched_committed_end_us(first, g.ck);
@@ -1189,7 +1208,7 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
       g.latched = true;
       ++s_sched_refused;
       ++g.tent_refused;
-      for (uint8_t i = first; i < last; ++i) s_base_pos[i] = f.p[0][i];
+      sched_set_refused_ref(f, first, last, now);   // audit fix 2 (u0 for a 3-knot frame)
       ++s_ev_g_stops[egi]; ++s_ev_g_refused[egi];
       ev_emit(egi, JbUdp::StopEventKind::TENT_REFUSAL_STOP, g, now, true, f.t_start_us, true);   // FW 54 (I-FW-22)
       return;
@@ -1199,7 +1218,7 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
       const bool was_latched = g.latched;
       g.latched = true;
       ++s_sched_refused;
-      for (uint8_t i = first; i < last; ++i) s_base_pos[i] = f.p[0][i];
+      sched_set_refused_ref(f, first, last, now);   // audit fix 2 (u0 for a 3-knot frame)
       ++s_ev_g_refused[egi];
       if (!was_latched) ev_emit(egi, JbUdp::StopEventKind::REFUSAL, g, now, true, f.t_start_us, true);   // FW 54: the latch edge only
       return;
