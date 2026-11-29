@@ -1164,7 +1164,9 @@ def test_a_moved_landing_is_re_sent_and_a_refused_re_send_does_not_end_the_attem
     """The tracker refining a landing re-aims the committed catch; a refusal of
     that RE-aim leaves the committed catch standing, which is strictly better
     than no catch, so the attempt continues."""
-    sch = _schedule(sites)
+    # catch_window_s=0.6: the second ask below keeps over 0.20 s after its
+    # splice, clear of the SECOND-WINDOW fence (BUG-75, 2026-11-29).
+    sch = _schedule(sites, catch_window_s=0.6)
     land0 = _fit_landing(pos_mm=sites[1].catch_site_mm(), vel_mm_s=LAND_VEL,
                        t_land_abs_s=sch.skills[1].t_abs_s)
     moved = _fit_landing(pos_mm=sites[1].catch_site_mm() + np.array([12.0, 0, 0]),
@@ -1202,7 +1204,9 @@ def test_re_aim_lines_carry_the_signed_robot_frame_direction_of_the_ask(sites):
     (WITHIN-TOLERANCE) line.  Mutation: drop the `_reaim_dir_suffix(...)`
     from any of the three formats (or swap dx/dy, or flip the subtraction)
     and the matching assertion fails."""
-    sch = _schedule(sites)
+    # catch_window_s=0.6: the second ask below keeps over 0.20 s after its
+    # splice, clear of the SECOND-WINDOW fence (BUG-75, 2026-11-29).
+    sch = _schedule(sites, catch_window_s=0.6)
     site = sites[1].catch_site_mm()
     t_land = sch.skills[1].t_abs_s
     land0 = _fit_landing(pos_mm=site, vel_mm_s=LAND_VEL, t_land_abs_s=t_land)
@@ -1292,7 +1296,9 @@ def test_one_catch_may_spend_no_more_than_the_re_send_cap(sites):
     whole splice budget: each re-solve costs 25-130 ms on the loaded Jetson
     (six ``SPLICE_TOO_LATE`` at the 2026-09-17 23:49 sitting), so after
     ``resend_max_per_catch`` re-aims the committed catch stands."""
-    sch = _schedule(sites)
+    # catch_window_s=0.6: the second ask below keeps over 0.20 s after its
+    # splice, clear of the SECOND-WINDOW fence (BUG-75, 2026-11-29).
+    sch = _schedule(sites, catch_window_s=0.6)
     inst = _FakeInstaller()
     land0 = _fit_landing(pos_mm=sites[1].catch_site_mm(), vel_mm_s=LAND_VEL,
                          t_land_abs_s=sch.skills[1].t_abs_s)
@@ -4399,6 +4405,97 @@ def test_resend_live_catch_declines_before_the_solve_inside_the_contact_window(
     lines = x.tick(t_resend)
     assert len(inst.calls) == n0          # the installer was NEVER called again
     assert any('CONTACT-WINDOW' in ln for ln in lines)
+
+
+# ---------------------------------------------------------------------------
+# BUG-75 (2026-11-29) -- a SECOND re-aim with under 0.20 s left after its
+# splice is declined before the solve (SECOND-WINDOW)
+# ---------------------------------------------------------------------------
+
+def _second_reaim_rig(sites, first_remaining_s):
+    """A committed CATCH, re-aimed at most once: the fit moves the landing
+    50 mm and a tick at ``remaining`` = ``first_remaining_s`` (time between
+    the re-send's raw splice and touch-down) asks for the FIRST re-aim; pass
+    ``None`` to skip it.  Returns ``(executor, installer, box, t_at)`` with
+    ``t_at(remaining)`` the tick instant that leaves that much window, and
+    ``box['landing']`` moved 50 mm from the installed aim, so the next tick
+    asks: a second re-aim, or with ``None`` the first."""
+    sch = _schedule(sites, catch_window_s=0.6)
+    catch_skill = sch.skills[1]
+    t_land = float(catch_skill.t_abs_s)
+    assert float(catch_skill.lead_s) == pytest.approx(sc.LEAD_S)
+    site = sites[1].catch_site_mm()
+
+    def fit(dx):
+        return _fit_landing(pos_mm=site + np.array([dx, 0.0, 0.0]),
+                            vel_mm_s=LAND_VEL, t_land_abs_s=t_land)
+
+    def t_at(remaining):
+        return t_land - sc.LEAD_S - remaining
+
+    box = {'landing': fit(0.0)}
+    inst = _FakeInstaller()
+    x = ex.SkillExecutor(sch, inst, tracker=lambda b: box['landing'])
+    x.tick(sch.skills[0].dispatch_s())
+    x.tick(catch_skill.dispatch_s())
+    assert len(inst.calls) == 2
+    if first_remaining_s is not None:
+        box['landing'] = fit(50.0)
+        x.tick(t_at(first_remaining_s))
+        assert len(inst.calls) == 3 and x._resend_counts[1] == 1
+        box['landing'] = fit(0.0)
+    else:
+        box['landing'] = fit(50.0)
+    return x, inst, box, t_at
+
+
+def test_the_second_reaim_window_is_the_measured_020_s():
+    """The number is the owner's TKT-113 choice; it sits above the
+    contact-window fence, so between 0.125 and 0.20 s the new fence is the
+    one that binds (below 0.125 s CONTACT-WINDOW declines first)."""
+    assert ex.RESEND_SECOND_MIN_WINDOW_S == pytest.approx(0.20)
+    assert ex.RESEND_SECOND_MIN_WINDOW_S > ex.CUP_CONTACT_WINDOW_LEAD_S
+
+
+def test_a_late_second_reaim_is_declined_before_the_solve(sites):
+    """0.19 s left after the splice, one re-aim already installed: no
+    installer call, no cap count, the catch stays live, one SECOND-WINDOW
+    line (once per catch)."""
+    x, inst, box, t_at = _second_reaim_rig(sites, first_remaining_s=0.30)
+    n0 = len(inst.calls)
+    lines = x.tick(t_at(0.19))
+    assert len(inst.calls) == n0
+    assert len([ln for ln in lines
+                if 'RESEND-SKIPPED SECOND-WINDOW skill 1' in ln]) == 1
+    assert x._resend_counts[1] == 1
+    assert x._live_catch is not None
+    later = x.tick(t_at(0.16))
+    assert len(inst.calls) == n0
+    assert not any('SECOND-WINDOW' in ln for ln in later)
+
+
+def test_a_second_reaim_with_window_to_spare_still_solves(sites):
+    """0.21 s left: the fence does not bind and the second re-aim is
+    installed, as before."""
+    x, inst, box, t_at = _second_reaim_rig(sites, first_remaining_s=0.30)
+    n0 = len(inst.calls)
+    lines = x.tick(t_at(0.21))
+    assert len(inst.calls) == n0 + 1
+    assert x._resend_counts[1] == 2
+    assert any('re-aim 2 of 2' in ln for ln in lines)
+    assert not any('SECOND-WINDOW' in ln for ln in lines)
+
+
+def test_a_late_first_reaim_is_not_fenced_by_the_second_window(sites):
+    """The fence is for SECOND re-aims only: a first ask with the same
+    0.19 s left still reaches the solve (CONTACT-WINDOW at 0.125 s is its
+    fence)."""
+    x, inst, box, t_at = _second_reaim_rig(sites, first_remaining_s=None)
+    n0 = len(inst.calls)
+    lines = x.tick(t_at(0.19))
+    assert len(inst.calls) == n0 + 1
+    assert x._resend_counts[1] == 1
+    assert not any('SECOND-WINDOW' in ln for ln in lines)
 
 
 # ---------------------------------------------------------------------------

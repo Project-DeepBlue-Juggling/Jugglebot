@@ -354,6 +354,24 @@ CUP_CONTACT_WINDOW_LEAD_S = float(hw.JB_TRAJ_CUP_CONTACT_WINDOW_LEAD_S)
 #: P1b).
 RESEND_PINNED_BUDGET_FLOOR_S = LEAD_S - WIRE_READ_KNOTS * float(hw.JB_TRAJ_KNOT_DT_S)
 
+#: The least time a SECOND re-aim of one CATCH (a re-solve asked after an
+#: earlier re-aim of the same catch was installed) must leave between its
+#: splice and the touch-down.  Below it the re-send is declined BEFORE the
+#: solve (``SECOND-WINDOW``, :meth:`SkillExecutor._resend_live_catch`).
+#: MEASURED (BUG-75, every launch log of 2026-11, 120 logs, 1,795 second
+#: re-solves; ``tools/probes/late_reaim/second_reaim_window.py``): with under
+#: 0.20 s left 18 were installed and 228 refused (INFEASIBLE,
+#: WINDOW_TOO_SHORT, LIMIT_JERK: the Hand is already moving on the first
+#: re-aim and has no runway to the contact floor); with 0.26 s or more,
+#: 1,227 installed and 48 refused.  A refused second re-aim leaves the Hand on the
+#: first one, exactly what this decline does, so the fence changes no flown
+#: trajectory except for the 7 % it turns away that would have installed;
+#: what it saves is a 40-130 ms solve that could only refuse, near a Catch.
+#: Owner decision 2026-11-29 (TKT-113 option 1).  FIRST re-aims are not
+#: fenced here: they keep CONTACT-WINDOW and MIN_WINDOW.  The BUMP route has
+#: its own freeze (:data:`bump.BUMP_FREEZE_LEAD_S`) and never reaches this.
+RESEND_SECOND_MIN_WINDOW_S = 0.20
+
 #: How long an UNDISPATCHED CATCH is willing to wait for its own ball to show
 #: up on the tracker before the attempt ends ``NO_LANDING`` (owner decision
 #: 2026-09-13, "wait for landing" -- a single-site self-toss's catch has no
@@ -7709,7 +7727,11 @@ class SkillExecutor:
         to the cliff (it would be refused ``SPLICE_TOO_LATE`` and spend the catch's
         only re-aim).  After the snap band the raw path is unchanged.
 
-        Six fences, one physical fact each (the sixth, 2026-09-20: a refused
+        A seventh, 2026-11-29 (BUG-75): a SECOND re-aim with under
+        :data:`RESEND_SECOND_MIN_WINDOW_S` left after its splice is declined
+        before the solve (``SECOND-WINDOW``, non-terminal).
+
+        The six older fences, one physical fact each (the sixth, 2026-09-20: a refused
         re-solve ends re-aiming for that catch -- see the refused branch). Two are TIMING and unchanged
         since 2026-09-12: nothing is re-sent inside :attr:`catch_freeze_s` of
         touch-down (the hand is already decelerating into the ball and a
@@ -7808,6 +7830,17 @@ class SkillExecutor:
         if t_s >= float(clamped.t_land_abs_s) - CUP_CONTACT_WINDOW_LEAD_S:
             return clamp_lines + self._resend_declined(
                 t_abs_s, idx, 'CONTACT-WINDOW', moved_mm, moved_s, dir_xy)
+        # SECOND-WINDOW (non-terminal, BUG-75): a re-aim asked after one was
+        # already installed for this catch, with under
+        # RESEND_SECOND_MIN_WINDOW_S between its splice and the touch-down,
+        # was refused 228 times in 246 in the 2026-11 logs.  Decline it
+        # before the solve; the Hand stays on the installed re-aim, as it
+        # does after a refusal.  No cap count, no installer call.
+        if (self._resend_counts.get(idx, 0) >= 1
+                and float(clamped.t_land_abs_s) - t_s
+                < RESEND_SECOND_MIN_WINDOW_S - 1e-12):
+            return clamp_lines + self._resend_declined(
+                t_abs_s, idx, 'SECOND-WINDOW', moved_mm, moved_s, dir_xy)
         # PINNED-BUDGET (non-terminal): a SNAPPED re-send splices at the
         # release knot, so its solve budget is the time left to the cliff
         # (the last instant an install still beats the wire to that knot),

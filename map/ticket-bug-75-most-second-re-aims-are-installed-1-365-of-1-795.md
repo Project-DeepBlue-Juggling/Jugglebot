@@ -2,9 +2,9 @@
 id: TKT-113
 kind: ticket
 title: 'BUG-75: most second re-aims are installed (1,365 of 1,795 solves); decline only the late ones, drop them all, or change nothing?'
-status: open
+status: complete
 created: '2026-11-29'
-updated: '2026-11-29T03:22:03Z'
+updated: '2026-11-29T04:44:32Z'
 owners: []
 priority: medium
 effort: xs
@@ -58,3 +58,7 @@ Every launch log of November 2026 (120 logs, about 6,500 Throws), second re-aims
 1 to 3: the next night builds it on a branch with a replay of the logged asks and holds it for a Sitting, since it changes which re-aims fly. 4: the next night closes BUG-75 as accepted.
 
 Recommendation: 1. It removes the wasted solves you objected to and keeps almost every second re-aim that works. Option 3 would also stop the re-aims that take back about 22 % of the first one's noise, which your TKT-103 answer wanted kept.
+
+## Answer
+
+Owner, in a day Session on 2026-11-29: "I agree with your recommendation: please modify (and test and validate) this process to decline all second re-aims before the solve when under 0.20 s is left after its splice." Option 1, built the same day: logbook/2026-11-29-second-reaim-window-fence.md.
