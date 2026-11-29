@@ -4,7 +4,7 @@ kind: feature
 title: 'Kinematic calibration acceptance: the flying frame check, and a Fit that assumes gravity along -z'
 status: in_progress
 created: '2026-10-28'
-updated: '2026-11-29T04:54:01Z'
+updated: '2026-11-29T13:52:33Z'
 owners: []
 priority: medium
 effort: l
@@ -48,19 +48,20 @@ Offline, 1,139 free flights from six Sittings (2026-09-29 to 2026-11-22). Output
 ## Sitting
 
 - setup: level, armed, bb-fed
-- why: the Mocap plumb line now measures the gravity vector; this Sitting checks the finder and the launch-time accept process on real marker data, and flies two equal arms to show what the vector does to Catches, which one short off arm could not.
+- why: QTM was recalibrated after the flights that gave (43.0, 83.0), so the plumb line is the only current measurement of the gravity vector; the 2026-11-29 bag reads (13.3, 19.0), 7.2 mrad away. This Sitting accepts the plumb vector at a launch and flies two equal arms to show what it does to Catches.
 - do:
   - Before Activate, with the launch up and the plumb line hanging still, record at least 60 s of bag.
-  - Read the launch screen for the `Plumb line` lines. Expect either `Plumb line OK: ... adopted` or `Plumb line PENDING owner acceptance (not applied)`. A `not seen yet` or REFUSED line names every reason.
-  - Run `python tools/plumb_line_gravity.py <bag>` and read `report.md`: the bracket found in nearly every frame, the pendulum period matching the line length, and the per-axis FEAT-27 check.
+  - Check the launch screen has no `ball_tracker_node` traceback (it died at start-up on 2026-11-29) and read the `Plumb line` lines. Expect `Plumb line PENDING owner acceptance (not applied)` near (13.3, 19.0) mm/s^2. A `not seen yet` or REFUSED line names every reason.
+  - Run `python tools/plumb_line_gravity.py <bag>` and read `report.md`: the bracket found in nearly every frame and every window passing quality. Ignore its `FEAT-27 x/y` lines, which compare against the pre-recalibration vector.
+  - In the GUI, tick View > Plumb Line and check the string is drawn through the four plumb markers, with a second arrow for the measured vector.
   - Only if the reading is PENDING and the report agrees with it across the recording, accept it with `ros2 service call /plumb_line/accept std_srvs/srv/Trigger`.
   - Confirm the Tracker printed `gravity_world_xy_mmps2 -> (x, y) (plumb line; FEAT-27)`.
   - Put a digital level on the floor where the Mocap L-frame was placed and read both axes.
   - Fly Columns at the usual working point for at least 40 Throws with the vector on.
   - Run `ros2 param set /ball_tracker_node gravity_world_xy_mmps2 "[0.0, 0.0]"` and fly at least 40 Throws on the same Pattern. Keep the Memory.
   - Set `gravity_world_xy_mmps2` back to the adopted values with `ros2 param set /ball_tracker_node gravity_world_xy_mmps2 "[x, y]"` and read it back.
-- pass: the plumb line vector leans toward +x by 4.4 mrad and toward +y by 8.5 mrad, each within 1.5 mrad, read from the tool's report. With the vector on, Catches are no worse than with it off and re-aims per Catch are no higher.
-- record: the bag name, the adopted vector and its tilt x and y in mrad, the line length and swing, whether it was auto-adopted or owner-accepted, the floor level in two axes, whether Mocap was recalibrated since 2026-11-13, the time of each param switch, and per arm the Throws, Catches, re-aims per Catch and landing rms.
+- pass: the launch reads the plumb line within 0.5 mrad of the 2026-11-29 bag's (13.3, 19.0) mm/s^2 and the Tracker applies it after the accept call. With the vector on, Catches are no worse than with it off and re-aims per Catch are no higher.
+- record: the bag name, the adopted vector and its tilt x and y in mrad, the line length and swing, whether it was auto-adopted or owner-accepted, the floor level in two axes, the date of the last QTM recalibration if it can be found, the time of each param switch, and per arm the Throws, Catches, re-aims per Catch and landing rms.
 - minutes: 45
 
 ## Sitting result (2026-11-27 15:08)
@@ -81,3 +82,5 @@ Offline, 1,139 free flights from six Sittings (2026-09-29 to 2026-11-22). Output
 - 2026-11-27: Owner decision 2026-11-27: keep the vector. [43.0, 83.0] is now the config default (logbook 2026-11-27-gravity-vector-default-on); the owner saw clearly smoother Catches with it on, which the debrief's numbers could neither confirm nor deny. The Sitting section is rewritten: plumb lines first, then two equal arms of 40 Throws, on then off.
 - 2026-11-29: Owner built and installed a Mocap plumb line (bracket with three markers, string, weighted tip marker) in view of the cameras.
 - 2026-11-29: Plumb line finder, launch-time accept process and offline bag tool built (logbook 2026-11-29-plumb-line-gravity-vector); tested on synthetic data only, not run on real data or the Jetson gate. Sitting section rewritten around it.
+- 2026-11-30: Sitting 2026-11-29 23:35 (107 s, line still): ball_tracker_node died at start-up on the plumb parameter (fixed, logbook 2026-11-29-plumb-line-first-real-data) and the finder never matched the bracket, whose M3 marker is 2.65 mm from the CAD in plane.
+- 2026-11-30: Template now follows the bracket as built, M1 and M2 trusted (owner; logbook 2026-11-30-plumb-line-as-built-template): the same bag reads (13.3, 19.0) mm/s^2 in 32051 of 32051 frames, PENDING, 7.2 mrad from (43.0, 83.0). Owner: QTM was recalibrated in the last few days, so the old pass line is void; Sitting section rewritten. GUI Plumb Line layer added.
