@@ -1,0 +1,89 @@
+# FW 54 bench B1 — flash the bridge, stall the Hand stream on the BENCH rig, read the verdict
+
+FW 54 / PROTOCOL 15: each 40 Hz Setpoint frame carries 7 Knots (25 ms apart), 4 committed, so the
+firmware rides through a late frame; a frame too late still stops the Hand, the firmware sends a
+STOP_EVENT and the stream forwarder (`stream_forwarder:=true`) holds the stopped group so the Hand
+MAX_DEVIATION guard (2.5 rev) cannot latch. Offline numbers (twin + host-compiled firmware): no STOP
+to a predicted 68 ms for any install timing, to 143 ms with the plan unchanged (first stops 98-100 ms
+changed, 144-146 ms unchanged), worst guard deviation 0.24 rev with the hold. **This sitting makes the
+bench confirm them before the robot flies FW 54.** Entry:
+`logbook/2026-11-29-fw54-deep-frames-stop-event-and-forwarder-hold.md`. The branch is held (main's host
+expects FW 53 / PROTOCOL 14, this branch's host FW 54 / 15): host and firmware change together.
+
+**Standing rules.** One bridge board serves the bench AND the robot: the bench is the ONLY rig this
+sheet touches; never flash the bench-sysid firmware to the robot; the bench Hand has a SHORTER stroke
+than the robot's with the same current cap, and `stroke_cut` knows only the production clip, so the
+top stop is found FIRST (row 1); never Home with a Platform posed (the bench has none; if the robot is
+on the bridge, Stow to Idle first). Tell the owner at the start: if your physical intuition disagrees
+with this framing, that is load-bearing signal, say so.
+
+## 0. Prerequisites (before anything is powered)
+
+1. `git status -sb` clean in the held branch's checkout (`offline/stall-fw54-int` or its merge).
+2. `python config/generate_config.py` with `frame_knots: 7` and `committed_knots: 4` in
+   `config/hardware_config.yaml` (defaults are 3 / 3), regenerated files staged.
+3. `cd ros_ws && colcon build --packages-select jugglebot_interfaces jugglebot && source install/setup.zsh`
+   (inside `bash -c` use `setup.bash`). The fault hook adds NO interface: `/fwd_fault_delay` is a
+   `jugglebot_interfaces/srv/SetFloat`, `data` = delay in ms (<= 300).
+4. `bash -c 'source tools/lib/live_session.sh && live_session; echo rc=$?'` is `rc=1` (no live session).
+
+## 1. Dress rehearsal (nothing powered; launch down for the offline rows)
+
+| # | Row | Command | Pass |
+|---|---|---|---|
+| R1 | The whole procedure on the twin | `source ~/Desktop/PDJ_venv/venv/bin/activate && python tools/probes/fw54_bench_stall.py --dry-run --top-stop 6.0` | Wire check `-> ok`; table written to `temp/probes/fw54_bench_stall_dryrun_*.csv/.txt`. **Read the printed first-STOP table: it is the prediction for THIS stroke** (twin, 7/4, hold on): first unchanged STOP 138-144 ms, changed 122 ms, worst deviation ~0.16 rev, no latch. Criterion 2 (no STOP to 140 ms unchanged) fails by 2 ms at peak-up in the twin; rule below. |
+| R2 | The gating tests | `pytest tests/ros/test_teensy_bridge_node_fault_injection.py tests/motion/test_fw54_bench_stall_probe.py tests/teensy_link/test_stream_forwarder.py tests/teensy_link/test_stream_forwarder_hold.py -q` | All pass. |
+| R3 | Injection REFUSED without the marker | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true stream_forwarder_fault_injection:=true` | The bridge node exits at startup with `stream_forwarder_fault_injection='true' REFUSED`. |
+| R4 | Injection off by default | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true` then `ros2 service list \| grep fwd_fault` | No `/fwd_fault_delay`; `/link_status` `fwd_fault_injection: 0`. |
+| R5 | Validate-only against the live bridge (launch UP, bench board powered, motor power OFF) | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true stream_forwarder_fault_injection:=bench-only-i-understand`, then `python tools/probes/fw54_bench_stall.py --validate-only --top-stop <T>` | Prints the stroke and `validate-only: all preflight checks pass`; any refusal (FW identity, `fwd_fault_injection`, `rig_bench`, `fault_state`, no event socket) is listed ALL AT ONCE. A rung that has not passed R5 on the loaded Jetson (bag recording, GUI up) is not on the sheet. |
+
+Rule for criterion 2: the bound is `--unchanged-bound-ms` (default 140). If the bench shows a STOP only
+at a cell the R1 table also shows a STOP, that is the prediction confirmed, not a defect; any STOP the
+R1 table does not predict is a FAIL.
+
+## 2. Flash and bring-up (launch DOWN, nothing else on the UDP link)
+
+| # | Step | Receipt |
+|---|---|---|
+| 1 | Find the TOP STOP: Hand de-energised, slide the carriage to the top stop by hand, read the encoder (`/robot_state` or the console `hand7` line). Record `T` rev. | Bench span shorter than the robot's 10.81 rev. Use `--top-stop T` everywhere below. |
+| 2 | `cd ~/Desktop/Jugglebot/ros_ws/src/jugglebot/Teensy_code_canbridge` (the held branch's checkout) | |
+| 3 | `pio run -e teensy41 -t upload` (bare, no compound line; the only USB Teensy is the bridge; NEVER the bench-sysid image) | Upload completes. |
+| 4 | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true stream_forwarder_fault_injection:=bench-only-i-understand` (motor power OFF); `timeout 5 ros2 topic echo /link_status \| head -120` | `bridge_fw_version: 54 (proto 15)`, `BRIDGE_FW_CHECK: OK`, `rig_bench: 1`, `fwd_fault_injection: 1`, `fwd_event_socket: 1`, `fault_state` NONE. Fresh WARN `FAULT INJECTION ARMED` in the log. |
+
+## 3. Bench rows (motor power ON, bench Hand homed and Closed-loop as the last bench Sitting did)
+
+Console captured to `temp/logs/` for the whole run; launch UP with the bag recording. Probe outputs
+land in `temp/probes/`. The probe owns `:5557`: trajectory_node must NOT be publishing.
+
+| # | Row | Command | Pass |
+|---|---|---|---|
+| 6 | Park at the stroke start | `ros2 service call /hand_move_to jugglebot_interfaces/srv/SetFloat "{data: 0.3}"` | Hand reads 0.30 +- 0.02 rev, disarmed. |
+| 7 | Validate-only, powered | `python tools/probes/fw54_bench_stall.py --validate-only --top-stop T` | As R5. |
+| 8 | Reduced grid first (24 cells) | `python tools/probes/fw54_bench_stall.py --top-stop T --grid reduced \| tee temp/logs/fw54_b1_reduced.txt` | Exit 0; no abort. |
+| 9 | Full grid (60 cells: 3 phases x 10 delays x plan change no/yes) | `python tools/probes/fw54_bench_stall.py --top-stop T \| tee temp/logs/fw54_b1_full.txt` | Exit 0, or only the criterion-2 cell the R1 table predicted. |
+
+Pass criteria (the verdict page checks all): no STOP for D <= 66 ms at any phase; no STOP for D <= 140 ms
+with no plan change; in EVERY cell no MAX_DEVIATION latch and no FAULT; the hold starts within one frame
+period (25 ms) of every STOP_EVENT; recovery by disarm and re-arm alone, never CLEAR_ERRORS.
+
+Phase accuracy: the stall starts at the first frame read after the service round trip, so expect
++-25..50 ms of phase jitter; the CSV `stop_stroke_t` is the phase the STOP actually fell in.
+Plan change IS possible on the bench (the probe is the plan source; a bounded 0.5 rev smoothstep on the
+tentative tail, `--change-rev`).
+
+**Record**: the verdict `.txt` and the CSV (per cell: STOP and kind, hold start and event-to-hold
+latency, `fwd_lat_max_ms`, STOP_EVENT latency, final position, guard deviation, latch/fault, re-arm), the
+bag id, `T`, the bridge console, and the first-STOP table beside the R1 prediction.
+
+## 4. Abort and rollback
+
+**Abort at once (the probe disarms and stops on the first two; Ctrl-C, then E-stop button if needed):**
+any MAX_DEVIATION latch or `fault_state` != NONE; any Hand current above the cap; any STOP that ends past
+the top stop `T` (the CSV `stop_final_p`; the probe aborts the run on it); a Hand that does not
+hold after a STOP_EVENT. A Hand fault does not clear its homed flag: re-home after any MISSING_ESTIMATE.
+
+**Rollback to FW 53 (main):** launch DOWN, then
+`cd /home/jetson/Desktop/Jugglebot && git status -sb && git rev-parse --short HEAD` (main, clean), then
+`cd ros_ws/src/jugglebot/Teensy_code_canbridge`, then `pio run -e teensy41 -t upload` (bare). Main's host
+(`colcon build` there) expects FW 53 / PROTOCOL 14; the bench-held branch's host expects 54 / 15, so a
+mismatched pair is DARK (`link=NO_HEARTBEAT`, not a cable fault). Receipt: `bridge_fw_version: 53 (proto 14)`.
