@@ -222,7 +222,7 @@ the bench rig, the probe `tools/probes/fw54_bench_stall.py` with a dry run, and 
   122 ms. No latch and no fault in any cell. The hold started within 25 ms of every STOP. Worst Guard deviation
   0.161 rev.
 
-GATE AFTER BENCH TOOLING: <to be filled by the orchestrator>
+GATE AFTER BENCH TOOLING (2026-11-29, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`, held branch tip with the bench tooling): **12112 passed, 52 skipped, 3 xfailed in 869.73 s parallel; serial 18 passed in 62.31 s; RESULT PASS, total 952 s.**
 
 ## Outcome
 

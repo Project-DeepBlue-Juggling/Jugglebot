@@ -15,12 +15,13 @@ steps:
   - {id: PS0, title: Evidence and offline reproduction, kind: phase, status: complete, completed: 2026-11-29, effort: m, hardware: none}
   - {id: PS1, title: Forwarder process and stall instruments, kind: phase, status: complete, completed: 2026-11-29, effort: m, hardware: none}
   - {id: PS2, title: Sitting S1 on FW 53, kind: phase, status: not_started, effort: s, hardware: robot}
-  - {id: PS3, title: Committed horizon in the planner, kind: phase, status: in_progress, effort: m, hardware: none}
-  - {id: PS4, title: FW 54 deep frames, kind: phase, status: in_progress, effort: l, hardware: none}
-  - {id: PS5, title: FW 54 STOP event and the forwarder hold, kind: phase, status: in_progress, effort: l, hardware: none}
+  - {id: PS3, title: Committed horizon in the planner, kind: phase, status: complete, completed: 2026-11-29, effort: m, hardware: none}
+  - {id: PS4, title: FW 54 deep frames, kind: phase, status: complete, completed: 2026-11-29, effort: l, hardware: none}
+  - {id: PS5, title: FW 54 STOP event and the forwarder hold, kind: phase, status: complete, completed: 2026-11-29, effort: l, hardware: none}
   - {id: PS6, title: Bench B1, kind: phase, status: not_started, effort: s, hardware: bench-hand}
   - {id: PS7, title: Sitting S2 and close-out, kind: phase, status: not_started, effort: m, hardware: robot}
 related_logbook:
+  - 2026-11-29-fw54-deep-frames-stop-event-and-forwarder-hold.md
   - 2026-11-29-bridge-stall-chain-and-the-stream-delivery-contract.md
   - 2026-11-28-first-flight-of-the-learner-merge-and-the-15-mm-catch-authority-trial.md
   - 2026-11-25-emit-lead-planner-derivation.md
@@ -207,7 +208,7 @@ over 25 ms, and no STOP attributed to a bridge-side stall in the on arm. It also
 against 5 committed Knots. The hardware Item with its `## Sitting` section is filed when PS1 lands,
 so its commands are the real ones.
 
-### Phase S3: Committed horizon in the planner
+### Phase S3: Committed horizon in the planner — COMPLETE 2026-11-29
 
 `FRAME_KNOTS` and `COMMITTED_KNOTS` in `schedule.py` and config, defaults 3 and 3 (bit-identical,
 checked with `tools/probes/skill_constants_dump.py`). `WIRE_READ_BASE_KNOTS` follows
@@ -215,7 +216,7 @@ checked with `tools/probes/skill_constants_dump.py`). `WIRE_READ_BASE_KNOTS` fol
 fresh-REST rule at C = 4 is decided and documented. Tests extend the published-Knot contract to
 C = 4 for every install kind. I-WIRE-8 lands here. Opus: planner timing.
 
-### Phase S4: FW 54 deep frames
+### Phase S4: FW 54 deep frames — COMPLETE 2026-11-29
 
 One held branch. In order: the wire format and N-Knot playback, behaviour-identical at 3 and 3,
 with frames deeper than 3 refused until the next unit; the promotion rule and the Leg guard
@@ -224,23 +225,30 @@ the host pump and emitter building N Knots. The twin stall sweep prints the X ta
 I-STREAM-1's test. The Hand C1 grace (14 ms) has no written derivation: the stale comment is
 corrected and the value is not relied on. Opus: firmware.
 
-### Phase S5: FW 54 STOP event and the forwarder hold
+### Phase S5: FW 54 STOP event and the forwarder hold — COMPLETE 2026-11-29
 
 Firmware: the edge detector in the net task, the event message and port, the stop's final position
 computed at entry. Forwarder: events handled before any frame; no frame that fails the resume test
-against the reported stop curve is sent; the stopped group is held at its final position until the
-next arm edge; exhaustion is also predicted locally in case all three event datagrams are lost. The
-bridge publishes the event at once and `skill_node` ends the Attempt and runs the existing lane
-recovery. Opus: firmware and the hold rules.
+against the reported stop curve is sent; the stopped group is held at its final position, or
+withheld when that position is unknown; exhaustion is also predicted locally in case all three
+event datagrams are lost. The hold is released only on a confirmed firmware disarm (two disarmed
+heartbeats with the node disarmed), so the next arm runs the ordinary arm path with its slew. A
+hold ends the Attempt LANE_REFUSED and triggers lane recovery; the recovery disarm dwell is 0.4 s.
+Committed Knots are capped at 4 in firmware and config. Built on the held branch
+`offline/stall-fw54-int`; one audit pass found and fixed two blocking defects (logbook
+2026-11-29-fw54-deep-frames-stop-event-and-forwarder-hold). Opus: firmware and the hold rules.
 
 ### Phase S6: Bench B1
 
 Bench Hand, production FW 54 image (never the bench-sysid image on the robot; the bench stroke is
-shorter, so the top stop is found first). A bench-only hook in the forwarder injects delays of 30
-to 240 ms at peak-up, slow-top and down phases, with and without a forced change to a tentative
-Knot. Pass: no STOP up to X_g at any phase; no STOP up to X_c without the change; in every case no
-MAX_DEVIATION latch, deviation under 2.5 rev, the hold within one frame of the event, recovery by
-re-arm with no CLEAR_ERRORS. Record l and the event latency (target under 3 ms).
+shorter, so the top stop is found first). Item FEAT-73; runbook
+`tests/hardware/session_fw54_bench_b1.md` and probe `tools/probes/fw54_bench_stall.py` on the held
+branch. A bench-only hook in the forwarder injects delays of 30 to 240 ms at peak-up, slow-top and
+down phases, with and without a change to a tentative Knot. Pass: no STOP up to 66 ms at any
+phase; no STOP up to 136 ms at peak-up and 140 ms elsewhere with the plan unchanged (the dry run
+on the bench stroke predicts the first STOP at 138 ms at peak-up, where the fast upstroke takes the
+earlier C1 exhaustion); in every cell no MAX_DEVIATION latch, the hold within 25 ms of the event,
+recovery by re-arm with no CLEAR_ERRORS. Record l and the event latency (target under 3 ms).
 
 ### Phase S7: Sitting S2 and close-out
 
@@ -264,6 +272,13 @@ flip the defaults, close BUG-89, BUG-58 and FEAT-40, decide FEAT-31 on the solve
    are 5 committed Knots or moving the emitter into the stream process. Not designed here.
 4. **Accepted steps today.** FW 53 accepts a spliced successor inside the grace window with a small
    step. FW 54 keeps that and counts it; PS7 reports the count.
+5. **Fresh REST against the resume tolerance: OPEN.** An un-rebased fresh REST may rewrite rest
+   Knots already published by up to 0.0506 rev at 3 committed Knots and 0.0689 rev at 4, against
+   the firmware 0.05 rev resume tolerance. Inside the committed window the successor is accepted
+   regardless. Past it (a frame over 95 ms late during a fresh REST) the firmware stops a Hand that
+   is at rest and the forwarder holds. Options: accept as a documented residual, always rebase, or
+   tighten the rebase threshold with depth. Pinned by a strict expected-failure test meanwhile.
+6. **Stops from the end of the grace window: BUG-166.** Pre-existing on FW 53; not in this plan.
 
 ## 7. What this plan does not do
 
