@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <vector>
 
 #include "axis_state.h"
@@ -3242,12 +3243,14 @@ TEST_CASE("FEAT-64 encoder_age_us16: plain, saturating, no-sample and ahead-of-n
 // A frame declares frame_knots N in [3, 7] and committed_knots C in [2, N]; the
 // scheduler plays its N-1 Hermite spans: cover (N-1)T, exhaustion (N-1)T + the
 // group's grace, the Hand C1 decision on the LAST span at (N-1)T + 14 ms, expiry
-// at promotion at the frame's own (N-1)T. FW 54 ACCEPTS only N = 3 at ingest
-// (SCHED_FRAME_KNOTS_ACCEPT_MAX) until U2b moves the leg guard reference and lands
-// the tentative-region promotion rule, so the N = 7 playback cases below queue
-// their frames through the REAL fill (sched_frame_fill) and the real queue
-// directly, past the ingest cap; the cap itself is pinned through
-// interp_on_setpoint. Every FW 53 case above runs unchanged with 3/3 frames.
+// at promotion at the frame's own (N-1)T. Ingest accepts every structurally valid
+// depth N = 3..7 (U2b lifted the U2a cap, SCHED_FRAME_KNOTS_ACCEPT_MAX) with
+// committed_knots C <= SCHED_COMMITTED_KNOTS_ACCEPT_MAX (4, audit fix 3). Most
+// N = 7 cases below queue their frames through the REAL fill (sched_frame_fill)
+// and the real ordered queue via queue_deep_frame (written while U2a still capped
+// ingest at 3); the depth gate, the committed cap, the malformed-frame drops and
+// one I-FW-20 case go through interp_on_setpoint itself (the audit fix 3 and 6
+// cases). Every FW 53 case above runs unchanged with 3/3 frames.
 
 // A full SetpointPayload: hand knots k..k+nk-1 of P, legs flat at 0.5 at rest.
 static JbUdp::SetpointPayload deep_payload(const C2Plan& P, int k, uint64_t t0, uint8_t nk, uint8_t ck,
@@ -3266,7 +3269,7 @@ static JbUdp::SetpointPayload deep_payload(const C2Plan& P, int k, uint64_t t0, 
   sp.t_origin_us = t0 + (uint64_t)k * 25'000u;
   return sp;
 }
-// Queue a deep frame PAST the ingest cap: the real fill, the real ordered queue
+// Queue a deep frame without ingest: the real fill, the real ordered queue
 // (fake wall == mono, so t_start = the stamp, as ingest maps it).
 static void queue_deep_frame(const C2Plan& P, int k, uint64_t t0, uint8_t nk, uint8_t ck) {
   const JbUdp::SetpointPayload sp = deep_payload(P, k, t0, nk, ck);
@@ -4518,4 +4521,96 @@ TEST_CASE("FW 54 audit fix 8: more than 8 edges popped in one net-task pass are 
     CHECK(n == 3);
   }
   u5::reset();
+}
+
+// FW 54 audit fix 6: malformed deep frames THROUGH THE REAL INGEST (interp_on_setpoint):
+// a NaN / Inf in a deep Knot (k >= 3) on a leg or the Hand, an old 240 B (PROTOCOL 14)
+// datagram, and a short datagram whose bytes claim 7 Knots are each dropped whole
+// without touching the scheduler queue or groups, the staleness clock or the seq
+// high-water (the same seq is accepted right after).
+TEST_CASE("FW 54 audit fix 6: deep-Knot NaN/Inf, an old 240 B datagram and a short 7-Knot datagram are dropped at ingest, state untouched") {
+  reset_interp_test();
+  seed_hand_encoder();
+  const C2Plan P = make_c2_plan(1500.0, 12, 5.0);
+  const uint64_t t0 = fake_wall_us() + 10'000u;
+  uint16_t seq = 20;
+  {
+    JbUdp::SetpointPayload x = deep_payload(P, 0, t0, 3, 3);
+    interp_on_setpoint(seq, reinterpret_cast<const uint8_t*>(&x), sizeof(x));
+    REQUIRE(s_sq_n == 1);
+  }
+  const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+  struct Bad { const char* what; int knot; int axis; bool vel; float val; uint16_t len; };
+  const Bad bad[] = {
+    {"hand u3 NaN", 3, 6, false, nan, JbUdp::SETPOINT_SIZE},
+    {"hand v6 Inf", 6, 6, true, inf, JbUdp::SETPOINT_SIZE},
+    {"leg 2 u5 -Inf", 5, 2, false, -inf, JbUdp::SETPOINT_SIZE},
+    {"leg 0 v4 NaN", 4, 0, true, nan, JbUdp::SETPOINT_SIZE},
+    {"old 240 B datagram", -1, 0, false, 0.0f, 240u},
+    {"short datagram claiming 7 Knots", -1, 0, false, 0.0f, (uint16_t)(JbUdp::SETPOINT_SIZE - 1u)},
+  };
+  for (const Bad& b : bad) {
+    CAPTURE(b.what);
+    fake_advance(1'000);
+    const uint32_t frames = interp_sched_frames();
+    const uint64_t last = interp_last_setpoint_us();
+    const uint8_t qn = s_sq_n;
+    const int64_t q0 = s_sq[0].t_start_us;
+    const uint8_t ph0 = interp_sched_phase(0), ph1 = interp_sched_phase(1);
+    JbUdp::SetpointPayload x = deep_payload(P, 1, t0, 7, 4);
+    REQUIRE(x.frame_knots == 7);
+    if (b.knot >= 0) {
+      float* U[7] = { x.u0, x.u1, x.u2, x.u3, x.u4, x.u5, x.u6 };
+      float* V[7] = { x.v0, x.v1, x.v2, x.v3, x.v4, x.v5, x.v6 };
+      (b.vel ? V : U)[b.knot][b.axis] = b.val;
+    }
+    interp_on_setpoint((uint16_t)(seq + 1), reinterpret_cast<const uint8_t*>(&x), b.len);
+    CHECK(interp_sched_frames() == frames);
+    CHECK(s_sq_n == qn);
+    CHECK(s_sq[0].t_start_us == q0);
+    CHECK(interp_last_setpoint_us() == last);
+    CHECK(s_last_sp_seq == seq);
+    CHECK(interp_sched_phase(0) == ph0);
+    CHECK(interp_sched_phase(1) == ph1);
+  }
+  // The clean 7/4 frame with the same seq is accepted: nothing above moved the high-water.
+  JbUdp::SetpointPayload ok = deep_payload(P, 1, t0, 7, 4);
+  interp_on_setpoint((uint16_t)(seq + 1), reinterpret_cast<const uint8_t*>(&ok), sizeof(ok));
+  CHECK(s_sq_n == 2);
+  CHECK(s_last_sp_seq == (uint16_t)(seq + 1));
+}
+
+// FW 54 audit fix 6: one I-FW-20 behaviour case entered through the REAL ingest
+// (interp_on_setpoint: the depth gate, the isfinite drop, the stamp mapping and the
+// ordered queue) rather than queue_deep_frame: the U2b Hand case's 94 ms / 96 ms pair.
+TEST_CASE("FW 54 audit fix 6: I-FW-20 through real ingest, a stepped 7/4 successor is promoted at 94 ms and refused at 96 ms") {
+  const C2Plan P = make_c2_plan(1500.0, 12, 5.0);
+  C2Plan Q = P;
+  for (int k = 4; k < 64; ++k) Q.p[k] += 0.3;
+  for (int tentative = 0; tentative < 2; ++tentative) {
+    CAPTURE(tentative);
+    uint64_t t0 = 0;
+    u2b_arm(P, t0);
+    JbUdp::SetpointPayload f = deep_payload(P, 0, t0, 7, 4);
+    interp_on_setpoint(1, reinterpret_cast<const uint8_t*>(&f), sizeof(f));
+    REQUIRE(s_sq_n == 1);
+    run_ticks_to(t0 + (tentative ? 96'000u : 94'000u));
+    JbUdp::SetpointPayload q = deep_payload(Q, 3, t0, 7, 4);
+    interp_on_setpoint(2, reinterpret_cast<const uint8_t*>(&q), sizeof(q));
+    REQUIRE(s_sq_n == 1);
+    interp_isr();
+    if (!tentative) {
+      CHECK(interp_sched_phase(1) == 1);
+      CHECK(s_sg[SG_HAND].frame_t_start_us == (int64_t)(t0 + 75'000u));
+      CHECK(interp_sched_promo_step(1) == 1u);
+      CHECK(interp_sched_refused() == 0u);
+    } else {
+      CHECK(interp_sched_phase(1) == 2);
+      CHECK(interp_sched_hold_latched());
+      CHECK(interp_sched_tent_refused(1) == 1u);
+      CHECK(interp_base_pos(HAND_AXIS) == (float)Q.p[3]);
+      CHECK(s_sg[SG_HAND].t0_us == (int64_t)(t0 + 96'000u));
+    }
+    u2b_disarm();
+  }
 }
