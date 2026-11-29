@@ -118,15 +118,26 @@ All 2026-11-29 on the Windows dev box, with local stub packages for `sensor_msgs
 - Mutation checks: a sign flip, an x/y swap, a vertex-correspondence swap and each new gate constant set to a no-op each
   fail a test.
 
+On the Jetson, 2026-11-29, branch `plumb-line-gravity` in a scratch worktree (the run also covers the GUI Platform model
+commit on the same branch, `logbook/2026-11-29-gui-platform-model-refresh.md`):
+
+- `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`: parallel phase 1 failed, 11984 passed, 52 skipped, 2 xfailed
+  in 929.46 s; serial phase 18 passed in 62.15 s. The one failure was `tests/ros/test_mocap_node.py::test_status_publishes_all_keys`,
+  which pins the exact key set of `mocap/status` and had not been given the eleven `plumb_line_*` keys. The test was
+  updated (no production change), then
+  `python -m pytest tests/ros/test_mocap_node.py tests/ros/test_mocap_node_plumb_line.py tests/ros/test_mocap_status.py -q`:
+  70 passed in 21.97 s. The full gate was not rerun after that test-only edit.
+- First run of the bag reader: `python tools/plumb_line_gravity.py ~/Desktop/rosbags/2026-11-28_19-38-37 --end 90`
+  (a Sitting bag with no plumb line in view) read 90 s of `/mocap_data` and returned REFUSED, 0 of 3588 frames in the
+  window, `NO_VALID_FRAMES` and `VALID_FRACTION_LOW`, config vector kept. The robot's and the balls' markers gave no
+  false plumb line. 74 s of CPU for about 27,000 frames (decode and unhinted-or-hinted find together, under 3 ms a
+  frame), so the 30 Hz feed in the Mocap node is affordable on this box.
+
 ## Outcome
 
 Built, not accepted. Open:
 
-- `./run_tests.sh` and `./run_tests.sh --full` have not run (Jetson only). `tests/ros` in one process hangs on this
-  box, and `tests/ros/test_teensy_bridge_node_stream_forwarder.py` errors then hangs identically on a clean HEAD copy.
-- The bag reader in the offline tool is untested (`mcap` is not installed here).
-- Nothing has seen real marker data. The finder's cost was measured only here (mean 0.26 ms per fed frame at 30 Hz with
-  64 markers, p99 1.1 ms) and must be re-measured on the Jetson.
+- Nothing has seen real marker data. The finder has not run inside the live Mocap node yet.
 - The line's real length and position are unknown. Until the position is known the plumb markers are not excluded from
   the Tracker's human-Throw detection (off by default).
 - The check on hardware is FEAT-27's `## Sitting` section.

@@ -124,6 +124,12 @@ def test_status_publishes_all_keys(node):
         ms.KEY_ROBOT_FRAME_LAST_MOVE_MM, ms.KEY_ROBOT_FRAME_LAST_MOVE_DEG,
         ms.KEY_ROBOT_FRAME_LAST_MOVE_S, ms.KEY_ROBOT_FRAME_ORIGIN_MM,
         ms.KEY_ROBOT_FRAME_YAW_DEG,
+        # The plumb line's informational keys (FEAT-27); they never change the level.
+        ms.KEY_PLUMB_LINE_STATE, ms.KEY_PLUMB_LINE_GX, ms.KEY_PLUMB_LINE_GY,
+        ms.KEY_PLUMB_LINE_MEASURED_GX, ms.KEY_PLUMB_LINE_MEASURED_GY,
+        ms.KEY_PLUMB_LINE_TILT_MRAD, ms.KEY_PLUMB_LINE_DELTA_MRAD,
+        ms.KEY_PLUMB_LINE_LENGTH_MM, ms.KEY_PLUMB_LINE_SWING_MM,
+        ms.KEY_PLUMB_LINE_REASON, ms.KEY_PLUMB_LINE_AGE_S,
     }
 
 
