@@ -1548,7 +1548,12 @@ void interp_on_setpoint(uint16_t seq, const uint8_t* payload, uint16_t len) {
     if (d > SCHED_STAMP_RANGE_US || d < -SCHED_STAMP_RANGE_US) { ++s_sched_future_drops; return; }
     const int64_t t_start = mono + d;
     if (t_start - (int64_t)recv > SCHED_MAX_FUTURE_US) { ++s_sched_future_drops; return; }
-    SchedFrame f;
+    // FW 54 audit fix 5: STATIC net-task scratch, keeping the ~470 B frame off the
+    // 4 KB task_net stack (STACK_UDP_RX) beside the 466 B payload copy above. Safe:
+    // interp_on_setpoint has ONE caller, udp_link_service (udp_link.cpp, via the
+    // s_h_setpoint handler) run only by task_net (Teensy_code_canbridge.ino), so it
+    // never re-enters; the ISR reads s_sq, never this scratch (copied in under PRIMASK).
+    static SchedFrame f;
     sched_frame_fill(f, sp, t_start, hand_k, has_hand_flag);
     const uint32_t pmq = __get_PRIMASK(); __disable_irq();
     rx_age_note(mono - t_start);   // FW 38 frame-age census (BUG-58)
