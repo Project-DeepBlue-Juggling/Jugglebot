@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "description": "Mocap plumb line: a fixed bracket carrying three 14 mm markers (M1, M2, M3, unlabelled in the Mocap), a string through a 1.5 mm hole in the bracket, and a weight with one 14 mm marker at its tip on the string axis. The bracket is identified by its three pairwise distances among the scene's unlabelled markers; the string hangs along true gravity, so the suspension-to-tip direction gives the horizontal gravity components in the Mocap frame. jugglebot/plumb_line.py.",
+  "units": "mm",
+  "frame": "Local bracket frame: origin M1; x = unit(M2 - M1); z = unit(x cross (M3 - M1)); y = z cross x. Marker labels are fixed by side length: M1 is the vertex shared by the shortest and the middle side, M2 the other end of the shortest side, M3 the other end of the middle side.",
+  "markers": [
+    {"id": "M1", "xyz_mm": [0.0, 0.0, 0.0]},
+    {"id": "M2", "xyz_mm": [48.946, 0.0, 0.0]},
+    {"id": "M3", "xyz_mm": [13.154, 83.461, 0.0]}
+  ],
+  "sides_mm": {"M1_M2": 48.946, "M1_M3": 84.491, "M2_M3": 90.812},
+  "suspension_mm": [-19.673, 75.509, 7.880],
+  "hole_top_mm": [-21.644, 80.034, 0.773],
+  "design_down": [0.227789, -0.522956, 0.821358],
+  "line_length_mm": {
+    "min": 1000.0,
+    "max": 2500.0,
+    "cad": 237.0,
+    "note": "the real line is 1.5-2 m, length not known in advance; the CAD tip is only 237 mm below the suspension point"
+  },
+  "provenance": {
+    "source": "CAD export 'Mocap Plumb Line Assem.step' and 'Mocap Plumb Line Assem.glb', exported 2026-11-29",
+    "verified": "STEP coordinates agree with the GLB to 0.001 mm",
+    "suspension": "bottom exit of the string hole; design_down is the hole axis (hole_top to suspension), toward the weight",
+    "tip": "tip marker centre lies on the string axis (0.000 mm lateral offset in CAD)"
+  }
+}

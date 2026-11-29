@@ -236,6 +236,12 @@
 - **subscribers:** `trajectory_node`
 - **type:** `jugglebot_interfaces.msg.PlatformPoseCommand`
 
+### `plumb_line/gravity_world_xy`
+
+- **publishers:** `mocap_node`
+- **subscribers:** `ball_tracker_node`
+- **type:** `geometry_msgs.msg.Vector3Stamped`
+
 ### `profile`
 
 - **publishers:** `teensy_bridge_node`
@@ -526,6 +532,12 @@
 - **clients:** _none_
 - **type:** `jugglebot_interfaces.srv.SetString`
 
+### `plumb_line/accept`
+
+- **servers:** `mocap_node`
+- **clients:** _none_
+- **type:** `std_srvs.srv.Trigger`
+
 ### `reboot_odrives`
 
 - **servers:** `teensy_bridge_node`
@@ -693,6 +705,7 @@ broken wire cannot hide among them.
 - `platform_imu/set_rate` — service with no clients
 - `platform_imu/set_upload_after_attempt` — service with no clients
 - `platform_imu/upload` — service with no clients
+- `plumb_line/accept` — service with no clients
 - `profile` — topic with no subscribers
 - `qtm_clock_offset_sec` — topic with no subscribers
 - `reboot_odrives` — service with no clients

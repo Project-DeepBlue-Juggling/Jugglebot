@@ -63,6 +63,23 @@ KEY_ROBOT_FRAME_LAST_MOVE_DEG = 'robot_frame_last_move_deg'
 KEY_ROBOT_FRAME_LAST_MOVE_S = 'robot_frame_last_move_s'
 KEY_ROBOT_FRAME_ORIGIN_MM = 'robot_frame_origin_mm'
 KEY_ROBOT_FRAME_YAW_DEG = 'robot_frame_yaw_deg'
+#: Plumb line (plumb_line_monitor.py): informational ONLY. ``evaluate`` below
+#: reads none of these and the status level never depends on them: the plumb
+#: line never blocks a skill (tests/ros/test_mocap_node_plumb_line.py).
+#: ``plumb_line_state`` is DISABLED / NOT_SEEN / REFUSED / PENDING / ADOPTED /
+#: DRIFTED; gx/gy are the vector IN FORCE, measured_gx/gy the latest
+#: quality-passing measurement (empty until one exists).
+KEY_PLUMB_LINE_STATE = 'plumb_line_state'
+KEY_PLUMB_LINE_GX = 'plumb_line_gx_mmps2'
+KEY_PLUMB_LINE_GY = 'plumb_line_gy_mmps2'
+KEY_PLUMB_LINE_MEASURED_GX = 'plumb_line_measured_gx'
+KEY_PLUMB_LINE_MEASURED_GY = 'plumb_line_measured_gy'
+KEY_PLUMB_LINE_TILT_MRAD = 'plumb_line_tilt_mrad'
+KEY_PLUMB_LINE_DELTA_MRAD = 'plumb_line_delta_mrad'
+KEY_PLUMB_LINE_LENGTH_MM = 'plumb_line_length_mm'
+KEY_PLUMB_LINE_SWING_MM = 'plumb_line_swing_mm'
+KEY_PLUMB_LINE_REASON = 'plumb_line_reason'
+KEY_PLUMB_LINE_AGE_S = 'plumb_line_age_s'
 
 #: A ``mocap/status`` sample older than this counts as no signal at all. The
 #: publisher runs at 5 Hz, so 1.0 s is five consecutive missed cycles — far

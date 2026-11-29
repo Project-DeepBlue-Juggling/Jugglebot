@@ -46,7 +46,8 @@ from rcl_interfaces.msg import SetParametersResult
 from std_msgs.msg import Float64
 from sensor_msgs.msg import JointState
 from diagnostic_msgs.msg import DiagnosticStatus, KeyValue
-from geometry_msgs.msg import Point, PoseStamped, TransformStamped
+from geometry_msgs.msg import Point, PoseStamped, TransformStamped, Vector3Stamped
+from std_srvs.srv import Trigger
 from jugglebot_interfaces.msg import (
     MocapDataMulti,
     MocapDataSingle,
@@ -71,6 +72,9 @@ from .bb_calibration import (
 from .robot_frame import (
     RobotFrameTracker, load_robot_frame_template,
 )
+from . import plumb_line as plumb
+from .plumb_line_monitor import PlumbLineMonitor, points_from_frame
+from .tracking.ballistics import GRAVITY_MMPS2
 from .bb_base_frame import (
     BaseFrameMonitor, KappaRecord, append_record, assess_base_frame,
     base_candidate_points, bb_in_base, current_epoch_id,
@@ -168,6 +172,12 @@ DEFAULT_BASE_FRAME_FILE = 'bb_base_frame.json'
 #: The robot-base marker template (robot_frame.py), learned once from the
 #: kincal bag and frozen under resources/.
 DEFAULT_ROBOT_FRAME_FILE = 'jugglebot_robot_frame.json'
+#: The plumb line (plumb_line.py, plumb_line_monitor.py): the template resource
+#: and where the last ACCEPTED vector is kept between launches (outside the repo,
+#: like the BB calibration state: a running launch writes no tracked file).
+DEFAULT_PLUMB_LINE_FILE = 'plumb_line.json'
+DEFAULT_PLUMB_LINE_STATE_FILE = os.path.join(
+    os.path.expanduser('~'), 'bb_calibration_sessions', 'plumb_line_last_accepted.json')
 #: The robot-frame fit is fed this often (the shelf base frame's cadence).
 ROBOT_FRAME_PERIOD_S = 0.2
 #: A new ``robot_frame`` is published when the running frame moved this far
@@ -421,6 +431,14 @@ class MocapNode(Node):
         self.pub_robot_frame = self.create_publisher(
             PoseStamped, 'robot_frame', latched_qos
         )
+        # The plumb line's gravity vector (horizontal, Mocap frame, mm/s^2; z =
+        # -GRAVITY_MMPS2) for the ball Tracker's Fit. Latched: published when a
+        # vector is adopted / accepted, and at start-up from the last accepted
+        # record. The topic is a string literal (the choreography map resolves
+        # names by AST).
+        self.pub_plumb_gravity = self.create_publisher(
+            Vector3Stamped, 'plumb_line/gravity_world_xy', latched_qos
+        )
         #: The last SUCCESSFUL result this process published (None until one),
         #: and when it was accepted (ISO-8601 UTC, seconds).
         self._last_good_calibration: BallButlerCalibrationResult | None = None
@@ -530,6 +548,11 @@ class MocapNode(Node):
         self._robot_pub_t = None             # frame time of that publish (s)
         self._robot_ok_prev = None           # last fit state logged (None = never)
         self._load_robot_frame(str(self.get_parameter('robot_frame_file').value))
+        self.declare_parameter('plumb_line_file', DEFAULT_PLUMB_LINE_FILE)
+        self.declare_parameter('plumb_line_state_file', DEFAULT_PLUMB_LINE_STATE_FILE)
+        self._plumb = None
+        self._load_plumb_line(str(self.get_parameter('plumb_line_file').value))
+        self.create_service(Trigger, 'plumb_line/accept', self._on_plumb_accept)
         self._log_startup_state()
 
         self.get_logger().info('Mocap node up (QTM connects in the background)')
@@ -646,6 +669,90 @@ class MocapNode(Node):
         self._robot_tracker = RobotFrameTracker(template)
         self.get_logger().debug(
             f'Robot frame: {len(template.labels)}-marker template from {path}')
+
+    # ──────────────────────────────────────────────────────────────────────
+    #  Plumb line (plumb_line_monitor.PlumbLineMonitor holds the policy)
+    # ──────────────────────────────────────────────────────────────────────
+
+    def _load_plumb_line(self, name: str):
+        """Load the plumb template and the reference in force. A missing or
+        malformed template: ONE error and the feature is off (nothing else in
+        this node depends on it). The reference is the last accepted record, or
+        the config vector when there is none."""
+        path = self._resolve_resource(name)
+        template = None
+        if path is None:
+            self.get_logger().error(
+                f'Plumb line template not found ({name}) — plumb line off; the Tracker keeps '
+                f'the config gravity_world_xy')
+        else:
+            try:
+                template = plumb.load_plumb_template(path)
+            except (OSError, ValueError) as e:
+                self.get_logger().error(
+                    f'Plumb line template unreadable ({path}): {e} — plumb line off; the '
+                    f'Tracker keeps the config gravity_world_xy')
+        state_path = str(self.get_parameter('plumb_line_state_file').value)
+        ref, reasons = plumb.load_reference(state_path, hw.TRACKING_GRAVITY_WORLD_XY_MMPS2)
+        self._plumb = PlumbLineMonitor(template, ref, state_path, load_reasons=reasons)
+        if template is None:
+            return
+        self.get_logger().info(self._plumb.startup_line())
+        self._handle_plumb_events(self._plumb.initial_events())
+
+    def _handle_plumb_events(self, events):
+        """Log and publish what the monitor returned. ONE call site per severity
+        (rclpy's logger refuses a call site that changes severity)."""
+        for ev in events:
+            if ev.kind == 'publish':
+                self._publish_plumb_gravity(ev.vector)
+            elif ev.kind == 'warn':
+                self.get_logger().warn(ev.text)
+            elif ev.kind == 'error':
+                self.get_logger().error(ev.text)
+            else:
+                self.get_logger().info(ev.text)
+
+    def _publish_plumb_gravity(self, vector):
+        msg = Vector3Stamped()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = 'world'
+        msg.vector.x = float(vector[0])
+        msg.vector.y = float(vector[1])
+        msg.vector.z = -float(GRAVITY_MMPS2)
+        self.pub_plumb_gravity.publish(msg)
+
+    def _feed_plumb_line(self, labelled, unlabelled, frame_ros_ns):
+        self._handle_plumb_events(self._plumb.feed(
+            frame_ros_ns * 1e-9, points_from_frame(labelled, unlabelled)))
+
+    def _on_plumb_accept(self, request, response):
+        """``plumb_line/accept`` (std_srvs/Trigger): the owner applies a plumb
+        measurement that is outside the adopt band. The only such path."""
+        try:
+            ok, message, events = self._plumb.accept()
+            self._handle_plumb_events(events)
+        except Exception as e:                        # a service must always answer
+            ok, message = False, f'plumb line accept failed: {e!r}'
+        response.success = bool(ok)
+        response.message = message
+        return response
+
+    def _plumb_line_status_values(self):
+        """The plumb_line_* KeyValues of mocap/status: informational only (the
+        status level and every gate in mocap_status.evaluate ignore them)."""
+        v = self._plumb.status_values()
+        return [KeyValue(key=k, value=str(v[name])) for k, name in (
+            (mocap_st.KEY_PLUMB_LINE_STATE, 'state'),
+            (mocap_st.KEY_PLUMB_LINE_GX, 'gx'), (mocap_st.KEY_PLUMB_LINE_GY, 'gy'),
+            (mocap_st.KEY_PLUMB_LINE_MEASURED_GX, 'measured_gx'),
+            (mocap_st.KEY_PLUMB_LINE_MEASURED_GY, 'measured_gy'),
+            (mocap_st.KEY_PLUMB_LINE_TILT_MRAD, 'tilt_mrad'),
+            (mocap_st.KEY_PLUMB_LINE_DELTA_MRAD, 'delta_mrad'),
+            (mocap_st.KEY_PLUMB_LINE_LENGTH_MM, 'length_mm'),
+            (mocap_st.KEY_PLUMB_LINE_SWING_MM, 'swing_mm'),
+            (mocap_st.KEY_PLUMB_LINE_REASON, 'reason'),
+            (mocap_st.KEY_PLUMB_LINE_AGE_S, 'age_s'))]
 
     def _robot_feed_due(self, frame_ros_ns) -> bool:
         """Whether _feed_robot_frame would fit this frame: once per
@@ -879,7 +986,7 @@ class MocapNode(Node):
             receiving = bool(self.mocap.is_receiving())
             count, marker3 = self._bb_marker_visibility()
             aligned = bool(self.mocap.is_aligned)
-            rf = self._robot_frame_status_values()
+            rf = self._robot_frame_status_values() + self._plumb_line_status_values()
             synced = bool(self.mocap.get_qtm_sync_status().get('synced', False))
             # Frames counted by _publish_frame since the last status tick.
             now = time.monotonic()
@@ -1131,6 +1238,13 @@ class MocapNode(Node):
                 self._feed_robot_frame(labelled, frame_ros_ns)
         except Exception as e:
             self.get_logger().error(f'Error fitting the robot frame: {e}',
+                                    throttle_duration_sec=5.0)
+
+        try:
+            if frame_ros_ns is not None and self._plumb.feed_due(frame_ros_ns * 1e-9):
+                self._feed_plumb_line(labelled, unlabelled, frame_ros_ns)
+        except Exception as e:
+            self.get_logger().error(f'Error finding the plumb line: {e}',
                                     throttle_duration_sec=5.0)
 
         # ── Rigid bodies ──────────────────────────────────────────────

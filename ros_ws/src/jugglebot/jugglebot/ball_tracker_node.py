@@ -31,7 +31,7 @@ from jugglebot_interfaces.msg import (
     BallState,
     HumanThrowEvent,
 )
-from geometry_msgs.msg import Point, PoseStamped, Vector3
+from geometry_msgs.msg import Point, PoseStamped, Vector3, Vector3Stamped
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from builtin_interfaces.msg import Time
 
@@ -39,6 +39,8 @@ import jugglebot.hardware_config as hw
 from jugglebot.motion import blas_threads
 from jugglebot.motion.skills import sites
 from jugglebot.tracking.matcher import BallTracker, parse_label_prefixes
+from jugglebot.tracking.ball import TERMINAL_STATUSES
+from jugglebot.tracking.ballistics import GRAVITY_MMPS2
 from jugglebot.tracking.ball import Ball
 from jugglebot.tracking.human_throw_event import (
     HumanThrowEvent as _EmitterEvent,
@@ -181,6 +183,19 @@ class BallTrackerNode(Node):
         # mocap_node's latched robot-frame fit (TRANSIENT_LOCAL depth 1).
         self._robot_frame_sub = self.create_subscription(
             PoseStamped, 'robot_frame', self._on_robot_frame,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                       durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        # FEAT-27: mocap_node's latched plumb-line vector (plumb_line_monitor.py;
+        # published when a vector is adopted or the owner accepts one, and at its
+        # start-up from the last accepted record). `plumb_line_gravity` False
+        # ignores it (the Sitting's on/off arms); a later `ros2 param set
+        # gravity_world_xy_mmps2` still wins (last writer).
+        self.declare_parameter('plumb_line_gravity', True)
+        self._plumb_pending = None              # (gx, gy) waiting for a frame with no flight in progress
+        self._pending_label = ''                # what the INFO line says it came from
+        self._plumb_last = None                 # last VALID plumb vector, kept while the bool is False
+        self._plumb_gravity_sub = self.create_subscription(
+            Vector3Stamped, 'plumb_line/gravity_world_xy', self._on_plumb_gravity,
             QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                        durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.get_logger().debug(
@@ -349,6 +364,8 @@ class BallTrackerNode(Node):
 
         # Run tracker
         balls = self._tracker.process_frame(markers, current_time, labels)
+        if self._plumb_pending is not None:
+            self._apply_plumb_pending()
 
         if self._tracker.detect_human_throws:
             self._publish_human_throws(balls, current_time)
@@ -367,6 +384,71 @@ class BallTrackerNode(Node):
                     out.balls.append(ball_msg)
             if out.balls:
                 self._balls_pub.publish(out)
+
+    def _on_plumb_gravity(self, msg: Vector3Stamped):
+        """The plumb line's horizontal gravity (mm/s^2, Mocap frame; z ignored).
+
+        Applied through the same Tracker call as the live parameter path, but
+        only while no ball is being fitted: `set_gravity_world_xy` also rewrites
+        the Fit of every flight in progress (a step in that flight's estimate),
+        so a vector that arrives mid-flight waits for the next frame with no
+        flight in progress. The ROS parameter is NOT rewritten (that would
+        re-enter the set-parameters callback): `ros2 param get
+        gravity_world_xy_mmps2` shows the launch value; the INFO line below is
+        the record of what is in force. The Tracker's own value is the truth.
+        """
+        g = _gravity_xy_or_none((msg.vector.x, msg.vector.y))
+        if g is None or math.hypot(g[0], g[1]) > _PLUMB_GRAVITY_CAP_MMPS2:
+            self.get_logger().warn(
+                f"plumb line gravity ({msg.vector.x}, {msg.vector.y}) ignored: not two finite "
+                f"numbers under the {_PLUMB_GRAVITY_CAP_MMPS2:.0f} mm/s^2 (21 mrad) sanity cap; "
+                f"keeping ({self._tracker.gravity_world_xy_mmps2[0]:.1f}, "
+                f"{self._tracker.gravity_world_xy_mmps2[1]:.1f})")
+            return
+        self._plumb_last = g                    # kept even while plumb_line_gravity is False
+        if not bool(self.get_parameter('plumb_line_gravity').value):
+            return
+        self._plumb_pending, self._pending_label = g, 'plumb line; FEAT-27'
+        self._apply_plumb_pending()
+
+    def _flight_in_progress(self) -> bool:
+        """Whether any not-yet-terminal ball has a flight Fit (cheap: one dict
+        lookup per active ball)."""
+        fits = self._tracker.flight_fits
+        return any(b.id in fits and b.status not in TERMINAL_STATUSES
+                   for b in self._tracker.active_balls)
+
+    def _apply_plumb_pending(self):
+        g = self._plumb_pending
+        if g is None or self._flight_in_progress():
+            return
+        label = self._pending_label
+        self._plumb_pending = None
+        if g == tuple(self._tracker.gravity_world_xy_mmps2):
+            return
+        self._tracker.set_gravity_world_xy(g[0], g[1])
+        self.get_logger().info(
+            f"gravity_world_xy_mmps2 -> ({g[0]:.1f}, {g[1]:.1f}) ({label})")
+
+    def _on_plumb_toggle(self, enabled: bool, restore_xy):
+        """``plumb_line_gravity`` changed at run time. False: put the
+        ``gravity_world_xy_mmps2`` parameter value back in force (the kept plumb
+        vector stays remembered). True: re-apply the kept plumb vector. Both go
+        through the pending mechanism, so a flight in progress finishes on the
+        vector it started with. With no plumb vector ever received this is a
+        no-op (the Tracker still holds the parameter value: launch behaviour)."""
+        if self._plumb_last is None:
+            return
+        if enabled:
+            self._plumb_pending, self._pending_label = (
+                self._plumb_last, 'plumb line on again; FEAT-27')
+        else:
+            g = _gravity_xy_or_none(restore_xy)
+            if g is None:
+                return
+            self._plumb_pending, self._pending_label = (
+                g, 'plumb line off: gravity_world_xy_mmps2 parameter value restored; FEAT-27')
+        self._apply_plumb_pending()
 
     def _ensure_human_emitter(self) -> HumanThrowEventEmitter:
         """Build the emitter on the first frame after the flag turns on.
@@ -586,6 +668,12 @@ class BallTrackerNode(Node):
         block on and off. One INFO line per change (operator-visible
         event), never per frame.
         """
+        # A set that carries both parameters: the new gravity value is what a
+        # plumb-off restores (the manual value is the last writer).
+        restore_xy = self.get_parameter('gravity_world_xy_mmps2').value
+        for param in params:
+            if param.name == 'gravity_world_xy_mmps2':
+                restore_xy = param.value
         for param in params:
             if param.name == 'landing_z_mm':
                 self._landing_z_robot = float(param.value)
@@ -599,9 +687,13 @@ class BallTrackerNode(Node):
                         reason='gravity_world_xy_mmps2 must be two finite '
                                'numbers (mm/s^2), got %r' % (param.value,))
                 self._tracker.set_gravity_world_xy(g[0], g[1])
+                self._plumb_pending = None      # last writer wins: a waiting plumb vector is dropped
                 self.get_logger().info(
                     f"gravity_world_xy_mmps2 -> ({g[0]:.1f}, {g[1]:.1f}) "
                     f"(ros2 param set; FEAT-27)")
+                continue
+            if param.name == 'plumb_line_gravity':
+                self._on_plumb_toggle(bool(param.value), restore_xy)
                 continue
             if param.name != 'detect_human_throws':
                 continue
@@ -620,6 +712,14 @@ class BallTrackerNode(Node):
     def destroy_node(self):
         self.get_logger().debug("Shutting down BallTrackerNode.")
         super().destroy_node()
+
+
+#: Largest horizontal plumb-line gravity the Tracker accepts, in mm/s^2. It must
+#: sit strictly ABOVE everything mocap_node can adopt: its tilt gate is 20 mrad
+#: of angle (plumb_line.MAX_TILT_MRAD), and the vector it publishes is
+#: G * tan(angle), slightly more than G * 0.020 (a plain 0.020 * G cap refused
+#: a 19.999 mrad line mocap_node had adopted). tan(21 mrad) leaves 1 mrad margin.
+_PLUMB_GRAVITY_CAP_MMPS2 = math.tan(0.021) * GRAVITY_MMPS2
 
 
 def _gravity_xy_or_none(value):

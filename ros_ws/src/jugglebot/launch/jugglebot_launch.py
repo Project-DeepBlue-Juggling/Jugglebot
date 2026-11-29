@@ -864,6 +864,7 @@ def generate_launch_description():
             # 2026-10-19 14:24 sitting's move timeline had to be REPLAYED from
             # /mocap_data because neither was recorded.
             '/robot_frame',
+            '/plumb_line/gravity_world_xy',   # latched plumb-line gravity vector (FEAT-27)
             '/mocap/status',
             '/orchestrator_state',
             '/control_mode_topic',
