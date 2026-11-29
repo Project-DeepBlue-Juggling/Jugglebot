@@ -44,7 +44,8 @@ FW 54 hold (U7, I-STREAM-2 proposed; the rules are :mod:`teensy_link.stream_hold
   the SUB.  **R1:** on every wake the event socket is drained completely and every STOP_EVENT
   is handed to :class:`~teensy_link.stream_hold.HoldLogic` BEFORE the SUB is drained or any
   frame is sent, so after a stall of this process a queued event is handled before any queued
-  frame.  Each raw event datagram is also relayed to the parent (``stop_event``, best-effort).
+  frame.  Each raw event datagram is also relayed to the parent (``stop_event`` with the
+  forwarder's receipt wall time, best-effort; ``ForwarderProcess.take_stop_events``).
 * Every pump-built frame goes through ``HoldLogic.on_frame`` (R2 pre-test / R3 hold), and
   ``HoldLogic.tick`` adds hold frames on the 25 ms cadence.  Disabled or link-not-allowed still
   sends nothing at all, holds included.
@@ -106,7 +107,8 @@ MSG_STATS = 'stats'            # forwarder -> parent
 MSG_HOLD_CLEAR = 'hold_clear'  # {'arm_wall_us': int}  the arm edge (output enable false->true), wall us
 MSG_GROUP_STATE = 'group_state'  # heartbeat-derived lane-group state; see HoldLogic.on_group_state
 MSG_FAULT_DELAY = 'fault_delay'  # {'ms': float}  BENCH ONLY: stall the loop once at the next frame
-MSG_STOP_EVENT = 'stop_event'  # forwarder -> parent: {'raw': bytes} one STOP_EVENT datagram, as received
+MSG_STOP_EVENT = 'stop_event'  # forwarder -> parent: {'raw': bytes, 'rx_wall_us': int} one STOP_EVENT datagram
+STOP_EVENT_RELAY_MAX = 256     # parent side: relayed events kept between two takes (the oldest are dropped)
 FAULT_DELAY_MAX_MS = 300.0     # the bench validation injects 30-240 ms
 
 
@@ -401,9 +403,11 @@ class StreamForwarder:
             except Exception:  # noqa: BLE001 -- a bad datagram is counted, never fatal
                 self.events_bad_total += 1
                 continue
-            self._hold.on_event(rec, self._wall_us())
+            rx_wall_us = self._wall_us()
+            self._hold.on_event(rec, rx_wall_us)
             try:
-                self._ctl.send(msgpack.packb({'t': MSG_STOP_EVENT, 'raw': data}, use_bin_type=True))
+                self._ctl.send(msgpack.packb({'t': MSG_STOP_EVENT, 'raw': data, 'rx_wall_us': rx_wall_us},
+                                             use_bin_type=True))
             except (BlockingIOError, OSError):
                 pass                        # the relay is best-effort; the hold does not depend on it
 
@@ -645,7 +649,7 @@ class ForwarderProcess:
                  stall_file: str = '', rt_prio: int = DEFAULT_RT_PRIO,
                  python: Optional[str] = None, sys_path: Optional[Sequence[str]] = None,
                  extra_args: Sequence[str] = (), inherit_fd: Optional[int] = None,
-                 pdeathsig: bool = True):
+                 pdeathsig: bool = True, event_addr: Optional[Tuple[str, int]] = None):
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         child_fd = child.fileno()
         if child_fd == CONTROL_FD_DEFAULT:
@@ -662,6 +666,9 @@ class ForwarderProcess:
             argv += ['--stall-file', stall_file]
         if not pdeathsig:
             argv.append('--no-pdeathsig')
+        if event_addr is not None:          # the FW 54 event socket (PORT_EVENT) the child binds
+            argv += ['--event-host', str(event_addr[0]), '--event-port', str(int(event_addr[1]))]
+        self.argv = list(argv) + list(extra_args)
         argv += list(extra_args)
         actions = [(os.POSIX_SPAWN_DUP2, child_fd, CONTROL_FD_DEFAULT)]
         try:
@@ -682,6 +689,8 @@ class ForwarderProcess:
         self._recv_lock = threading.Lock()  # one stats reader at a time
         self.last_stats: Optional[dict] = None
         self.eof = False
+        self.stop_events: List[dict] = []   # relayed STOP_EVENT messages not yet taken (bounded)
+        self.stop_events_lost = 0
 
     @classmethod
     def _for_socket(cls, sock: socket.socket, pid: int = 0) -> 'ForwarderProcess':
@@ -727,6 +736,18 @@ class ForwarderProcess:
                 if m.get('t') == MSG_STATS:
                     self.last_stats = m
                     out.append(m)
+                elif m.get('t') == MSG_STOP_EVENT:
+                    if len(self.stop_events) >= STOP_EVENT_RELAY_MAX:
+                        self.stop_events.pop(0)
+                        self.stop_events_lost += 1
+                    self.stop_events.append(m)
+
+    def take_stop_events(self) -> List[dict]:
+        """The relayed STOP_EVENT messages ``drain_stats`` collected since the last call, oldest
+        first (``{'raw': bytes, 'rx_wall_us': int}``). Never blocks."""
+        with self._recv_lock:
+            out, self.stop_events = self.stop_events, []
+        return out
 
     def read_stats(self) -> Optional[dict]:
         self.drain_stats()

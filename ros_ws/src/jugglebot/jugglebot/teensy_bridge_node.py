@@ -134,6 +134,7 @@ from teensy_link.gap_monitor import (
     SCHED_COVER_MS, SCHED_COVER_SPAN_MS,
     DownlinkLossTracker, EpisodeLatch, GapTracker, StallRing)
 from teensy_link.hand_feedback_watch import HandFeedbackWatch
+from teensy_link import stop_event as _stop_event   # FW 54 STOP_EVENT decode (forwarder relay)
 from jugglebot import platform_imu_gate as _imu_gate
 from jugglebot.reference_loss import ReferenceLossWatch
 from jugglebot.state_machine import leg_idle_blockers
@@ -860,6 +861,14 @@ _T2J_TORQUE_CLAMP_SHIFT = int(p.HEARTBEAT_TORQUE_CLAMP_SHIFT)
 # continuous promotion or the next disarm/arm edge. On the wire since FW 22,
 # surfaced 2026-10-13 after R5 sitting 7's latch went unread by every node.
 _T2J_FLAG_SCHED_HOLD_LATCHED = int(p.HeartbeatT2JFlags.SCHED_HOLD_LATCHED)
+# FW 54 hold glue (stream_forwarder:=true only; teensy_link/stream_hold.py). A heartbeat STOP
+# record is sent to the forwarder as a `group_state` stop only if no relayed STOP_EVENT of that
+# group covers it this long after the record's entry (the events were lost, not merely queued
+# behind the 10 Hz relay drain), and an event "covers" a record when its ISR edge is no more
+# than _FWD_EV_COVER_US before the record's entry.
+_FWD_GS_EVENT_GRACE_US = 250_000
+_FWD_EV_COVER_US = 2_000
+_FWD_EV_GROUP_NAME = {0: 'Legs', 1: 'Hand'}
 # BUG-58 (FW 38 / PROTOCOL_VERSION 11): firmware scheduled-lane counters the
 # STOP WARN differences over its ~1 s sample ring, the per-heartbeat frame-age
 # buckets, and the rx_age_max_us sentinel of a window with no stamped frame.
@@ -2248,6 +2257,24 @@ class TeensyBridgeNode(Node):
         self._fwd_hist = {}                   # cumulative loop-gap > edge counts
         self._fwd_stats = None                # newest stats dict
         self._fwd_lat = None                  # newest latency summary seen
+        # FW 54 hold glue (I-STREAM-2 proposed), all under _fwd_edge_lock; inert with the flag off.
+        # hold_clear: the forwarder's ONLY hold release, sent once per CONFIRMED arm edge.
+        self._hc_arm_wall_us = None           # wall us just BEFORE this node staged its 0->1 arm flag
+        self._hc_disarm_seen = False          # a heartbeat reported the firmware DISARMED (bit 3 clear)
+        self._hc_base_rx = None               # dn_rx_setpoints on the first re-armed heartbeat
+        self._hc_pending = None               # arm_wall_us owed to the forwarder (retried at 10 Hz)
+        self._hc_sent = []                    # arm_wall_us values delivered (bounded, for tests)
+        # group_state: heartbeat STOP records not covered by a relayed event (lost events).
+        self._gs_seen_seq = [None, None]      # per group: last sr_seq seen
+        self._gs_owed = [None, None]          # per group: (sr_seq, sr_entry_wall_us) not yet sent
+        # stop_event relay: one WARN per ev_seq; the newest relayed edge per group (wall us)
+        self._fwd_ev_dedup = _stop_event.StopEventDeduper()
+        self._fwd_ev_newest_edge_us = [-1, -1]
+        self._fwd_ev_logged = 0
+        if self._stream_fwd_on:
+            # The event socket the forwarder binds: the generated PORT_EVENT, overridable so
+            # tests bind an ephemeral port (this node never binds it).
+            self.declare_parameter('stream_forwarder_event_port', int(_stop_event._gen.PORT_EVENT))
         self.declare_parameter('stall_watchdog', False)
         self.declare_parameter('stall_watchdog_timeout_s', 0.15)
         self.declare_parameter('stall_watchdog_dir', '')   # '' = <repo>/temp/logs
@@ -3030,6 +3057,12 @@ class TeensyBridgeNode(Node):
             self._latest_heartbeat = hb
             self._latest_heartbeat_sent = sent
             self._heartbeat_gen += 1
+        if self._fwd is not None:             # FW 54 hold glue; flag off: never reached
+            try:
+                self._fwd_hold_on_heartbeat(hb)
+            except Exception as e:  # noqa: BLE001 -- must never raise into the receive path
+                self.get_logger().error('stream forwarder hold glue error: %r' % (e,),
+                                        throttle_duration_sec=5.0)
         # BUG-50 diagnostic: must never raise into the receive path.
         try:
             watch = getattr(self, '_hand_fb_watch', None)
@@ -5682,6 +5715,11 @@ class TeensyBridgeNode(Node):
             # _prev_pos from a prior session/pose). Same rationale as the reconnect
             # reset; the firmware MAX_DEVIATION gate is the complementary layer.
             self._sp_pump.reset()
+            if self._fwd is not None:
+                # FW 54 hold glue: a LOWER bound of the firmware's arm edge (taken before the flag
+                # is staged), so a hold the forwarder starts after the real edge is never released.
+                with self._fwd_edge_lock:
+                    self._hc_arm_wall_us = int(time.time() * 1_000_000)
         if not active:
             self._fwd_set_enabled(False)   # flag off: no-op. Before the wire flag drops, like the thread join today.
         self._mpc_active = bool(active)
@@ -5905,6 +5943,8 @@ class TeensyBridgeNode(Node):
     #   self._sp_pump.reset()            (reconnect, 0->1 edge)  -> pump_reset
     #   self._sp_pump.restart_torque_ramp() (/recover, /recover_lane) -> torque_ramp
     #   self._sp_pump.set_hand_ff_gain() (param callback)        -> hand_ff
+    #   a CONFIRMED arm edge on the heartbeat (_fwd_hold_on_heartbeat) -> hold_clear
+    #   a heartbeat STOP record no relayed event covered               -> group_state
     # The three pump calls reach the forwarder through _ForwardedPump, so no call site
     # changed. With the flag OFF every _fwd_* method below is a no-op.
 
@@ -5940,7 +5980,8 @@ class TeensyBridgeNode(Node):
             teensy_addr=(str(peer[0]), int(peer[1])),
             stall_file=self._fwd_stall_file(),
             extra_args=['--stall-report-ms', '%g' % (self._stall_ring.threshold_s * 1e3)],
-            pdeathsig=bool(pdeathsig))
+            pdeathsig=bool(pdeathsig),
+            event_addr=self._fwd_event_addr())
         self._fwd = fp
         self._sp_pump._notify = self._fwd_send
         self._sp_pump._reset_gen = 0          # the new child counts from 0 too
@@ -6099,6 +6140,8 @@ class TeensyBridgeNode(Node):
             for s in fp.drain_stats():
                 self._fwd_apply_stats(s, now)
             self._fwd_retry_safety_edges(fp, now)
+            self._fwd_take_stop_events(fp)
+            self._fwd_retry_hold_clear(fp)
             if (fp.eof or not fp.alive()) and not self._fwd_dead_logged:
                 self._fwd_dead_logged = True
                 # Two call sites, fixed severities (Foxy rcutils caches severity per line).
@@ -6295,10 +6338,172 @@ class TeensyBridgeNode(Node):
             KeyValue(key='fwd_lat_p50_ms', value=f(lat.get('p50'))),
             KeyValue(key='fwd_lat_max_ms', value=f(lat.get('max'))),
         ]
+        # FW 54 hold (stream_hold.HoldLogic.stats via the forwarder's stats)
+        ha = s.get('hold_active') or [False, False]
+        ev2h = s.get('hold_ev_to_hold_ms') or {}
+        kv += [
+            KeyValue(key='fwd_hold_active_hand', value=str(int(bool(ha[1])))),
+            KeyValue(key='fwd_hold_active_legs', value=str(int(bool(ha[0])))),
+            KeyValue(key='fwd_hold_events_rx', value=str(int(s.get('hold_events_rx', 0)))),
+            KeyValue(key='fwd_hold_frames', value=str(int(s.get('hold_frames', 0)))),
+            KeyValue(key='fwd_hold_ev_to_hold_ms_max', value=f(ev2h.get('max'))),
+            KeyValue(key='fwd_hold_predicted', value=str(int(s.get('hold_predicted_activations', 0)))),
+            KeyValue(key='fwd_event_socket', value=str(int(bool(s.get('event_socket'))))),
+        ]
         for e in (5, 10, 25, 50):
             kv.append(KeyValue(key='fwd_loop_gap_gt%d' % e,
                                value=str(int(hist.get('gt%d' % e, 0)))))
         return kv
+
+    # ── FW 54 hold glue (I-STREAM-2 proposed; teensy_link/stream_hold.py) ──────────────────────
+    # The forwarder holds a lane group the firmware STOPPED at the stop's final position and
+    # releases it ONLY on `hold_clear {arm_wall_us}`, and only a hold begun before that instant.
+    # This node sends it once per CONFIRMED arm edge, i.e. when the firmware's own heartbeats show
+    #   (a) bit 3 (MPC_ACTIVE) clear: the firmware was disarmed, so its output enable fell and the
+    #       next rise (leg_interp.cpp, `out_en && !s_output_enabled_prev`) resets both scheduled
+    #       groups and the bit-15 latch;
+    #   (b) then bit 3 set again while this node is armed, fault NONE, bit 15 clear;
+    #   (c) then a later heartbeat, still (b), whose dn_rx_setpoints moved: a setpoint landed after
+    #       the firmware's arm edge, which is what its output gate waits for
+    #       (fault_machine.cpp `sp_since_arm`) before out_en rises.
+    # arm_wall_us is this node's wall clock just before it staged the 0->1 arm flag: CLOCK_REALTIME,
+    # the domain HoldLogic stamps hold_since with (the forwarder's time.time()), and a LOWER bound
+    # of the firmware's edge, so the error direction is "a hold stays", never "a new hold is
+    # released". Never on a RESUME event, never on the node's request alone, never latched.
+
+    def _fwd_event_addr(self):
+        """(host, port) of the forwarder's STOP_EVENT socket: the host the link client binds
+        (TeensyLinkClient bind_host) and the generated PORT_EVENT (parameter override for tests)."""
+        host = getattr(self._client, '_bind_host', None)
+        if host is None:
+            return None                       # an injected client with no bind host: child default
+        return (str(host), int(self.get_parameter('stream_forwarder_event_port').value))
+
+    def _fwd_hold_on_heartbeat(self, hb) -> None:
+        """RX thread, every HeartbeatT2J (flag on only). Non-blocking: one MSG_DONTWAIT send at most."""
+        fp = self._fwd
+        if fp is None:
+            return
+        flags = int(hb.flags)
+        with self._fwd_edge_lock:
+            if not (flags & _T2J_FLAG_MPC_ACTIVE):
+                self._hc_disarm_seen = True   # (a)
+                self._hc_base_rx = None
+                self._hc_pending = None       # an undelivered clear for an arm that is gone
+            elif (self._hc_disarm_seen and self._mpc_active and self._hc_arm_wall_us is not None
+                  and int(hb.fault_state) == int(FaultState.NONE)
+                  and not (flags & _T2J_FLAG_SCHED_HOLD_LATCHED)):
+                rx = int(hb.dn_rx_setpoints)
+                if self._hc_base_rx is None:
+                    self._hc_base_rx = rx     # (b)
+                elif rx != self._hc_base_rx:  # (c)
+                    self._hc_pending = int(self._hc_arm_wall_us)
+                    self._hc_disarm_seen = False
+                    self._hc_base_rx = None
+                    self._fwd_deliver_hold_clear(fp)
+            else:
+                self._hc_base_rx = None       # latched / fault / not armed here: fresh evidence needed
+            self._fwd_group_state(fp, hb, flags)
+
+    def _fwd_deliver_hold_clear(self, fp) -> None:
+        """Send the owed hold_clear (caller holds _fwd_edge_lock). A failed send stays owed."""
+        arm = self._hc_pending
+        if arm is None or fp.eof:
+            return                            # a dead forwarder holds nothing; a respawn starts clean
+        try:
+            fp.send('hold_clear', arm_wall_us=int(arm))
+        except OSError as e:
+            self.get_logger().error(
+                'stream forwarder control send (hold_clear) FAILED, retried on the 10 Hz tick '
+                '(the hold stays until it lands): %s' % (e,), throttle_duration_sec=1.0)
+            return
+        self._hc_pending = None
+        self._hc_sent = (self._hc_sent + [int(arm)])[-16:]
+        self.get_logger().info(
+            'stream forwarder hold_clear sent: firmware disarm and re-arm confirmed by the '
+            'heartbeat; holds begun before %.6f are released' % (arm / 1e6))
+
+    def _fwd_retry_hold_clear(self, fp) -> None:
+        """10 Hz: an owed hold_clear is re-sent while still armed (dropped on a disarm)."""
+        with self._fwd_edge_lock:
+            if self._hc_pending is None:
+                return
+            if not self._mpc_active:
+                self._hc_pending = None
+                return
+            if fp.eof or not fp.alive():
+                return
+            self._fwd_deliver_hold_clear(fp)
+
+    def _fwd_group_state(self, fp, hb, flags: int) -> None:
+        """Heartbeat-derived lane-group state -> `group_state` (caller holds _fwd_edge_lock).
+
+        The HeartbeatT2J carries NO per-group phase and no stop curve: only the global bit-15 latch,
+        global counters and one STOP record per group (sr_seq / sr_entry_wall_us; exhaustion C1/C2
+        stops only). So the one thing sent is phase 'stop' (no curve: HoldLogic withholds the group,
+        it cannot build a hold) for a NEW record that no relayed STOP_EVENT of that group covers
+        _FWD_GS_EVENT_GRACE_US after its entry, i.e. a stop whose events were lost. Never 'play' /
+        'off' (they would refute a stop the heartbeat cannot see), never 'latched' (bit 15 is not
+        per group; sent as 'latched_any', which HoldLogic ignores). snap_wall_us is the heartbeat's
+        own t_teensy_us (bridge wall clock = Jetson CLOCK_REALTIME once TIME_SYNCED), not send time."""
+        if not (flags & _T2J_FLAG_TIME_SYNCED):
+            return
+        now_us = int(time.time() * 1_000_000)
+        for g in (0, 1):
+            seq = int(hb.sr_seq[g])
+            prev = self._gs_seen_seq[g]
+            self._gs_seen_seq[g] = seq
+            if prev is None or seq < prev:
+                self._gs_owed[g] = None       # baseline (records from before we looked) / bridge reboot
+                continue
+            if seq != prev and seq != 0:
+                self._gs_owed[g] = (seq, int(hb.sr_entry_wall_us[g]))
+            owed = self._gs_owed[g]
+            if owed is None:
+                continue
+            if self._fwd_ev_newest_edge_us[g] >= owed[1] - _FWD_EV_COVER_US:
+                self._gs_owed[g] = None       # an event of this group reached the forwarder
+                continue
+            if now_us - owed[1] < _FWD_GS_EVENT_GRACE_US:
+                continue                      # its events may still be on the 10 Hz relay
+            try:
+                fp.send('group_state', group=g, phase='stop', snap_wall_us=int(hb.t_teensy_us),
+                        sr_seq=owed[0], sr_entry_wall_us=owed[1],
+                        latched_any=bool(flags & _T2J_FLAG_SCHED_HOLD_LATCHED))
+            except OSError:
+                continue                      # stays owed: the next heartbeat retries
+            self._gs_owed[g] = None
+            self.get_logger().warning(
+                'firmware STOP record #%d (%s) had no STOP_EVENT at the forwarder %.0f ms after '
+                'its entry: told the forwarder the group is stopped (it withholds that group '
+                'until the next arm edge)' % (owed[0], _FWD_EV_GROUP_NAME[g],
+                                              (now_us - owed[1]) / 1e3))
+
+    def _fwd_take_stop_events(self, fp) -> None:
+        """10 Hz: the forwarder's relayed STOP_EVENTs -> one WARN per ev_seq + the per-group
+        newest edge (group_state's coverage test). Diagnostic: never raises."""
+        for m in fp.take_stop_events():
+            try:
+                rec = _stop_event.decode_stop_event_frame(bytes(m.get('raw') or b''))
+            except Exception:  # noqa: BLE001 -- the forwarder already counted it
+                continue
+            g = int(rec.group)
+            if g not in (0, 1):
+                continue
+            edge_us = int(rec.entry_wall_us) + (int(rec.isr_mono_us) - int(rec.entry_mono_us))
+            rx_us = int(m.get('rx_wall_us') or time.time() * 1_000_000)
+            with self._fwd_edge_lock:
+                if edge_us > self._fwd_ev_newest_edge_us[g]:
+                    self._fwd_ev_newest_edge_us[g] = edge_us
+            if not self._fwd_ev_dedup.accept(rec):
+                continue                      # a repeat copy (+2 / +5 ms) of a logged edge
+            self._fwd_ev_logged += 1
+            final = ' '.join('%.3f' % rec.final_p[i] for i in rec.axes)
+            self.get_logger().warning(
+                'firmware STOP_EVENT #%d %s %s: entry %.6f, final [%s] rev, latched %d, '
+                'event->forwarder %.1f ms' % (
+                    rec.ev_seq, _FWD_EV_GROUP_NAME[g], rec.kind.name, rec.entry_wall_us / 1e6,
+                    final, int(rec.latched), (rx_us - edge_us) / 1e3))
 
     def _svc_set_setpoint_output(self, request, response):
         """SetBool: arm (true) / disarm (false) the 40 Hz setpoint downlink."""

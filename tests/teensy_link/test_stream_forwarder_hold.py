@@ -193,8 +193,9 @@ def test_e_late_copy_of_an_older_edge_does_not_clear_a_newer_stop():
 
 
 def test_e_without_hold_clear_or_group_state_a_hold_is_never_released():
-    """The bridge (stream_forwarder flag on) does not yet send hold_clear or group_state (a later unit).
-    Without them the forwarder's safe behaviour is: a stop that holds stays held for ever -- not by
+    """The bridge (stream_forwarder flag on) sends hold_clear only at a CONFIRMED arm edge
+    (teensy_bridge_node._fwd_hold_on_heartbeat) and group_state 'stop' only for a STOP record no event
+    covered. Without them the forwarder's safe behaviour is: a stop that holds stays held for ever -- not by
     ticking time, not by RESUME events, duplicates, or a later (different) stop event -- and the hold
     frames keep their 25 ms cadence. The only release is hold_clear."""
     lg = sh.HoldLogic()
@@ -336,3 +337,41 @@ def test_native_cross_check_peak_up(nk, ck, d):
     assert r.hold_frames > 0 and nat.stop
     assert not nat.latched and abs(nat.dev_max) < GUARD
     assert abs(abs(nat.dev_max) - r.dev_max) < 0.05
+
+
+# ── (h) the parent side of the relay: ForwarderProcess keeps stop_event apart from stats ──────────
+def test_h_parent_collects_relayed_events_apart_from_stats_bounded():
+    import msgpack
+    import teensy_link.stream_forwarder as sf
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    fp = sf.ForwarderProcess._for_socket(a)
+    try:
+        b.send(msgpack.packb({'t': sf.MSG_STATS, 'n': 1}, use_bin_type=True))
+        for k in range(sf.STOP_EVENT_RELAY_MAX + 3):
+            b.send(msgpack.packb({'t': sf.MSG_STOP_EVENT, 'raw': b'x%d' % k, 'rx_wall_us': k},
+                                 use_bin_type=True))
+        b.send(msgpack.packb({'t': sf.MSG_STATS, 'n': 2}, use_bin_type=True))
+        got = fp.drain_stats()
+        assert [m['n'] for m in got] == [1, 2]            # the stats reader is unchanged
+        ev = fp.take_stop_events()
+        assert len(ev) == sf.STOP_EVENT_RELAY_MAX and fp.stop_events_lost == 3
+        assert ev[0]['rx_wall_us'] == 3 and ev[-1]['raw'] == b'x%d' % (sf.STOP_EVENT_RELAY_MAX + 2)
+        assert fp.take_stop_events() == []
+    finally:
+        a.close(), b.close()
+
+
+def test_h_the_relay_carries_the_forwarder_receipt_time(tmp_path):
+    import msgpack
+    sf, fwd, parent, rx, port = _forwarder(tmp_path, wall_us=lambda: 123_456)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        raw = _encode_event(77)
+        s.sendto(raw, ("127.0.0.1", port))
+        time.sleep(0.05)
+        fwd._read_events()
+        m = msgpack.unpackb(parent.recv(65536), raw=False)
+        assert m == {'t': sf.MSG_STOP_EVENT, 'raw': raw, 'rx_wall_us': 123_456}
+        assert fwd._hold.events_rx == 1
+    finally:
+        s.close(), rx.close(), parent.close()

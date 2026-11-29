@@ -17,6 +17,7 @@ import errno
 import os
 import re
 import signal
+import socket
 import threading
 import time
 
@@ -61,8 +62,19 @@ def _rec(node):
     return node._logger.rec
 
 
+def _free_udp_port():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(('127.0.0.1', 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
 def _params(monkeypatch, overrides):
     from jugglebot.teensy_bridge_node import TeensyBridgeNode
+    if overrides.get('stream_forwarder') and 'stream_forwarder_event_port' not in overrides:
+        # never the fixed PORT_EVENT under xdist: each forwarder binds its own ephemeral port
+        overrides = dict(overrides, stream_forwarder_event_port=_free_udp_port())
     orig = TeensyBridgeNode.declare_parameter
 
     def declare(self, name, default_value=None, *a, **kw):
@@ -569,3 +581,278 @@ def test_respawn_at_arm_passes_no_pdeathsig_the_startup_spawn_keeps_it(monkeypat
         assert kws[1]['pdeathsig'] is False
     finally:
         _teardown(teensy, client, node)
+
+
+# ── FW 54 hold glue (I-STREAM-2 proposed): event socket, hold_clear, group_state, relay ────────
+from teensy_link import stop_event as _se          # noqa: E402
+
+_gen = _se._gen
+_MPC = int(p.HeartbeatT2JFlags.MPC_ACTIVE)
+_LATCH = int(p.HeartbeatT2JFlags.SCHED_HOLD_LATCHED)
+_SYNC = int(p.HeartbeatT2JFlags.TIME_SYNCED)
+
+
+def _hb(node, flags=0, rx=0, fault=0, sr_seq=(0, 0), sr_entry=(0, 0), t_us=None):
+    hb = p.HeartbeatT2J(t_teensy_us=int(time.time() * 1e6) if t_us is None else int(t_us),
+                        link_state=int(p.LinkState.UP), fault_state=fault, flags=flags,
+                        dn_rx_setpoints=rx, sr_seq=tuple(int(x) for x in sr_seq),
+                        sr_entry_wall_us=tuple(int(x) for x in sr_entry))
+    node._on_heartbeat_t2j(int(MsgType.HEARTBEAT_T2J), 0, hb.pack(), None)
+    return hb
+
+
+def _event(seq, group=1, kind=None, final=0.5, entry_us=None, isr_dt_us=300, flags=0):
+    kind = _gen.StopEventKind.C2_STOP if kind is None else kind
+    entry = int(time.time() * 1e6) if entry_us is None else int(entry_us)
+    fp_ = [0.0] * 7
+    for i in ((6,) if group == 1 else range(6)):
+        fp_[i] = float(final)
+    z = [0.0] * 7
+    n = len(_gen.StopEvent().dn_port)
+    m = _gen.StopEvent(ev_seq=seq, group=group, kind=int(kind), flags=flags, repeat=0,
+                       entry_wall_us=entry, entry_mono_us=1_000_000, isr_mono_us=1_000_000 + isr_dt_us,
+                       tx_mono_us=1_000_000 + isr_dt_us + 500, stop_d_s=0.0, play_t_start_wall_us=0,
+                       edge_frame_t_start_wall_us=0, entry_p=fp_, entry_v=z, entry_a=z, final_p=fp_,
+                       sched_stops=0, sched_hand_c1_stops=0, sched_refused=0, g_stops=0, g_refused=0,
+                       g_resumes=0, g_tent_refused=0, ev_overflow=0, dn_port=[0] * n,
+                       dn_port_seq_gaps=[0] * n)
+    return _gen.encode_frame(int(_gen.MsgType.STOP_EVENT), seq & 0xFFFF, m.pack()), entry
+
+
+def _clears(sent):
+    return [f for t, f in sent if t == 'hold_clear']
+
+
+def _group_states(sent):
+    return [f for t, f in sent if t == 'group_state']
+
+
+def _confirmed_rearm(node, rx0=100):
+    """Firmware disarmed, node re-arms, firmware armed, then a setpoint lands after the arm edge."""
+    _hb(node, flags=0, rx=rx0)             # (a)
+    node._set_mpc_active(False)
+    node._start_setpoint_output()
+    _hb(node, flags=_MPC, rx=rx0)          # (b) baseline
+    _hb(node, flags=_MPC, rx=rx0 + 1)      # (c) a setpoint after the edge
+
+
+def test_event_socket_argument_reaches_the_child_and_the_node_never_binds_it(fwd_node):
+    teensy, client, node, pub = fwd_node
+    port = int(node.get_parameter('stream_forwarder_event_port').value)
+    argv = node._fwd.argv
+    assert argv[argv.index('--event-port') + 1] == str(port)
+    assert argv[argv.index('--event-host') + 1] == '127.0.0.1'     # the link client's bind host
+    assert port not in (client._stream_sock.getsockname()[1], client._rpc_sock.getsockname()[1])
+    assert _wait_until(lambda: (node._fwd_poll() or True)
+                       and (node._fwd_stats or {}).get('event_socket') is True, timeout=5.0)
+    assert _link_kv(node)['fwd_event_socket'] == '1'
+
+
+def test_hold_clear_only_at_the_confirmed_arm_edge(fwd_node):
+    teensy, client, node, pub = fwd_node
+    sent = _record_sends(node)
+    node._start_setpoint_output()
+    arm_us = node._hc_arm_wall_us
+    assert arm_us is not None
+    for rx in range(5):                    # the node's request alone (no firmware disarm seen)
+        _hb(node, flags=_MPC, rx=rx)
+    assert _clears(sent) == []
+    _hb(node, flags=0, rx=5)               # firmware disarm seen ...
+    _hb(node, flags=_MPC, rx=5)            # ... re-armed, but no setpoint since the edge
+    _hb(node, flags=_MPC, rx=5)
+    assert _clears(sent) == []
+    _hb(node, flags=_MPC | _LATCH, rx=6)   # still latched: never, and the evidence restarts
+    _hb(node, flags=_MPC | _LATCH, rx=7)
+    _hb(node, flags=_MPC, rx=8, fault=int(p.FaultState.MAX_DEVIATION))
+    assert _clears(sent) == []
+    _hb(node, flags=_MPC, rx=9)            # baseline
+    assert _clears(sent) == []
+    _hb(node, flags=_MPC, rx=10)           # a setpoint after the edge: confirmed
+    assert _clears(sent) == [{'arm_wall_us': arm_us}]
+    for rx in range(11, 15):               # once per edge
+        _hb(node, flags=_MPC, rx=rx)
+    assert len(_clears(sent)) == 1
+    _confirmed_rearm(node, rx0=20)         # the next edge carries the next (later) arm time
+    c = _clears(sent)
+    assert len(c) == 2 and c[1]['arm_wall_us'] == node._hc_arm_wall_us > arm_us
+
+
+def test_hold_clear_never_on_a_resume_event_or_on_someone_elses_arm(fwd_node):
+    teensy, client, node, pub = fwd_node
+    sent = _record_sends(node)
+    raw, _ = _event(7, kind=_gen.StopEventKind.RESUME)
+    node._fwd.stop_events.append({'raw': raw, 'rx_wall_us': int(time.time() * 1e6)})
+    node._fwd_poll()
+    _hb(node, flags=0, rx=1)               # firmware disarmed; this node is NOT armed
+    _hb(node, flags=_MPC, rx=1)
+    _hb(node, flags=_MPC, rx=2)
+    assert _clears(sent) == []
+
+
+def test_a_failed_hold_clear_is_retried_on_the_tick(fwd_node):
+    teensy, client, node, pub = fwd_node
+    rec = _rec(node)
+    fp = node._fwd
+    real, fails, sent = fp.send, {'n': 1}, []
+
+    def send(t, **f):
+        if t == 'hold_clear' and fails['n'] > 0:
+            fails['n'] -= 1
+            raise OSError(errno.EAGAIN, 'control socket send buffer full')
+        sent.append((t, f))
+        return real(t, **f)
+    fp.send = send
+    _confirmed_rearm(node)
+    assert _clears(sent) == [] and node._hc_pending == node._hc_arm_wall_us
+    assert any('hold_clear' in m for m in rec['ERROR'])
+    node._fwd_poll()
+    assert _clears(sent) == [{'arm_wall_us': node._hc_arm_wall_us}] and node._hc_pending is None
+    node._fwd_poll()
+    assert len(_clears(sent)) == 1
+
+
+def test_group_state_follows_the_heartbeat_record_and_carries_its_time(fwd_node):
+    teensy, client, node, pub = fwd_node
+    sent = _record_sends(node)
+    rec = _rec(node)
+    now = int(time.time() * 1e6)
+    _hb(node, flags=_SYNC, sr_seq=(3, 4))                                # baseline: nothing
+    _hb(node, flags=_SYNC, sr_seq=(3, 5), sr_entry=(0, now - 50_000))    # inside the event grace
+    _hb(node, flags=_SYNC, sr_seq=(3, 5), sr_entry=(0, now - 50_000), t_us=now + 900_000)
+    assert _group_states(sent) == []      # the grace runs on the host clock, not the snapshot's
+    t_hb = now - 7
+    _hb(node, flags=_SYNC | _LATCH, sr_seq=(3, 6), sr_entry=(0, now - 300_000), t_us=t_hb)
+    assert _group_states(sent) == [{'group': 1, 'phase': 'stop', 'snap_wall_us': t_hb, 'sr_seq': 6,
+                                    'sr_entry_wall_us': now - 300_000, 'latched_any': True}]
+    assert any('STOP record #6 (Hand)' in m for m in rec['WARN'])
+    _hb(node, flags=_SYNC, sr_seq=(3, 6), sr_entry=(0, now - 300_000))
+    assert len(_group_states(sent)) == 1  # once per record
+    # a record a relayed event of its group covers is never sent; nor anything unsynced
+    raw, _ = _event(9, group=0, entry_us=now - 400_000, isr_dt_us=0)
+    node._fwd.stop_events.append({'raw': raw, 'rx_wall_us': now})
+    node._fwd_poll()
+    _hb(node, flags=_SYNC, sr_seq=(7, 6), sr_entry=(now - 400_000, now - 300_000))
+    _hb(node, flags=0, sr_seq=(7, 8), sr_entry=(now - 400_000, now - 300_000))
+    assert len(_group_states(sent)) == 1
+
+
+def test_stop_event_relay_warns_once_per_ev_seq_and_link_status_keys(fwd_node):
+    teensy, client, node, pub = fwd_node
+    rec = _rec(node)
+    raw, entry = _event(41, group=1, kind=_gen.StopEventKind.TENT_REFUSAL_STOP, final=1.25,
+                        isr_dt_us=200, flags=int(_gen.StopEventFlags.LATCHED))
+    raw2, _ = _event(42, group=0, kind=_gen.StopEventKind.C2_STOP, final=0.1)
+    edge = entry + 200
+    for k in range(3):                     # the +0 / +2 / +5 ms copies
+        node._fwd.stop_events.append({'raw': raw, 'rx_wall_us': edge + 1500 + k * 2000})
+    node._fwd.stop_events.append({'raw': raw2, 'rx_wall_us': int(time.time() * 1e6)})
+    node._fwd_poll()
+    lines = [m for m in rec['WARN'] if m.startswith('firmware STOP_EVENT')]
+    assert len(lines) == 2
+    assert lines[0] == ('firmware STOP_EVENT #41 Hand TENT_REFUSAL_STOP: entry %.6f, final [1.250] '
+                        'rev, latched 1, event->forwarder 1.5 ms' % (entry / 1e6))
+    assert lines[1].startswith('firmware STOP_EVENT #42 Legs C2_STOP: ')
+    node._fwd_apply_stats({'hold_active': [False, True], 'hold_events_rx': 3, 'hold_frames': 17,
+                           'hold_ev_to_hold_ms': {'min': 0.4, 'max': 2.25, 'n': 1},
+                           'hold_predicted_activations': 2, 'event_socket': True}, time.monotonic())
+    kv = _link_kv(node)
+    assert (kv['fwd_hold_active_hand'], kv['fwd_hold_active_legs'], kv['fwd_hold_events_rx'],
+            kv['fwd_hold_frames'], kv['fwd_hold_ev_to_hold_ms_max'], kv['fwd_hold_predicted'],
+            kv['fwd_event_socket']) == ('1', '0', '3', '17', '2.2', '2', '1')
+
+
+class _NullSource:
+    def recv_latest(self):
+        return None
+
+    def close(self):
+        pass
+
+
+def test_flag_off_hold_glue_is_inert():
+    teensy, client, node = _build_paired_node()
+    try:
+        rec = _rec(node)
+        assert 'stream_forwarder_event_port' not in node._params   # not even declared
+        node._start_setpoint_output(setpoint_source=_NullSource())
+        now = int(time.time() * 1e6)
+        for flags, rx in ((0, 1), (_MPC, 1), (_MPC, 2), (_MPC | _SYNC, 3), (_SYNC, 4)):
+            _hb(node, flags=flags, rx=rx, sr_seq=(1, 2 + rx), sr_entry=(now - 1e6, now - 1e6))
+        assert node._hc_arm_wall_us is None and node._hc_pending is None and node._hc_sent == []
+        assert node._gs_seen_seq == [None, None] and node._fwd_ev_logged == 0
+        assert not any('hold' in m or 'STOP_EVENT' in m or 'STOP record' in m
+                       for sev in rec.values() for m in sev)
+        assert not any(k.startswith('fwd_') for k in _link_kv(node))
+    finally:
+        node._stop_setpoint_output()
+        _teardown(teensy, client, node)
+
+
+def _u0s(teensy, n0):
+    return [tuple(round(x, 4) for x in p.Setpoint.unpack(f.payload).u0[:6])
+            for f in _setpoint_frames(teensy)[n0:]]
+
+
+def _publish_until(pub, cmd_fn, pred, timeout=8.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        pub.publish(cmd_fn())
+        time.sleep(0.03)
+        if pred():
+            return True
+    return False
+
+
+@pytest.mark.parametrize('confirmed', (True, False))
+def test_end_to_end_stop_event_hold_and_release_only_at_the_confirmed_arm_edge(fwd_node, confirmed):
+    """Real forwarder, fake Teensy, an injected Legs STOP_EVENT on the forwarder's event port:
+    frames are held at the event's final position (u0 = 0.5 on every Leg) while the emitter
+    streams 0.2; disarm + re-arm; with a confirmed arm edge (firmware disarm, re-arm, a setpoint
+    after it) hold_clear is sent and the emitter's frames reach the Teensy again; without it the
+    hold never lets one through."""
+    teensy, client, node, pub = fwd_node
+    rec = _rec(node)
+    port = int(node.get_parameter('stream_forwarder_event_port').value)
+    node._start_setpoint_output()
+    held, emit = (0.5,) * 6, (0.2,) * 6
+    seq = {'n': 0}
+
+    def cmd():
+        seq['n'] += 1
+        c = _cmd(seq['n'], 0.2)
+        c['motor_rev'] = [0.2] * 6
+        return c
+    n0 = len(_setpoint_frames(teensy))
+    assert _publish_until(pub, cmd, lambda: emit in _u0s(teensy, n0))
+    raw, _ = _event(5, group=0, kind=_gen.StopEventKind.C2_STOP, final=0.5)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for _ in range(3):                 # the firmware's three copies
+            s.sendto(raw, ('127.0.0.1', port))
+    finally:
+        s.close()
+    n1 = len(_setpoint_frames(teensy))
+    assert _publish_until(pub, cmd, lambda: _u0s(teensy, n1).count(held) >= 3)
+    assert _wait_until(lambda: (node._fwd_poll() or True)
+                       and _link_kv(node)['fwd_hold_active_legs'] == '1', timeout=5.0)
+    after = _u0s(teensy, n1)
+    assert all(u == held for u in after[after.index(held):])   # nothing discontinuous after the hold
+    assert sum(m.startswith('firmware STOP_EVENT #5 Legs C2_STOP: ') for m in rec['WARN']) == 1
+    if confirmed:
+        _confirmed_rearm(node)
+        assert node._hc_sent and node._hc_pending is None
+    else:
+        node._set_mpc_active(False)
+        node._start_setpoint_output()
+        for rx in range(100, 110):         # armed, setpoints flowing, but no firmware disarm seen
+            _hb(node, flags=_MPC, rx=rx)
+        assert node._hc_sent == []
+    n2 = len(_setpoint_frames(teensy))
+    resumed = _publish_until(pub, cmd, lambda: emit in _u0s(teensy, n2),
+                             timeout=5.0 if confirmed else 1.5)
+    if confirmed:
+        assert resumed
+        assert _wait_until(lambda: (node._fwd_poll() or True)
+                           and _link_kv(node)['fwd_hold_active_legs'] == '0', timeout=5.0)
+    else:
+        assert not resumed and _u0s(teensy, n2) and all(u == held for u in _u0s(teensy, n2))
