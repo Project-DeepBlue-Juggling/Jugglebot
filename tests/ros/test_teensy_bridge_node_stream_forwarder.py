@@ -894,3 +894,56 @@ def test_end_to_end_stop_event_hold_and_release_only_at_the_confirmed_disarm(fwd
     else:
         assert all(u == held for u in _u0s(teensy, n2))
         assert emit not in _u0s(teensy, n2)
+
+
+# ── audit fixes: arm refusal without the event socket, owed group_state across an arm ─────────────
+def test_arm_refused_while_the_forwarder_has_no_event_socket(fwd_node):
+    teensy, client, node, pub = fwd_node
+    rec = _rec(node)
+    node._fwd_stats = dict(node._fwd_stats or {}, event_socket=False)
+    ok, msg = node._arm_setpoint_output()
+    port = int(node.get_parameter('stream_forwarder_event_port').value)
+    assert not ok and str(port) in msg and 'STOP_EVENT socket' in msg
+    assert any('no STOP_EVENT socket' in m for m in rec['ERROR'])
+    assert node._mpc_active is False
+
+
+def test_no_event_socket_is_a_warn_only_with_allow_no_events(monkeypatch):
+    pub = _Pub()
+    _params(monkeypatch, {'stream_forwarder': True, 'stream_forwarder_sub_addr': pub.addr,
+                          'stream_forwarder_allow_no_events': True})
+    teensy, client, node = _build_paired_node()
+    try:
+        rec = _rec(node)
+        node._fwd_stats = dict(node._fwd_stats or {}, event_socket=False)
+        ok, msg = node._fwd_check_event_socket()
+        assert ok and msg == ''
+        assert any('NO event socket' in m for m in rec['WARN'])
+        node._fwd_stats = dict(node._fwd_stats, event_socket=True)
+        rec['WARN'].clear()
+        assert node._fwd_check_event_socket() == (True, '') and not rec['WARN']
+    finally:
+        _teardown(teensy, client, node)
+        pub.close()
+
+
+def test_owed_group_state_does_not_survive_an_arm_or_a_hold_clear(fwd_node):
+    teensy, client, node, pub = fwd_node
+    node._gs_owed = [(5, 123), (6, 456)]
+    node._fwd_hold_on_arm()
+    assert node._gs_owed == [None, None]
+    node._gs_owed = [(5, 123), None]
+    node._hc_pending = int(time.time() * 1e6)
+    with node._fwd_edge_lock:
+        node._fwd_deliver_hold_clear(node._fwd)
+    assert node._gs_owed == [None, None]
+
+
+def test_pending_group_is_published_beside_hold_active(fwd_node):
+    teensy, client, node, pub = fwd_node
+    node._fwd_apply_stats({'hold_active': [False, True], 'hold_pending': [False, True],
+                           'hold_events_nonfinite': 2, 'event_socket': True}, time.monotonic())
+    kv = _link_kv(node)
+    assert (kv['fwd_hold_active_hand'], kv['fwd_hold_pending_hand'], kv['fwd_hold_pending_legs'],
+            kv['fwd_hold_events_nonfinite']) == ('1', '1', '0', '2')
+
