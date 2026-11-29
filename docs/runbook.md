@@ -88,4 +88,4 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
 ## Questions a Sitting can answer
 
-- none
+- TKT-113 BUG-75: most second re-aims are installed (1,365 of 1,795 solves); decline only the late ones, drop them all, or change nothing? (parent BUG-75)

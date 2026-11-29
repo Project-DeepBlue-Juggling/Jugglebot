@@ -4,7 +4,7 @@ kind: bug
 title: Catch re-aim refused INFEASIBLE on 8.4 % of Throws at the P2 Sitting, 15 of 69 on the turned pair
 status: backlog
 created: '2026-11-06'
-updated: '2026-11-27T04:12:00Z'
+updated: '2026-11-29T03:22:20Z'
 owners: []
 priority: medium
 effort: s
@@ -19,8 +19,8 @@ links:
 filed_by: claude
 night_skip: input-decision
 night_skip_on: '2026-11-29'
-night_skip_note: Closes the Item with the log evidence, or builds the pre-solve decline with a replay and holds it for a Sitting, as you choose.
-night_skip_input: 'Pick 1-3 in TKT-110: close BUG-75 as accepted, decline doomed second re-aims before the solve, or measure the wasted solve at a Sitting first.'
+night_skip_note: Builds the answered option on a branch with a replay and holds it for a Sitting, or closes the Item as accepted.
+night_skip_input: 'Pick 1-4 in TKT-113: decline second re-aims with under 0.20 s left, under 0.26 s, send none at all, or change nothing.'
 ---
 
 `RESEND-REFUSED INFEASIBLE ... QP infeasible: unbounded dual step` on 29 of 346 Throws at the Sitting of 2026-11-06 15:53, against 2.3 % at the 13:19 Sitting and 0 to 0.4 % in the endurance logs the same afternoon.
@@ -225,3 +225,4 @@ The 2026-11-27 Sitting logged the direction: second re-aims mostly take back noi
 - 2026-11-26: Owner decision: no change to second re-aims for now. Read the logged direction from the next Sitting's launch log first, then choose between the bump for second re-aims, no second re-aim, or a new launch bound.
 - 2026-11-27: Sitting 2026-11-27, first logged re-aim directions (638 lines, sign checked against the code): on the oval a second re-aim reversed the first in 54 of 75 Catches, taking back about 22 % of it; Columns 21 of 37. Second re-aims partly undo noise in the first, they do not chase fresh noise. Refusals: oval 16 SPLICE_TOO_LATE, 2 INFEASIBLE; Columns 3 LIMIT_JERK, 1 REPLAN_WINDOW.
 - 2026-11-27: Columns re-aims go through the BUMP path, whose declined lines carry no direction (29 SPLICE_TOO_LATE, 20 BUMP-WINDOW, 15 BUMP-LAUNCH declines on 2026-11-27). One missed Catch (14:02:50) was a 60 mm Throw error whose bump was declined at the launch bound (61.4 against 50 mm/s).
+- 2026-11-29: Owner asked on TKT-110 to send no second re-aim if the evidence agrees. It does not: over November's 120 launch logs 1,365 second re-aims were installed by re-solve and 430 refused, and 237 of the refused had under 0.20 s left after the splice (23 installed there). Nothing built; options in TKT-113.
