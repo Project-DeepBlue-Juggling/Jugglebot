@@ -462,6 +462,14 @@ def generate_launch_description():
                     'thread. false (default) = the in-process path, unchanged. '
                     'It never falls back silently: a forwarder that cannot start '
                     'stops the node.')
+    stream_forwarder_fault_injection = LaunchConfiguration('stream_forwarder_fault_injection')
+    stream_forwarder_fault_injection_arg = DeclareLaunchArgument(
+        'stream_forwarder_fault_injection', default_value='',
+        description='BENCH ONLY (FW 54 stall validation). Empty (default) = off. The single '
+                    'accepted value bench-only-i-understand needs stream_forwarder:=true, '
+                    'spawns the forwarder with --allow-fault-injection and creates the '
+                    '/fwd_fault_delay service (still refused unless the firmware reports '
+                    'RIG_BENCH). Any other value stops the node at startup.')
     cpu_partition = LaunchConfiguration('cpu_partition')
     cpu_partition_arg = DeclareLaunchArgument(
         'cpu_partition', default_value='false',
@@ -728,6 +736,7 @@ def generate_launch_description():
             'gc_probe': PythonExpression(["'", gc_probe, "' == 'true'"]),
             'gc_freeze': PythonExpression(["'", gc_freeze, "' == 'true'"]),       # BUG-58
             'stream_forwarder': PythonExpression(["'", stream_forwarder, "' == 'true'"]),  # U6b
+            'stream_forwarder_fault_injection': stream_forwarder_fault_injection,  # BENCH ONLY
             'stall_watchdog': PythonExpression(["'", stall_watchdog, "' == 'true'"]),  # BUG-129
             'stall_watchdog_timeout_s': PythonExpression(["float('", stall_watchdog_timeout_s, "')"]),
             'setpoint_stall_log_ms': PythonExpression(["float('", setpoint_stall_log_ms, "')"]),
@@ -1051,6 +1060,7 @@ def generate_launch_description():
         setpoint_stall_log_arg,
         gc_freeze_arg,      # BUG-58 opt-in cures (default off)
         stream_forwarder_arg,  # I-STREAM-3 / U6b (default off)
+        stream_forwarder_fault_injection_arg,  # BENCH ONLY FW 54 stall hook (default off)
         cpu_partition_arg,
         hand_capture_arg,  # TEMPORARY (BUG-57 diagnostic capture)
         shm_clean_arg,     # BUG-129 experiment

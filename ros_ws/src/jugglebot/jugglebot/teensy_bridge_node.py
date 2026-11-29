@@ -869,6 +869,8 @@ _T2J_FLAG_SCHED_HOLD_LATCHED = int(p.HeartbeatT2JFlags.SCHED_HOLD_LATCHED)
 _FWD_GS_EVENT_GRACE_US = 250_000
 _FWD_EV_COVER_US = 2_000
 _FWD_EV_GROUP_NAME = {0: 'Legs', 1: 'Hand'}
+# The ONE value of `stream_forwarder_fault_injection` that arms the BENCH-ONLY fault hook.
+_FAULT_INJECTION_MARKER = 'bench-only-i-understand'
 # BUG-58 (FW 38 / PROTOCOL_VERSION 11): firmware scheduled-lane counters the
 # STOP WARN differences over its ~1 s sample ring, the per-heartbeat frame-age
 # buckets, and the rx_age_max_us sentinel of a window with no stamped frame.
@@ -2284,6 +2286,27 @@ class TeensyBridgeNode(Node):
             # WARN. NOTE: FW 53 never sends events at all, so with FW 53 the socket is irrelevant,
             # but this PROTOCOL 15 host cannot talk to FW 53 anyway (PROTOCOL 14 vs 15 mismatch).
             self.declare_parameter('stream_forwarder_allow_no_events', False)
+            # BENCH ONLY (FW 54 stall validation, tests/hardware/session_fw54_bench_b1.md).
+            # '' (default) = off: the forwarder is spawned WITHOUT --allow-fault-injection and
+            # the /fwd_fault_delay service does not exist. The ONE accepted non-empty value is
+            # the explicit marker below; anything else (true, 1, a typo) refuses to start, so a
+            # flight launch cannot arm it by accident. Even then the service refuses unless the
+            # can-bridge firmware itself reports RIG_BENCH (the one-Leg bench rig).
+            self.declare_parameter('stream_forwarder_fault_injection', '')
+        self._fwd_fault_inj = False
+        if self._stream_fwd_on:
+            _fi = self.get_parameter('stream_forwarder_fault_injection').value
+            if _fi not in ('', None):
+                if _fi != _FAULT_INJECTION_MARKER:
+                    raise RuntimeError(
+                        'stream_forwarder_fault_injection=%r REFUSED: the only accepted value is %r '
+                        '(BENCH ONLY: it lets a service stall the stream forwarder)'
+                        % (_fi, _FAULT_INJECTION_MARKER))
+                self._fwd_fault_inj = True
+                self.get_logger().warning(
+                    'FAULT INJECTION ARMED (stream_forwarder_fault_injection): the stream forwarder '
+                    'accepts /fwd_fault_delay and WILL stall the Hand stream on request. BENCH ONLY; '
+                    'never fly this launch.')
         self.declare_parameter('stall_watchdog', False)
         self.declare_parameter('stall_watchdog_timeout_s', 0.15)
         self.declare_parameter('stall_watchdog_dir', '')   # '' = <repo>/temp/logs
@@ -2964,6 +2987,10 @@ class TeensyBridgeNode(Node):
         # /park_hand is: the firmware refuses those too, this just says why.
         self.create_service(SetFloat, 'hand_move_to', self._svc_hand_move_to_logged,
                             callback_group=self._recover_cbgroup)
+        if self._fwd_fault_inj:
+            # BENCH ONLY (see stream_forwarder_fault_injection): SetFloat.data = delay in ms.
+            self.create_service(SetFloat, 'fwd_fault_delay', self._svc_fwd_fault_delay,
+                                callback_group=self._recover_cbgroup)
         # Instance-level so tests can shorten the descent-convergence wait (a
         # never-converging descent otherwise blocks the test for the full timeout).
         self._recover_verify_timeout_s = _RECOVER_VERIFY_TIMEOUT_S
@@ -5985,7 +6012,8 @@ class TeensyBridgeNode(Node):
             sub_addr=str(self.get_parameter('stream_forwarder_sub_addr').value),
             teensy_addr=(str(peer[0]), int(peer[1])),
             stall_file=self._fwd_stall_file(),
-            extra_args=['--stall-report-ms', '%g' % (self._stall_ring.threshold_s * 1e3)],
+            extra_args=(['--stall-report-ms', '%g' % (self._stall_ring.threshold_s * 1e3)]
+                        + (['--allow-fault-injection'] if self._fwd_fault_inj else [])),
             pdeathsig=bool(pdeathsig),
             event_addr=self._fwd_event_addr())
         self._fwd = fp
@@ -6376,6 +6404,9 @@ class TeensyBridgeNode(Node):
             KeyValue(key='fwd_hold_frames', value=str(int(s.get('hold_frames', 0)))),
             KeyValue(key='fwd_hold_ev_to_hold_ms_max', value=f(ev2h.get('max'))),
             KeyValue(key='fwd_hold_predicted', value=str(int(s.get('hold_predicted_activations', 0)))),
+            KeyValue(key='fwd_fault_injection', value=str(int(bool(self._fwd_fault_inj)))),
+            KeyValue(key='fwd_fault_delays', value=str(int(s.get('fault_delays', 0)))),
+            KeyValue(key='fwd_fault_refused', value=str(int(s.get('fault_refused', 0)))),
             KeyValue(key='fwd_event_socket', value=str(int(bool(s.get('event_socket'))))),
         ]
         for e in (5, 10, 25, 50):
@@ -11247,6 +11278,27 @@ class TeensyBridgeNode(Node):
         ok, status, msg = self.teensy_hand_move_to(target, vel_rps=vel)
         res.success = bool(ok)
         res.message = f'HAND_MOVE_TO {target:+.3f} rev at {vel:g} rev/s: {status} {msg}'
+        return res
+
+    def _svc_fwd_fault_delay(self, req, res):
+        """``/fwd_fault_delay`` (SetFloat, BENCH ONLY): stall the stream forwarder ONCE by
+        ``data`` ms at its next frame (the forwarder clamps to FAULT_DELAY_MAX_MS and counts a
+        refusal). Exists only with ``stream_forwarder_fault_injection`` set; additionally
+        refused unless the firmware reports RIG_BENCH, so the robot rig cannot take it."""
+        ms = float(req.data)
+        if not (math.isfinite(ms) and 0.0 < ms <= 300.0):
+            res.success, res.message = False, 'delay %r ms outside (0, 300]' % (req.data,)
+            return res
+        if not any(int(d.flags) & DIAG_FLAG_RIG_BENCH
+                   for a, d in dict(self._latest_diag).items() if int(a) <= _HAND_AXIS):
+            res.success = False
+            res.message = 'refused: the firmware does not report RIG_BENCH (not the bench rig)'
+            return res
+        if not self._fwd_send('fault_delay', ms=ms):
+            res.success, res.message = False, 'the forwarder control send failed'
+            return res
+        self.get_logger().warning('FAULT INJECTION: forwarder stall of %.0f ms requested' % ms)
+        res.success, res.message = True, 'fault_delay %.0f ms sent' % ms
         return res
 
     def _svc_hand_move_to_logged(self, req, res):

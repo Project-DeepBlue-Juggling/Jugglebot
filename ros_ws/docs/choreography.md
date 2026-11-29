@@ -448,6 +448,12 @@
 - **clients:** `orchestrator_node`
 - **type:** `std_srvs.srv.Trigger`
 
+### `fwd_fault_delay`
+
+- **servers:** `teensy_bridge_node`
+- **clients:** _none_
+- **type:** `jugglebot_interfaces.srv.SetFloat`
+
 ### `get_platform_tilt`
 
 - **servers:** `teensy_bridge_node`
@@ -676,6 +682,7 @@ broken wire cannot hide among them.
 - `cone/timing_result` — topic with no subscribers
 - `configure` — service with no clients
 - `deactivate` — service with no clients
+- `fwd_fault_delay` — service with no clients
 - `gui/mocap_data` — topic with no subscribers
 - `gui/rigid_body_poses` — topic with no subscribers
 - `hand_fan/set` — service with no clients
