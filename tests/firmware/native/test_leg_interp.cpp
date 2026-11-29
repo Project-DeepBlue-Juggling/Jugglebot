@@ -3769,6 +3769,81 @@ TEST_CASE("FW 54 deep cover (I-FW-20), Hand: committed region accepts, tentative
   }
 }
 
+// FW 54 audit fix 1 (BLOCKING). sched_apply runs before sched_advance, so in the
+// tick where the playing 7/4 frame's elapsed time first reaches its C1 decision
+// instant (6T + 14 ms = 164 ms) the group is still in PLAY. F is stamped 1 ms off
+// the tick grid, so that tick is at 165 ms. A successor failing the RESUME test
+// there used to stop from the continued cubic at 165 ms (up to 2 ms later than the
+// C1 path's own exact instant). Now: past the decision instant the tentative
+// refusal takes the existing C1 path at exactly t0 + 164 ms, so its entry instant,
+// entry state and final position equal the ordinary C1 exhaustion stop's, bit for
+// bit. Tick before (163 ms): an ordinary I-FW-20 refusal at the refusing tick (C1
+// from the state there, lower). Tick after (167 ms): the C1 stop already started at
+// the 165 ms tick; the refusal meets the FW 53 latched-hold rule, stop unchanged.
+struct Fix1Out { int64_t entry; float ep, ev, fp; bool c1; uint32_t refused; bool latched; };
+static Fix1Out fix1_run(int64_t refuse_el_us) {   // < 0: no successor (the ordinary C1 stop)
+  const C2Plan P = make_const_acc_plan(0.5, 60.0, 300.0);        // up, accelerating: 109 rev/s at 164 ms
+  C2Plan Q = P;
+  for (int k = 0; k < 64; ++k) Q.p[k] += 0.3;                     // a discontinuous successor
+  uint64_t t0 = 0;
+  u2b_arm(P, t0);
+  const uint64_t tf = t0 + 1'000u;                                // F's stamp: ticks at odd ms of F's clock
+  queue_deep_frame(P, 0, tf, 7, 4);
+  Fix1Out o{};
+  if (refuse_el_us >= 0) {
+    run_ticks_to(tf + (uint64_t)refuse_el_us);                    // every tick before the refusing one
+    queue_deep_frame(Q, 5, tf, 7, 4);                             // stamped tf + 125 ms: promotable to 275 ms
+    run_ticks_to(tf + (uint64_t)refuse_el_us + 1u);               // the refusing tick
+  } else {
+    run_ticks_to(tf + 166'000u);                                  // through the 165 ms tick
+  }
+  REQUIRE(interp_sched_phase(1) == 2);
+  o.entry = s_sg[SG_HAND].t0_us - (int64_t)tf;
+  o.ep = s_sg[SG_HAND].ep[HAND_AXIS];
+  o.ev = s_sg[SG_HAND].ev[HAND_AXIS];
+  o.c1 = s_sg[SG_HAND].c1_stop;
+  run_ticks_to(tf + 400'000u);
+  REQUIRE(interp_sched_phase(1) == 3);
+  o.fp = s_sg[SG_HAND].ep[HAND_AXIS];
+  o.refused = interp_sched_refused();
+  o.latched = interp_sched_hold_latched();
+  u2b_disarm();
+  return o;
+}
+TEST_CASE("FW 54 audit fix 1: a tentative refusal past the Hand C1 decision instant takes the C1 path at exactly (N-1)T + 14 ms") {
+  const Fix1Out ord = fix1_run(-1);
+  REQUIRE(ord.c1);
+  CHECK(ord.entry == 164'000);
+  CHECK(ord.refused == 0u);
+  SUBCASE("the decision tick (165 ms): entry instant, state and final position are the ordinary C1 stop's") {
+    const Fix1Out at = fix1_run(165'000);
+    CHECK(at.c1);
+    CHECK(at.entry == 164'000);
+    CHECK(at.ep == ord.ep);
+    CHECK(at.ev == ord.ev);
+    CHECK(at.fp == ord.fp);
+    CHECK(at.refused == 1u);
+    CHECK(at.latched);
+  }
+  SUBCASE("the tick after (167 ms): the ordinary C1 stop already runs; the refusal latches, stop unchanged") {
+    const Fix1Out after = fix1_run(167'000);
+    CHECK(after.c1);
+    CHECK(after.entry == 164'000);
+    CHECK(after.ep == ord.ep);
+    CHECK(after.fp == ord.fp);
+    CHECK(after.refused == 1u);
+    CHECK(after.latched);
+  }
+  SUBCASE("the tick before (163 ms): an I-FW-20 refusal at the refusing tick, C1 from there, ending lower") {
+    const Fix1Out before = fix1_run(163'000);
+    CHECK(before.c1);
+    CHECK(before.entry == 163'000);
+    CHECK(before.fp < ord.fp);
+    CHECK(before.refused == 1u);
+    CHECK(before.latched);
+  }
+}
+
 // I-FW-20 on the LEG group: Legs-only 7/4 frames at 2 rev/s. The Legs' committed
 // region plus grace ends at 3T + 30 ms = 105 ms (104 ms committed, 106 ms tentative).
 // The changed plan moves knots >= 4 by 0.05 rev (> the Legs' RESUME position tolerance).

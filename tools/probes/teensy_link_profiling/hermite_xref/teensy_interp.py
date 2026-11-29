@@ -1027,18 +1027,8 @@ class TeensyLegInterp:
             self._leg_guard_ref_follow(g, now_us)
         if (g.first == HAND_AXIS and g.phase == SCHED_PLAY
                 and (now_us - g.t0_us) >= hand_c1_decide_us(g.nk)
-                and all(span_eval(g.P[L][i], g.V[L][i], g.P[L + 1][i], g.V[L + 1][i], HAND_C1_S)[1]
-                        > HAND_C1_STOP_MIN_UP_VEL_RPS for i in range(g.first, g.last))):
-            D = 0.0
-            for i in range(g.first, g.last):
-                g.ep[i], g.ev[i], g.ea[i] = span_eval(g.P[L][i], g.V[L][i], g.P[L + 1][i],
-                                                      g.V[L + 1][i], HAND_C1_S)
-                D = max(D, hand_c1_stop_duration(g.ev[i], STREAM_STOP_HAND_ACCEL_RPS2,
-                                                 STREAM_STOP_HAND_JERK_RPS3))
-            g.stop_D = D
-            g.c1_stop = True
-            g.t0_us += hand_c1_decide_us(g.nk)
-            g.phase = SCHED_STOP
+                and self._hand_c1_fast_up(g)):
+            self._hand_c1_enter(g)
             self.sched_stops += 1
             self.sched_hand_c1_stops += 1
         exhaust_us = sched_exhaust_us(g.first, g.nk)   # FW 44 grace; FW 54: this frame's cover
@@ -1064,13 +1054,38 @@ class TeensyLegInterp:
                 g.ep[i], g.ev[i], g.ea[i] = p, 0.0, 0.0
             g.phase = SCHED_HOLD
 
-    def _sched_stop_now(self, g, t_e):
+    @staticmethod
+    def _hand_c1_fast_up(g):
+        """leg_interp.cpp hand_c1_fast_up: the C1 decision at the playing frame's fixed instant
+        t0 + hand_c1_decide_us(nk), on the continued LAST span."""
+        L = g.nk - 2
+        return all(span_eval(g.P[L][i], g.V[L][i], g.P[L + 1][i], g.V[L + 1][i], HAND_C1_S)[1]
+                   > HAND_C1_STOP_MIN_UP_VEL_RPS for i in range(g.first, g.last))
+
+    @staticmethod
+    def _hand_c1_enter(g):
+        """leg_interp.cpp hand_c1_enter: the C1 stop at exactly t0 + hand_c1_decide_us(nk) from the
+        continued last-span state there.  Counters are the caller's."""
+        L = g.nk - 2
+        D = 0.0
+        for i in range(g.first, g.last):
+            g.ep[i], g.ev[i], g.ea[i] = span_eval(g.P[L][i], g.V[L][i], g.P[L + 1][i],
+                                                  g.V[L + 1][i], HAND_C1_S)
+            D = max(D, hand_c1_stop_duration(g.ev[i], STREAM_STOP_HAND_ACCEL_RPS2,
+                                             STREAM_STOP_HAND_JERK_RPS3))
+        g.stop_D = D
+        g.c1_stop = True
+        g.t0_us += hand_c1_decide_us(g.nk)
+        g.phase = SCHED_STOP
+
+    def _sched_stop_now(self, g, t_e, allow_c1=True):
         """FW 54 (I-FW-20): stop the PLAYING group at once from its own state at ``t_e`` -- the
         Hand's C1 stop when every hand axis there moves up faster than the C1 threshold, else the
-        C2 stop (leg_interp.cpp sched_stop_now).  Not an exhaustion: sched_stops does not move."""
+        C2 stop (leg_interp.cpp sched_stop_now).  Not an exhaustion: sched_stops does not move.
+        ``allow_c1`` False forces the C2 stop (audit fix 1: past the C1 decision instant)."""
         for i in range(g.first, g.last):
             g.ep[i], g.ev[i], g.ea[i] = self._sched_eval(g, i, t_e)
-        fast_up = (g.first == HAND_AXIS and all(g.ev[i] > HAND_C1_STOP_MIN_UP_VEL_RPS
+        fast_up = (allow_c1 and g.first == HAND_AXIS and all(g.ev[i] > HAND_C1_STOP_MIN_UP_VEL_RPS
                                                 for i in range(g.first, g.last)))
         if fast_up:
             g.stop_D = max(hand_c1_stop_duration(g.ev[i], STREAM_STOP_HAND_ACCEL_RPS2,
@@ -1152,7 +1167,16 @@ class TeensyLegInterp:
             tentative = (g.phase == SCHED_PLAY and g.ck < g.nk
                          and (t_cmp - g.t0_us) >= sched_committed_end_us(g.first, g.ck))
             if tentative and not resume_ok and out_en:
-                self._sched_stop_now(g, t_cmp)
+                # Audit fix 1: past the Hand's C1 decision instant (promotion runs before the
+                # advance, so the group is still in PLAY in that tick) the stop is the one
+                # exhaustion takes: fast up there -> C1 at exactly t0 + decide, else C2 from t_cmp.
+                if g.first == HAND_AXIS and (t_cmp - g.t0_us) >= hand_c1_decide_us(g.nk):
+                    if self._hand_c1_fast_up(g):
+                        self._hand_c1_enter(g)
+                    else:
+                        self._sched_stop_now(g, t_cmp, allow_c1=False)
+                else:
+                    self._sched_stop_now(g, t_cmp)
                 g.latched = True
                 self.sched_refused += 1
                 g.tent_refused += 1

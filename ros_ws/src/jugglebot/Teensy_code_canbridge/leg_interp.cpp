@@ -984,34 +984,48 @@ static void leg_guard_ref_follow(const SchedGroup& g, int64_t now) {
   for (uint8_t i = 0; i < NUM_LEGS; ++i) s_base_pos[i] = g.p[r][i];
 }
 
+// The Hand C1 decision (BUG-55), at the playing frame's FIXED instant
+// t0 + hand_c1_decide_us(nk) on the continued LAST span (knots nk-2, nk-1): every
+// hand axis moving up faster than HAND_C1_STOP_MIN_UP_VEL_RPS there. One function
+// for the exhaustion path (sched_advance) and the tentative refusal (sched_apply,
+// FW 54 audit fix 1), so both read the same instant and the same state.
+static bool hand_c1_fast_up(const SchedGroup& g, uint8_t first, uint8_t last) {
+  const uint8_t L = (uint8_t)(g.nk - 2);
+  bool fast_up = true;
+  for (uint8_t i = first; i < last; ++i) {
+    float pc, vc, ac;
+    span_eval(g.p[L][i], g.v[L][i], g.p[L + 1][i], g.v[L + 1][i], HAND_C1_S, pc, vc, ac);
+    if (!(vc > HAND_C1_STOP_MIN_UP_VEL_RPS)) fast_up = false;
+  }
+  return fast_up;
+}
+// Enter the C1 stop at exactly t0 + hand_c1_decide_us(nk) from the continued
+// last-span state there (ea: observability only). Counters are the caller's.
+static void hand_c1_enter(SchedGroup& g, uint8_t first, uint8_t last) {
+  const uint8_t L = (uint8_t)(g.nk - 2);
+  float D = 0.0f;
+  for (uint8_t i = first; i < last; ++i) {
+    span_eval(g.p[L][i], g.v[L][i], g.p[L + 1][i], g.v[L + 1][i], HAND_C1_S, g.ep[i], g.ev[i], g.ea[i]);
+    const float Di = hand_c1_stop_duration(g.ev[i], SCHED_STOP_ACCEL_HAND_RPS2, SCHED_STOP_JERK_HAND_RPS3);
+    if (Di > D) D = Di;
+  }
+  g.stop_D = D;
+  g.c1_stop = true;
+  g.t0_us += hand_c1_decide_us(g.nk);
+  g.phase = SCHED_STOP;
+}
+
 static void sched_advance(SchedGroup& g, uint8_t first, uint8_t last, int64_t now, float A, float J) {
   const uint8_t L = (uint8_t)(g.nk - 2);   // the playing frame's last span: knots L, L+1
   if (first == 0 && g.phase == SCHED_PLAY) leg_guard_ref_follow(g, now);   // I-FW-21 (before any exhaustion below)
-  if (first == HAND_AXIS && g.phase == SCHED_PLAY && (now - g.t0_us) >= hand_c1_decide_us(g.nk)) {
-    bool fast_up = true;
-    for (uint8_t i = first; i < last; ++i) {
-      float pc, vc, ac;
-      span_eval(g.p[L][i], g.v[L][i], g.p[L + 1][i], g.v[L + 1][i], HAND_C1_S, pc, vc, ac);
-      if (!(vc > HAND_C1_STOP_MIN_UP_VEL_RPS)) fast_up = false;
-    }
-    if (fast_up) {
-      float D = 0.0f;
-      for (uint8_t i = first; i < last; ++i) {
-        // Entry = the continued last-span state at the short grace's end (ea: observability only).
-        span_eval(g.p[L][i], g.v[L][i], g.p[L + 1][i], g.v[L + 1][i], HAND_C1_S, g.ep[i], g.ev[i], g.ea[i]);
-        const float Di = hand_c1_stop_duration(g.ev[i], SCHED_STOP_ACCEL_HAND_RPS2, SCHED_STOP_JERK_HAND_RPS3);
-        if (Di > D) D = Di;
-      }
-      g.stop_D = D;
-      g.c1_stop = true;
-      g.t0_us += hand_c1_decide_us(g.nk);
-      g.phase = SCHED_STOP;
-      ++s_sched_stops;
-      ++s_sched_hand_c1_stops;
-      sr_capture(SG_HAND, true, g.t0_us, g.frame_t_start_us);   // FW 42 STOP record
-      ++s_ev_g_stops[SG_HAND];
-      ev_emit(SG_HAND, JbUdp::StopEventKind::C1_STOP, g, now, false, 0, true);   // FW 54 (I-FW-22)
-    }
+  if (first == HAND_AXIS && g.phase == SCHED_PLAY && (now - g.t0_us) >= hand_c1_decide_us(g.nk) &&
+      hand_c1_fast_up(g, first, last)) {
+    hand_c1_enter(g, first, last);
+    ++s_sched_stops;
+    ++s_sched_hand_c1_stops;
+    sr_capture(SG_HAND, true, g.t0_us, g.frame_t_start_us);   // FW 42 STOP record
+    ++s_ev_g_stops[SG_HAND];
+    ev_emit(SG_HAND, JbUdp::StopEventKind::C1_STOP, g, now, false, 0, true);   // FW 54 (I-FW-22)
   }
   const int64_t exhaust_us = sched_exhaust_us(first, g.nk);   // FW 44: this group's grace; FW 54: this frame's cover
   if (g.phase == SCHED_PLAY && (now - g.t0_us) >= exhaust_us) {
@@ -1046,10 +1060,12 @@ static void sched_advance(SchedGroup& g, uint8_t first, uint8_t last, int64_t no
 // exhaustion: the Hand's C1 stop when every hand axis there moves up faster than
 // HAND_C1_STOP_MIN_UP_VEL_RPS (the BUG-55 rule, judged on the state the stop
 // starts from), else the C2 stop. Not an exhaustion, so s_sched_stops and the
-// STOP record do not move; the caller counts the refusal.
-static void sched_stop_now(SchedGroup& g, uint8_t first, uint8_t last, int64_t t_e) {
+// STOP record do not move; the caller counts the refusal. allow_c1 false forces
+// the C2 stop (a Hand past its C1 decision instant that was NOT fast up there:
+// the C1 choice is made once, at that instant, as on the exhaustion path).
+static void sched_stop_now(SchedGroup& g, uint8_t first, uint8_t last, int64_t t_e, bool allow_c1) {
   for (uint8_t i = first; i < last; ++i) sched_eval_axis(g, i, t_e, g.ep[i], g.ev[i], g.ea[i]);
-  bool fast_up = (first == HAND_AXIS);
+  bool fast_up = allow_c1 && (first == HAND_AXIS);
   for (uint8_t i = first; i < last && fast_up; ++i) if (!(g.ev[i] > HAND_C1_STOP_MIN_UP_VEL_RPS)) fast_up = false;
   if (fast_up) {
     float D = 0.0f;
@@ -1159,7 +1175,17 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
     const bool tentative = (g.phase == SCHED_PLAY) && (g.ck < g.nk) &&
                            (t_cmp - g.t0_us) >= sched_committed_end_us(first, g.ck);
     if (tentative && !resume_ok && out_en) {
-      sched_stop_now(g, first, last, t_cmp);
+      // FW 54 audit fix 1: promotion runs before sched_advance, so in the tick where
+      // the elapsed time first reaches the Hand's C1 decision instant the group is
+      // still in PLAY. Past that instant the stop is the one exhaustion would take:
+      // fast up there -> the C1 stop at EXACTLY t0 + hand_c1_decide_us(nk) (never
+      // from the continued cubic up to 2 ms later); else the C2 stop from t_cmp.
+      if (first == HAND_AXIS && (t_cmp - g.t0_us) >= hand_c1_decide_us(g.nk)) {
+        if (hand_c1_fast_up(g, first, last)) hand_c1_enter(g, first, last);
+        else                                 sched_stop_now(g, first, last, t_cmp, false);
+      } else {
+        sched_stop_now(g, first, last, t_cmp, true);
+      }
       g.latched = true;
       ++s_sched_refused;
       ++g.tent_refused;

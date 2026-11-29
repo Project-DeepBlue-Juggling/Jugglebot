@@ -335,3 +335,43 @@ def test_counters_promo_step_and_tent_refused():
         it.tick_hand((t0 + at_ms * 1000) / 1e6, fb_rev=100.0)
         g = it._sg[1]
         assert (g.promo_step, g.tent_refused) == want, (nk, ck, at_ms, g.promo_step, g.tent_refused)
+
+
+def _c1_lane(refuse_ms):
+    """Audit fix 1: a 7/4 Hand frame moving up and accelerating (60 + 300 t rev/s: 109 rev/s at the C1
+    decision, 6T + 14 = 164 ms), ticked at odd ms of its stamp, refused at refuse_ms (None: no successor) by a
+    successor 0.3 rev off. Returns (entry_us - t0, ep, ev, c1, final_p)."""
+    t0 = 1_000_000_000
+    it = ti.TeensyLegInterp([-1e9] * 6, [1e9] * 6)
+    p = lambda t: 0.5 + 60.0 * t + 150.0 * t * t
+    v = lambda t: 60.0 + 300.0 * t
+
+    def frame(k, off):
+        P = [[p((k + j) * 0.025) + off] * 7 for j in range(7)]
+        V = [[v((k + j) * 0.025)] * 7 for j in range(7)]
+        st = t0 + k * 25_000
+        return it.sched_on_setpoint(st, st, P[0], P[1], P[2], V[0], V[1], V[2], has_hand=True,
+                                    frame_knots=7, committed_knots=4, knots_u=P[3:], knots_v=V[3:])
+    assert frame(0, 0.0) == "sched"
+    g = it._sg[1]
+    snap = None
+    for ms in range(1, 401, 2):
+        if refuse_ms is not None and ms == refuse_ms:
+            assert frame(5, 0.3) == "sched"
+        it.tick_hand((t0 + ms * 1000) / 1e6, fb_rev=g.ep[ti.HAND_AXIS] if g.phase else p(ms / 1000.0))
+        if snap is None and g.phase == ti.SCHED_STOP:
+            snap = (g.t0_us - t0, g.ep[ti.HAND_AXIS], g.ev[ti.HAND_AXIS], g.c1_stop)
+    assert g.phase == ti.SCHED_HOLD
+    return snap + (g.ep[ti.HAND_AXIS],)
+
+
+def test_tentative_refusal_past_the_c1_decision_takes_the_c1_path():
+    """Audit fix 1 (BLOCKING), twin side of the native case: a refusal in the tick that first reaches the C1
+    decision instant (165 ms; promotion runs before the advance) stops at EXACTLY 164 ms on the ordinary C1
+    curve; at 167 ms the ordinary stop already runs; at 163 ms it is an I-FW-20 stop at the refusing tick."""
+    ordinary = _c1_lane(None)
+    assert ordinary[0] == 164_000 and ordinary[3]
+    assert _c1_lane(165) == ordinary
+    assert _c1_lane(167) == ordinary
+    before = _c1_lane(163)
+    assert before[0] == 163_000 and before[3] and before[4] < ordinary[4]
