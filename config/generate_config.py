@@ -719,7 +719,7 @@ def _check_trajectory_op_frame_depth(hw_cfg: dict) -> None:
         raise RuntimeError(
             f"trajectory_op.committed_knots={c}: must be in [2, frame_knots={n}]")
     # The un-rebased fresh REST rewrites held rest Knots by up to 0.45*a*((L+C)*dt + rebase)^2:
-    # 0.035 rev at C=3, 0.046 rev at C=4, 0.17 rev at C=7, against the firmware's Hand RESUME
+    # 0.0506 rev at C=3, 0.0689 rev at C=4, 0.141 rev at C=7 (computed 2026-11-29), against the firmware's Hand RESUME
     # position tolerance of 0.05 rev (teensy_link/stop_curve.SCHED_RESUME_TOL_HAND). The firmware
     # accepts C <= 4 only (SCHED_COMMITTED_KNOTS_ACCEPT_MAX); below 3 would shorten the FW 53 horizon.
     if c not in COMMITTED_KNOTS_ALLOWED:

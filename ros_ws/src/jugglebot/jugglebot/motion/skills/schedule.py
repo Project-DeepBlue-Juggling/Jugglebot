@@ -2440,8 +2440,8 @@ def fresh_rest_rewrite_bound_rev(committed_knots: int = None) -> float:
     """Hand bound (rev) on how far an UN-rebased fresh REST (I-WIRE-8's one bounded exception,
     ``executor.install_segment`` with the solve inside :data:`FRESH_REST_REBASE_S`) rewrites held
     rest Knots a published frame already carries: ``_ONSET_KP * a * delta**2`` with
-    ``delta = FRESH_REST_REBASE_S + (EMIT_LEAD_KNOTS + C)*dt``.  0.035 rev at C=3, 0.046 rev at C=4,
-    about 0.17 rev at C=7.  It must stay under the firmware's Hand RESUME position tolerance
+    ``delta = FRESH_REST_REBASE_S + (EMIT_LEAD_KNOTS + C)*dt``.  0.0506 rev at C=3, 0.0689 rev at C=4,
+    0.141 rev at C=7.  It must stay under the firmware's Hand RESUME position tolerance
     (``teensy_link.stop_curve.SCHED_RESUME_TOL_HAND[0]``): that comparison lives in
     ``tests/motion/test_committed_knots_contract.py``, not here, because ``motion/`` never imports
     ``teensy_link`` (the repo-root package the ROS package does not install)."""
