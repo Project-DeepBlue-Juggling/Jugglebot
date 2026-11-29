@@ -1328,7 +1328,7 @@ def build_realize_config(limits, *, banking: bool = True,
     """A :class:`cup_realize.RealizeConfig` whose tilt caps follow ``limits``.
 
     ``cup_realize.TILT_ACCEL_LIMIT_DEFAULT_RAD_S2`` is derived from the SHIPPED
-    leg acceleration limit (``JB_TRAJ_LEG_ACC_LIMIT_MMPS2``, 5000 mm/s²) at import
+    leg acceleration limit (``JB_TRAJ_LEG_ACC_LIMIT_MMPS2``, 5200 mm/s² since 2026-11-29) at import
     time, through the lever ``TILT_ACCEL_LEVER_MM``.  A unified sitting raises the
     sitting limits at Sitting start — that is the settled pattern, and the Phase-1
     gate itself runs at leg-acc 3000 — so the shipped constant is the WRONG cap

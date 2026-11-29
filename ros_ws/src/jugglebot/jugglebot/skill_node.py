@@ -1459,8 +1459,12 @@ class SkillNode(Node):
         # and 2 of the 2026-10-11 sitting's 3 LIMIT refusals were exactly that;
         # offline replay (q_drive) passes with >= 2 % margin to 10 mm, fails
         # at 20. Inward re-aims keep the full authority. >= the lateral
-        # authority = symmetric (no effect).
-        self.declare_parameter('catch_outward_authority_mm', 10.0)
+        # authority = symmetric (no effect). 15.0 since 2026-11-29 (owner,
+        # BUG-78): 15 flew 8 Attempts cleanly on 2026-11-28 and 25 lifted
+        # Leg 1 off its Base joint; ex.CATCH_OUTWARD_AUTHORITY_MAX_MM (15) is
+        # also the hard bound (`_catch_outward_authority_m`). A literal
+        # because test_gate_lateral_authorities_match_the_launch parses it.
+        self.declare_parameter('catch_outward_authority_mm', 15.0)
         # How far (mm) a CATCH aim -- the dispatch prior or a tracker re-aim
         # -- may move the landing INWARD, toward the pattern's other site,
         # about the schedule's landing (executor.catch_inward_authority_m;
@@ -1957,9 +1961,24 @@ class SkillNode(Node):
 
     def _catch_outward_authority_m(self) -> float:
         """`catch_outward_authority_mm` in metres, floored at 0 (a negative
-        value is meaningless -- 'outward' is a magnitude bound)."""
-        return max(float(self.get_parameter(
-            'catch_outward_authority_mm').value), 0.0) / 1000.0
+        value is meaningless -- 'outward' is a magnitude bound) and CLAMPED to
+        ``ex.CATCH_OUTWARD_AUTHORITY_MAX_MM`` (15) with an ERROR above it
+        (BUG-78, owner 2026-11-29). Every executor build and the nomination's
+        re-aim figure read the authority here, so a larger value is never
+        flown. Clamped, not refused: the nomination already refuses it at goal
+        accept (`_nominate`) and a ``ros2 param set`` above it is not applied
+        (`_on_set_parameters`), so only a launch override reaches this, and
+        refusing a dispatch mid-Attempt would end the Attempt with Balls in
+        the air; the smaller re-aim is the safe direction (same shape as
+        `_catch_resend_max`). A non-finite value uses the bound."""
+        raw = float(self.get_parameter('catch_outward_authority_mm').value)
+        cap = float(ex.CATCH_OUTWARD_AUTHORITY_MAX_MM)
+        mm = min(max(raw, 0.0), cap) if math.isfinite(raw) else cap
+        if mm < raw or not math.isfinite(raw):
+            self.get_logger().error(
+                'catch_outward_authority_mm %r above the %.0f mm bound '
+                '(BUG-78) -- using %.1f' % (raw, cap, mm))
+        return mm / 1000.0
 
     def _catch_inward_authority_m(self) -> float:
         """`catch_inward_authority_mm` in metres, floored at 0 (a magnitude
@@ -4056,6 +4075,17 @@ class SkillNode(Node):
                         reason='a goal is active -- set carry_zvd between '
                                'attempts')
                 continue
+            if param.name == 'catch_outward_authority_mm':
+                # BUG-78 (owner 2026-11-29): above the bound is refused here
+                # by name; `_catch_outward_authority_m` still clamps what a
+                # launch override (which bypasses this hook) brings in.
+                why = nom.outward_authority_refusal(param.value)
+                if why is not None:
+                    self.get_logger().warning(
+                        'REFUSED catch_outward_authority_mm=%r (param NOT '
+                        'applied): %s' % (param.value, why))
+                    return SetParametersResult(successful=False, reason=why)
+                continue
             if param.name == 'columns_angle_deg':
                 if (self._attempt_running()
                         and float(param.value)
@@ -4880,6 +4910,14 @@ class SkillNode(Node):
         is shared and a second concurrent solve of the same config would be
         wasted work). ``report`` is ``None`` for a workspace refusal."""
         ws = self._workspace_refusal(config)
+        if ws is None:
+            # BUG-78: the RAW parameter, before `_catch_outward_authority_m`'s
+            # clamp, so a launch override above the bound is named here
+            # instead of being flown clamped without the operator knowing.
+            ws = nom.outward_authority_refusal(float(self.get_parameter(
+                'catch_outward_authority_mm').value))
+            if ws is not None:
+                ws = '%s %s' % (config.pattern, ws)
         if ws is not None:
             return SimpleNamespace(ok=False, summary=ws, lines=[ws],
                                    report=None, seconds=0.0)

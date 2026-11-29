@@ -299,7 +299,7 @@ this step stands on absorbing it at the Catch.
 
 **Preconditions.** None beyond E1's result. BUG-158 flew first (passed 2026-11-28).
 
-**Work.** The 15 mm outward-authority trial flew 2026-11-28 (leaning positive; the clamp still bound the median demand of 20 mm). Owner, 2026-11-28: try 25 mm next. It flew that evening and FAILED: a late re-aim passed every Leg limit and Leg 1 separated from the Base (BUG-78, BUG-163). Owner, 2026-11-29: the default becomes 15 mm (a value above it refused) and the Leg acceleration limit 4500 mm/s^2; BUG-160's Feed trim also failed, so BB's aim table is refitted first and BUG-78 re-flies at 15 mm after it. Then the bounce-out causes.
+**Work.** The 15 mm outward-authority trial flew 2026-11-28 (leaning positive; the clamp still bound the median demand of 20 mm). Owner, 2026-11-28: try 25 mm next. It flew that evening and FAILED: a late re-aim passed every Leg limit and Leg 1 separated from the Base (BUG-78, BUG-163). Owner, 2026-11-29: the default becomes 15 mm (a value above it refused) and the Leg acceleration limit 5200 mm/s^2; BUG-160's Feed trim also failed, so BB's aim table is refitted first and BUG-78 re-flies at 15 mm after it. Then the bounce-out causes.
 
 **Hardware and safety.** Robot; the Catch clamp is a safety-adjacent bound, so a change is analysed against
 `validate_cycle` and the Teensy `MAX_DEVIATION` guard first.

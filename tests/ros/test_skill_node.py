@@ -50,7 +50,8 @@ import jugglebot.hardware_config as hw
 #: The session leg velocity and acceleration the status fixture below carries:
 #: the shipped launch defaults (the working point the nominations plan at).
 #: Read from the generated config, so a working-point move
-#: (350 / 5000 from 2026-10-04, 600 / 8000 since the P4 commit, 2026-11-03)
+#: (350 / 5000 from 2026-10-04, 600 / 8000 from the P4 commit, 2026-11-03,
+#: 600 / 5200 since 2026-11-29)
 #: needs no edit here.
 _SESSION_LEG_VEL_MMPS = hw.JB_TRAJ_LEG_VEL_LIMIT_MMPS
 _SESSION_LEG_ACC_MMPS2 = hw.JB_TRAJ_LEG_ACC_LIMIT_MMPS2
@@ -125,8 +126,8 @@ def _pose_at(x, y):
 
 
 def _status(**overrides):
-    """A `trajectory/status` message at the shipped launch defaults (600/8000/200000
-    since the P4 working point 2026-11-03) — the LIVE limits `_run_one_ball`
+    """A `trajectory/status` message at the shipped launch defaults (600/5200/200000
+    since 2026-11-29; 600/8000/200000 from the P4 working point 2026-11-03) — the LIVE limits `_run_one_ball`
     reads and the nomination plans at."""
     st = TrajectoryStatus()
     st.leg_vel_limit_mmps = _SESSION_LEG_VEL_MMPS
@@ -597,15 +598,53 @@ def test_the_learner_lateral_authority_parameter_defaults_to_thirty():
     assert node.get_parameter('learner_lateral_authority_mm').value == 30.0
 
 
-def test_the_catch_outward_authority_parameter_defaults_to_ten_and_plumbs():
-    """2026-10-12: outward tracker re-aims are capped at 10 mm (replay: passes
-    with >= 2 % margin to 10 mm, refuses at the symmetric 20 mm); the helper
-    returns metres and floors a negative value at 0."""
+def test_the_catch_outward_authority_parameter_defaults_to_fifteen_and_plumbs():
+    """2026-10-12: outward tracker re-aims capped (then 10 mm); 15 mm since
+    2026-11-29 (owner, BUG-78: 15 flew 8 Attempts cleanly on 2026-11-28, 25
+    lifted Leg 1 off its Base joint). The helper returns metres, floors a
+    negative value at 0 and CLAMPS above the 15 mm bound with an ERROR, so
+    a launch override above it is never flown (every executor build and the
+    nomination figure read the helper)."""
+    from jugglebot.motion.skills import executor as ex
     node, _client = _node_with_client()
-    assert node.get_parameter('catch_outward_authority_mm').value == 10.0
-    assert node._catch_outward_authority_m() == pytest.approx(0.010)
+    assert ex.CATCH_OUTWARD_AUTHORITY_MAX_MM == 15.0
+    assert node.get_parameter('catch_outward_authority_mm').value == 15.0
+    assert node._catch_outward_authority_m() == pytest.approx(0.015)
     node._params['catch_outward_authority_mm'] = -5.0
     assert node._catch_outward_authority_m() == 0.0
+    for raw in (15.1, 25.0, float('inf'), float('nan')):
+        node._params['catch_outward_authority_mm'] = raw
+        assert node._catch_outward_authority_m() == pytest.approx(0.015), raw
+
+
+def test_setting_the_catch_outward_authority_above_fifteen_is_refused():
+    """BUG-78: ``ros2 param set ... catch_outward_authority_mm`` above 15 is
+    NOT applied and the reason names the bound; 15 and below pass."""
+    node, _client = _node_with_client()
+
+    def put(v):
+        return node._on_set_parameters(
+            [SimpleNamespace(name='catch_outward_authority_mm', value=v)])
+    for ok in (0.0, 10.0, 15.0):
+        assert put(ok).successful, ok
+    for bad in (15.1, 25.0, float('nan')):
+        res = put(bad)
+        assert not res.successful, bad
+        assert 'CATCH_OUTWARD_AUTHORITY_TOO_LARGE' in res.reason
+        assert '15 mm' in res.reason
+
+
+def test_setting_the_catch_outward_authority_to_a_non_number_is_refused():
+    """A string or bool value is refused with a reason, never raised inside
+    the callback, and the parameter is left unchanged."""
+    node, _client = _node_with_client()
+    before = node.get_parameter('catch_outward_authority_mm').value
+    for bad in ('abc', '10', True, False, b'10', None):
+        res = node._on_set_parameters(
+            [SimpleNamespace(name='catch_outward_authority_mm', value=bad)])
+        assert not res.successful, bad
+        assert 'CATCH_OUTWARD_AUTHORITY_TOO_LARGE' in res.reason
+    assert node.get_parameter('catch_outward_authority_mm').value == before
 
 
 def test_the_catch_inward_authority_parameter_defaults_to_35_and_plumbs():

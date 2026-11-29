@@ -141,7 +141,10 @@ TILT_RATE_LIMIT_DEFAULT_RAD_S = 3.0
 #:      measured level-platform baseline on the WP3 demo cycle is 394 mm/s², ~8 %,
 #:      leaving the factor comfortable rather than tight).
 #:
-#: ``α_max = 0.5 · 5000 / 498.6 = 5.01 rad/s²`` (5.33 with the pre-2026-10-31 469.4 mm lever; the code constant :data:`TILT_ACCEL_LEVER_MM` is authoritative) — and the WP4 sweep confirms the
+#: ``α_max = 0.5 · 5200 / 494.7 = 5.26 rad/s²`` at the shipped leg acceleration
+#: limit (5200 mm/s² since 2026-11-29; it read 8.09 at the P4 8000 of 2026-11-03;
+#: the code constant :data:`TILT_ACCEL_LEVER_MM` is authoritative, 494.7 mm on
+#: 2026-11-29) — and the WP4 sweep confirms the
 #: derivation lands where the machine actually is: a banking schedule held near
 #: 5–7 rad/s² validates, one at 10 rad/s² does not.  Config-derived, not a
 #: literal, so a change to the leg limit or the platform radius ripples here.

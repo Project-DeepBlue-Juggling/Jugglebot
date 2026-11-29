@@ -4,7 +4,7 @@ kind: bug
 title: 'A Catch re-aim that passes every Leg limit can lift a Leg off the Base: the gate checks along-Leg motion, not the load at the Base joint'
 status: in_progress
 created: '2026-11-29'
-updated: '2026-11-28T18:30:33Z'
+updated: '2026-11-29T03:56:20Z'
 owners:
 - night-shift
 priority: high
@@ -43,7 +43,7 @@ A Catch re-aim installed late can lift a Leg off its Base joint although it pass
 ## Decisions (owner, 2026-11-29)
 
 - Default Catch outward authority becomes 15 mm, and a value above 15 is refused at nomination.
-- The Leg acceleration Sitting limit goes from 8000 to 4500 mm/s^2, which sits above the benign maximum of 4394 and below both bad events (5015 and 5754).
+- The Leg acceleration Sitting limit goes from 8000 to 5200 mm/s^2 (owner, 2026-11-29, after measuring 4500 and 5000). Planned Leg acceleration per installed Catch: morning maximum about 4700, separation re-aim about 5230, near miss about 5750. Realized: 4394, 5015, 5754. 5200 is about 0.6 % under the separation's planned value, a thin guard until the Base-joint load check exists.
 
 ## Options not taken
 
@@ -54,16 +54,16 @@ A Catch re-aim installed late can lift a Leg off its Base joint although it pass
 ## Sitting
 
 - setup: level, armed, bb-fed
-- why: the 15 mm default with the 4500 mm/s^2 Leg acceleration limit has to be shown not to lift a Leg; BUG-78's 15 mm trial is this Item's flight.
+- why: the 15 mm default with the 5200 mm/s^2 Leg acceleration limit has to be shown not to lift a Leg; BUG-78's 15 mm trial is this Item's flight.
 - do:
   - Fly it with BUG-78's 15 mm trial (see BUG-78's Sitting section), after BUG-160's refit.
   - Before arming: `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'columns,apex_m=0.95,separation_mm=125,dwell_s=0.27'}"` and read the margins.
   - Fly 8 Columns Attempts (Sep. 125, Apex 0.95, Dwell 0.27, Throws 21) at the default authority.
-- pass: no realized Leg acceleration above 4500 mm/s^2 at any Catch and no Leg base joint moves.
+- pass: no planned Leg acceleration above 5200 mm/s^2 at any installed Catch (read from the launch log) and no Leg base joint moves.
 - record: caught of thrown and the end code per Attempt, anything heard or seen at the Leg base joints.
 - minutes: 15
-- branch: night-shift/2026-11-29-BUG-163
 
 ## Progress
 
 - 2026-11-29: Night Shift 2026-11-29: held on night-shift/2026-11-29-BUG-163: authority 15 mm refused above at nomination, Leg acc 4500 in config; (f) config and (c) robot; admissible box not re-swept, no audit or gate; unblocked by a day Session merge, then the Sitting
+- 2026-11-29: Day Session 2026-11-29 landed authority 15 bounded at 15 and Leg acceleration 5200 on main; the Night Shift branch night-shift/2026-11-29-BUG-163 (Leg acc 4500) is superseded and must not be flown; the owner or the next Night Shift deletes it

@@ -440,9 +440,24 @@ AIM_SCHEDULE_LEARNED = 'schedule:learned'
 #: drift from it (``skill_node`` imports rclpy, so it cannot import this).
 LAUNCH_LATERAL_AUTHORITY_MM = {
     'learner_lateral_authority_mm': 30.0,
-    'catch_outward_authority_mm': 10.0,
+    'catch_outward_authority_mm': 15.0,
     'catch_inward_authority_mm': 35.0,
 }
+
+#: The largest ``catch_outward_authority_mm`` the robot may fly (mm); also the
+#: launch default above (owner decision 2026-11-29, BUG-78). Evidence, the
+#: Sittings of 2026-11-28: 15 mm flew 8 Columns Attempts cleanly (realized Leg
+#: acceleration at most 4394 mm/s^2); in the EVENING Sitting at 25 mm a late
+#: RESEND re-aim (21.5 mm outward, 0.567 s before contact) that passed every
+#: limit (5015 of 8000 mm/s^2) lifted Leg 1 off its Base joint. Nothing on the
+#: plan checks Leg tension or Base-joint load, so the outward authority itself
+#: is bounded. ``skill_node`` refuses a larger value three ways: a ``ros2 param
+#: set`` above it is not applied, the nomination (goal accept and
+#: ``skills/nominate``) refuses by name (:func:`nominate.outward_authority_
+#: refusal`), and the executor builds clamp to it with an ERROR (a launch
+#: override bypasses the set callback; an Attempt in progress is never ended
+#: over it). Raising it is an owner decision with flight evidence.
+CATCH_OUTWARD_AUTHORITY_MAX_MM = 15.0
 
 
 def _aim_dependent_refusal(code) -> bool:
