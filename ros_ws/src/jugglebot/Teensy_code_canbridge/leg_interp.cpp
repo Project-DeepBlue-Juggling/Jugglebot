@@ -1246,6 +1246,16 @@ static void sched_apply(SchedGroup& g, const SchedFrame& f, uint8_t first, uint8
     s_recover_slewing = true;
     ++s_sched_slew_rearms;
   }
+  // FW 54 audit fix 4: EVERY edge out of STOP/HOLD into PLAY is a RESUME edge
+  // (I-FW-22), not only the continuous resume above: the Legs' arm-edge restart
+  // (with or without the slew re-arm), and a group the arm edge (Hand) or a legacy
+  // latch deactivated while it was stopped, which falls through to the install
+  // below. Captured before the overwrite, as above; the heartbeat's s_sched_resumes
+  // still counts only continuous resumes (the event's g_resumes counts every edge).
+  if (!(g.active && !g.restart) && g.phase != SCHED_PLAY) {
+    ++s_ev_g_resumes[egi];
+    ev_emit(egi, JbUdp::StopEventKind::RESUME, g, now, true, f.t_start_us, g.active);
+  }
   for (uint8_t i = first; i < last; ++i) {
     for (uint8_t k = 0; k < f.nk; ++k) { g.p[k][i] = f.p[k][i]; g.v[k][i] = f.v[k][i]; }
     s_base_pos[i]    = f.p[0][i];     // the incoming command — interp_base_pos() / the guard (u0; F3: U2b moves it)

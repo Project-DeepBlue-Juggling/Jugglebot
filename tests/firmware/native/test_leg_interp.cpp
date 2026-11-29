@@ -4435,3 +4435,50 @@ TEST_CASE("FW 54 STOP_EVENT (I-FW-22): nothing is sent while nothing changes (on
   CHECK(u5::sent.size() == n);
   u2b_disarm();
 }
+
+// FW 54 audit fix 4: EVERY edge out of STOP/HOLD into PLAY emits RESUME (I-FW-22).
+// Both groups run out and HOLD; a disarm then an arm edge (the ISR sees both)
+// re-arms the Legs' restart and deactivates the Hand group; the next frame is
+// promoted through the Legs' restart branch and the Hand's fall-through. Each
+// group's last event is then a RESUME at the promoting tick, keyed to the frame.
+TEST_CASE("FW 54 audit fix 4: the arm-edge restart out of HOLD emits RESUME for the Legs (restart) and the Hand (fall-through)") {
+  const C2Plan P = make_const_acc_plan(0.0, 40.0, 0.0);
+  uint64_t t0 = 0;
+  u2b_arm(P, t0);
+  u5::reset();
+  queue_deep_frame(P, 0, t0, 3, 3);                               // legs flat at 0.5, the Hand at 40 rev/s
+  u5::run_to(t0 + 300'000u);
+  REQUIRE(interp_sched_phase(0) == 3);
+  REQUIRE(interp_sched_phase(1) == 3);
+  const size_t n_stops = u5::firsts().size();                     // the two exhaustion stops
+  CHECK(n_stops == 2u);
+  s_output_enabled = false;
+  u5::run_to(fake_wall_us() + 4'000u);
+  s_output_enabled = true;
+  u5::run_to(fake_wall_us() + 4'000u);
+  REQUIRE(s_sg[SG_LEGS].restart);
+  REQUIRE_FALSE(s_sg[SG_HAND].active);
+  CHECK(u5::firsts().size() == n_stops);                          // the edges themselves send nothing
+  const uint32_t rearms = s_sched_slew_rearms;
+  const uint32_t resumes = s_sched_resumes;
+  const uint64_t th = fake_wall_us();
+  queue_deep_frame(u5::hold_plan(s_sg[SG_HAND].ep[HAND_AXIS]), 0, th, 3, 3);
+  u5::run_to(th + 4'000u);
+  CHECK(interp_sched_phase(0) == 1);
+  CHECK(interp_sched_phase(1) == 1);
+  CHECK(s_sched_slew_rearms == rearms + 1u);                      // the Legs took the restart branch
+  CHECK(s_sched_resumes == resumes);                       // heartbeat: continuous resumes only
+  for (int gi = 0; gi < 2; ++gi) {
+    CAPTURE(gi);
+    const auto E = u5::firsts(gi);
+    REQUIRE(E.size() == 2u);
+    CHECK(E[1].kind == JbUdp::StopEventKind::RESUME);
+    CHECK(E[1].isr_mono_us == th);
+    CHECK(E[1].edge_frame_t_start_wall_us == th);
+    CHECK(u5::has(E[1], JbUdp::StopEventFlags::IN_HOLD));
+    CHECK(E[1].g_resumes == 1u);
+  }
+  CHECK(u5::has(u5::firsts(0)[1], JbUdp::StopEventFlags::PLAY_VALID));         // the Legs group stayed active
+  CHECK_FALSE(u5::has(u5::firsts(1)[1], JbUdp::StopEventFlags::PLAY_VALID));    // the Hand group had died
+  u2b_disarm();
+}
