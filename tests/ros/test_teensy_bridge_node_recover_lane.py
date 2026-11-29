@@ -16,7 +16,7 @@ replaced by a recorder (they have their own tests in
 
 BLIND to (mocked-ROS tests cannot see choreography): that the real arm edge clears
 bit 15, that the ODrives hold still across the disarm, the hand's C2 stop, the real
-live_deviation trajectory, and real heartbeat / fault-tick timing (the 0.2 s dwell).
+live_deviation trajectory, and real heartbeat / fault-tick timing (the 0.4 s dwell).
 Those are the dress rehearsal's (design § 7).
 """
 

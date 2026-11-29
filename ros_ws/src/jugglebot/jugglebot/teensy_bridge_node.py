@@ -1196,11 +1196,13 @@ _LANE_REST_TIMEOUT_S = 1.0
 _LANE_REST_LEG_VEL_RPS = 0.05
 _LANE_REST_HAND_VEL_RPS = 0.2
 _LANE_REST_SAMPLES = 3
-# Disarm: firmware-confirmed (bit 3 drops) within 1.0 s, then a 0.2 s dwell = two
+# Disarm: firmware-confirmed (bit 3 drops) within 1.0 s, then a 0.4 s dwell = four
 # 10 Hz fault ticks, so the fault task gates out_en off and an ISR tick records it
-# (without that the false→true arm edge never fires and the latch survives).
+# (without that the false→true arm edge never fires and the latch survives). 0.4 s (was 0.2 s,
+# 2026-11-29): the forwarder-hold release needs two consecutive disarmed heartbeats at 10 Hz and
+# must land inside the dwell with margin (0.2 s left ~100 ms).
 _LANE_DISARM_TIMEOUT_S = 1.0
-_LANE_DISARM_DWELL_S = 0.2
+_LANE_DISARM_DWELL_S = 0.4
 # Re-arm: retried ONLY while another arm attempt holds `_arm_lock`; a precondition
 # refusal fails at once (it is the operator or a fault taking over).
 _LANE_ARM_TRIES = 3
@@ -7164,7 +7166,7 @@ class TeensyBridgeNode(Node):
           2. rest — legs and hand still (a disarm freezes a moving hand). If bit
              15 already cleared (a frame continuous with the held curve was
              accepted), confirm and finish with no edge at all;
-          3. disarm + firmware confirmation + 0.2 s dwell (so the fault task gates
+          3. disarm + firmware confirmation + 0.4 s dwell (so the fault task gates
              out_en off and an ISR tick records it);
           4. re-arm through the normal preconditions, inside `_arm_lock` after a
              last cancel check — the out_en false→true edge clears the latch and

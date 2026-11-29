@@ -12,7 +12,7 @@ recovery (skill_node T2 -> bridge ``/recover_lane``) and reports EVERY
 expectation at once. Design: scratch ``unitC_design.md`` § 7 / logbook
 ``2026-10-13-skill-stack-r5-wave-2-after-sitting-7.md``. The mocked tests are
 blind to this choreography (does the arm edge clear bit 15, do the ODrives hold
-across the disarm, the 0.2 s dwell) -- this is the only check of it.
+across the disarm, the 0.4 s dwell) -- this is the only check of it.
 
 Run with the SYSTEM python and ROS sourced (NOT the project venv; the venv has
 no rclpy), launch UP and loaded (bag + GUI), mode TRAJECTORY, ``fault_state``
