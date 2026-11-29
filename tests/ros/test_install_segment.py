@@ -1158,6 +1158,9 @@ def test_no_accepted_install_changes_a_knot_already_on_the_wire():
     rebuilt from the installed record at the same stamp and compared
     channel by channel.
 
+    At committed depth C > 3 only the C committed Knots (u0..u(C-1)) are held to
+    this; the uncommitted deep Knots of a frame are revisable by design.
+
     Why this bites: a splice whose lead is shorter than the emitter's reach
     (``WIRE_READ_KNOTS`` below ``3 + EMIT_LEAD_KNOTS``) rewrites the span a
     frame already named, a commanded step on six legs. Fails at emit lead 1
@@ -1181,6 +1184,13 @@ def test_no_accepted_install_changes_a_knot_already_on_the_wire():
     trials += [(0.05 + 0.9 * rng.random(), 25.0 * rng.random(),
                 0.3 * rng.random()) for _ in range(8)]
     accepted = 0
+    compared_deep = 0
+    # Only COMMITTED Knots are on the wire for good (I-WIRE-8 proposed): a frame of N
+    # Knots names u0..u(N-1) but only u0..u(C-1) are committed; the later ones are
+    # advisory and a splice may rewrite them (measured at 7/4, 2026-11-29: deep rows
+    # u4..u6 change by up to 0.02 rev on the Hand, row u3 never does).  At 3/3 every
+    # frame Knot is committed and the comparison is unchanged.
+    n_committed_deep = max(sk_sched_mod.COMMITTED_KNOTS - 3, 0)
     for trial, (g0, eps_ms, short) in enumerate(trials):
         node = _perf_node()
         at = (math.ceil(time.perf_counter() / dt) + g0) * dt
@@ -1247,14 +1257,22 @@ def test_no_accepted_install_changes_a_knot_already_on_the_wire():
                     continue
                 if isinstance(was, (np.ndarray, float, int)) \
                         and not isinstance(was, bool):
+                    was_a, again_a = np.asarray(was, float), np.asarray(again[key], float)
+                    if 'deep' in key:
+                        # row i of a deep array is Knot u(i+3); only the first
+                        # COMMITTED_KNOTS - 3 rows are committed (none at 3/3,
+                        # where no deep key exists)
+                        was_a, again_a = was_a[:n_committed_deep], again_a[:n_committed_deep]
+                        compared_deep += int(was_a.size > 0)
                     np.testing.assert_allclose(
-                        np.asarray(again[key], float),
-                        np.asarray(was, float), atol=1e-12, rtol=0,
+                        again_a, was_a, atol=1e-12, rtol=0,
                         err_msg='trial %d (origin +%.2f dt, install %.1f ms '
                                 'before a tick): %s of the frame stamped '
                                 '%.4f (k_s=%d) was rewritten by the install'
                                 % (trial, g0, eps_ms, key, T, resp2.splice_k))
     assert accepted >= 4, 'too few accepted splices to mean anything'
+    if n_committed_deep:
+        assert compared_deep, 'the committed deep Knots were never compared'
 
 
 # ═════════════════════════════════════════════════════════════════════════════
