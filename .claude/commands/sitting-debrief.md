@@ -257,18 +257,23 @@ and Memory already committed (section 0). One Item at a time, `prepare` to `land
    `python -m mapkit item new <bug|feature|idea> "<title>" --body "<the note, with the Item and date>" --link map/<stem>.md --priority <p>` (no `--commit`; the files ride in the debrief commit).
    Rate it when you know the answer.
 2. Write `logbook/<date>-sitting-debrief.md` (short form: the results table, what merged with
-   SHAs, what stayed held and why, follow-ups filed, the rebuild if any); step 3 gives it its
+   SHAs, what stayed held and why, follow-ups filed, the rebuild if any); step 4 gives it its
    `logbook/INDEX.md` row.
-3. `python -m mapkit gen` (`logbook/INDEX.md` gains the entry's row; the Sitting index `docs/runbook.md` drops the passed Items and keeps
+3. Record the measured times, once per closed sheet: `python tools/sitting_times.py record <name>` (it reads the launch logs
+   and appends to `docs/sitting-times.csv`; a re-record replaces that sheet's rows; it exits non-zero and writes nothing when
+   it cannot assign Attempts to steps, in which case say so in the entry and do not hand-write rows). Stage `docs/sitting-times.csv` in the debrief
+   commit, then run `python tools/sitting_times.py report` and paste its lines for the Patterns flown into the logbook entry under a
+   `## Estimates` heading.
+4. `python -m mapkit gen` (`logbook/INDEX.md` gains the entry's row; the Sitting index `docs/runbook.md` drops the passed Items and keeps
    the failed ones; the project-map page follows the status changes).
-4. `./run_tests.sh` (each merged branch passed the full gate on its updated tip; the merged
+5. `./run_tests.sh` (each merged branch passed the full gate on its updated tip; the merged
    result gets the per-commit gate here, the nightly covers the rest tonight). Red: stop, say
    which test, do not commit, and name the landed SHAs (already on `origin/main`, each the tip
    its gate recorded MERGE for) for the owner to decide. Never revert or reset them away.
-5. One commit: `docs(sitting): debrief <date> - <n> passed, <m> merged, <k> held` with the
+6. One commit: `docs(sitting): debrief <date> - <n> passed, <m> merged, <k> held` with the
    trailers `Logbook-Entry: <date>-sitting-debrief` and
    `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>` (the commit holds the Items' new
-   `## Sitting result` sections and each closed sheet's `<name>.results.yaml`); `git fetch && git status -sb`
+   `## Sitting result` sections, each closed sheet's `<name>.results.yaml` and `docs/sitting-times.csv`); `git fetch && git status -sb`
    again; `git push origin main`. Then push nothing else. If `origin/main` has moved and the push is
    rejected: section 0 applies, so pause and say what you see.
 
