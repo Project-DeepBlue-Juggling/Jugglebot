@@ -139,3 +139,39 @@ def test_emit_tick_cpu_is_inside_the_budget(n, c):
     # Budget 2 ms; the assert is looser because process_time on a loaded shared
     # box wobbles by tens of percent (N=7 measured 1.9 ms median at nice 19).
     assert med_ms < 3.0
+
+
+def _median_tick_ms(n, c, ticks=300):
+    emit = KnotEmitter(StewartGeometry(), frame_knots=n, committed_knots=c)
+    plan = cycle_plan()
+    out = {}
+    samples = []
+    for i in range(ticks):
+        tau = (i % 12) * DT
+        t0 = time.process_time_ns()
+        frame = emit.frame(plan, tau, i, knot_epoch_us=EPOCH, out=out)
+        ipc._pack(ipc.TOPIC_SETPOINT_CMD, frame)
+        samples.append(time.process_time_ns() - t0)
+    return float(np.median(samples)) / 1e6
+
+
+#: The N=7 (C=4) / N=3 tick-cost ratio bound.  Measured 2026-11-29 on the loaded Jetson (load ~40,
+#: `nice -n 10`, process CPU time, 300-tick medians): five runs of the test's own statistic (the quieter
+#: of two interleaved pairs) read 1.842, 1.800, 1.810, 1.801, 1.844 (worst single pair 1.868); an earlier
+#: partial probe with another harness read 2.04-2.11.  The bound is 1.25x the worst of all of them (2.11).
+EMIT_TICK_RATIO_MAX = 2.6
+
+
+def test_emit_tick_cost_ratio_n7_over_n3_stays_bounded():
+    """A budget regression of the DEEP tick shows as a ratio against the 3-knot tick measured in the
+    same run (interleaved, process CPU time), which load cancels in, where the 3 ms absolute bound
+    above (against a 2 ms budget, 1.91 ms measured) cannot see it.  The absolute bound stays as the
+    noise guard."""
+    n3a, n7a = _median_tick_ms(3, 3), _median_tick_ms(7, 4)
+    n3b, n7b = _median_tick_ms(3, 3), _median_tick_ms(7, 4)
+    ratio = min(n7a / n3a, n7b / n3b)          # the quieter of two interleaved pairs
+    print(f'emit tick median N=3 {n3a:.3f}/{n3b:.3f} ms, N=7 {n7a:.3f}/{n7b:.3f} ms, '
+          f'ratio {ratio:.2f} (bound {EMIT_TICK_RATIO_MAX})')
+    assert ratio < EMIT_TICK_RATIO_MAX
+    assert min(n7a, n7b) < 3.0
+
