@@ -2278,6 +2278,12 @@ class TeensyBridgeNode(Node):
             # The event socket the forwarder binds: the generated PORT_EVENT, overridable so
             # tests bind an ephemeral port (this node never binds it).
             self.declare_parameter('stream_forwarder_event_port', int(_stop_event._gen.PORT_EVENT))
+            # False (default): the arm is REFUSED while the forwarder has no event socket (PORT_EVENT
+            # could not be bound), because without STOP_EVENTs the hold runs on the exhaustion
+            # prediction alone. True: that is a deliberate A/B or flight choice, the refusal becomes a
+            # WARN. NOTE: FW 53 never sends events at all, so with FW 53 the socket is irrelevant,
+            # but this PROTOCOL 15 host cannot talk to FW 53 anyway (PROTOCOL 14 vs 15 mismatch).
+            self.declare_parameter('stream_forwarder_allow_no_events', False)
         self.declare_parameter('stall_watchdog', False)
         self.declare_parameter('stall_watchdog_timeout_s', 0.15)
         self.declare_parameter('stall_watchdog_dir', '')   # '' = <repo>/temp/logs
@@ -6115,6 +6121,24 @@ class TeensyBridgeNode(Node):
             return False, 'stream forwarder could not be respawned: %s — refuse to arm' % (e,)
         return True, ''
 
+    def _fwd_check_event_socket(self) -> tuple:
+        """Arm precondition (flag on): the forwarder must have bound the STOP_EVENT socket, or the
+        operator must have chosen prediction-only (`stream_forwarder_allow_no_events`)."""
+        s = self._fwd_stats or {}
+        if s.get('event_socket', True) is not False:   # key absent: an injected stats mirror, unknown
+            return True, ''
+        port = int(self.get_parameter('stream_forwarder_event_port').value)
+        if bool(self.get_parameter('stream_forwarder_allow_no_events').value):
+            self.get_logger().warning(
+                'stream forwarder has NO event socket (UDP port %d could not be bound): the hold runs '
+                'on the exhaustion prediction ALONE (stream_forwarder_allow_no_events:=true)' % port)
+            return True, ''
+        msg = ('stream forwarder has no STOP_EVENT socket (UDP port %d could not be bound): refusing to '
+               'arm, the hold would run on prediction alone. Free the port, or set '
+               'stream_forwarder_allow_no_events:=true to choose prediction-only deliberately' % port)
+        self.get_logger().error(msg)
+        return False, msg
+
     def _fwd_shutdown(self) -> None:
         fp = self._fwd
         if fp is None:
@@ -6344,6 +6368,10 @@ class TeensyBridgeNode(Node):
         kv += [
             KeyValue(key='fwd_hold_active_hand', value=str(int(bool(ha[1])))),
             KeyValue(key='fwd_hold_active_legs', value=str(int(bool(ha[0])))),
+            # active = held OR pending; pending = stopped with the final unknown, frames withheld
+            KeyValue(key='fwd_hold_pending_hand', value=str(int(bool((s.get('hold_pending') or [0, 0])[1])))),
+            KeyValue(key='fwd_hold_pending_legs', value=str(int(bool((s.get('hold_pending') or [0, 0])[0])))),
+            KeyValue(key='fwd_hold_events_nonfinite', value=str(int(s.get('hold_events_nonfinite', 0)))),
             KeyValue(key='fwd_hold_events_rx', value=str(int(s.get('hold_events_rx', 0)))),
             KeyValue(key='fwd_hold_frames', value=str(int(s.get('hold_frames', 0)))),
             KeyValue(key='fwd_hold_ev_to_hold_ms_max', value=f(ev2h.get('max'))),
@@ -6416,6 +6444,7 @@ class TeensyBridgeNode(Node):
             released = self._hc_released_since_disarm
             self._hc_released_since_disarm = False
             self._hc_pending = None           # an unsent clear for a disarm that is over
+            self._gs_owed = [None, None]      # a stop record owed from BEFORE this arm is over too
             if not released and self._fwd_hold_any_active():
                 self.get_logger().warning(
                     'armed while the stream forwarder is still HOLDING a lane group: the re-arm '
@@ -6436,6 +6465,7 @@ class TeensyBridgeNode(Node):
             return
         self._hc_pending = None
         self._hc_released_since_disarm = True
+        self._gs_owed = [None, None]          # records owed before the confirmed disarm must not follow it
         self._hc_sent = (self._hc_sent + [int(arm)])[-16:]
         self.get_logger().info(
             'stream forwarder hold_clear sent: two consecutive disarmed heartbeats with the node '
@@ -6568,6 +6598,9 @@ class TeensyBridgeNode(Node):
         # from a disarmed state, never mid-Attempt; a respawn that fails refuses the arm.
         if self._stream_fwd_on:
             ok, why = self._fwd_ensure_running()
+            if not ok:
+                return False, why
+            ok, why = self._fwd_check_event_socket()
             if not ok:
                 return False, why
 
@@ -7329,6 +7362,10 @@ class TeensyBridgeNode(Node):
         res.success = True
         res.message = (f'lane recovery DONE in {time.monotonic() - t0:.1f} s — '
                        f'{detail}, hand held at {hand} rev (next REST homes it)')
+        if self._stream_fwd_on and self._fwd_hold_any_active():
+            res.message += (' — WARNING: the stream forwarder STILL reports a hold (the hold_clear was '
+                            'not delivered or has not landed); that lane group stays held or withheld '
+                            'until a confirmed firmware disarm')
         self.get_logger().warning(res.message)
         return res
 

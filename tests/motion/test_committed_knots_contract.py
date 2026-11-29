@@ -383,8 +383,8 @@ def test_an_unrebased_fresh_rest_rewrites_held_knots_only_inside_its_onset(
     envelope at the deepest committed Knot of the last published frame,
     ``delta = FRESH_REST_REBASE_S + (L + C)*dt`` (flight included), never by
     the horizon.  Pinned here so a deeper C shows its price: the Hand bound
-    ``_ONSET_KP * a * delta**2`` (0.45 * 5 rev/s^2) is 0.035 rev at C=3 and
-    0.046 rev at C=4."""
+    ``_ONSET_KP * a * delta**2`` (0.45 * 5 rev/s^2) is 0.0506 rev at C=3 and
+    0.0689 rev at C=4."""
     seed, new, res, t_check = _fresh_rest(limits, geom,
                                           sc.FRESH_REST_REBASE_S - 0.001)
     assert 'REBASED' not in res.message
@@ -395,3 +395,28 @@ def test_an_unrebased_fresh_rest_rewrites_held_knots_only_inside_its_onset(
     delta = sc.FRESH_REST_REBASE_S + (L + C) * DT
     bound = 0.45 * sc.REST_RETURN_HAND_ACC_LIMIT_RPS2 * delta ** 2
     assert w['hand'] <= bound, (w, bound)
+    assert bound == pytest.approx(sc.fresh_rest_rewrite_bound_rev(C))
+    from teensy_link import stop_curve as stc
+    tol = stc.SCHED_RESUME_TOL_HAND[0]
+    print('fresh-REST rewrite at C=%d: measured %.4f rev, bound %.4f rev, firmware Hand resume '
+          'tolerance %.3f rev (margin to tolerance %.4f rev)' % (C, w['hand'], bound, tol, tol - w['hand']))
+    assert w['hand'] < tol, (w['hand'], tol)
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "OPEN 2026-11-29: the envelope _ONSET_KP*a*delta**2 is 0.0506 rev at C=3 (the FW 53 operating "
+    "point) and 0.0689 at C=4, over the 0.05 rev Hand RESUME tolerance; an earlier draft claimed "
+    "0.035/0.046. The envelope is conservative; the owner decides measured-vs-envelope."))
+def test_the_fresh_rest_rewrite_bound_stays_under_the_firmware_resume_tolerance():
+    """The depths the generator accepts (C = 3 or 4) keep the un-rebased fresh REST's worst-case
+    rewrite under the firmware's Hand RESUME position tolerance; a deeper C (0.141 rev at C=7)
+    would not, which is why ``generate_config.py`` refuses it.  The comparison lives here and not
+    as an import-time assert in schedule.py because ``motion/`` never imports ``teensy_link`` (the
+    repo-root package the ROS package does not install)."""
+    from teensy_link import stop_curve as stc
+    tol = stc.SCHED_RESUME_TOL_HAND[0]
+    for c in (3, 4):
+        b = sc.fresh_rest_rewrite_bound_rev(c)
+        print('C=%d: rewrite bound %.4f rev vs tolerance %.3f rev, margin %.4f rev' % (c, b, tol, tol - b))
+        assert b < tol, (c, b, tol)
+    assert sc.fresh_rest_rewrite_bound_rev(7) > tol          # the guard is not vacuous

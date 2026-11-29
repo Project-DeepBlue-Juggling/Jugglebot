@@ -186,10 +186,14 @@ def test_e_resume_or_duplicate_never_releases_unit():
 
 
 def test_e_late_copy_of_an_older_edge_does_not_clear_a_newer_stop():
+    # Edge 5 must be a genuinely MISSING edge (4 seen, then 6): the deduper reads an older seq that was
+    # never missing as a bridge reboot (a new epoch, which resets the per-group staleness since the
+    # 2026-11-29 audit fix), so this late copy is stale only when edge 5 was in the gap.
     lg = sh.HoldLogic()
+    lg.on_event(_rec(4, 1, gen.StopEventKind.C2_STOP, final=3.0), 900)
     lg.on_event(_rec(6, 1, gen.StopEventKind.C2_STOP, final=3.0), 1_000)
     lg.on_event(_rec(5, 1, gen.StopEventKind.RESUME), 1_200)       # edge 5's late copy
-    assert lg.stop[1] is not None and lg.events_stale == 1
+    assert lg.stop[1] is not None and lg.events_stale == 1 and lg.epochs == 0
 
 
 def test_e_without_hold_clear_or_group_state_a_hold_is_never_released():
@@ -375,3 +379,234 @@ def test_h_the_relay_carries_the_forwarder_receipt_time(tmp_path):
         assert fwd._hold.events_rx == 1
     finally:
         s.close(), rx.close(), parent.close()
+
+
+# ── (i) audit fixes: the mixed-frame path never re-sends what on_frame withheld ────────────────────
+def _flat_frame(stamp_us, legs=5.0, hand=5.0, nk=3):
+    """A scheduled 3-Knot frame, every axis at rest at the given positions (Legs 0..5, Hand 6)."""
+    sp = gen.Setpoint()
+    pos = (legs,) * 6 + (hand,)
+    for k in range(nk):
+        setattr(sp, "u%d" % k, pos)
+    sp.flags = sh.FLAGS_FULL
+    sp.frame_knots = nk
+    sp.committed_knots = nk
+    sp.t_origin_us = int(stamp_us)
+    return sp
+
+
+def _legs_state_stop_no_curve(lg, now):
+    lg.on_group_state({'group': 0, 'phase': 'stop', 'snap_wall_us': now, 'latched': False}, now)
+
+
+
+def test_i_mixed_frame_does_not_resend_a_withheld_frame_legs_unknown_hand_held():
+    """The auditor's reproduction: Legs stopped by group_state with no curve, a Hand REFUSAL (hold with a
+    final), an emitter frame with Legs at 5.0: on_frame withholds it and the same wake's tick must not
+    send it either."""
+    lg = sh.HoldLogic()
+    now = 1_000_000
+    _legs_state_stop_no_curve(lg, now)
+    lg.on_event(_rec(1, 1, gen.StopEventKind.TENT_REFUSAL_STOP, final=4.0, entry_us=now), now)
+    assert lg.hold[1] and lg.stop[0] is not None and lg.stop[0].final_p is None
+    fr = _flat_frame(now + 25_000, legs=5.0, hand=5.0)
+    assert lg.on_frame(fr, now + 20_000) is None
+    out = lg.tick(now + 21_000)
+    assert out is None or all(out.u0[i] != 5.0 for i in range(6)), out.u0
+
+
+def test_i_mixed_frame_symmetric_hand_unknown_legs_held():
+    lg = sh.HoldLogic()
+    now = 1_000_000
+    lg.on_group_state({'group': 1, 'phase': 'stop', 'snap_wall_us': now, 'latched': False}, now)
+    z = (0.0,) * 7
+    rec = _rec(1, 0, gen.StopEventKind.TENT_REFUSAL_STOP, final=0.0, entry_us=now)
+    rec = rec.__class__(**{**rec.__dict__, 'final_p': (3.0,) * 6 + (0.0,), 'entry_p': (3.0,) * 6 + (0.0,)})
+    lg.on_event(rec, now)
+    assert lg.hold[0] and lg.stop[1] is not None and lg.stop[1].final_p is None
+    fr = _flat_frame(now + 25_000, legs=5.0, hand=5.0)
+    assert lg.on_frame(fr, now + 20_000) is None
+    out = lg.tick(now + 21_000)
+    assert out is None or out.u0[6] != 5.0, out.u0
+
+
+def test_i_mixed_frame_prediction_window_does_not_send_moving_knots():
+    """Hand held, Legs inside the PREDICT_HOLD window (predicted stop, final not yet usable)."""
+    lg = sh.HoldLogic()
+    base = 1_000_000
+    last = _flat_frame(base, legs=5.0, hand=5.0)
+    lg.on_frame(last, base)                       # forwarded: the prediction basis (Legs runs out at ...)
+    t_exh = base + sh.sc.group_exhaust_us(0, 3)
+    now = t_exh + 1_000                           # inside [entry, entry + PREDICT_HOLD_US)
+    lg.on_event(_rec(1, 1, gen.StopEventKind.TENT_REFUSAL_STOP, final=4.0, entry_us=now), now)
+    assert lg.hold[1]
+    fr = _flat_frame(now + 25_000, legs=9.0, hand=5.0)     # Legs would jump: discontinuous with the stop
+    r = lg.on_frame(fr, now)
+    out = lg.tick(now + 500)
+    for o in (r, out):
+        assert o is None or all(o.u0[i] != 9.0 for i in range(6)), o.u0
+
+
+# ── (j) a withheld-but-unknown-final group is reported active ───────────────────────────────────────
+def test_j_pending_group_is_hold_active_and_pending():
+    lg = sh.HoldLogic()
+    now = 1_000_000
+    _legs_state_stop_no_curve(lg, now)
+    assert lg.on_frame(_flat_frame(now + 25_000), now + 10_000) is None       # withheld: final unknown
+    st = lg.stats()
+    assert st['hold_active'] == [True, False] and st['hold_pending'] == [True, False]
+    # once a hold with a final exists the group is active and no longer pending
+    lg.on_event(_rec(1, 0, gen.StopEventKind.C2_STOP, final=0.0, entry_us=now), now + 20_000)
+    st = lg.stats()
+    assert st['hold_active'][0] is True and st['hold_pending'][0] is False
+
+
+def test_j_a_stop_with_no_final_marks_the_group_pending_at_once():
+    """group_state phase 'stop' without final_p used to leave the group invisible (no hold_active, the
+    Attempt keeps running) until a frame happened to be withheld."""
+    lg = sh.HoldLogic()
+    now = 1_000_000
+    _legs_state_stop_no_curve(lg, now)
+    assert lg.pending[0] and not lg.hold[0]
+    st = lg.stats()
+    assert st['hold_active'] == [True, False] and st['hold_pending'] == [True, False]
+
+
+# ── (k) a hold_clear drops everything stale; state learnt before it is ignored after it ────────────
+def test_k_hold_clear_drops_non_held_stop_and_pending_unconditionally():
+    lg = sh.HoldLogic()
+    now = 1_000_000
+    _legs_state_stop_no_curve(lg, now)
+    lg.on_frame(_flat_frame(now + 25_000), now + 10_000)
+    assert lg.pending[0] and lg.stop[0] is not None
+    # state learnt AFTER the clear instant (known_us >= arm) must still go
+    lg.hold_clear(now - 500, now + 100_000)
+    assert lg.stop[0] is None and not lg.pending[0]
+    out = lg.on_frame(_flat_frame(now + 150_000), now + 140_000)
+    assert out is not None and not any(lg.stats()['hold_active'])
+
+
+def test_k_late_group_state_or_event_for_a_pre_clear_stop_is_ignored():
+    lg = sh.HoldLogic()
+    t0 = 1_000_000
+    lg.hold_clear(t0, t0 + 1_000)
+    lg.on_group_state({'group': 0, 'phase': 'stop', 'snap_wall_us': t0 + 300_000, 'sr_entry_wall_us': t0 - 50_000,
+                       'latched_any': False}, t0 + 300_000)
+    assert lg.stop[0] is None
+    lg.on_event(_rec(1, 1, gen.StopEventKind.C2_STOP, final=4.0, entry_us=t0 - 50_000), t0 + 300_000)
+    assert lg.stop[1] is None and not lg.hold[1] and lg.events_preclear == 2
+    # a stop that begins after the clear instant still counts, and a hold begun after it survives a clear
+    lg.on_event(_rec(2, 1, gen.StopEventKind.TENT_REFUSAL_STOP, final=4.0, entry_us=t0 + 400_000), t0 + 401_000)
+    assert lg.hold[1]
+    lg.hold_clear(t0 + 100, t0 + 500_000)       # stale/older edge: idempotent, nothing released
+    assert lg.hold[1]
+
+
+# ── (l) a bridge reboot restarts ev_seq: the new epoch's events are acted on ───────────────────────
+def test_l_reboot_epoch_events_are_not_discarded_as_stale():
+    lg = sh.HoldLogic()
+    for s in (5, 6, 7):
+        lg.on_event(_rec(s, 1, gen.StopEventKind.C2_STOP, final=1.0, entry_us=s), 1_000 * s)
+    assert lg._last_ev_seq[1] == 7
+    lg.on_event(_rec(1, 1, gen.StopEventKind.C2_STOP, final=2.0, entry_us=10_000), 20_000)   # reboot
+    assert lg.events_stale == 0 and lg.epochs == 1 and lg._last_ev_seq[1] == 1
+    assert lg.stop[1].final_p[6] == 2.0
+    lg.on_event(_rec(2, 1, gen.StopEventKind.C2_STOP, final=3.0, entry_us=11_000), 21_000)
+    assert lg.stop[1].final_p[6] == 3.0 and lg.events_stale == 0
+
+
+# ── (m) non-finite event content is a stop with an unknown final ───────────────────────────────────
+@pytest.mark.parametrize("field", ("final_p", "entry_p", "entry_v", "entry_a", "stop_d_s"))
+@pytest.mark.parametrize("bad", (float("nan"), float("inf")))
+def test_m_non_finite_event_is_never_held_at_nan(field, bad):
+    import dataclasses
+    lg = sh.HoldLogic()
+    rec = _rec(1, 1, gen.StopEventKind.TENT_REFUSAL_STOP, final=4.0, entry_us=1_000)
+    val = bad if field == "stop_d_s" else (0.0,) * 6 + (bad,)
+    rec = dataclasses.replace(rec, **{field: val})
+    lg.on_event(rec, 2_000)
+    assert not lg.hold[1] and lg.pending[1] and lg.events_nonfinite == 1
+    assert lg.stats()['hold_events_nonfinite'] == 1 and lg.stats()['hold_active'][1] is True
+    assert lg.on_frame(_flat_frame(10_000), 3_000) is None
+    out = lg.tick(60_000)
+    assert out is None or sh.finite_frame(out)
+
+
+def test_m_a_held_group_keeps_its_final_over_a_non_finite_event_and_no_nan_frame_is_sent():
+    import dataclasses
+    lg = sh.HoldLogic()
+    lg.on_event(_rec(1, 1, gen.StopEventKind.TENT_REFUSAL_STOP, final=4.0, entry_us=1_000), 2_000)
+    bad = dataclasses.replace(_rec(2, 1, gen.StopEventKind.TENT_REFUSAL_STOP, final=4.0, entry_us=1_500),
+                              final_p=(0.0,) * 6 + (float("nan"),))
+    lg.on_event(bad, 3_000)
+    assert lg.hold[1] and lg.hold_final[1][6] == 4.0
+    nan_frame = _flat_frame(5_000, hand=float("nan"))
+    with pytest.raises(ValueError):
+        lg._sent(nan_frame, 5_000, hold=True)
+    assert lg.last_sent is None
+
+
+def test_n_the_single_send_place_refuses_a_non_finite_frame(tmp_path):
+    sf, fwd, parent, rx, port = _forwarder(tmp_path)
+    try:
+        before = fwd.forwarded_total
+        assert fwd._send_sp(_flat_frame(10_000, hand=float("nan"))) is False
+        assert fwd.nonfinite_frames_total == 1 and fwd.forwarded_total == before
+        assert fwd._send_sp(_flat_frame(10_000)) is True
+    finally:
+        parent.close()
+        rx.close()
+
+
+
+# ── (n) the firmware drops a frame declaring committed_knots > 4: no hold frame may ──────────────────
+@pytest.mark.parametrize('depth,expect', [(3, 3), (4, 4), (5, 4), (7, 4)])
+def test_n_a_hold_frame_declares_min_depth_and_the_firmware_cap(depth, expect):
+    lg = sh.HoldLogic()
+    now = 1_000_000
+    lg.on_event(_rec(1, 1, gen.StopEventKind.TENT_REFUSAL_STOP, final=4.0, entry_us=now), now)
+    lg.on_event(_rec(2, 0, gen.StopEventKind.TENT_REFUSAL_STOP, final=0.0, entry_us=now), now)
+    assert lg.hold[0] and lg.hold[1]
+    src = _flat_frame(now + 5_000, nk=depth)
+    src.committed_knots = min(depth, 4)
+    lg.last_emitter, lg.last_emitter_us = src, now
+    lg.last_sent, lg.last_send_us = src, now
+    out = lg.tick(now + 30_000)
+    assert out is not None and int(out.frame_knots) == depth
+    assert int(out.committed_knots) == expect <= sh.COMMITTED_KNOTS_ACCEPT_MAX
+
+
+def test_n_the_send_gate_refuses_an_overcommitted_frame():
+    lg = sh.HoldLogic()
+    fr = _flat_frame(1_000_000, nk=7)
+    fr.committed_knots = 7
+    assert not sh.committed_ok(fr)
+    fr.committed_knots = 4
+    assert sh.committed_ok(fr)
+    lg.last_sent = fr
+    bad = _flat_frame(1_000_000, nk=7)
+    bad.committed_knots = 7
+    with pytest.raises(ValueError):
+        lg._sent(bad, 1_000_000, hold=True)
+
+
+def test_n_the_cap_is_the_config_validations_maximum():
+    sys.path.insert(0, os.path.join(_REPO, "config"))
+    import generate_config as gc
+    assert max(gc.COMMITTED_KNOTS_ALLOWED) == sh.COMMITTED_KNOTS_ACCEPT_MAX
+
+
+# ── (o) a RESUME is information only ────────────────────────────────────────────────────────────────
+def test_o_a_resume_with_no_hold_active_changes_nothing_but_the_stop_record():
+    """The firmware now also emits RESUME on the arm-edge restart paths: one arriving with no hold
+    active must not raise any flag, and one arriving while a group is pending (frames withheld, final
+    unknown) must not clear the pending state."""
+    lg = sh.HoldLogic()
+    lg.on_event(_rec(1, 1, gen.StopEventKind.RESUME), 1_000)
+    assert not any(lg.hold.values()) and not any(lg.pending.values()) and lg.stats()['hold_active'] == [False, False]
+    now = 1_000_000
+    _legs_state_stop_no_curve(lg, now)
+    assert lg.pending[0]
+    lg.on_event(_rec(2, 0, gen.StopEventKind.RESUME), now + 1_000)
+    assert lg.pending[0] and lg.stop[0] is not None and lg.stats()['hold_active'][0] is True
+    assert lg.on_frame(_flat_frame(now + 25_000), now + 10_000) is None      # still withheld

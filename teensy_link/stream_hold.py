@@ -56,6 +56,7 @@ Rules (design_stream_contract B.2):
 from __future__ import annotations
 
 import dataclasses
+import math
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import stop_curve as sc
@@ -67,6 +68,10 @@ FLAG_HAS_SCHED = 0x20
 FLAGS_FULL = 0x3F               # HAS_U1|HAS_U2|HAS_HAND|HAS_V1|HAS_V2|HAS_SCHED
 
 HOLD_CADENCE_US = sc.SCHED_SEG_US
+# The firmware drops at ingest a frame declaring more than this many committed Knots
+# (SCHED_COMMITTED_KNOTS_ACCEPT_MAX); config/generate_config.py::COMMITTED_KNOTS_ALLOWED validates the
+# same set (a test pins that the two agree).  No frame leaves the forwarder above it.
+COMMITTED_KNOTS_ACCEPT_MAX = 4
 FRESH_US = sc.SCHED_SEG_US       # an emitter frame younger than one Knot may carry the other group
 DELIVERY_US = 1000               # min host -> lane delay folded into the comparison instant
 COMPARE_SPAN_US = 3000           # R2 also tests 3 ms later (promotion tick + delivery spread)
@@ -109,6 +114,33 @@ class StopCurve:
             return sc.hand_c1_stop_eval(self.entry_p[i], self.entry_v[i], sc.STREAM_STOP_HAND_ACCEL_RPS2,
                                         sc.STREAM_STOP_HAND_JERK_RPS3, t)
         return sc.stop_eval(self.entry_p[i], self.entry_v[i], self.entry_a[i], self.stop_d_s, t)
+
+
+def committed_ok(sp: Setpoint) -> bool:
+    """True when the frame declares a committed count the firmware accepts (<= the cap)."""
+    return int(sp.committed_knots) <= COMMITTED_KNOTS_ACCEPT_MAX
+
+
+def finite_frame(sp: Setpoint) -> bool:
+    """True when every float a frame carries to the lane (Knot positions and velocities, accel,
+    torque terms) is finite.  A hold frame is built from event content, so this is the last gate."""
+    for k in range(sc.SCHED_MAX_FRAME_KNOTS):
+        for name in (_KNOT_U[k], _KNOT_V[k]):
+            if not all(math.isfinite(float(x)) for x in getattr(sp, name)):
+                return False
+    return all(math.isfinite(float(x)) for x in tuple(sp.accel) + tuple(sp.torque_ff))
+
+
+def event_finite(rec: StopEventRecord) -> bool:
+    """The stop curve a STOP / refusal event carries (its group's axes + stop_d_s) is all finite."""
+    axes = sc.group_axes(int(rec.group))
+    try:
+        vals = [float(rec.stop_d_s)]
+        for arr in (rec.final_p, rec.entry_p, rec.entry_v, rec.entry_a):
+            vals.extend(float(arr[i]) for i in axes)
+    except (TypeError, ValueError, IndexError):
+        return False
+    return all(math.isfinite(v) for v in vals)
 
 
 def curve_from_event(rec: StopEventRecord, now_us: int) -> StopCurve:
@@ -193,7 +225,10 @@ def with_held(sp: Setpoint, finals: Dict[int, Tuple[float, ...]], stamp_us: Opti
     out.flags = flags
     out.frame_knots = nk
     if full_commit:
-        out.committed_knots = nk
+        # min(depth, firmware cap): a deeper declaration is dropped whole.  A pure hold frame has every
+        # Knot at the final position with zero velocity, so its tentative Knots also pass the
+        # firmware's resume test: committing fewer than all of them costs nothing.
+        out.committed_knots = min(nk, COMMITTED_KNOTS_ACCEPT_MAX)
     if stamp_us is not None:
         out.t_origin_us = int(stamp_us)
     return out
@@ -223,6 +258,9 @@ class HoldLogic:
         self.events_rx = 0
         self.events_bad = 0
         self.events_stale = 0
+        self.events_nonfinite = 0
+        self.events_preclear = 0
+        self.epochs = 0
         self.r2_withheld = 0
         self.r2_passed = 0
         self.hold_frames = 0
@@ -236,8 +274,13 @@ class HoldLogic:
         """One decoded STOP_EVENT datagram (any copy).  Duplicates and late copies of older edges
         of the same group are counted and do not change state."""
         self.events_rx += 1
+        seq_before = self.dedup.last_seq
         if not self.dedup.accept(rec):
             return
+        if self.dedup.last_seq < seq_before:         # a new epoch (the bridge rebooted: ev_seq restarts)
+            self.epochs += 1
+            for gg in self._last_ev_seq:
+                self._last_ev_seq[gg] = -1
         g = int(rec.group)
         if g not in self.stop:
             self.events_bad += 1
@@ -246,11 +289,26 @@ class HoldLogic:
             self.events_stale += 1           # a late copy of an older edge: the newer one stands
             return
         self._last_ev_seq[g] = rec.ev_seq
+        if int(rec.entry_wall_us) < self._last_clear_us:
+            # a late copy of a stop that began before the confirmed disarm: it is over, the arm edge
+            # dropped it.  entry_wall_us is the firmware wall clock, which is host CLOCK_REALTIME
+            # once the bridge is TIME_SYNCED (the same domain as the Setpoint stamps and as the
+            # clear instant); sync error is milliseconds, a real post-clear stop needs an arm (>> ms).
+            self.events_preclear += 1
+            return
         if rec.is_resume:
-            if not self.hold[g]:
+            if not self.hold[g] and not self.pending[g]:
                 self.stop[g] = None          # the group plays a continuous frame we forwarded
-                self.pending[g] = False
-            return                           # a hold is NEVER released by a RESUME
+            return                           # information only: never releases a hold or clears pending
+        if not event_finite(rec):
+            # a CRC-valid event whose curve is NaN / Inf: a stop with UNKNOWN final.  Never used to
+            # build a hold frame; an existing hold keeps its own final.
+            self.events_nonfinite += 1
+            if not self.hold[g]:
+                self.stop[g] = StopCurve('event', g, False, int(rec.entry_wall_us), 0.0,
+                                         (0.0,) * 7, (0.0,) * 7, (0.0,) * 7, None, int(now_us))
+                self.pending[g] = True
+            return
         self.stop[g] = curve_from_event(rec, now_us)
         if rec.is_refusal or self.pending[g] or self.hold[g]:   # a held group takes the event's final
             self._start_hold(g, now_us)
@@ -264,6 +322,10 @@ class HoldLogic:
         snap = int(msg.get('snap_wall_us', 0))
         cur = self.stop[g]
         if phase in ('stop', 'hold'):
+            ent = msg.get('entry_wall_us', msg.get('sr_entry_wall_us'))
+            if ent is not None and int(ent) < self._last_clear_us:
+                self.events_preclear += 1    # the record of a stop the arm edge already dropped
+                return
             if msg.get('final_p') is not None:
                 z = (0.0,) * 7
                 new = StopCurve('state', g, bool(msg.get('c1', False)), int(msg['entry_wall_us']),
@@ -276,6 +338,8 @@ class HoldLogic:
             if cur is None or cur.source == 'predicted' or (
                     new.final_p is not None and new.entry_wall_us > cur.entry_wall_us):
                 self.stop[g] = new
+            if self.stop[g].final_p is None and not self.hold[g]:
+                self.pending[g] = True       # stopped, final unknown: withheld and reported active at once
             if msg.get('latched') and self.stop[g].final_p is not None:
                 self._start_hold(g, now_us)
         elif phase in ('play', 'off') and not self.hold[g]:
@@ -301,8 +365,7 @@ class HoldLogic:
                 self.hold_final[g] = None
             if self.hold[g]:
                 continue
-            if self.stop[g] is not None and self.stop[g].known_us < arm:
-                self.stop[g] = None
+            self.stop[g] = None              # confirmed disarm: no stop survives it unless a hold began after
             self.pending[g] = False
             self._trigger_us[g] = None
         if self.last_sent is not None and self.last_send_us < arm and not any(self.hold.values()):
@@ -446,11 +509,26 @@ class HoldLogic:
             return self._sent(out, now_us, hold=True)
         if (fresh_hold and self.last_emitter is not None
                 and now_us - self.last_emitter_us <= FRESH_US):   # mixed: the other group from the emitter
+            em = self.last_emitter
+            groups = set(self._participating())
+            groups.update((GROUP_LEGS, GROUP_HAND) if (int(em.flags) & FLAG_HAS_HAND) else (GROUP_LEGS,))
+            t_c = max(int(em.t_origin_us), int(now_us) + DELIVERY_US)
+            for g in groups:                 # fail closed: every group NOT held must be genuinely playing
+                if self.hold[g]:
+                    continue
+                curve, _may = self._effective(g, t_c, now_us)
+                if self.stop[g] is not None or self.pending[g] or curve is not None:
+                    return None              # stopped / pending / predicted: its Knots were (or would be) withheld
             held = {g: self.hold_final[g] for g in self.hold if self.hold[g] and self.hold_final[g] is not None}
-            return self._sent(with_held(self.last_emitter, held), now_us, hold=True)
+            return self._sent(with_held(em, held), now_us, hold=True)
         return None                          # the other group plays and the emitter is silent: send nothing
 
     def _sent(self, sp: Setpoint, now_us: int, hold: bool) -> Setpoint:
+        if hold and not finite_frame(sp):
+            raise ValueError('a hold frame with a non-finite value must never be sent')
+        if hold and not committed_ok(sp):
+            raise ValueError('a hold frame declaring more than %d committed Knots would be dropped'
+                             % COMMITTED_KNOTS_ACCEPT_MAX)
         self.last_sent, self.last_send_us = sp, int(now_us)
         if hold:
             self.hold_frames += 1
@@ -468,7 +546,11 @@ class HoldLogic:
             'hold_events_bad': self.events_bad, 'hold_r2_withheld': self.r2_withheld,
             'hold_r2_passed': self.r2_passed, 'hold_frames': self.hold_frames,
             'hold_starts': self.hold_starts,
-            'hold_active': [bool(self.hold[GROUP_LEGS]), bool(self.hold[GROUP_HAND])],
+            # active = held OR pending (stopped, final unknown, frames withheld): both end the Attempt
+            'hold_active': [bool(self.hold[g] or self.pending[g]) for g in (GROUP_LEGS, GROUP_HAND)],
+            'hold_pending': [bool(self.pending[g] and not self.hold[g]) for g in (GROUP_LEGS, GROUP_HAND)],
+            'hold_events_nonfinite': self.events_nonfinite, 'hold_events_preclear': self.events_preclear,
+            'hold_epochs': self.epochs,
             'hold_ev_to_hold_ms': (None if not lat else {'min': min(lat), 'max': max(lat), 'n': len(lat)}),
             'hold_predicted_activations': self.predicted_activations, 'hold_clears': self.hold_clears,
         }

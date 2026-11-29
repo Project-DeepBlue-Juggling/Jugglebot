@@ -75,7 +75,7 @@ import msgpack
 from . import protocol as p
 from .setpoint_pump import SetpointPump
 from .stop_event import _gen as _udp, decode_stop_event_frame   # _udp: the generated codec (PORT_EVENT)
-from .stream_hold import HoldLogic
+from .stream_hold import HoldLogic, committed_ok, finite_frame
 
 # ── constants ────────────────────────────────────────────────────────────────
 
@@ -277,6 +277,8 @@ class StreamForwarder:
         self.fault_delays_total = 0
         self.fault_refused_total = 0
         self.events_bad_total = 0
+        self.nonfinite_frames_total = 0
+        self.overcommitted_frames_total = 0
 
         self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._udp.setblocking(False)
@@ -472,6 +474,14 @@ class StreamForwarder:
             self._send_sp(out)
 
     def _send_sp(self, sp) -> bool:
+        if not finite_frame(sp):             # the single place frames leave: never a NaN / Inf Knot
+            self.nonfinite_frames_total += 1
+            sys.stderr.write('stream_forwarder: refused to send a frame with a non-finite value\n')
+            return False
+        if not committed_ok(sp):             # the firmware would drop it whole: fail loud, send nothing
+            self.overcommitted_frames_total += 1
+            sys.stderr.write('stream_forwarder: refused to send a frame declaring committed_knots > cap\n')
+            return False
         self.last_u0 = list(sp.u0[:p.NUM_LEGS])
         seq = self._seq
         self._seq = (seq + 1) & 0xFFFF
@@ -545,6 +555,8 @@ class StreamForwarder:
             'frames_without_ff': getattr(pump, 'frames_without_ff', 0) if pump is not None else 0,
             'stall_dumps': self._stall_dumps,
             'event_socket': self._ev is not None, 'hold_events_undecodable': self.events_bad_total,
+            'nonfinite_frames_total': self.nonfinite_frames_total,
+            'overcommitted_frames_total': self.overcommitted_frames_total,
             'fault_delays': self.fault_delays_total, 'fault_refused': self.fault_refused_total,
         }
         st.update(self._hold.stats())

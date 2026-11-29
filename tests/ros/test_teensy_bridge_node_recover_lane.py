@@ -446,3 +446,23 @@ def test_activate_and_deactivate_raise_the_cancel(entry, who):
         assert node._lane_recovery_cancel_why == who
     finally:
         _teardown(teensy, client, node)
+
+
+def test_recover_lane_says_so_when_the_forwarder_hold_persists(rig):
+    """Audit fix: success=True stays, but the message must not read as a clean release while the
+    forwarder still reports a hold (hold_clear never landed)."""
+    r = rig()
+    r.wire.latched = False
+    r.wire._tick()
+    r.node._stream_fwd_on = True
+    r.node._fwd_stats = {'hold_active': [False, True]}
+    res = r.recover()
+    assert res.success is True, res.message
+    assert 'STILL reports a hold' in res.message
+    r2 = rig()
+    r2.wire.latched = True
+    r2.wire._tick()
+    r2.node._stream_fwd_on = True
+    r2.node._fwd_stats = {'hold_active': [False, False]}
+    res2 = r2.recover()
+    assert res2.success is True and 'STILL reports a hold' not in res2.message

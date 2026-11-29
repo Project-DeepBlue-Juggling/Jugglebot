@@ -2579,6 +2579,24 @@ def test_a_rising_forwarder_hold_ends_the_attempt_like_a_refused_lane(tmp_path, 
     assert len(hold.calls) == 1
 
 
+@pytest.mark.parametrize('group', ('hand', 'legs'))
+def test_a_pending_forwarder_group_ends_the_attempt_like_a_held_one(tmp_path, group):
+    """Audit fix: a group the forwarder WITHHOLDS (stopped, final unknown) is published as
+    fwd_hold_active (held OR pending) with fwd_hold_pending_* = 1 beside it; the same LANE_REFUSED
+    trigger fires, rather than the Attempt running to the firmware's 250 ms stale-setpoint E-stop."""
+    node, _client = _node_with_client(response=_response())
+    node._on_link_status(_hold_status())
+    node._params['plant_id'] = 'test_fwd_pending_' + group
+    execu = _running_self_toss(node, tmp_path)
+    node._hold_cli = _hold_client()
+    _recover_client(node)
+    st = _hold_status(**{group: 1})
+    st.values.append(KeyValue(key='fwd_hold_pending_' + group, value='1'))
+    node._on_link_status(st)
+    node._on_tick()
+    assert execu.attempt_ended is True and execu.end_code == ex.LANE_REFUSED
+
+
 def test_a_hold_already_active_at_the_start_is_not_a_rise_but_refuses_the_goal(tmp_path):
     node, _client = _node_with_client(response=_response())
     node._params['plant_id'] = 'test_fwd_hold_at_start'

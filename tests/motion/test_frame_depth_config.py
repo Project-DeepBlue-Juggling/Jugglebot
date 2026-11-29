@@ -28,14 +28,15 @@ def test_shipped_depth_is_the_fw53_frame():
     assert (hw.JB_TRAJ_FRAME_KNOTS, hw.JB_TRAJ_COMMITTED_KNOTS) == (3, 3)
 
 
-@pytest.mark.parametrize('n,c', [(3, 2), (3, 3), (4, 2), (7, 4), (7, 7)])
+@pytest.mark.parametrize('n,c', [(3, 3), (4, 3), (4, 4), (7, 3), (7, 4)])
 def test_valid_depths_pass(n, c):
     _gen()._check_trajectory_op_frame_depth(
         {'trajectory_op': {'frame_knots': n, 'committed_knots': c}})
 
 
 @pytest.mark.parametrize('n,c', [
-    (2, 2), (8, 4), (7, 8), (3, 4), (5, 1), (0, 0), (3.0, 3), (3, '3'), (True, 3)])
+    (2, 2), (8, 4), (7, 8), (3, 4), (5, 1), (0, 0), (3.0, 3), (3, '3'), (True, 3),
+    (3, 2), (4, 2), (7, 5), (7, 7), (7, 2)])  # committed depth: 3 or 4 only (fresh-REST rewrite bound)
 def test_invalid_depths_are_refused(n, c):
     with pytest.raises(RuntimeError):
         _gen()._check_trajectory_op_frame_depth(
