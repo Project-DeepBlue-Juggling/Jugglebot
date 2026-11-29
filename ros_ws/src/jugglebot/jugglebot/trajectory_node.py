@@ -3044,13 +3044,18 @@ class TrajectoryNode(Node):
 
     def _wire_horizon(self):
         """``(t_next, h)``: the first emitter tick that has NOT yet sampled
-        the stream and the stamp its frame carries (``h = t_next +
-        EMIT_LEAD_KNOTS*dt``), or None when no tick has sampled yet.
+        the stream and the COMMITTED horizon ``h = t_next + (WIRE_READ_KNOTS -
+        2)*dt`` (I-WIRE-8; owner decision 2026-11-29), or None when no tick has
+        sampled yet. The first unsampled stamp is ``t_next + EMIT_LEAD_KNOTS*dt``;
+        ``h`` is ``COMMITTED_KNOTS - 2`` knots after it, the last committed
+        Knot of the last published frame, so a stop seeded at ``h`` changes no
+        committed Knot (the firmware accepts a late successor there
+        unconditionally).
 
         Every frame stamped before ``h`` has already been built from the
         running record (or is built from it by an overdue tick through the
         StreamHandoff), so ``h`` is the earliest instant any install can take
-        the wire. ``t_next`` is the tick after the last claim
+        the wire without rewriting a committed Knot. ``t_next`` is the tick after the last claim
         (``_emit_claimed_t_k``) -- which covers an OVERDUE tick (woken late,
         not yet run) -- floored at ``ceil_to_grid(now) - dt`` so a stale claim
         (an emitter that overran and will skip forward) never seeds a stop in
@@ -3063,9 +3068,9 @@ class TrajectoryNode(Node):
             return None
         t_next = max(float(claimed) + dt,
                      _ceil_to_grid(time.perf_counter(), dt) - dt)
-        # The emitter's own expression (`_emit_once`: knot_time = t_k + lead),
-        # so the first post-install frame samples tau == 0.0 exactly.
-        return t_next, t_next + float(sk_exec.EMIT_LEAD_KNOTS) * dt
+        # The first frame whose stamp is >= h (`_emit_once`: knot_time = t_k +
+        # lead, on the grid) samples tau == 0.0 exactly.
+        return t_next, t_next + float(sk_exec.WIRE_READ_KNOTS - 2) * dt
 
     def _install_stop_at_wire_horizon(self, build, **install_kw):
         """Seed a stop (hold, graceful stop) at the WIRE HORIZON and install it

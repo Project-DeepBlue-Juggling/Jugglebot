@@ -18,8 +18,8 @@ firmware sees: the new frame's ``(u0, v0)`` against the previous frame's
 the pre-P3 seed-at-now code verbatim. Each switch test therefore pins (a) zero
 step, which fails on the pre-P3 code (measured before the change: 0.003-0.05
 mm / 0.4-6.7 mm/s at lead 0, 0.05-0.47 mm / 5.7-27 mm/s at lead 1 on these
-scenarios), and (b) that the stop's first frame is the SAME tick as the
-seed-at-now twin's, i.e. never later on the wire. The excluded sites (a guard
+scenarios), and (b) that the stop's first frame is SHIFT knots (COMMITTED_KNOTS - 2) after
+the seed-at-now twin's: the committed-horizon seed of 2026-11-29 (I-WIRE-8). The excluded sites (a guard
 descent, a hold while a lane latch is known) are pinned unchanged.
 
 Runs at emit lead 0 per commit and at lead 1 in the nightly tier
@@ -45,6 +45,13 @@ from tests.ros.test_install_segment import (
 
 DT = float(hw.JB_TRAJ_KNOT_DT_S)
 LEAD = float(sk_sched.EMIT_LEAD_KNOTS) * DT
+#: Knots a stop begins LATER than the seed-at-now twin: the stop is seeded at
+#: the COMMITTED horizon ``t_next + (WIRE_READ_KNOTS - 2)*dt`` (I-WIRE-8: the
+#: firmware accepts a late successor unconditionally inside the playing frame's
+#: committed cover, so no install may rewrite a committed Knot of a published
+#: frame), i.e. ``(WIRE_READ_KNOTS - 2) - EMIT_LEAD_KNOTS = COMMITTED_KNOTS - 2``
+#: knots after the emit-lead wire horizon (1 at C=3, owner decision 2026-11-29).
+SHIFT = int(sk_sched.WIRE_READ_KNOTS) - 2 - int(sk_sched.EMIT_LEAD_KNOTS)
 #: Exact switch: the residue is the IK chain's float noise (measured <= 4e-8
 #: mm and <= 6e-7 mm/s); the pre-P3 step on these scenarios is >= 1e-3 mm/s
 #: even at a 0.95 tick phase.
@@ -140,6 +147,18 @@ def _first_departure(frames):
     return None
 
 
+def _first_stop_frame(frames, node):
+    """Index of the first frame that samples the installed stop (stamp >= its
+    origin ``_plan_t0``). `_first_departure` cannot see it: a stop that starts
+    on the exact commanded state (position, velocity AND acceleration) departs
+    the record only at jerk order, below its 1e-6 mm threshold for several
+    knots."""
+    for i, (stamp, _f) in enumerate(frames):
+        if stamp >= node._plan_t0 - 1e-9:
+            return i
+    return None
+
+
 def _first_handless(frames):
     for i, (_t, f) in enumerate(frames):
         if f.get('hand_rev') is None:
@@ -188,8 +207,10 @@ def test_a_stop_switches_on_the_exact_commanded_state_at_any_tick_phase(
         kind, site):
     """Zero promotion step at the switch for every converted site, at seeded
     random tick phases, on a moving REST and during a Hand stroke -- and the
-    stop's first frame (and first Hand-less frame) is the same tick as the
-    seed-at-now twin's, so the stop is never later on the wire."""
+    stop's first frame is SHIFT knots after the seed-at-now twin's (the
+    first Hand-less frame stays the twin's tick, see below): the stop is seeded at the committed horizon, one Knot
+    later than the emit-lead wire horizon at C=3 (I-WIRE-8), so it never
+    rewrites a committed Knot. Re-pinned 2026-11-29 from 'same tick'."""
     for phase in _phases(2):
         twin_node, t0, T = _scenario(kind)
         deferred = site in _DEFERRED
@@ -200,7 +221,12 @@ def test_a_stop_switches_on_the_exact_commanded_state_at_any_tick_phase(
                                deferred=deferred)
         i_first = i_req + (1 if site in _DEFERRED else 0)
         assert _first_departure(twin) == i_first
-        assert _first_departure(frames) == i_first, 'stop later than today'
+        assert _first_stop_frame(frames, node) == i_first + SHIFT, (
+            'stop not at the committed horizon')
+        # The HAS_HAND flag follows the HEAD plan (the stop), not the wire's
+        # source: the first Hand-less frame is the same tick as the twin's, so
+        # the Hand's continuation from the last hand-bearing frame is
+        # unchanged by the later leg seed.
         assert _first_handless(frames) == _first_handless(twin)
         dp, dv = _steps(frames)
         assert dp <= POS_TOL_MM and dv <= VEL_TOL_MM_S, (
@@ -212,9 +238,11 @@ def test_a_stop_switches_on_the_exact_commanded_state_at_any_tick_phase(
 def test_a_stop_requested_before_an_overdue_tick_runs_starts_on_that_tick(
         site):
     """An emitter tick that woke late (its grid instant has passed, it has
-    not sampled yet) is the first unsampled tick: the stop is seeded at ITS
-    stamp and that tick carries the stop's knot 0, exactly as the seed-at-now
-    twin's first stop frame is that tick -- not one knot later."""
+    not sampled yet) is the first unsampled tick: the stop is seeded at the
+    committed horizon counted from ITS stamp (SHIFT knots after it, I-WIRE-8)
+    and the frame SHIFT ticks later carries the stop's knot 0; the seed-at-now
+    twin's first stop frame is that overdue tick. Re-pinned 2026-11-29 from
+    'the same tick' (the committed-horizon seed)."""
     phase = _phases(1)[0]
     twin_node, t0, T = _scenario('rest')
     twin, i_twin = _drive(twin_node, t0, T, _SITES[site], phase=phase,
@@ -224,7 +252,8 @@ def test_a_stop_requested_before_an_overdue_tick_runs_starts_on_that_tick(
     frames, i_req = _drive(node, t0, T, _SITES[site], phase=phase,
                            overdue=True)
     assert _first_departure(twin) == i_twin
-    assert _first_departure(frames) == i_req, 'stop later than today'
+    assert _first_stop_frame(frames, node) == i_req + SHIFT, (
+        'stop not at the committed horizon')
     dp, dv = _steps(frames)
     assert dp <= POS_TOL_MM and dv <= VEL_TOL_MM_S, (dp, dv, _steps(twin))
 
@@ -234,8 +263,9 @@ def test_a_tick_sampling_during_the_stop_build_reseeds_at_the_next_horizon(
     """The race: an emitter tick samples between the hold's seed and its
     install. The install's precondition (under ``_plan_lock``, where the tick
     claims) refuses, and the hold is re-seeded at the next horizon -- still
-    exact, and its first frame is the tick after the one that raced, which is
-    where the seed-at-now hold's first frame would be too."""
+    exact, and its first frame is SHIFT ticks after the one that raced (the
+    committed-horizon seed, I-WIRE-8; re-pinned 2026-11-29 from 'the tick
+    after')."""
     node, t0, T = _scenario('rest')
     k_raced = int(math.floor((t0 + _FRAC * T) / DT)) + 1   # `_drive`'s k_req + 1
     real_build = tn.planner.build_hold
@@ -266,7 +296,7 @@ def test_a_tick_sampling_during_the_stop_build_reseeds_at_the_next_horizon(
     finally:
         time.perf_counter = real
     assert len(calls) == 2, 'the raced install was not re-seeded'
-    assert _first_departure(frames) == i_req + 1
+    assert _first_stop_frame(frames, node) == i_req + 1 + SHIFT
     dp, dv = _steps(frames)
     assert dp <= POS_TOL_MM and dv <= VEL_TOL_MM_S, (dp, dv)
 

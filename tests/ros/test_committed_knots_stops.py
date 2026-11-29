@@ -4,20 +4,19 @@ The skill-stack installs are checked in
 ``tests/motion/test_committed_knots_contract.py``.  A hold, graceful stop,
 pending-stop retry or follower input-loss stop is installed by
 ``TrajectoryNode._install_stop_at_wire_horizon`` (emit-lead P3): seeded with
-the stream's state at ``h`` = the first UNSAMPLED stamp and installed with
-``t0 = h``.  The last frame already published is stamped ``h - dt``; its
-committed Knots run to ``h + (C - 2)*dt``, and the stop changes every sample
-past ``h``.  So the stop rewrites the last ``C - 2`` committed Knots of that
-frame: u2 at C = 3, u2 and u3 at C = 4.  FW 54 accepts a late successor
-there without a continuity test, so in a stall the firmware plays the old
-Knots and then steps onto the stop (design F2).
+the stream's state at ``h`` (the committed horizon, below) and installed with
+``t0 = h``.  ``h_wire`` is the first UNSAMPLED stamp: the last frame already
+published is stamped ``h_wire - dt``; its
+committed Knots run to ``h_wire + (C - 2)*dt``.  FW 54 accepts a late successor
+there without a continuity test, so a stop that changed them would, in a
+stall, leave the firmware playing the old Knots and then stepping onto the
+stop (design F2); hence ``h`` is the committed horizon, not ``h_wire``.
 
-KNOWN DEFECT, pinned strict: the fix is one line (seed at the committed
-horizon ``h + (C - 2)*dt``, i.e. ``t_next + (L + C - 2)*dt`` in
-``_wire_horizon``) but it moves every stop one knot later at the CONFIGURED
-depth C = 3 too (it is not bit-identical with P3), which is a decision for
-the owner, not for the unit that derived it (U1, 2026-11-29).  When it lands,
-drop the ``xfail``.
+FIXED 2026-11-29 (owner decision): stops are seeded at the COMMITTED horizon
+``t_next + (WIRE_READ_KNOTS - 2)*dt`` (``_wire_horizon``), so the stop changes
+nothing at or before the last committed Knot of a published frame, at every C.
+It begins ``C - 2`` knots later than the emit-lead wire horizon (one knot at
+the configured C = 3).
 
 Drives the REAL emitter tick by tick through the P3 harness and compares, for
 every frame published before the stop, its committed Knots against every
@@ -71,10 +70,6 @@ def committed_rewrites(frames, i_first, n_knots):
     return out
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    'KNOWN DEFECT (U1 2026-11-29): a stop seeded at the first unsampled stamp '
-    'rewrites committed Knots u2..u[C-1] of the last published frame; the '
-    'committed-horizon seed changes C=3 behaviour and awaits the owner'))
 @pytest.mark.parametrize('kind', ['rest', 'throw'])
 @pytest.mark.parametrize('site', sorted(_SITES))
 def test_a_stop_never_rewrites_a_committed_knot(kind, site):
