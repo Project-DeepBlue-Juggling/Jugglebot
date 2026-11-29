@@ -4,7 +4,7 @@ kind: feature
 title: 'Kinematic calibration acceptance: the flying frame check, and a Fit that assumes gravity along -z'
 status: in_progress
 created: '2026-10-28'
-updated: '2026-11-27T06:40:48Z'
+updated: '2026-11-29T04:54:01Z'
 owners: []
 priority: medium
 effort: l
@@ -15,6 +15,7 @@ area: tracking
 blocked_by: []
 links:
 - logbook/2026-11-27-gravity-vector-default-on.md
+- logbook/2026-11-29-plumb-line-gravity-vector.md
 parent: learner-generalisation
 filed_by: claude
 night_skip: sitting
@@ -47,17 +48,20 @@ Offline, 1,139 free flights from six Sittings (2026-09-29 to 2026-11-22). Output
 ## Sitting
 
 - setup: level, armed, bb-fed
-- why: the measured gravity vector is the Tracker's default since 2026-11-27 on the owner's observation; the plumb line confirms the value itself, and two equal arms show what the vector does to Catches, which one short off arm could not.
+- why: the Mocap plumb line now measures the gravity vector; this Sitting checks the finder and the launch-time accept process on real marker data, and flies two equal arms to show what the vector does to Catches, which one short off arm could not.
 - do:
-  - Before Activate: hang a weighted line with two Mocap markers at least 800 mm apart near the Cup; record 10 s of `/mocap_data` once the swing has damped.
-  - Repeat about 500 mm away, near the Ball Butler.
+  - Before Activate, with the launch up and the plumb line hanging still, record at least 60 s of bag.
+  - Read the launch screen for the `Plumb line` lines. Expect either `Plumb line OK: ... adopted` or `Plumb line PENDING owner acceptance (not applied)`. A `not seen yet` or REFUSED line names every reason.
+  - Run `python tools/plumb_line_gravity.py <bag>` and read `report.md`: the bracket found in nearly every frame, the pendulum period matching the line length, and the per-axis FEAT-27 check.
+  - Only if the reading is PENDING and the report agrees with it across the recording, accept it with `ros2 service call /plumb_line/accept std_srvs/srv/Trigger`.
+  - Confirm the Tracker printed `gravity_world_xy_mmps2 -> (x, y) (plumb line; FEAT-27)`.
   - Put a digital level on the floor where the Mocap L-frame was placed and read both axes.
-  - Check the Tracker's start-up line in the launch log shows `gravity_world_xy=(43.0, 83.0)`, then fly Columns at the usual working point for at least 40 Throws.
+  - Fly Columns at the usual working point for at least 40 Throws with the vector on.
   - Run `ros2 param set /ball_tracker_node gravity_world_xy_mmps2 "[0.0, 0.0]"` and fly at least 40 Throws on the same Pattern. Keep the Memory.
-  - Run `ros2 param set /ball_tracker_node gravity_world_xy_mmps2 "[43.0, 83.0]"` and read it back.
-- pass: both lines lean toward +x by 4.4 mrad and toward +y by 8.5 mrad, each within 1.5 mrad. With the vector on, Catches are no worse than with it off and re-aims per Catch are no higher.
-- record: the bag name, both line directions in mrad, the floor level in two axes, whether Mocap was recalibrated since 2026-11-13, the time of each param switch, and per arm the Throws, Catches, re-aims per Catch and landing rms.
-- minutes: 35
+  - Set `gravity_world_xy_mmps2` back to the adopted values with `ros2 param set /ball_tracker_node gravity_world_xy_mmps2 "[x, y]"` and read it back.
+- pass: the plumb line vector leans toward +x by 4.4 mrad and toward +y by 8.5 mrad, each within 1.5 mrad, read from the tool's report. With the vector on, Catches are no worse than with it off and re-aims per Catch are no higher.
+- record: the bag name, the adopted vector and its tilt x and y in mrad, the line length and swing, whether it was auto-adopted or owner-accepted, the floor level in two axes, whether Mocap was recalibrated since 2026-11-13, the time of each param switch, and per arm the Throws, Catches, re-aims per Catch and landing rms.
+- minutes: 45
 
 ## Sitting result (2026-11-27 15:08)
 
@@ -75,3 +79,5 @@ Offline, 1,139 free flights from six Sittings (2026-09-29 to 2026-11-22). Output
 - 2026-11-27: Sitting 2026-11-27, inconclusive: plumb lines not hung. Gravity vector on for 96 Columns Throws: 94 caught, landing rms 29.0 mm against 29.2 mm over 728 earlier Throws, re-aims per Catch 1.31 against 1.28. Landing error mean 6.4 mm at Throws 31 to 50, 1.6 mm at 51 to 90, inside the noise. No harm shown, no gain shown; the off arm was one Attempt of 17 Throws.
 - 2026-11-27: The jugglebot Memory now holds about 95 Columns rows learned with the vector on (plant b_y moved from -5.3 to +2.3 mm); the parameter is back at its default (off) at the next launch. Owner decision: make [43.0, 83.0] the default, or leave it off and let the Memory re-learn.
 - 2026-11-27: Owner decision 2026-11-27: keep the vector. [43.0, 83.0] is now the config default (logbook 2026-11-27-gravity-vector-default-on); the owner saw clearly smoother Catches with it on, which the debrief's numbers could neither confirm nor deny. The Sitting section is rewritten: plumb lines first, then two equal arms of 40 Throws, on then off.
+- 2026-11-29: Owner built and installed a Mocap plumb line (bracket with three markers, string, weighted tip marker) in view of the cameras.
+- 2026-11-29: Plumb line finder, launch-time accept process and offline bag tool built (logbook 2026-11-29-plumb-line-gravity-vector); tested on synthetic data only, not run on real data or the Jetson gate. Sitting section rewritten around it.
