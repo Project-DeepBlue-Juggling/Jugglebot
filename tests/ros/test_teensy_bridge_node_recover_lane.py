@@ -357,6 +357,29 @@ def test_not_latched_and_not_armed_are_no_ops(rig):
     assert r.calls == [] and r.node._lane_recovery == 'idle'
 
 
+@pytest.mark.parametrize('group', (0, 1))
+def test_forwarder_hold_with_bit15_clear_runs_the_full_sequence(rig, group):
+    """FW 54: a forwarder hold (stats hold_active) with the latch bit CLEAR is not a no-op, and the
+    converge-time short circuit (bit 15 already clear) is not taken: the hold needs the disarm edge."""
+    r = rig()
+    r.wire.latched = False
+    r.wire._tick()
+    r.node._fwd_stats = {'hold_active': [group == 0, group == 1]}
+    res = r.recover()
+    assert res.success is True, res.message
+    assert r.calls == ['reseed', 'converge', 'rest', 'disarm', 'dwell', 'arm', 'confirm']
+    assert 'without an arm edge' not in res.message
+
+
+def test_no_forwarder_hold_and_bit15_clear_stays_a_noop(rig):
+    r = rig()
+    r.wire.latched = False
+    r.wire._tick()
+    r.node._fwd_stats = {'hold_active': [False, False]}
+    res = r.recover()
+    assert res.success is True and 'not latched' in res.message and r.calls == []
+
+
 def test_entry_refused_under_fault_or_operator_ops(rig):
     r = rig()
     r.node._deactivate_in_progress = True

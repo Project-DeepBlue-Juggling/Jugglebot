@@ -2547,6 +2547,59 @@ def test_a_bridge_that_never_publishes_the_counter_changes_nothing(tmp_path):
     assert node._observations(0.0).hand_lane_refused is False
 
 
+# ── FW 54: a forwarder hold ends the Attempt exactly like a refused lane ──────────────────────
+# With stream_forwarder:=true a firmware STOP's hold frames are accepted frames, so sched_refused
+# need not move; the bridge's fwd_hold_active_hand|legs keys rising are the same fact.
+
+def _hold_status(hand=0, legs=0, sched_refused=4):
+    return DiagnosticStatus(values=[
+        KeyValue(key='fault_state', value='NONE'),
+        KeyValue(key='sched_refused', value=str(int(sched_refused))),
+        KeyValue(key='fwd_hold_active_hand', value=str(int(hand))),
+        KeyValue(key='fwd_hold_active_legs', value=str(int(legs)))])
+
+
+@pytest.mark.parametrize('group', ('hand', 'legs'))
+def test_a_rising_forwarder_hold_ends_the_attempt_like_a_refused_lane(tmp_path, group):
+    node, _client = _node_with_client(response=_response())
+    node._on_link_status(_hold_status())
+    node._params['plant_id'] = 'test_fwd_hold_' + group
+    execu = _running_self_toss(node, tmp_path)
+    hold = _hold_client()
+    node._hold_cli = hold
+    cli = _recover_client(node)
+
+    node._on_link_status(_hold_status(**{group: 1}))   # sched_refused does NOT move
+    node._on_tick()
+
+    assert execu.attempt_ended is True
+    assert execu.end_code == ex.LANE_REFUSED           # the existing end code, no new one
+    assert len(hold.calls) == 1 and len(cli.calls) == 1   # the same hold + /recover_lane trigger
+    node._on_tick()
+    assert len(hold.calls) == 1
+
+
+def test_a_hold_already_active_at_the_start_is_not_a_rise_but_refuses_the_goal(tmp_path):
+    node, _client = _node_with_client(response=_response())
+    node._params['plant_id'] = 'test_fwd_hold_at_start'
+    node._on_link_status(_hold_status(legs=1))
+    resp = _try_self_toss_start(node, tmp_path)
+    assert resp.success is False and 'LATCHED' in resp.message
+
+
+def test_missing_forwarder_hold_keys_change_nothing(tmp_path):
+    """Flag off or a FW 53-era bag replayed: absent keys mean no hold."""
+    node, _client = _node_with_client(response=_response())
+    node._on_link_status(_link_status(4))
+    node._params['plant_id'] = 'test_fwd_hold_absent'
+    execu = _running_self_toss(node, tmp_path)
+    node._on_link_status(_link_status(4))
+    node._on_tick()
+    assert execu.attempt_ended is False
+    assert node._observations(0.0).hand_lane_refused is False
+    assert node._fwd_hold_rises == 0
+
+
 # ── R5 sitting 7 (2026-10-13): no new goal while a lane is LATCHED ──────────
 # A stream stall latched the LEG lane mid-throw; the latch clears only on a
 # disarm/arm edge, so the next goal dispatched Ball Butler and ended 0.5 s

@@ -1081,6 +1081,16 @@ class SkillNode(Node):
         self._guard_fault_state = ''
         self._guard_fault_state_mono = 0.0
         self._sched_refused_at_start = -1
+        # FW 54 forwarder hold (bridge `stream_forwarder:=true`): `/link_status`
+        # `fwd_hold_active_hand|legs` (1 = the forwarder is HOLDING that lane group at a
+        # firmware STOP's final position and withholding the plan's frames). A hold's frames
+        # reach the firmware as accepted frames, so `sched_refused` need not move: a RISE of
+        # either key is counted here and read by `_hand_lane_refused` exactly like a refusal
+        # (same end code LANE_REFUSED, same hold + `/recover_lane` trigger). Absent keys
+        # (flag off, older bridge) leave all of this at 0 = "no hold".
+        self._fwd_hold_active = {'hand': 0, 'legs': 0}
+        self._fwd_hold_rises = 0
+        self._fwd_hold_rises_at_start = 0
         # The latch itself (`/link_status` `sched_hold_latched`, heartbeat
         # flags bit 15; -1 = never observed) and when `sched_refused` last
         # ROSE (perf_counter; 0.0 = never seen to rise) -- the two facts
@@ -2206,6 +2216,20 @@ class SkillNode(Node):
                 self._guard_fault_state = str(kv.value).strip()
                 self._guard_fault_state_mono = now
                 continue
+            if key in ('fwd_hold_active_hand', 'fwd_hold_active_legs'):
+                grp = 'hand' if key.endswith('hand') else 'legs'
+                try:
+                    act = 1 if int(float(kv.value)) else 0
+                except (TypeError, ValueError):
+                    continue
+                if act and not self._fwd_hold_active[grp]:
+                    self._fwd_hold_rises += 1
+                    self._sched_refused_rise_mono = now
+                    self.get_logger().warning(
+                        'the stream forwarder is HOLDING the %s lane group at a firmware STOP '
+                        '(fwd_hold_active_%s rose): treated as a refused lane' % (grp, grp))
+                self._fwd_hold_active[grp] = act
+                continue
             if key != 'sched_refused':
                 continue
             try:
@@ -2286,10 +2310,15 @@ class SkillNode(Node):
         `in_trajectory_mode`/`levelled` rows already end the attempt on one
         level up (both ride `trajectory/status`, whose own publisher needs the
         same graph)."""
+        fresh = (self._sched_refused_mono > 0.0
+                 and (now - self._sched_refused_mono) < _TRAJ_STATUS_STALE_S)
+        # FW 54: a forwarder hold that ROSE since the attempt started is a refused lane in
+        # effect (the firmware STOPPED the group; the held group is withheld from the plan).
+        if fresh and self._fwd_hold_rises > self._fwd_hold_rises_at_start:
+            return True
         if self._sched_refused_at_start < 0 or self._sched_refused < 0:
             return False
-        if (self._sched_refused_mono <= 0.0
-                or (now - self._sched_refused_mono) >= _TRAJ_STATUS_STALE_S):
+        if not fresh:
             return False
         return self._sched_refused > self._sched_refused_at_start
 
@@ -4356,7 +4385,8 @@ class SkillNode(Node):
                 'refused: lane recovery in progress (stage %s) -- retry in a '
                 'few seconds' % (self._lane_recovery_stage or '?'))
             return response
-        latched = self._sched_hold_latched == 1
+        latched = (self._sched_hold_latched == 1
+                   or any(self._fwd_hold_active.values()))   # FW 54: a held group is a latched one
         rising = (self._sched_refused_rise_mono > 0.0
                   and (now - self._sched_refused_rise_mono)
                   < _LANE_LATCH_RISE_WINDOW_S)
@@ -5395,6 +5425,7 @@ class SkillNode(Node):
 
         learner = self._make_learner(memory)
         self._sched_refused_at_start = self._sched_refused
+        self._fwd_hold_rises_at_start = self._fwd_hold_rises
         self._force_hold = False
         self._hold_forced_code = ''
         self._executor = SkillExecutor(
@@ -5926,6 +5957,7 @@ class SkillNode(Node):
         # (`_hand_lane_refused`): a refusal an earlier attempt provoked is
         # history, and only a bump from here on ends this one.
         self._sched_refused_at_start = self._sched_refused
+        self._fwd_hold_rises_at_start = self._fwd_hold_rises
         self._force_hold = False
         self._hold_forced_code = ''
         self._executor = SkillExecutor(
@@ -6341,6 +6373,7 @@ class SkillNode(Node):
                 self._correlation.pop(0, None)
                 self._correlation.pop(1, None)
             self._sched_refused_at_start = self._sched_refused
+            self._fwd_hold_rises_at_start = self._fwd_hold_rises
             self._force_hold = False
             self._hold_forced_code = ''
             self._executor = SkillExecutor(
@@ -6376,6 +6409,7 @@ class SkillNode(Node):
                     self._correlation.pop(0, None)
                     self._correlation.pop(1, None)
                 self._sched_refused_at_start = self._sched_refused
+                self._fwd_hold_rises_at_start = self._fwd_hold_rises
                 self._force_hold = False
                 self._hold_forced_code = ''
                 self._executor = bridge_executor
@@ -6654,6 +6688,7 @@ class SkillNode(Node):
         # The lane baseline for the WHOLE Attempt: never reset at a per-Throw
         # swap, or a lane refusal between Throws would be hidden.
         self._sched_refused_at_start = self._sched_refused
+        self._fwd_hold_rises_at_start = self._fwd_hold_rises
         self._force_hold = False
         self._hold_forced_code = ''
         self._executor = executor
@@ -7118,6 +7153,7 @@ class SkillNode(Node):
                     release_line = self._release_declined_claim(ctx, ended)
                     if installed:
                         self._sched_refused_at_start = self._sched_refused
+                        self._fwd_hold_rises_at_start = self._fwd_hold_rises
                         self._force_hold = False
                         self._hold_forced_code = ''
                         self._executor = executor
@@ -7281,6 +7317,7 @@ class SkillNode(Node):
                 release_line = self._release_declined_claim(ctx, ended)
                 if installed:
                     self._sched_refused_at_start = self._sched_refused
+                    self._fwd_hold_rises_at_start = self._fwd_hold_rises
                     self._force_hold = False
                     self._hold_forced_code = ''
                     self._executor = executor
@@ -7473,6 +7510,7 @@ class SkillNode(Node):
                 release_line = self._release_declined_claim(ctx, ended)
                 if installed:
                     self._sched_refused_at_start = self._sched_refused
+                    self._fwd_hold_rises_at_start = self._fwd_hold_rises
                     self._force_hold = False
                     self._hold_forced_code = ''
                     self._executor = executor

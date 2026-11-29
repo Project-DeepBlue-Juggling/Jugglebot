@@ -2258,11 +2258,12 @@ class TeensyBridgeNode(Node):
         self._fwd_stats = None                # newest stats dict
         self._fwd_lat = None                  # newest latency summary seen
         # FW 54 hold glue (I-STREAM-2 proposed), all under _fwd_edge_lock; inert with the flag off.
-        # hold_clear: the forwarder's ONLY hold release, sent once per CONFIRMED arm edge.
-        self._hc_arm_wall_us = None           # wall us just BEFORE this node staged its 0->1 arm flag
-        self._hc_disarm_seen = False          # a heartbeat reported the firmware DISARMED (bit 3 clear)
-        self._hc_base_rx = None               # dn_rx_setpoints on the first re-armed heartbeat
-        self._hc_pending = None               # arm_wall_us owed to the forwarder (retried at 10 Hz)
+        # hold_clear: the forwarder's ONLY hold release, sent once per CONFIRMED firmware DISARM
+        # (two consecutive disarmed heartbeats while this node is disarmed too).
+        self._hc_disarm_run = 0               # consecutive heartbeats with bit 3 clear
+        self._hc_sent_this_disarm = False     # the clear for the current disarm episode went out / is owed
+        self._hc_released_since_disarm = False  # a hold_clear was delivered since the node last armed
+        self._hc_pending = None               # release wall us owed to the forwarder (retried at 10 Hz)
         self._hc_sent = []                    # arm_wall_us values delivered (bounded, for tests)
         # group_state: heartbeat STOP records not covered by a relayed event (lost events).
         self._gs_seen_seq = [None, None]      # per group: last sr_seq seen
@@ -5716,10 +5717,7 @@ class TeensyBridgeNode(Node):
             # reset; the firmware MAX_DEVIATION gate is the complementary layer.
             self._sp_pump.reset()
             if self._fwd is not None:
-                # FW 54 hold glue: a LOWER bound of the firmware's arm edge (taken before the flag
-                # is staged), so a hold the forwarder starts after the real edge is never released.
-                with self._fwd_edge_lock:
-                    self._hc_arm_wall_us = int(time.time() * 1_000_000)
+                self._fwd_hold_on_arm()
         if not active:
             self._fwd_set_enabled(False)   # flag off: no-op. Before the wire flag drops, like the thread join today.
         self._mpc_active = bool(active)
@@ -5943,7 +5941,7 @@ class TeensyBridgeNode(Node):
     #   self._sp_pump.reset()            (reconnect, 0->1 edge)  -> pump_reset
     #   self._sp_pump.restart_torque_ramp() (/recover, /recover_lane) -> torque_ramp
     #   self._sp_pump.set_hand_ff_gain() (param callback)        -> hand_ff
-    #   a CONFIRMED arm edge on the heartbeat (_fwd_hold_on_heartbeat) -> hold_clear
+    #   a CONFIRMED firmware disarm (2 heartbeats, _fwd_hold_on_heartbeat) -> hold_clear
     #   a heartbeat STOP record no relayed event covered               -> group_state
     # The three pump calls reach the forwarder through _ForwardedPump, so no call site
     # changed. With the flag OFF every _fwd_* method below is a no-op.
@@ -6358,18 +6356,19 @@ class TeensyBridgeNode(Node):
     # ── FW 54 hold glue (I-STREAM-2 proposed; teensy_link/stream_hold.py) ──────────────────────
     # The forwarder holds a lane group the firmware STOPPED at the stop's final position and
     # releases it ONLY on `hold_clear {arm_wall_us}`, and only a hold begun before that instant.
-    # This node sends it once per CONFIRMED arm edge, i.e. when the firmware's own heartbeats show
-    #   (a) bit 3 (MPC_ACTIVE) clear: the firmware was disarmed, so its output enable fell and the
-    #       next rise (leg_interp.cpp, `out_en && !s_output_enabled_prev`) resets both scheduled
-    #       groups and the bit-15 latch;
-    #   (b) then bit 3 set again while this node is armed, fault NONE, bit 15 clear;
-    #   (c) then a later heartbeat, still (b), whose dn_rx_setpoints moved: a setpoint landed after
-    #       the firmware's arm edge, which is what its output gate waits for
-    #       (fault_machine.cpp `sp_since_arm`) before out_en rises.
-    # arm_wall_us is this node's wall clock just before it staged the 0->1 arm flag: CLOCK_REALTIME,
-    # the domain HoldLogic stamps hold_since with (the forwarder's time.time()), and a LOWER bound
-    # of the firmware's edge, so the error direction is "a hold stays", never "a new hold is
-    # released". Never on a RESUME event, never on the node's request alone, never latched.
+    # This node sends it once per CONFIRMED firmware DISARM: two consecutive heartbeats with bit 3
+    # (MPC_ACTIVE) clear while this node is disarmed too (_mpc_active false, so the forwarder is
+    # disabled and sends nothing). The hold exists to stop the plan walking away from a stopped
+    # group WHILE ARMED; once the firmware's output is off no frame can move anything, and the next
+    # arm then runs exactly the FW 53 arm path: the forwarder forwards the emitter's frames and the
+    # firmware's output-enable rise (leg_interp.cpp `out_en && !s_output_enabled_prev`) resets both
+    # scheduled groups and the bit-15 latch and slews from the live encoder. Releasing AFTER the
+    # re-arm would let the firmware open its output on a pure (fully committed) hold frame and spend
+    # that slew on it, so the emitter's first frame would be promoted as a step.
+    # release instant = time.time() at the second disarmed heartbeat's receipt: CLOCK_REALTIME, the
+    # domain HoldLogic stamps hold_since with (the forwarder's time.time()). Never on a RESUME event,
+    # never on the node's request alone, never while the firmware is armed; a re-arm faster than two
+    # disarmed heartbeats leaves the hold in place (one WARN, _fwd_hold_on_arm).
 
     def _fwd_event_addr(self):
         """(host, port) of the forwarder's STOP_EVENT socket: the host the link client binds
@@ -6380,30 +6379,46 @@ class TeensyBridgeNode(Node):
         return (str(host), int(self.get_parameter('stream_forwarder_event_port').value))
 
     def _fwd_hold_on_heartbeat(self, hb) -> None:
-        """RX thread, every HeartbeatT2J (flag on only). Non-blocking: one MSG_DONTWAIT send at most."""
+        """RX thread, every HeartbeatT2J (flag on only). Non-blocking: one MSG_DONTWAIT send at most.
+
+        Release rule: TWO consecutive heartbeats with bit 3 (MPC_ACTIVE) clear while this node is
+        disarmed too (``_mpc_active`` false: the forwarder is disabled and sends nothing).
+        The release instant is the second heartbeat's receipt, time.time() = CLOCK_REALTIME, the
+        domain HoldLogic stamps ``hold_since`` with."""
         fp = self._fwd
         if fp is None:
             return
         flags = int(hb.flags)
         with self._fwd_edge_lock:
             if not (flags & _T2J_FLAG_MPC_ACTIVE):
-                self._hc_disarm_seen = True   # (a)
-                self._hc_base_rx = None
-                self._hc_pending = None       # an undelivered clear for an arm that is gone
-            elif (self._hc_disarm_seen and self._mpc_active and self._hc_arm_wall_us is not None
-                  and int(hb.fault_state) == int(FaultState.NONE)
-                  and not (flags & _T2J_FLAG_SCHED_HOLD_LATCHED)):
-                rx = int(hb.dn_rx_setpoints)
-                if self._hc_base_rx is None:
-                    self._hc_base_rx = rx     # (b)
-                elif rx != self._hc_base_rx:  # (c)
-                    self._hc_pending = int(self._hc_arm_wall_us)
-                    self._hc_disarm_seen = False
-                    self._hc_base_rx = None
+                self._hc_disarm_run += 1
+                if (self._hc_disarm_run >= 2 and not self._mpc_active
+                        and not self._hc_sent_this_disarm):
+                    self._hc_sent_this_disarm = True
+                    self._hc_pending = int(time.time() * 1_000_000)
                     self._fwd_deliver_hold_clear(fp)
             else:
-                self._hc_base_rx = None       # latched / fault / not armed here: fresh evidence needed
+                self._hc_disarm_run = 0       # the firmware is armed: never a release
+                self._hc_sent_this_disarm = False
+                self._hc_pending = None
             self._fwd_group_state(fp, hb, flags)
+
+    def _fwd_hold_any_active(self) -> bool:
+        s = self._fwd_stats or {}
+        return any(bool(x) for x in (s.get('hold_active') or ()))
+
+    def _fwd_hold_on_arm(self) -> None:
+        """The node's 0->1 arm edge (flag on). A hold the firmware disarm did not release
+        (a re-arm faster than two disarmed heartbeats) STAYS: fail closed, one WARN."""
+        with self._fwd_edge_lock:
+            released = self._hc_released_since_disarm
+            self._hc_released_since_disarm = False
+            self._hc_pending = None           # an unsent clear for a disarm that is over
+            if not released and self._fwd_hold_any_active():
+                self.get_logger().warning(
+                    'armed while the stream forwarder is still HOLDING a lane group: the re-arm '
+                    'came before two disarmed heartbeats confirmed the firmware disarm, so the '
+                    'hold stays (safe). Disarm and re-arm (/recover_lane) to release it.')
 
     def _fwd_deliver_hold_clear(self, fp) -> None:
         """Send the owed hold_clear (caller holds _fwd_edge_lock). A failed send stays owed."""
@@ -6418,17 +6433,18 @@ class TeensyBridgeNode(Node):
                 '(the hold stays until it lands): %s' % (e,), throttle_duration_sec=1.0)
             return
         self._hc_pending = None
+        self._hc_released_since_disarm = True
         self._hc_sent = (self._hc_sent + [int(arm)])[-16:]
         self.get_logger().info(
-            'stream forwarder hold_clear sent: firmware disarm and re-arm confirmed by the '
-            'heartbeat; holds begun before %.6f are released' % (arm / 1e6))
+            'stream forwarder hold_clear sent: two consecutive disarmed heartbeats with the node '
+            'disarmed; holds begun before %.6f are released' % (arm / 1e6))
 
     def _fwd_retry_hold_clear(self, fp) -> None:
-        """10 Hz: an owed hold_clear is re-sent while still armed (dropped on a disarm)."""
+        """10 Hz: an owed hold_clear is re-sent while the node is disarmed (dropped on an arm)."""
         with self._fwd_edge_lock:
             if self._hc_pending is None:
                 return
-            if not self._mpc_active:
+            if self._mpc_active:
                 self._hc_pending = None
                 return
             if fp.eof or not fp.alive():
@@ -7174,7 +7190,11 @@ class TeensyBridgeNode(Node):
         hb = self._lane_hb()
         if hb is None:
             return self._lane_refuse(res, 'no Teensy heartbeat yet')
-        if not self._lane_latched(hb):
+        # FW 54: a forwarder hold is a latched group in effect even with bit 15 clear (the
+        # withheld plan never reaches the firmware as a refusal); the same sequence runs and the
+        # hold is released during its disarm dwell (_fwd_hold_on_heartbeat).
+        held = self._fwd_hold_any_active()
+        if not self._lane_latched(hb) and not held:
             return self._lane_noop(res, 'not latched (flags bit 15 clear)')
         if not self._mpc_active:
             return self._lane_noop(
@@ -7289,6 +7309,8 @@ class TeensyBridgeNode(Node):
         hb = self._lane_hb()
         if hb is None or self._lane_latched(hb):
             return None
+        if self._fwd_hold_any_active():
+            return None                       # a held group needs the disarm edge: no short circuit
         stage = self._lane_recovery_stage
         self._lane_stage('confirm')
         ok, _kind, _why = self._lane_confirm()

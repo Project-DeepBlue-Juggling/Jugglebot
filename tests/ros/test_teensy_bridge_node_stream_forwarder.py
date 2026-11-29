@@ -627,13 +627,13 @@ def _group_states(sent):
     return [f for t, f in sent if t == 'group_state']
 
 
-def _confirmed_rearm(node, rx0=100):
-    """Firmware disarmed, node re-arms, firmware armed, then a setpoint lands after the arm edge."""
-    _hb(node, flags=0, rx=rx0)             # (a)
+def _confirmed_disarm(node, n=2):
+    """The node disarms (forwarder disabled) and the firmware reports `n` disarmed heartbeats.
+    (Changed from the previous unit's _confirmed_rearm: the release is now the confirmed DISARM,
+    not a re-arm followed by a setpoint, so no re-arm is staged here.)"""
     node._set_mpc_active(False)
-    node._start_setpoint_output()
-    _hb(node, flags=_MPC, rx=rx0)          # (b) baseline
-    _hb(node, flags=_MPC, rx=rx0 + 1)      # (c) a setpoint after the edge
+    for _ in range(n):
+        _hb(node, flags=0)
 
 
 def test_event_socket_argument_reaches_the_child_and_the_node_never_binds_it(fwd_node):
@@ -648,44 +648,50 @@ def test_event_socket_argument_reaches_the_child_and_the_node_never_binds_it(fwd
     assert _link_kv(node)['fwd_event_socket'] == '1'
 
 
-def test_hold_clear_only_at_the_confirmed_arm_edge(fwd_node):
+def test_hold_clear_on_the_second_consecutive_disarmed_heartbeat_with_the_node_disarmed(fwd_node):
+    """Why this changed from `..._only_at_the_confirmed_arm_edge`: releasing after the re-arm let the
+    firmware open its output on a pure hold frame (arm-edge slew spent on it), so the release is now
+    the confirmed firmware DISARM: two consecutive bit-3-clear heartbeats AND the node disarmed."""
     teensy, client, node, pub = fwd_node
     sent = _record_sends(node)
-    node._start_setpoint_output()
-    arm_us = node._hc_arm_wall_us
-    assert arm_us is not None
-    for rx in range(5):                    # the node's request alone (no firmware disarm seen)
+    node._start_setpoint_output()          # node armed
+    for rx in range(5):                    # firmware armed: never
         _hb(node, flags=_MPC, rx=rx)
+    _hb(node, flags=0)                     # firmware disarmed once, node still ARMED: never
+    _hb(node, flags=0)
     assert _clears(sent) == []
-    _hb(node, flags=0, rx=5)               # firmware disarm seen ...
-    _hb(node, flags=_MPC, rx=5)            # ... re-armed, but no setpoint since the edge
-    _hb(node, flags=_MPC, rx=5)
+    node._set_mpc_active(False)            # node disarmed too
+    _hb(node, flags=_MPC)                  # a heartbeat still showing armed resets the run
+    _hb(node, flags=0)                     # ONE disarmed heartbeat: not yet
     assert _clears(sent) == []
-    _hb(node, flags=_MPC | _LATCH, rx=6)   # still latched: never, and the evidence restarts
-    _hb(node, flags=_MPC | _LATCH, rx=7)
-    _hb(node, flags=_MPC, rx=8, fault=int(p.FaultState.MAX_DEVIATION))
-    assert _clears(sent) == []
-    _hb(node, flags=_MPC, rx=9)            # baseline
-    assert _clears(sent) == []
-    _hb(node, flags=_MPC, rx=10)           # a setpoint after the edge: confirmed
-    assert _clears(sent) == [{'arm_wall_us': arm_us}]
-    for rx in range(11, 15):               # once per edge
+    t0 = int(time.time() * 1e6)
+    _hb(node, flags=0)                     # the second: released, at its receipt time
+    c = _clears(sent)
+    assert len(c) == 1 and t0 <= c[0]['arm_wall_us'] <= int(time.time() * 1e6)
+    for _ in range(4):                     # idempotent: once per disarm episode
+        _hb(node, flags=0)
+    assert len(_clears(sent)) == 1
+    node._start_setpoint_output()          # re-arm sends no hold_clear of its own
+    for rx in range(5):
         _hb(node, flags=_MPC, rx=rx)
     assert len(_clears(sent)) == 1
-    _confirmed_rearm(node, rx0=20)         # the next edge carries the next (later) arm time
+    _confirmed_disarm(node)                # the next disarm episode carries its own, later release
     c = _clears(sent)
-    assert len(c) == 2 and c[1]['arm_wall_us'] == node._hc_arm_wall_us > arm_us
+    assert len(c) == 2 and c[1]['arm_wall_us'] > c[0]['arm_wall_us']
 
 
-def test_hold_clear_never_on_a_resume_event_or_on_someone_elses_arm(fwd_node):
+def test_hold_clear_never_on_a_resume_event_or_on_the_node_request_alone(fwd_node):
     teensy, client, node, pub = fwd_node
     sent = _record_sends(node)
     raw, _ = _event(7, kind=_gen.StopEventKind.RESUME)
     node._fwd.stop_events.append({'raw': raw, 'rx_wall_us': int(time.time() * 1e6)})
     node._fwd_poll()
-    _hb(node, flags=0, rx=1)               # firmware disarmed; this node is NOT armed
-    _hb(node, flags=_MPC, rx=1)
-    _hb(node, flags=_MPC, rx=2)
+    node._start_setpoint_output()          # the node's own arm request, firmware heartbeats armed
+    for rx in range(5):
+        _hb(node, flags=_MPC, rx=rx)
+    assert _clears(sent) == []
+    node._set_mpc_active(False)            # the node's disarm request alone, no firmware report
+    node._fwd_poll()
     assert _clears(sent) == []
 
 
@@ -702,13 +708,40 @@ def test_a_failed_hold_clear_is_retried_on_the_tick(fwd_node):
         sent.append((t, f))
         return real(t, **f)
     fp.send = send
-    _confirmed_rearm(node)
-    assert _clears(sent) == [] and node._hc_pending == node._hc_arm_wall_us
+    _confirmed_disarm(node)
+    pending = node._hc_pending
+    assert _clears(sent) == [] and pending is not None
     assert any('hold_clear' in m for m in rec['ERROR'])
     node._fwd_poll()
-    assert _clears(sent) == [{'arm_wall_us': node._hc_arm_wall_us}] and node._hc_pending is None
+    assert _clears(sent) == [{'arm_wall_us': pending}] and node._hc_pending is None
     node._fwd_poll()
     assert len(_clears(sent)) == 1
+
+
+def test_a_rearm_before_the_release_leaves_the_hold_and_warns_once(fwd_node):
+    """A re-arm faster than two disarmed heartbeats: the hold stays (safe), one WARN."""
+    teensy, client, node, pub = fwd_node
+    rec = _rec(node)
+    sent = _record_sends(node)
+    node._fwd_stats = {'hold_active': [True, False]}
+    node._set_mpc_active(False)
+    _hb(node, flags=0)                     # only ONE disarmed heartbeat
+    node._start_setpoint_output()          # re-armed
+    for rx in range(5):
+        _hb(node, flags=_MPC, rx=rx)
+    assert _clears(sent) == []
+    assert sum('still HOLDING' in m for m in rec['WARN']) == 1
+    node._fwd_stats = {'hold_active': [False, False]}
+
+
+def test_no_warn_when_the_disarm_release_was_sent(fwd_node):
+    teensy, client, node, pub = fwd_node
+    rec = _rec(node)
+    node._fwd_stats = {'hold_active': [True, False]}   # the stats mirror lags the release
+    _confirmed_disarm(node)
+    node._start_setpoint_output()
+    assert not any('still HOLDING' in m for m in rec['WARN'])
+    node._fwd_stats = {'hold_active': [False, False]}
 
 
 def test_group_state_follows_the_heartbeat_record_and_carries_its_time(fwd_node):
@@ -778,7 +811,7 @@ def test_flag_off_hold_glue_is_inert():
         now = int(time.time() * 1e6)
         for flags, rx in ((0, 1), (_MPC, 1), (_MPC, 2), (_MPC | _SYNC, 3), (_SYNC, 4)):
             _hb(node, flags=flags, rx=rx, sr_seq=(1, 2 + rx), sr_entry=(now - 1e6, now - 1e6))
-        assert node._hc_arm_wall_us is None and node._hc_pending is None and node._hc_sent == []
+        assert node._hc_disarm_run == 0 and node._hc_pending is None and node._hc_sent == []
         assert node._gs_seen_seq == [None, None] and node._fwd_ev_logged == 0
         assert not any('hold' in m or 'STOP_EVENT' in m or 'STOP record' in m
                        for sev in rec.values() for m in sev)
@@ -804,12 +837,13 @@ def _publish_until(pub, cmd_fn, pred, timeout=8.0):
 
 
 @pytest.mark.parametrize('confirmed', (True, False))
-def test_end_to_end_stop_event_hold_and_release_only_at_the_confirmed_arm_edge(fwd_node, confirmed):
+def test_end_to_end_stop_event_hold_and_release_only_at_the_confirmed_disarm(fwd_node, confirmed):
     """Real forwarder, fake Teensy, an injected Legs STOP_EVENT on the forwarder's event port:
     frames are held at the event's final position (u0 = 0.5 on every Leg) while the emitter
-    streams 0.2; disarm + re-arm; with a confirmed arm edge (firmware disarm, re-arm, a setpoint
-    after it) hold_clear is sent and the emitter's frames reach the Teensy again; without it the
-    hold never lets one through."""
+    streams 0.2; node disarm; with a confirmed firmware disarm (two heartbeats) hold_clear is sent,
+    and the FIRST datagram after the re-arm's `enable` is the emitter's frame, never a hold frame;
+    without it (a re-arm before two disarmed heartbeats) the hold never lets an emitter frame
+    through. (Previous unit: the release followed the re-arm; changed, see the commit message.)"""
     teensy, client, node, pub = fwd_node
     rec = _rec(node)
     port = int(node.get_parameter('stream_forwarder_event_port').value)
@@ -838,21 +872,25 @@ def test_end_to_end_stop_event_hold_and_release_only_at_the_confirmed_arm_edge(f
     after = _u0s(teensy, n1)
     assert all(u == held for u in after[after.index(held):])   # nothing discontinuous after the hold
     assert sum(m.startswith('firmware STOP_EVENT #5 Legs C2_STOP: ') for m in rec['WARN']) == 1
+    node._set_mpc_active(False)            # disarm: the forwarder is disabled, sends nothing
     if confirmed:
-        _confirmed_rearm(node)
+        _hb(node, flags=0)
+        _hb(node, flags=0)                 # two disarmed heartbeats: hold_clear
         assert node._hc_sent and node._hc_pending is None
+        time.sleep(0.2)                    # the forwarder applies the control message
     else:
-        node._set_mpc_active(False)
-        node._start_setpoint_output()
-        for rx in range(100, 110):         # armed, setpoints flowing, but no firmware disarm seen
-            _hb(node, flags=_MPC, rx=rx)
+        _hb(node, flags=0)                 # one disarmed heartbeat only
         assert node._hc_sent == []
     n2 = len(_setpoint_frames(teensy))
-    resumed = _publish_until(pub, cmd, lambda: emit in _u0s(teensy, n2),
+    node._start_setpoint_output()          # re-arm: `enable` (pump reset, SUB flush)
+    resumed = _publish_until(pub, cmd, lambda: len(_u0s(teensy, n2)) >= 1,
                              timeout=5.0 if confirmed else 1.5)
     if confirmed:
         assert resumed
+        first = _u0s(teensy, n2)[0]
+        assert first == emit, 'the first datagram after enable must be the emitter frame, not a hold frame'
         assert _wait_until(lambda: (node._fwd_poll() or True)
                            and _link_kv(node)['fwd_hold_active_legs'] == '0', timeout=5.0)
     else:
-        assert not resumed and _u0s(teensy, n2) and all(u == held for u in _u0s(teensy, n2))
+        assert all(u == held for u in _u0s(teensy, n2))
+        assert emit not in _u0s(teensy, n2)
