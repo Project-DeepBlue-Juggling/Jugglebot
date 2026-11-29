@@ -395,3 +395,24 @@ def test_an_unrebased_fresh_rest_rewrites_held_knots_only_inside_its_onset(
     delta = sc.FRESH_REST_REBASE_S + (L + C) * DT
     bound = 0.45 * sc.REST_RETURN_HAND_ACC_LIMIT_RPS2 * delta ** 2
     assert w['hand'] <= bound, (w, bound)
+    assert bound == pytest.approx(sc.fresh_rest_rewrite_bound_rev(C))
+    from teensy_link import stop_curve as stc
+    tol = stc.SCHED_RESUME_TOL_HAND[0]
+    print('fresh-REST rewrite at C=%d: measured %.4f rev, bound %.4f rev, firmware Hand resume '
+          'tolerance %.3f rev (margin to tolerance %.4f rev)' % (C, w['hand'], bound, tol, tol - w['hand']))
+    assert w['hand'] < tol, (w['hand'], tol)
+
+
+def test_the_fresh_rest_rewrite_bound_stays_under_the_firmware_resume_tolerance():
+    """The depths the generator accepts (C = 3 or 4) keep the un-rebased fresh REST's worst-case
+    rewrite under the firmware's Hand RESUME position tolerance; a deeper C (about 0.17 rev at C=7)
+    would not, which is why ``generate_config.py`` refuses it.  The comparison lives here and not
+    as an import-time assert in schedule.py because ``motion/`` never imports ``teensy_link`` (the
+    repo-root package the ROS package does not install)."""
+    from teensy_link import stop_curve as stc
+    tol = stc.SCHED_RESUME_TOL_HAND[0]
+    for c in (3, 4):
+        b = sc.fresh_rest_rewrite_bound_rev(c)
+        print('C=%d: rewrite bound %.4f rev vs tolerance %.3f rev, margin %.4f rev' % (c, b, tol, tol - b))
+        assert b < tol, (c, b, tol)
+    assert sc.fresh_rest_rewrite_bound_rev(7) > tol          # the guard is not vacuous

@@ -695,6 +695,11 @@ def _check_catching_cone_key_collision(proto_cfg: dict, hw_cfg: dict) -> None:
         )
 
 
+#: committed_knots values the firmware accepts and the fresh-REST rewrite bound allows
+#: (teensy_link/stream_hold.py::COMMITTED_KNOTS_ACCEPT_MAX is its maximum; a test pins them equal).
+COMMITTED_KNOTS_ALLOWED = (3, 4)
+
+
 def _check_trajectory_op_frame_depth(hw_cfg: dict) -> None:
     """trajectory_op.frame_knots / committed_knots must be a depth the wire can carry.
 
@@ -713,6 +718,14 @@ def _check_trajectory_op_frame_depth(hw_cfg: dict) -> None:
     if not 2 <= c <= n:
         raise RuntimeError(
             f"trajectory_op.committed_knots={c}: must be in [2, frame_knots={n}]")
+    # The un-rebased fresh REST rewrites held rest Knots by up to 0.45*a*((L+C)*dt + rebase)^2:
+    # 0.035 rev at C=3, 0.046 rev at C=4, 0.17 rev at C=7, against the firmware's Hand RESUME
+    # position tolerance of 0.05 rev (teensy_link/stop_curve.SCHED_RESUME_TOL_HAND). The firmware
+    # accepts C <= 4 only (SCHED_COMMITTED_KNOTS_ACCEPT_MAX); below 3 would shorten the FW 53 horizon.
+    if c not in COMMITTED_KNOTS_ALLOWED:
+        raise RuntimeError(
+            f"trajectory_op.committed_knots={c}: must be 3 or 4 (the fresh-REST rewrite bound "
+            f"stays under the firmware's Hand resume tolerance only up to C=4)")
 
 
 def compute_derived(cfg: dict) -> dict:

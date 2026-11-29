@@ -2436,6 +2436,20 @@ _SHAPE_KA = 6.0
 _ONSET_KP = 0.45
 
 
+def fresh_rest_rewrite_bound_rev(committed_knots: int = None) -> float:
+    """Hand bound (rev) on how far an UN-rebased fresh REST (I-WIRE-8's one bounded exception,
+    ``executor.install_segment`` with the solve inside :data:`FRESH_REST_REBASE_S`) rewrites held
+    rest Knots a published frame already carries: ``_ONSET_KP * a * delta**2`` with
+    ``delta = FRESH_REST_REBASE_S + (EMIT_LEAD_KNOTS + C)*dt``.  0.035 rev at C=3, 0.046 rev at C=4,
+    about 0.17 rev at C=7.  It must stay under the firmware's Hand RESUME position tolerance
+    (``teensy_link.stop_curve.SCHED_RESUME_TOL_HAND[0]``): that comparison lives in
+    ``tests/motion/test_committed_knots_contract.py``, not here, because ``motion/`` never imports
+    ``teensy_link`` (the repo-root package the ROS package does not install)."""
+    c = COMMITTED_KNOTS if committed_knots is None else int(committed_knots)
+    delta = FRESH_REST_REBASE_S + (EMIT_LEAD_KNOTS + c) * float(hw.JB_TRAJ_KNOT_DT_S)
+    return _ONSET_KP * REST_RETURN_HAND_ACC_LIMIT_RPS2 * delta ** 2
+
+
 def floor_lift_s(hand_rev_now: float,
                  default_s: float = FLOOR_LIFT_S) -> float:
     """The opening REST's period (s) that returns the Hand from
