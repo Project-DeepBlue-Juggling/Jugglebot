@@ -45,13 +45,13 @@ R1 table does not predict is a FAIL.
 
 | # | Step | Receipt |
 |---|---|---|
-| 0 | Check the ZERO: Hand de-energised, carriage resting on the bottom stop, read the encoder (`/robot_state` or the console `hand7` line). | 0.00 +- 0.05 rev. If not, the Hand is not homed: home it the usual way before going on (`/hand_move_to` has no homed gate and would move in the wrong frame). |
+| 0 | HOME the bench Hand, launch DOWN, ODrive USB to the Jetson through the isolator, Cup empty, E-stop button in hand: `python tests/hardware/bench_hand_frame_bench.py home` (the script the bench-hand Sittings use: drives DOWN at 3 rev/s, stops on the bottom stop, sets the reference, ends IDLE). E-stop if it moves up. | Ends IDLE on the bottom stop reading -0.10 rev (`python tests/hardware/bench_hand_frame_bench.py status`). `/hand_move_to` has no homed gate, so this row is the only thing that makes 0.30 rev mean 0.30 rev. Home again after ANY drive restart (power cycle or save): a restart loses the reference and latches the bridge CAN_BUS_DOWN, which step 3 (the flash) clears. |
 | 1 | Find the TOP STOP: Hand de-energised, slide the carriage to the top stop by hand, read the encoder (`/robot_state` or the console `hand7` line). Record `T` rev. | Bench span shorter than the robot's 10.81 rev. Use `--top-stop T` everywhere below. |
 | 2 | `cd ~/Desktop/Jugglebot/ros_ws/src/jugglebot/Teensy_code_canbridge` (the held branch's checkout) | |
 | 3 | `pio run -e teensy41 -t upload` (bare, no compound line; the only USB Teensy is the bridge; NEVER the bench-sysid image) | Upload completes. |
 | 4 | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true stream_forwarder_fault_injection:=bench-only-i-understand bench_stream_probe:=true` (motor power OFF); `timeout 5 ros2 topic echo /link_status \| head -120` | `bridge_fw_version: 54 (proto 15)`, `BRIDGE_FW_CHECK: OK`, `rig_bench: 1`, `fwd_fault_injection: 1`, `fwd_event_socket: 1`, `fault_state` NONE. Fresh WARN `FAULT INJECTION ARMED` in the log. |
 
-## 3. Bench rows (motor power ON, `rig_bench: 1`, bottom stop reads zero per step 0)
+## 3. Bench rows (motor power ON, `rig_bench: 1`, Hand homed by step 0)
 
 Nothing needs STANDBY here. Row 6's `/hand_move_to` runs the firmware's own activate ladder for the
 Hand and leaves it in Closed-loop at the target; the probe then arms and disarms the Setpoint output
