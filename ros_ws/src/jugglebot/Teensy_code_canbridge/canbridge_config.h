@@ -710,7 +710,23 @@ static_assert(HAND_C1_STOP_MIN_UP_VEL_RPS >
 // end 10.21 rev at Apex 1.10 step 0 (+0.29 to the 10.501 clip), 8.78 at Apex 1.42
 // step 1 (+1.72); the same knots at --grace-ms 14 reach 10.42 (+0.08) and 11.73
 // (-1.23). So on every sampled case it is no worse than FW 53's C1 stop. Phases
-// between knots (any 2 ms tick) are NOT sampled by the probe: unverified.
+// between knots (any 2 ms tick) are NOT sampled by that run; they are now:
+// hand_stall_stop.py --tentative 0.95 1.05 1.10 1.20 1.35 1.42 (2026-11-29; exact
+// firmware curves via teensy_link.stop_curve; every knot pair of the planner Throw
+// stroke as the last span, refused at every 1 ms; the audit fix 1 rule past the C1
+// instant; planned peaks 149-162 rev/s; Apex 1.35/1.42 step 0 refused by the planner).
+// BETWEEN KNOTS (s in [0,1), the new I-FW-20 start set): worst stop end C1 10.066 rev
+// (+0.435 to the clip; Apex 1.20 step 0, entry +52.1 rev/s), C2 10.281 (+0.220;
+// entry +12.8 rev/s, -2039 rev/s^2); floor: C2 min +0.024 rev. NO OVERRUN. A Hand
+// just under 50 rev/s accelerating up takes C2 and is inside these numbers.
+// GRACE (s in [1, 1.8]): worst C1 11.729 rev (-1.228, Apex 1.42 step 1) AT the C1
+// decision instant +14 ms, i.e. the FW 53 C1 exhaustion stop (the 14 ms value
+// above); floor C2 -0.106 rev (Apex 0.95, the stroke's last knot, entry -8.9 rev/s)
+// AT the +20 ms exhaustion instant, the FW 53 C2 stop. Refusals earlier in the
+// grace start before those instants on the same continued cubic and end lower
+// (not separately tabulated). These overruns are pre-existing and unchanged here;
+// owner options: re-derive HAND_C1_STOP_GRACE_US, take C1 whenever the C2 stop
+// distance would pass the clip, or a clip-aware stop entry.
 constexpr uint32_t HAND_C1_STOP_GRACE_US = 14000u;
 static_assert((float)HAND_C1_STOP_GRACE_US < SCHED_GRACE_HAND_S * 1e6f,
               "the fast-upstroke grace must be shorter than the Hand group's full grace");

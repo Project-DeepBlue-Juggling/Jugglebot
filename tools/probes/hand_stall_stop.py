@@ -170,6 +170,75 @@ def cover_end_stop(opt, sp1, args):
     return pe + stop_travel(ve, ae, args.accel, args.jerk), ve, ae, 'grace end'
 
 
+def tentative_stop(sc, P0, V0, P1, V1, s):
+    """FW 54 I-FW-20 tentative-refusal stop (leg_interp.cpp sched_apply + the audit fix 1 rule) for
+    the Hand playing the span (P0, V0)->(P1, V1) as its frame's LAST span, refused at span phase s
+    (s >= 1: the grace, the continued cubic).  Past the C1 decision (s >= HAND_C1_S): the stop
+    exhaustion takes (C1 at exactly the decision instant if fast up there, else C2 from the refusing
+    state); before it: C1 from the refusing state if it moves up faster than the threshold, else C2.
+    Exact firmware curves (teensy_link.stop_curve).  Returns (curve, v_in, a_in, max_p, min_p)."""
+    A, J = sc.group_stop_limits(1)                # the Hand: (accel, jerk)
+    if s >= sc.HAND_C1_S:
+        pc, vc, ac = sc.span_eval(P0, V0, P1, V1, sc.HAND_C1_S)
+        if vc > sc.HAND_C1_STOP_MIN_UP_VEL_RPS:
+            P, V, Ae, c1 = pc, vc, ac, True
+        else:
+            (P, V, Ae), c1 = sc.span_eval(P0, V0, P1, V1, s), False
+    else:
+        P, V, Ae = sc.span_eval(P0, V0, P1, V1, s)
+        c1 = V > sc.HAND_C1_STOP_MIN_UP_VEL_RPS
+    if c1:
+        D = sc.hand_c1_stop_duration(V, A, J)
+        ev = lambda t: sc.hand_c1_stop_eval(P, V, A, J, t)[0]
+    else:
+        D, _ = sc.stop_duration([V], [Ae], A, J)
+        ev = lambda t: sc.stop_eval(P, V, Ae, D, t)[0]
+    ps = [ev(min(k * 5e-4, D)) for k in range(int(D / 5e-4) + 2)]
+    return ('C1' if c1 else 'C2'), V, Ae, max(ps), min(ps)
+
+
+def tentative_sweep(args):
+    """--tentative: every Knot pair of the planner's Throw stroke as a frame's last span, refused at
+    every 1 ms of the span (s in [0, 1): between Knots) and of its grace (s in [1, 1 + 20/25])."""
+    from teensy_link import stop_curve as sc
+    worst = {}
+    for apex in args.apex:
+        for on in (False, True):
+            uc.RELEASE_ACC_STEP = on
+            try:
+                seg, _, _ = rs.plan_pair(apex)
+            except Exception as exc:
+                print('apex %.2f step=%d: REFUSED %s' % (apex, on, str(exc)[:100]))
+                continue
+            p, v = seg.plan.hand_rev, seg.plan.hand_vel_rps
+            rows = {}
+            for kk in range(len(p) - 1):
+                for ms in range(0, 46):                        # 0..45 ms: span (25) + grace (20)
+                    s = ms * 1e-3 / T
+                    region = 'between' if ms < 25 else 'grace'
+                    curve, vin, ain, pmax, pmin = tentative_stop(sc, p[kk], v[kk], p[kk + 1], v[kk + 1], s)
+                    for key, val, cmp in (((region, curve, 'max'), pmax, max), ((region, curve, 'min'), pmin, min)):
+                        if key not in rows or cmp(val, rows[key][0]) != rows[key][0]:
+                            rows[key] = (val, kk, ms, vin, ain)
+                        wk = key
+                        if wk not in worst or cmp(val, worst[wk][0]) != worst[wk][0]:
+                            worst[wk] = (val, apex, on, kk, ms, vin, ain)
+            vpk = max(v)
+            print('apex %.2f step=%d: plan peak up %.1f rev/s, %d knots' % (apex, on, vpk, len(p)))
+            for key in sorted(rows):
+                val, kk, ms, vin, ain = rows[key]
+                lim = CLIP_REV - val if key[2] == 'max' else val
+                print('    %-7s %s %s %7.3f rev (margin %+.3f) at knot %d +%2d ms, entry v %+.1f a %+.0f'
+                      % (key[0], key[1], key[2], val, lim, kk, ms, vin, ain))
+    print('WORST over all strokes (clip %.3f, floor 0):' % CLIP_REV)
+    for key in sorted(worst):
+        val, apex, on, kk, ms, vin, ain = worst[key]
+        lim = CLIP_REV - val if key[2] == 'max' else val
+        print('  %-7s %s %s %7.3f rev margin %+.3f  (apex %.2f step %d knot %d +%d ms, v %+.1f a %+.0f)%s'
+              % (key[0], key[1], key[2], val, lim, apex, on, kk, ms, vin, ain,
+                 '  OVERRUN' if lim < 0 else ''))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--accel', type=float, default=float(hw.JB_TRAJ_STREAM_STOP_HAND_ACCEL_RPS2))
@@ -186,7 +255,13 @@ def main():
                     help='ms: options 1/2/2-jerk continue the cubic this long past the '
                          'cover end before the fast-up check and the stop (FW 37: 6)')
     ap.add_argument('apex', nargs='*', type=float, default=[0.95, 1.05, 1.2, 1.42])
+    ap.add_argument('--tentative', action='store_true',
+                    help='FW 54 I-FW-20 tentative-refusal stops sampled at 1 ms across every span '
+                         'and grace of the stroke (exact firmware curves; ignores --option)')
     args = ap.parse_args()
+    if args.tentative:
+        tentative_sweep(args)
+        return
     opts = ['baseline', '1', '2', '2-jerk'] if args.option == 'all' else [args.option]
     for apex in args.apex:
         for on in (False, True):
