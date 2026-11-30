@@ -2,9 +2,9 @@
 id: TKT-116
 kind: ticket
 title: 'BUG-165: keep the one-rung re-aim walk and re-pin its test at 5200, walk every rung, or re-probe first?'
-status: open
+status: complete
 created: '2026-12-01'
-updated: '2026-11-30T16:02:52Z'
+updated: '2026-11-30T21:34:31Z'
 owners: []
 priority: medium
 effort: xs
@@ -31,3 +31,7 @@ BUG-165: the one-rung Catch re-aim figure reads -0.288 where the full walk reads
 1 or 2: a night unit and a merge on MERGE. 3: a night probe and a follow-up question with the numbers.
 
 Recommendation: 1, because the figure is display-only and option 2 triples a solve that runs during a Sitting.
+
+## Answer
+
+I agree with your recommendation: go with Option 1
