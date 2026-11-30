@@ -3004,12 +3004,47 @@ class TeensyBridgeNode(Node):
             self.get_logger().info(
                 'BUG-58 gc_freeze ON: teensy_bridge_node froze %d objects, '
                 'gc thresholds %r' % (n, th))
+        # FEAT-72 arm C (BUG-58): the GIL switch interval, applied by main() just
+        # before the executor spins (_apply_gil_switch_interval). 0 (default) = the
+        # Python default stays, nothing is called or logged, and /link_status
+        # carries no gil_switch_interval_ms key.
+        self.declare_parameter('bridge_gil_switch_interval_ms', 0.0)
+        self._gil_switch_ms = None            # interval in force once a non-zero value was asked
         # U6b: spawned from this (the long-lived main) thread: PR_SET_PDEATHSIG is per
         # spawning thread. Raises when the flag is on and the forwarder cannot start.
         if self._stream_fwd_on:
             self._fwd_start_initial()
         # BUG-129: last statement of __init__, after everything the heartbeat reads exists.
         self._stall_watchdog_start()
+
+    def _apply_gil_switch_interval(self, setter=None, getter=None) -> None:
+        """FEAT-72 arm C: set ``sys.setswitchinterval`` from ``bridge_gil_switch_interval_ms``.
+
+        Called ONCE by :func:`main` before the executor spins. The interval is
+        process-global and takes effect at once for every thread (the RX and
+        watchdog threads already run; the setpoint thread starts at arm). 0 = do
+        nothing, no log line. In ``[0.5, 5]`` ms: applied, one INFO line. Anything
+        else: one ERROR line and the Python default stays. With a non-zero value
+        /link_status carries ``gil_switch_interval_ms`` (the interval in force), so
+        a bag names the arm. A shorter interval only bounds how long a thread that
+        WANTS the GIL waits before the holder is asked to drop it; it changes no
+        guard, cover, timer rate or callback group.
+        """
+        ms = self.get_parameter('bridge_gil_switch_interval_ms').value
+        outcome, in_force_ms, text = _tuning.apply_switch_interval(ms, setter, getter)
+        if outcome == _tuning.SWITCH_DEFAULT:
+            return
+        self._gil_switch_ms = in_force_ms
+        if outcome == _tuning.SWITCH_APPLIED:
+            self.get_logger().info(
+                'FEAT-72 bridge_gil_switch_interval_ms ON: GIL switch interval %s '
+                '(in force %.3f ms; Python default 5 ms)' % (text, in_force_ms))
+        else:
+            self.get_logger().error(
+                'FEAT-72 bridge_gil_switch_interval_ms REJECTED (%s): the GIL switch '
+                'interval stays %.3f ms; accepted range %.1f..%.1f ms, 0 = off'
+                % (text, in_force_ms, _tuning.SWITCH_INTERVAL_MIN_MS,
+                   _tuning.SWITCH_INTERVAL_MAX_MS))
 
     # ═══════════════════════════════════════════════════════════
     # RX-thread frame callbacks — keep these short (stash + return)
@@ -7906,6 +7941,9 @@ class TeensyBridgeNode(Node):
         ``mpc_active`` flag we are sending, so an operator can confirm at a
         glance that setpoint output is disabled.
         """
+        # FEAT-72: wall time this 10 Hz callback started (the bag's receive time is
+        # the END of it, after ~590 lines): the stall-phase probe's tick reference.
+        tick_wall = time.time()
         try:
             with self._lock:
                 hb = self._latest_heartbeat
@@ -8280,6 +8318,11 @@ class TeensyBridgeNode(Node):
             ]
             if self._fwd is not None:
                 values += self._fwd_link_status_values()
+            if self._gil_switch_ms is not None:   # FEAT-72 arm C (absent = Python default)
+                values.append(KeyValue(key='gil_switch_interval_ms',
+                                       value='%.3f' % self._gil_switch_ms))
+            # FEAT-72 stall-phase evidence (tools/probes/bridge_stall_phase.py).
+            values.append(KeyValue(key='tick_wall_s', value='%.6f' % tick_wall))
             if hb is not None:
                 values += [
                     KeyValue(key='bus1_health',
@@ -12534,6 +12577,8 @@ def main(args=None):
         # no client yet that matters).
         node = TeensyBridgeNode()
         if not node._boot_interrupted:
+            # FEAT-72 arm C: once, before the executor's threads exist (default off).
+            node._apply_gil_switch_interval()
             # MultiThreadedExecutor so the bb/throw action's result-wait (which can
             # block an executor thread for up to throw_time + margin in
             # execute_callback) never stalls the 100 Hz telemetry / heartbeat

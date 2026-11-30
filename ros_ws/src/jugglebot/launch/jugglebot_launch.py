@@ -480,6 +480,14 @@ def generate_launch_description():
                     'thread. false (default) = the in-process path, unchanged. '
                     'It never falls back silently: a forwarder that cannot start '
                     'stops the node.')
+    bridge_gil_switch_interval_ms = LaunchConfiguration('bridge_gil_switch_interval_ms')
+    bridge_gil_switch_interval_ms_arg = DeclareLaunchArgument(
+        'bridge_gil_switch_interval_ms', default_value='0',
+        description='FEAT-72 arm C (BUG-58): >0 -> teensy_bridge_node calls '
+                    'sys.setswitchinterval(ms/1000) once before its executor spins, '
+                    'so its setpoint thread waits at most about that long per GIL '
+                    'hand-off (Python default 5 ms). Accepted 0.5..5; anything else '
+                    'logs an ERROR and keeps the default. 0 (default) = off, unchanged.')
     cpu_partition = LaunchConfiguration('cpu_partition')
     cpu_partition_arg = DeclareLaunchArgument(
         'cpu_partition', default_value='false',
@@ -751,6 +759,8 @@ def generate_launch_description():
             'stall_watchdog_timeout_s': PythonExpression(["float('", stall_watchdog_timeout_s, "')"]),
             'setpoint_stall_log_ms': PythonExpression(["float('", setpoint_stall_log_ms, "')"]),
             'cpu_partition': PythonExpression(["'", cpu_partition, "' == 'true'"]),
+            'bridge_gil_switch_interval_ms': PythonExpression(
+                ["float('", bridge_gil_switch_interval_ms, "')"]),   # FEAT-72 arm C
             'hand_capture_dir': PythonExpression([
                 "'", os.path.expanduser('~/Desktop/Jugglebot/temp/hand_capture'),
                 "' if '", hand_capture, "' == 'true' else ''"]),
@@ -1073,6 +1083,7 @@ def generate_launch_description():
         setpoint_stall_log_arg,
         gc_freeze_arg,      # BUG-58 opt-in cures (default off)
         stream_forwarder_arg,  # I-STREAM-3 / U6b (default off)
+        bridge_gil_switch_interval_ms_arg,  # FEAT-72 arm C (default 0 = off)
         cpu_partition_arg,
         hand_capture_arg,  # TEMPORARY (BUG-57 diagnostic capture)
         shm_clean_arg,     # BUG-129 experiment
