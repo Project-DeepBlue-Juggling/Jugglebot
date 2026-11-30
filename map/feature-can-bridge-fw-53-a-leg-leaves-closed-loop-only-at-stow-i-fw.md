@@ -2,9 +2,9 @@
 id: FEAT-69
 kind: feature
 title: 'can-bridge FW 53: a Leg leaves Closed-loop only at Stow (I-FW-19)'
-status: in_progress
+status: complete
 created: '2026-11-26'
-updated: '2026-11-27T04:11:05Z'
+updated: '2026-11-30T11:05:03Z'
 owners: []
 priority: high
 effort: l
@@ -13,11 +13,9 @@ owner: hands
 radius: normative
 area: can-bridge
 blocked_by: []
-links: []
+links:
+- logbook/2026-11-30-sitting-debrief.md
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-11-28'
-night_skip_note: FW 53's Stow-gate refusal and abort paths are still unflown; the engage clause waits on FEAT-70.
 ---
 
 Owner rule, 2026-11-25: a Leg is never made Idle unless the Platform is already at Stow; once at Stow any or all Legs may go Idle. The Hand and the power cut of the E-stop button are exempt, and so is the one-Leg bench.
@@ -41,6 +39,11 @@ Nothing in FW 53 has run with motor power. Unverified on hardware: a Leg's mid-m
   - Four clauses pass: legs_held none and rig_bench 0 throughout; Legs rest at -0.066 to -0.090 rev after Homing; disarm_reason 0 on all six; /reboot_odrives refused Armed at 13:47:52 and accepted at Stow at 13:48:31 (then FAULT, BOOT, Homing by itself in 4.1 s, IDLE).
   - The engage clause cannot be measured: the bag has no bridge send stamp; host command to all six Closed-loop took 266, 332 and 377 ms, inside the firmware 400 ms bound.]
 
+## Sitting result (2026-11-30 22:03)
+
+- verdict: pass
+- notes: ODrives rebooted as expected! (sheet 2026-11-30-robot, step 10) [derived: Owner flipped the derived verdict to pass at the confirmation (the owner accepts the 166 ms upper bound for the unmeasurable 190 ms clause). Every clause but the 190 ms one is met: bag 2026-11-30_19-41-31 /link_status legs_held none and rig_bench 0 in every sample; Legs rest at -0.0677 to -0.0996 rev; disarm_reason 0 throughout; launch log line 610 reboot_odrives REFUSED at the Active pose, line 935 OK at Stow. The engage time cannot be measured: no Closed-loop command timestamp in bag or log and heartbeats arrive every 99 ms; the only bound is 166 ms at most from the bridge's activate log line. Same gap as 2026-11-27.]
+
 ## Progress
 
 - 2026-11-26: built as units U1 to U9 with an independent audit (nothing blocking), full-tier gate green, flashed 11:04 (BridgeIdentity 53/14; unpowered launch check clean; `rig_bench` 0, `legs_held` none). Host side live after the rebuild. Open until the Sitting below is flown.
@@ -48,6 +51,7 @@ Nothing in FW 53 has run with motor power. Unverified on hardware: a Leg's mid-m
 - 2026-11-27: The abort paths (return to Stow from a rise, a descent that continues through a Guard trip, the one-Leg recovery) stay verified by the native tests only until a firmware test hook exists. A reboot refused at the Active pose is refused by the host, not by the Stow gate.
 - 2026-11-27: Sitting 2026-11-27, first powered run of FW 53: 11 rises and 11 Stows over five launches, none refused or held; Legs rest at -0.066 to -0.090 rev; disarm_reason 0; drive reboot refused Armed, accepted at Stow (then FAULT, BOOT, Homing by itself, IDLE). Engage under 190 ms cannot be read from the bag: host command to six Closed-loop took 266 to 389 ms.
 - 2026-11-27: Still unflown after 2026-11-27: the Stow gate's own refusal (the posed reboot was refused by the Armed rule, I-FW-18, before it reached the gate) and every abort path. The engage clause needs the bridge to report its own measured engage time; filed as a follow-up.
+- 2026-11-30: Passed at the Sitting of 2026-11-30 (owner flipped inconclusive to pass): reboot refused at the Active pose and accepted at Stow, legs_held none, rig_bench 0, disarm_reason 0, Legs rest at -0.068 to -0.100 rev. The 190 ms Closed-loop clause stays unmeasured; the bound is 166 ms at most from the bridge's activate line.
 
 ## Sitting
 

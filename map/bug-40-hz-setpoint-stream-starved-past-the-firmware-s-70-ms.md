@@ -4,7 +4,7 @@ kind: bug
 title: 'Firmware scheduler STOPs a streamed lane while frames arrive on time and the host stream is clean: LANE_REFUSED ends, cause unseen'
 status: in_progress
 created: '2026-11-02'
-updated: '2026-11-29T12:50:35Z'
+updated: '2026-11-30T11:06:24Z'
 owners:
 - jugglebot-50
 priority: high
@@ -29,6 +29,7 @@ links:
 - logbook/2026-11-18-sitting-debrief.md
 - logbook/2026-11-20-sitting-debrief.md
 - logbook/2026-11-29-bridge-stall-chain-and-the-stream-delivery-contract.md
+- logbook/2026-11-30-sitting-debrief.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-11-22'
@@ -176,3 +177,4 @@ Recommendation: 1, flown at the next Sitting with the instrumentation, then 2 or
 - 2026-11-21: Next: fly a 200-cycle oval with gc_freeze:=true (longest frozen oval so far 45 s), then an A/B with it off. Owner decision: make the freeze the launch default. GC_PROBE now reports collection size and collector state.
 - 2026-11-21: 2026-11-21: owner will decide the gc_freeze launch default on a long-oval A/B; the Sitting section now holds it (flag on first, two 200-cycle ovals per launch).
 - 2026-11-29: Now owned by PWAY-12. The 2026-11-28 stalls are inside the bridge process (bridge publishers gap in 6 of 9 events, Tracker in 0 of 9); FEAT-72 names the cause with a 30 ms Watchdog. FW 54 deep frames ride through a late frame to 143 ms predicted (FEAT-73). Closes with the FW 54 flight.
+- 2026-11-30: Sitting of 2026-11-30: three LANE_REFUSED ends in 30 fed Attempts, each after a bridge setpoint-loop stall of 34 to 54 ms (forward gap 64.6 to 82.5 ms, the next Knot 4.3 to 16.7 ms after the Hand cover ended). The Guard then latched Hand MAX_DEVIATION at 4.7 to 8.7 rev against the plan still streaming while the Hand sat within 0.03 rev of its held command. For these three the on-time-frames hypothesis is withdrawn: each STOP follows a stall.

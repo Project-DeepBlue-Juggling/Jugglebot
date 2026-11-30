@@ -4,7 +4,7 @@ kind: idea
 title: 'JP-11 Rotating columns: the pair turns a few degrees every Beat'
 status: in_progress
 created: '2026-10-30'
-updated: '2026-11-28T00:15:05Z'
+updated: '2026-11-30T11:05:30Z'
 owners: []
 priority: medium
 effort: l
@@ -16,6 +16,7 @@ blocked_by: []
 links:
 - logbook/2026-11-27-jp11-rotating-columns-compile.md
 - logbook/2026-11-27-jp11-rotating-standin-rule.md
+- logbook/2026-11-30-sitting-debrief.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 parent: pattern-progression-columns-to-centre-and-orbit
 night_skip: owner-session
@@ -55,7 +56,13 @@ Blocked on per-Beat Sites: the executor, admissible box and learner all assume a
 - record: per Attempt the step, Catches of Throws, the end reason and the Site name at the end; every `rotating stand-in` line that says stepped back; every AIM-LATERAL-CLAMPED line; the rehearsal's worst margin; the Hand iq peak; the bag directory.
 - minutes: 60
 
+## Sitting result (2026-11-30 22:03)
+
+- verdict: fail
+- notes: Attempts: 1 - Ball-ball collision ended it pretty quickly 2 - LANE_REFUSED 3 - MAX_DEVIATION then LANE_REFUSED (sheet 2026-11-30-robot, step 26) [derived: launch log 2026-11-30-19-47-17 lines 14210-15657: three Attempts at 10 deg per Beat, 7 of 8 (MISSED_CATCH Ball 2), 9 of 9 and 21 of 21 (both LANE_REFUSED after a Hand cover lapse; the last 2 and 3 counted Catches never flew). Longest run about 18 Catches against 36. Five Catch re-aim installs refused (lines 14432, 14500, 15277, 15429, 15450). At 5 deg per Beat the best was 26 of 27; at 20 deg, 10 of 12.]
+
 ## Progress
 
 - 2026-11-27: 2026-11-27 design (offline): JP-11 needs no yaw support; the rotation can be explicit per-Beat Sites on compile_beats, as the held Centre and orbit branch did. Every rotating Throw is cross-site and gets no command-time admissibility check; a new rule is proposed. The Learner follows about 40 % of the turning pull (estimate). Build of four units proposed; owner to decide.
 - 2026-11-28: 2026-11-28: built and merged to main (compile, wiring, command-time check rule iv, I-ADMIT-1 amended with the owner's wording). Sim at the live limits: 40 of 40 full-turn trials with every Catch at 5, 10 and 20 deg per Beat; no Learner in the sim. Full-turn nominations viable, worst margin 0.31 to 0.33 (jerk). Ready for its Ladder; the Sitting section is above.
+- 2026-11-30: Failed at the Sitting of 2026-11-30 (first flight): 5 deg per Beat 26 of 27 and 13 of 14; 10 deg 7 of 8, then two LANE_REFUSED ends at about 7 and 18 real Catches (the counted 9 of 9 and 21 of 21 include Throws that never flew); 20 deg 10 of 12, 7 of 8, 3 of 5. The gate is 36 in a row. The 10 deg Attempts were stopped by Hand cover lapses after bridge stalls, not by Catches.

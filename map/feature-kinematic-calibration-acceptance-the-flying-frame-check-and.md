@@ -2,9 +2,9 @@
 id: FEAT-27
 kind: feature
 title: 'Kinematic calibration acceptance: the flying frame check, and a Fit that assumes gravity along -z'
-status: in_progress
+status: complete
 created: '2026-10-28'
-updated: '2026-11-29T13:52:33Z'
+updated: '2026-11-30T11:05:09Z'
 owners: []
 priority: medium
 effort: l
@@ -16,11 +16,9 @@ blocked_by: []
 links:
 - logbook/2026-11-27-gravity-vector-default-on.md
 - logbook/2026-11-29-plumb-line-gravity-vector.md
+- logbook/2026-11-30-sitting-debrief.md
 parent: learner-generalisation
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-11-28'
-night_skip_note: Gravity vector default on since 2026-11-27; its Sitting section checks the plumb lines and flies equal on and off arms.
 ---
 
 Kinematic-calibration acceptance was never finished.
@@ -72,6 +70,11 @@ Offline, 1,139 free flights from six Sittings (2026-09-29 to 2026-11-22). Output
   - (sheet 2026-11-27-robot, step 19) [derived: Plumb lines: no data (step 12 skipped). Vector on from 14:01:33: 94 of 96 caught against 17 of 18 off; landing rms 29.0 mm on against 29.2 mm over 728 earlier vector-off Columns Throws; re-aims per Catch 1.31 on, 1.47 off today, 1.28 historical.
   - Recorded landing error mean 6.4 mm over Throws 31 to 50 and 1.6 mm over Throws 51 to 90, against about 20 mm sd per axis: below 2 mm by Throw 40 is not shown.]
 
+## Sitting result (2026-11-30 22:03)
+
+- verdict: pass
+- notes: Observationally, this is definitely quite a bit worse than the Step 19 Attempts. Seemed much more aggressive and jerky, and the catches seemed less smooth. (sheet 2026-11-30-robot, step 20) [derived: Owner flipped the derived verdict to pass at the confirmation (the owner treats the 0.03 mrad and 0.06 re-aim misses as noise). Launch 2 read (7.2, 17.4), 0.64 mrad off, and the accepted (8.2, 17.8) is 0.53 mrad off, against a 0.5 band (launch log 2026-11-30-19-47-17 lines 219, 362); the offline tool on launch 1's bag reads (6.8, 17.1), 0.69 mrad off. The Tracker applied the vector at the accept (line 363). Vector on (step 19): 79 of 81 Catches, 1.04 installed re-aims per Catch. Vector off (step 20): 44 of 49, 0.98. Catches are not worse with it on; re-aims are 0.06 higher. Both misses are marginal and the arms are confounded (8 against 3 Attempts, Feed misses, one LANE_REFUSED).]
+
 ## Progress
 
 - 2026-11-26: Offline gravity fit done: the Mocap frame is tilted 0.55 deg from gravity and the Fit lands (-8, -21) mm off early, (-3, -11) mm at the end. Fix proposed as a config gravity vector, waiting on the owner (detail below).
@@ -84,3 +87,4 @@ Offline, 1,139 free flights from six Sittings (2026-09-29 to 2026-11-22). Output
 - 2026-11-29: Plumb line finder, launch-time accept process and offline bag tool built (logbook 2026-11-29-plumb-line-gravity-vector); tested on synthetic data only, not run on real data or the Jetson gate. Sitting section rewritten around it.
 - 2026-11-30: Sitting 2026-11-29 23:35 (107 s, line still): ball_tracker_node died at start-up on the plumb parameter (fixed, logbook 2026-11-29-plumb-line-first-real-data) and the finder never matched the bracket, whose M3 marker is 2.65 mm from the CAD in plane.
 - 2026-11-30: Template now follows the bracket as built, M1 and M2 trusted (owner; logbook 2026-11-30-plumb-line-as-built-template): the same bag reads (13.3, 19.0) mm/s^2 in 32051 of 32051 frames, PENDING, 7.2 mrad from (43.0, 83.0). Owner: QTM was recalibrated in the last few days, so the old pass line is void; Sitting section rewritten. GUI Plumb Line layer added.
+- 2026-11-30: Passed at the Sitting of 2026-11-30 (owner flipped a marginal fail to pass): plumb vector (8.2, 17.8) mm/s^2 accepted and applied, 0.53 mrad from the 2026-11-29 reference. Vector on 79 of 81 Catches, off 44 of 49; re-aims per Catch 1.04 on, 0.98 off. Launch-to-launch reads vary from (6.8, 17.1) to (11.1, 17.6). The config default is still (43.0, 83.0) until a launch loads the accepted record.

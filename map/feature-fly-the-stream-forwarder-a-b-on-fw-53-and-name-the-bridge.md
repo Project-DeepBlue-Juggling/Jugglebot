@@ -4,7 +4,7 @@ kind: feature
 title: Fly the stream forwarder A/B on FW 53 and name the bridge stall
 status: inbox
 created: '2026-11-29'
-updated: '2026-11-28T18:16:52Z'
+updated: '2026-11-30T11:05:52Z'
 owners: []
 priority: high
 effort: s
@@ -15,6 +15,7 @@ area: can-bridge
 blocked_by: []
 links:
 - plans/active/stream-delivery-contract.md
+- logbook/2026-11-30-sitting-debrief.md
 parent: stream-delivery-no-attempt-lost-to-a-host-delay
 filed_by: claude
 ---
@@ -35,3 +36,7 @@ Expected with the forwarder on, on FW 53: the firmware sequence-gap count climbs
 - pass: in arm B no `forwarder loop stall` line reports a gap above 25 ms, and no firmware STOP inside an Attempt follows a forwarder gap; arm A records at least one `setpoint loop stall` line above 30 ms with a stack dump under temp/logs, or the comparison is inconclusive and arm A is flown longer.
 - record: both launch log paths; per arm the Attempt minutes and the counts of `setpoint loop stall` or `forwarder loop stall` lines (with sizes), drain drops, firmware STOPs and Hand MAX_DEVIATION latches; in arm B the `fwd_lat_min_ms`, `fwd_lat_p50_ms`, `fwd_lat_max_ms` and `fwd_sched` values from /link_status; the stall dump files written.
 - minutes: 45
+
+## Progress
+
+- 2026-11-30: Sitting of 2026-11-30 lead: bridge stalls start on mocap_node's 1 Hz timer phase (120 of 709 starts at x.70 s in launch 2; the peak moves with that timer in launch 3). Add a stall-phase histogram per arm to the A/B.

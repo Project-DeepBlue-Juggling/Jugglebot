@@ -4,7 +4,7 @@ kind: bug
 title: 'A Catch re-aim that passes every Leg limit can lift a Leg off the Base: the gate checks along-Leg motion, not the load at the Base joint'
 status: in_progress
 created: '2026-11-29'
-updated: '2026-11-29T03:56:20Z'
+updated: '2026-11-30T11:06:18Z'
 owners:
 - night-shift
 priority: high
@@ -18,6 +18,7 @@ blocked_by: []
 links:
 - bug-two-ball-columns-runs-end-on-a-missed-catch-of-ball-2-with
 - logbook/2026-11-28-sitting-debrief-evening.md
+- logbook/2026-11-30-sitting-debrief.md
 parent: learner-generalisation
 filed_by: claude
 ---
@@ -63,7 +64,13 @@ A Catch re-aim installed late can lift a Leg off its Base joint although it pass
 - record: caught of thrown and the end code per Attempt, anything heard or seen at the Leg base joints.
 - minutes: 15
 
+## Sitting result (2026-11-30 22:03)
+
+- verdict: inconclusive
+- notes: (sheet 2026-11-30-robot, step 19) [derived: Log clause met: step 19 planned Leg acceleration at most 4758 mm/s^2 over 185 installed Catches (launch log 2026-11-30-19-47-17 line 5088); launch 3 at most 4815 mm/s^2; over-limit asks were refused, not installed. The joint clause has no record for step 19, and in launch 3 Attempt 3 (same code, same 15 mm authority) the owner saw Leg 2 almost separate with planned acceleration only 3 to 6 points above the other Attempts (Leg 2 peak 13.8 A). The 5200 bar does not separate that Attempt from the rest.]
+
 ## Progress
 
 - 2026-11-29: Night Shift 2026-11-29: held on night-shift/2026-11-29-BUG-163: authority 15 mm refused above at nomination, Leg acc 4500 in config; (f) config and (c) robot; admissible box not re-swept, no audit or gate; unblocked by a day Session merge, then the Sitting
 - 2026-11-29: Day Session 2026-11-29 landed authority 15 bounded at 15 and Leg acceleration 5200 on main; the Night Shift branch night-shift/2026-11-29-BUG-163 (Leg acc 4500) is superseded and must not be flown; the owner or the next Night Shift deletes it
+- 2026-11-30: Flown at the Sitting of 2026-11-30 on main, verdict unresolved: planned Leg acceleration at most 4758 mm/s^2 (step 19) and 4815 (launch 3), yet in launch 3 Attempt 3 the owner saw Leg 2 almost separate (Leg 2 peak 13.8 A, 14 outward-clamped re-aims). The 5200 bar does not separate that Attempt from the others, which supports this Item's point that the gate needs the Base joint load. The held branch was not flown.
