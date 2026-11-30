@@ -2,9 +2,9 @@
 id: FEAT-74
 kind: feature
 title: A Cup solver in the tilted frame, so a human Throw can be Caught with the Platform tilted toward the thrower
-status: inbox
+status: in_progress
 created: '2026-12-01'
-updated: '2026-11-30T14:14:22Z'
+updated: '2026-11-30T23:27:06Z'
 owners: []
 priority: medium
 effort: l
@@ -31,3 +31,8 @@ Over the 17 reachable lobs of 2026-11-30 at the live limits (sim/human_catch_gat
 What is asked: a Cup QP posed in the tilted frame (cup = Platform + stroke x axis, Platform lateral free), so the tilt costs no Leg jerk. Estimated at one design unit and one build unit.
 
 Before any tilt is wired to the node, six goal exits must level the Platform before Stow (normal end, cancel, HC_RETURN_UNSCHEDULABLE, a refused lob ending the Attempt, a lane or Guard fault, node shutdown); the last two cannot be levelled by software, so Stow and Homing must refuse or level first.
+
+## Progress
+
+- 2026-12-01: Design landed: plans/active/tilted-frame-cup-solver.md. P1 built (sim only): at 4 and 8 deg the tilted frame plans 13 of 17 lobs at a median Leg jerk of 66k and 63k mm/s^3 (level 15 at 99k). It loses the two long lobs 469 and 532 on Leg acceleration when leaning toward the thrower.
+- 2026-12-01: P5 probe (tools/probes/stow_from_tilt.py): Stow from a Tilt of up to 12 deg keeps the Tilt within 0.4 deg at the wait Site, peak rate 35 deg/s against 11 Level. Kinematic only: no Leg loads. Owner decisions D1 to D7 are open in the plan; nothing tilted is on the wire.
