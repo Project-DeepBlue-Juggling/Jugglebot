@@ -236,26 +236,42 @@ def test_newest_only_drain_counts_drop(rig):
     rig.fp.send(MSG_LINK, allowed=True)
     rig.fp.send(MSG_ENABLE)
     rig.wait_stats(lambda s: s['enabled'] and s['link_allowed'])
-    # Make two frames wait: stop the child's loop with SIGSTOP, publish two, resume.
+    # Make two frames wait: stop the child with SIGSTOP, publish two, resume.
+    # BUG-164: SIGSTOP freezes the WHOLE child, its ZMQ I/O thread included, so nothing
+    # reaches the SUB queue while it is stopped (the pair waits in the kernel's TCP
+    # buffer). After SIGCONT the I/O thread hands the frames over while the main loop
+    # may already be draining, and under load (seen once, load average 19-23) the loop
+    # forwards the older frame before the newer one is queued: two frames out, in order,
+    # no drop counted, which the forwarder may legitimately do. So the round is repeated
+    # until the counted outcome appears (at most 5 rounds; one round sufficed in every
+    # run seen unloaded), and every round must forward its newest frame LAST.
     import signal
-    os.kill(rig.fp.pid, signal.SIGSTOP)
-    try:
-        time.sleep(0.05)
-        rig.publish(_cmd(201, 0.2))
-        rig.publish(_cmd(202, 0.21))
-        time.sleep(0.1)                      # let the TCP data land in the SUB queue
-    finally:
-        os.kill(rig.fp.pid, signal.SIGCONT)
-    frames = rig.recv_frames(1.0)
-    s = rig.wait_stats(lambda s: s['dropped_total'] >= 1)
-    # The newest (202) is what was forwarded; 201 was the drop (the HWM may also have
-    # discarded the older one inside ZMQ, in which case no drop is counted and only
-    # one frame went out: accept only the counted outcome).
-    assert len(frames) == 1
-    _, _, sp = _decode(frames[0])
-    assert sp.u0[0] == pytest.approx(0.21, abs=1e-6)
-    assert s['last_drop']['seq_last'] == 201 and s['last_drop']['n'] == 1
-    assert s['last_drop']['fwd_seq'] == 202
+    counted = None
+    for r in range(5):
+        before = rig.wait_stats(lambda s: True)['dropped_total']
+        old_seq, new_seq = 201 + 2 * r, 202 + 2 * r
+        new_u = 0.21 + 0.02 * r
+        os.kill(rig.fp.pid, signal.SIGSTOP)
+        try:
+            time.sleep(0.05)
+            rig.publish(_cmd(old_seq, new_u - 0.01))
+            rig.publish(_cmd(new_seq, new_u))
+            time.sleep(0.1)                  # the pair is in the kernel buffer, not yet in ZMQ
+        finally:
+            os.kill(rig.fp.pid, signal.SIGCONT)
+        frames = rig.recv_frames(1.0)
+        assert 1 <= len(frames) <= 2
+        _, _, sp = _decode(frames[-1])
+        assert sp.u0[0] == pytest.approx(new_u, abs=1e-6)   # the newest is what went out last
+        if len(frames) == 1:
+            # one frame out: the older was drained and counted (the HWM of 2 cannot have
+            # discarded it inside ZMQ, so an uncounted single frame fails here)
+            counted = (rig.wait_stats(lambda s: s['dropped_total'] > before), old_seq, new_seq)
+            break
+    assert counted is not None, 'no round of 5 left both frames waiting together'
+    s, old_seq, new_seq = counted
+    assert s['last_drop']['seq_last'] == old_seq and s['last_drop']['n'] == 1
+    assert s['last_drop']['fwd_seq'] == new_seq
     assert s['last_drop']['lag_ms'] is not None
 
 
