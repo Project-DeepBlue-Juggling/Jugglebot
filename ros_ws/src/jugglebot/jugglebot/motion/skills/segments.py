@@ -176,9 +176,23 @@ class CatchTerminal:
     #: rest of the window untouched.  ``None`` (every pre-R5 catch) keeps the
     #: auto-banked receive tilt.  Mutually exclusive with ``hold_tilt``.
     receive_tilt: Optional[Tuple[float, float]] = None
+    #: The attitude (rx, ry) rad a STANDALONE catch holds constant from its
+    #: seed through its rest terminal while the cup translates freely —
+    #: ``unified_cycle.CycleGoals.fixed_tilt`` unchanged (the human_catch
+    #: pre-tilt, IDEA-16).  The seed must already rest AT it (the pre-tilted
+    #: wait REST); the rest site is the cup's own, NOT a held-axis point.
+    #: ``None`` changes nothing.  Excludes ``hold_tilt``, ``receive_tilt``
+    #: and ``then_throw``.
+    fixed_tilt: Optional[Tuple[float, float]] = None
 
     def __post_init__(self):
         object.__setattr__(self, 'landing_mm', _vec3(self.landing_mm, 'landing_mm'))
+        if self.fixed_tilt is not None and (
+                self.hold_tilt is not None or self.receive_tilt is not None
+                or self.then_throw is not None):
+            raise ValueError('fixed_tilt is a standalone catch\'s whole '
+                             'attitude: it excludes hold_tilt, receive_tilt '
+                             'and then_throw')
         object.__setattr__(self, 'landing_vel_mm_s',
                             _vec3(self.landing_vel_mm_s, 'landing_vel_mm_s'))
         object.__setattr__(self, 'rest_site_mm',
@@ -429,6 +443,7 @@ def _plan_catch(seed, terminal: CatchTerminal, cfg: SegmentConfig,
                           settle_site_mm=terminal.rest_site_mm,
                           hold_tilt=terminal.hold_tilt,
                           receive_tilt=terminal.receive_tilt,
+                          fixed_tilt=terminal.fixed_tilt,
                           hold_platform_knots=_hold_knots(cfg, seed))
     plan, meta = uc.plan_landing(goals, seed, limits, geom,
                                  warm_start=warm_start)

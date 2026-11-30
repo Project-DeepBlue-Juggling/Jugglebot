@@ -354,6 +354,24 @@ CUP_CONTACT_WINDOW_LEAD_S = float(hw.JB_TRAJ_CUP_CONTACT_WINDOW_LEAD_S)
 #: P1b).
 RESEND_PINNED_BUDGET_FLOOR_S = LEAD_S - WIRE_READ_KNOTS * float(hw.JB_TRAJ_KNOT_DT_S)
 
+#: The least time a SECOND re-aim of one CATCH (a re-solve asked after an
+#: earlier re-aim of the same catch was installed) must leave between its
+#: splice and the touch-down.  Below it the re-send is declined BEFORE the
+#: solve (``SECOND-WINDOW``, :meth:`SkillExecutor._resend_live_catch`).
+#: MEASURED (BUG-75, every launch log of 2026-11, 120 logs, 1,795 second
+#: re-solves; ``tools/probes/late_reaim/second_reaim_window.py``): with under
+#: 0.20 s left 18 were installed and 228 refused (INFEASIBLE,
+#: WINDOW_TOO_SHORT, LIMIT_JERK: the Hand is already moving on the first
+#: re-aim and has no runway to the contact floor); with 0.26 s or more,
+#: 1,227 installed and 48 refused.  A refused second re-aim leaves the Hand on the
+#: first one, exactly what this decline does, so the fence changes no flown
+#: trajectory except for the 7 % it turns away that would have installed;
+#: what it saves is a 40-130 ms solve that could only refuse, near a Catch.
+#: Owner decision 2026-11-29 (TKT-113 option 1).  FIRST re-aims are not
+#: fenced here: they keep CONTACT-WINDOW and MIN_WINDOW.  The BUMP route has
+#: its own freeze (:data:`bump.BUMP_FREEZE_LEAD_S`) and never reaches this.
+RESEND_SECOND_MIN_WINDOW_S = 0.20
+
 #: How long an UNDISPATCHED CATCH is willing to wait for its own ball to show
 #: up on the tracker before the attempt ends ``NO_LANDING`` (owner decision
 #: 2026-09-13, "wait for landing" -- a single-site self-toss's catch has no
@@ -422,9 +440,24 @@ AIM_SCHEDULE_LEARNED = 'schedule:learned'
 #: drift from it (``skill_node`` imports rclpy, so it cannot import this).
 LAUNCH_LATERAL_AUTHORITY_MM = {
     'learner_lateral_authority_mm': 30.0,
-    'catch_outward_authority_mm': 10.0,
+    'catch_outward_authority_mm': 15.0,
     'catch_inward_authority_mm': 35.0,
 }
+
+#: The largest ``catch_outward_authority_mm`` the robot may fly (mm); also the
+#: launch default above (owner decision 2026-11-29, BUG-78). Evidence, the
+#: Sittings of 2026-11-28: 15 mm flew 8 Columns Attempts cleanly (realized Leg
+#: acceleration at most 4394 mm/s^2); in the EVENING Sitting at 25 mm a late
+#: RESEND re-aim (21.5 mm outward, 0.567 s before contact) that passed every
+#: limit (5015 of 8000 mm/s^2) lifted Leg 1 off its Base joint. Nothing on the
+#: plan checks Leg tension or Base-joint load, so the outward authority itself
+#: is bounded. ``skill_node`` refuses a larger value three ways: a ``ros2 param
+#: set`` above it is not applied, the nomination (goal accept and
+#: ``skills/nominate``) refuses by name (:func:`nominate.outward_authority_
+#: refusal`), and the executor builds clamp to it with an ERROR (a launch
+#: override bypasses the set callback; an Attempt in progress is never ended
+#: over it). Raising it is an owner decision with flight evidence.
+CATCH_OUTWARD_AUTHORITY_MAX_MM = 15.0
 
 
 def _aim_dependent_refusal(code) -> bool:
@@ -2280,19 +2313,28 @@ def check_segment(record: Optional[PlanRecord],
             _terminal_on_segment_clock(kind, terminal, org.t_origin),
             cfg, limits, geom, warm_start=warm_start)
     except uc.CycleInfeasible as exc:
-        return CheckResult(False, exc.code, exc.outcome(),
-                           adm.margin(exc.report, gate_limits), 0.0)
+        m_exc = adm.margin(exc.report, gate_limits)
+        return CheckResult(
+            False, exc.code,
+            exc.outcome() + ('' if exc.report is None else (
+                adm.BINDING_TAG + adm.binding_detail(exc.report, gate_limits)
+                + ']')),
+            m_exc, 0.0)
     except ValueError as exc:
         return CheckResult(False, UNREACHABLE, str(exc), nan, 0.0)
     m = adm.margin(seg.meta.report, gate_limits)
+    # BUG-170: a margin refusal names its limiting quantity (log text only;
+    # nothing is computed on the passing path).
+    binding = ('' if not m < 0.0 else adm.BINDING_TAG + adm.binding_detail(
+        seg.meta.report, gate_limits) + ']')
     if org.fresh:
         origin = 'a fresh origin'
     else:
         origin = 'the splice at knot %d%s' % (
             org.k_s, ' (post-release)' if org.post_release else '')
     return CheckResult(True, 'OK',
-                       CHECK_OK_PREFIX + '%s from %s: margin %.3f' % (
-                           kind, origin, m),
+                       CHECK_OK_PREFIX + '%s from %s: margin %.3f%s' % (
+                           kind, origin, m, binding),
                        m, float(seg.meta.plan_wall_s))
 
 
@@ -3537,8 +3579,8 @@ class SkillExecutor:
                            else ' passed m=%.3f' % (v.margin,))
         uxy = np.asarray(res.u[0], dtype=float).reshape(2)
         final = res.verdicts[-1] if res.how == 'stepped' else res.verdicts[1]
-        return (head + ' refused %s m=%.3f -> %s (%+.1f, %+.1f) mm apex %.3f '
-                'm=%.3f' % (v.code, v.margin,
+        return (head + ' refused %s m=%.3f%s -> %s (%+.1f, %+.1f) mm apex '
+                '%.3f m=%.3f' % (v.code, v.margin, adm._why(v),
                             'stepped to' if res.how == 'stepped'
                             else 'model command',
                             uxy[0] * 1e3, uxy[1] * 1e3, float(res.u[1]),
@@ -3985,7 +4027,8 @@ class SkillExecutor:
                              t_land_s=float(landing.t_land_abs_s),
                              rest_site_mm=self._catch_rest_mm(skill, landing),
                              then_throw=then, hold_tilt=skill.hold_tilt,
-                             receive_tilt=skill.receive_tilt)
+                             receive_tilt=skill.receive_tilt,
+                             fixed_tilt=skill.fixed_tilt)
 
     def _forward_model_xy(self, x, y_d_si,
                           ctx: Optional['lrn.ThrowContext'] = None):
@@ -4509,7 +4552,8 @@ class SkillExecutor:
                              t_land_s=float(landing.t_land_abs_s),
                              rest_site_mm=rest_mm, then_throw=then_throw,
                              hold_tilt=skill.hold_tilt,
-                             receive_tilt=skill.receive_tilt)
+                             receive_tilt=skill.receive_tilt,
+                             fixed_tilt=skill.fixed_tilt)
 
     def _rest_terminal(self, skill: Skill) -> RestTerminal:
         """A REST's terminal. ``rest_site_mm`` / ``tilt`` / ``holds_ball``
@@ -5305,6 +5349,8 @@ class SkillExecutor:
             lines.extend(self._advance_fault_settle(t_abs_s))
         if self.attempt_ended:
             lines.extend(self._advance_closing(t_abs_s))
+        if self.attempt_ended and self.observations is not None:
+            self._confirm_releases_after_end(t_abs_s)
         lines.extend(self._advance_outcomes(t_abs_s))
         return lines
 
@@ -5426,7 +5472,7 @@ class SkillExecutor:
         if ls.kind == REST:
             tilt = ls.rest_tilt
         elif ls.kind == CATCH and ls.then_throw is None:
-            tilt = ls.hold_tilt
+            tilt = ls.hold_tilt if ls.fixed_tilt is None else ls.fixed_tilt
         else:
             return
         if not self._tilted(tilt):
@@ -6844,6 +6890,50 @@ class SkillExecutor:
         self._pending_catches = remaining
         return lines
 
+    def _look_for_release(self, pend: _PendingOutcome, t_abs_s: float,
+                          lines: List[str]) -> None:
+        """One tick of release evidence for ``pend`` (sets ``seated_seen`` /
+        ``release_confirmed``); the rules are
+        :meth:`_advance_release_evidence`'s docstring. Factored out so the
+        same evidence keeps being read AFTER the attempt has ended
+        (:meth:`_confirm_releases_after_end`, BUG-167)."""
+        if self.observer is not None:
+            ev = self.observer(pend.ball_id, t_abs_s)
+            if (ev == bp.EVIDENCE_SEATED
+                    and t_abs_s <= pend.t_release_s + RELEASE_SEAT_EPS_S):
+                pend.seated_seen = True
+            elif ev == bp.EVIDENCE_EMPTY:
+                if t_abs_s < pend.t_release_s:
+                    pend.seated_seen = False
+                elif pend.seated_seen:
+                    pend.release_confirmed = True
+        if (not pend.release_confirmed and self.tracker is not None
+                and t_abs_s >= pend.t_release_s):
+            landing = self.tracker(pend.ball_id)
+            if (landing is not None
+                    and bool(getattr(landing, 'from_fit', False))):
+                # The association gate subsumes the old RELEASE_FIT_TOL_S
+                # check: after release, inside the landing-time band, inside
+                # the identity bound.
+                landing, _refusal = self._release_landing(
+                    pend, landing, lines, band_cap_s=RELEASE_FIT_TOL_S)
+                if landing is not None:
+                    pend.release_confirmed = True
+
+    def _confirm_releases_after_end(self, t_abs_s: float) -> None:
+        """BUG-167: keep reading release evidence for the pending rows once
+        the attempt has ended. :meth:`_advance_release_evidence` stops with
+        the attempt, so a Throw dispatched before a LANE_REFUSED / fault end
+        but scheduled to release after it (the Hand held, nothing thrown)
+        never confirmed, yet its row still finalised and read the cup, which
+        still holds the previous ball, as a Catch. This only ever SETS
+        ``release_confirmed`` (never aborts, never drops): the verdict is in
+        :meth:`_finalise_outcome`."""
+        scratch: List[str] = []
+        for pend in self._pending_outcomes:
+            if not pend.release_confirmed:
+                self._look_for_release(pend, t_abs_s, scratch)
+
     def _advance_release_evidence(self, t_abs_s: float) -> List[str]:
         """Confirm every accepted release actually left the hand (PORT@R3,
         INVARIANTS.md § 8 ``ABORTED_NO_RELEASE``) -- called each tick from
@@ -6889,30 +6979,7 @@ class SkillExecutor:
         remaining = []
         for pend in self._pending_outcomes:
             if not pend.release_confirmed:
-                if self.observer is not None:
-                    ev = self.observer(pend.ball_id, t_abs_s)
-                    if (ev == bp.EVIDENCE_SEATED
-                            and t_abs_s <= pend.t_release_s
-                                       + RELEASE_SEAT_EPS_S):
-                        pend.seated_seen = True
-                    elif ev == bp.EVIDENCE_EMPTY:
-                        if t_abs_s < pend.t_release_s:
-                            pend.seated_seen = False
-                        elif pend.seated_seen:
-                            pend.release_confirmed = True
-                if (not pend.release_confirmed and self.tracker is not None
-                        and t_abs_s >= pend.t_release_s):
-                    landing = self.tracker(pend.ball_id)
-                    if (landing is not None
-                            and bool(getattr(landing, 'from_fit', False))):
-                        # The association gate subsumes the old
-                        # RELEASE_FIT_TOL_S check: after release, inside
-                        # the landing-time band, inside the identity bound.
-                        landing, _refusal = self._release_landing(
-                            pend, landing, lines,
-                            band_cap_s=RELEASE_FIT_TOL_S)
-                        if landing is not None:
-                            pend.release_confirmed = True
+                self._look_for_release(pend, t_abs_s, lines)
             if (not pend.release_confirmed
                     and t_abs_s >= pend.t_release_s + RELEASE_GRACE_S):
                 survivor = self._survivor_catch(pend.ball_id)
@@ -7513,6 +7580,16 @@ class SkillExecutor:
         memory.Experience`, or drop it — a blind flight teaches the memory
         nothing (plan § 2.5 step 6)."""
         u_apex = float(pend.u[2])
+        if (self.attempt_ended and self.observations is not None
+                and not pend.release_confirmed and pend.best_landing is None):
+            # BUG-167: the attempt ended before this Throw released and
+            # nothing shows it flew (no cup EMPTY after SEATED, no fitted
+            # landing): it never left the Hand. Not a Throw -- no report (so
+            # no Catch, no drop, no ledger row), no Memory row.
+            return ['%.3f OUTCOME %s: throw %d/%d never released (the '
+                    'attempt ended first) -- not counted, no row'
+                    % (finalise_at, ball_label(pend.ball_id), pend.throw_no,
+                       self.n_throws)]
         self._last_flight[pend.ball_id] = pend
         if pend.best_landing is None:
             if pend.rejected_reason:
@@ -7709,7 +7786,11 @@ class SkillExecutor:
         to the cliff (it would be refused ``SPLICE_TOO_LATE`` and spend the catch's
         only re-aim).  After the snap band the raw path is unchanged.
 
-        Six fences, one physical fact each (the sixth, 2026-09-20: a refused
+        A seventh, 2026-11-29 (BUG-75): a SECOND re-aim with under
+        :data:`RESEND_SECOND_MIN_WINDOW_S` left after its splice is declined
+        before the solve (``SECOND-WINDOW``, non-terminal).
+
+        The six older fences, one physical fact each (the sixth, 2026-09-20: a refused
         re-solve ends re-aiming for that catch -- see the refused branch). Two are TIMING and unchanged
         since 2026-09-12: nothing is re-sent inside :attr:`catch_freeze_s` of
         touch-down (the hand is already decelerating into the ball and a
@@ -7808,6 +7889,17 @@ class SkillExecutor:
         if t_s >= float(clamped.t_land_abs_s) - CUP_CONTACT_WINDOW_LEAD_S:
             return clamp_lines + self._resend_declined(
                 t_abs_s, idx, 'CONTACT-WINDOW', moved_mm, moved_s, dir_xy)
+        # SECOND-WINDOW (non-terminal, BUG-75): a re-aim asked after one was
+        # already installed for this catch, with under
+        # RESEND_SECOND_MIN_WINDOW_S between its splice and the touch-down,
+        # was refused 228 times in 246 in the 2026-11 logs.  Decline it
+        # before the solve; the Hand stays on the installed re-aim, as it
+        # does after a refusal.  No cap count, no installer call.
+        if (self._resend_counts.get(idx, 0) >= 1
+                and float(clamped.t_land_abs_s) - t_s
+                < RESEND_SECOND_MIN_WINDOW_S - 1e-12):
+            return clamp_lines + self._resend_declined(
+                t_abs_s, idx, 'SECOND-WINDOW', moved_mm, moved_s, dir_xy)
         # PINNED-BUDGET (non-terminal): a SNAPPED re-send splices at the
         # release knot, so its solve budget is the time left to the cliff
         # (the last instant an install still beats the wire to that knot),

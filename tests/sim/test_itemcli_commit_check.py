@@ -108,9 +108,17 @@ def test_leaving_inbox_unrated_is_refused(repo, capsys):
 
 
 def test_over_long_progress_line_is_refused(repo, capsys):
-    err = _refused(repo, capsys, "item", "set-status", "bug-b", "in_progress", "--owner", "al",
-                   "--note", "word " * 100, "--commit", "--no-push")
-    assert "[readability]" in err
+    # Since 2026-12-01 the over-cap note is refused BEFORE the write (so --no-commit is
+    # covered too): same exit code and tag as the commit check, but nothing is left in
+    # the working tree.
+    head = _git(repo, "rev-parse", "HEAD")
+    before = (repo / "map" / "bug-b.md").read_text()
+    assert _run(repo, "item", "set-status", "bug-b", "in_progress", "--owner", "al",
+                "--note", "word " * 100, "--commit", "--no-push") == 4
+    err = capsys.readouterr().err
+    assert "[readability]" in err and "cap 400" in err
+    assert _git(repo, "rev-parse", "HEAD") == head
+    assert (repo / "map" / "bug-b.md").read_text() == before
 
 
 def test_avoid_word_is_refused(repo, capsys):

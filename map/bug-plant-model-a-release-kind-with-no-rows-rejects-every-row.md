@@ -4,7 +4,7 @@ kind: bug
 title: 'Plant model: a release kind with no rows rejects every row more than about 120 mm off its prior, so a cold carried kind cannot learn the oval''s 179 mm offset'
 status: complete
 created: '2026-11-28'
-updated: '2026-11-28T16:17:51Z'
+updated: '2026-11-28T18:29:51Z'
 owners: []
 priority: low
 effort: s
@@ -35,3 +35,7 @@ A release kind at its prior measures the plant model's 100 mm lateral gate again
 3. A widening term on the lateral gate like the Apex gate's; alone it reaches only about 112 to 127 mm.
 
 Any of these moves the model command, which the Learner's 30 mm cap does not bound, so it needs a replay. It matters only when the oval flies on a cold carried kind. Found at the BUG-138 merge, `logbook/2026-11-26-plant-model-lateral-law-per-release-kind.md`.
+
+## Progress
+
+- 2026-11-29: Night Shift 2026-11-29: held on night-shift/2026-11-29-BUG-153: run-length recovery built per TKT-102, live Memory replay unchanged, 0 findings open; gate not finished behind a day Session's test runs; unblocked by the next night's gate

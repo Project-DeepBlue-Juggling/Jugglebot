@@ -2,9 +2,9 @@
 id: TKT-111
 kind: ticket
 title: 'BUG-155: keep the nominate-first step with a warning, nominate a bounded prefix at the goal accept, or split the flight rungs across processes?'
-status: open
+status: complete
 created: '2026-11-29'
-updated: '2026-11-28T16:26:38Z'
+updated: '2026-11-28T23:37:46Z'
 owners: []
 priority: low
 effort: xs
@@ -31,3 +31,9 @@ BUG-155: the goal accept nominates the whole Attempt inside the goal callback. A
 1: the next night builds the WARN and merges it if the gate says MERGE. 2: the next night builds it with a replay of the 38-Throw case and holds it for a Sitting. 3: the Item waits for your design Session.
 
 Recommendation: 1 until JP-11 has flown, because the nominate-first step already makes the accept instant and a prefix nomination changes the accept every Attempt depends on.
+
+## Answer
+
+Why does this take so long? Is the 38-to-74-throw time difference indicative of a highly non-linear increase in nomination time for longer Attempts, or was that more just box load?
+
+Either way, even 6 minutes is too long. Can't we take advantage of the cyclic nature of these patterns and just check one cycle? I'd like for nomination to never take more than 5 minutes.

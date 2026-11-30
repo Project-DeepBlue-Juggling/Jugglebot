@@ -248,3 +248,31 @@ def test_runbook_page_current():
     with open(os.path.join(REPO, "docs", "runbook.md"), encoding="utf-8") as fh:
         assert fh.read() == sitting.render_runbook(REPO)
     assert gen_docs.write_docs(REPO, check=True) == []
+
+
+# --- long Sitting result notes stay readable (sheet-close-readable-results) ---------------
+
+_SENT = "The Hand dropped the Ball at the Site and the Leg 3 current rose to 21 A. "
+
+
+@pytest.mark.parametrize("notes", [
+    "short note (sheet s, step 3) [derived: ok]",
+    _SENT * 12 + "(sheet s, step 3) [derived: " + "x" * 50 + "]",
+    "word " * 300,                             # one sentence over the cap: cut at a word boundary
+    ("clause one, " * 80).rstrip(", ") + ".",  # one sentence cut at a clause boundary
+    "y" * 1300,                                # no boundary at all: hard cut, still no text lost
+])
+def test_sitting_result_notes_round_trip_and_readable(notes):
+    from mapkit.items import readability_violations
+    body = sitting.append_sitting_result("## Why\n\ntext\n", "2026-11-30", "pass", notes, time="10:00")
+    assert readability_violations(body) == []
+    (r,) = sitting.parse_sitting_results(body)
+    assert r["notes"].replace(" ", "") == notes.replace(" ", "")
+    assert r["verdict"] == "pass"
+
+
+def test_short_notes_stay_one_line_and_long_split():
+    short = sitting.append_sitting_result("", "2026-11-30", "pass", "fine")
+    assert "- notes: fine\n" in short
+    long = sitting.append_sitting_result("", "2026-11-30", "pass", _SENT * 12)
+    assert "- notes (split into bullets):\n  - " in long

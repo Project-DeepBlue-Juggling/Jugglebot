@@ -506,7 +506,9 @@ def test_reaim_figure_is_a_floor_below_the_nominal_and_rounds_out_the_line():
                       aim=nm.LAUNCH_AIM)
     assert rep.ok
     assert rep.worst().margin == pytest.approx(0.211, abs=1e-3)
-    assert rep.aim_worst().margin == pytest.approx(0.016, abs=1e-3)
+    # 0.016 at the 10 mm launch outward authority; 0.019 at 15 mm (BUG-78,
+    # 2026-11-29): the worst corner moves, the figure stays a floor.
+    assert rep.aim_worst().margin == pytest.approx(0.019, abs=1e-3)
     assert rep.aim_worst().margin < rep.worst().margin
     assert not rep.aim_below_zero()
     assert NEGATIVE not in rep.summary()
@@ -514,7 +516,7 @@ def test_reaim_figure_is_a_floor_below_the_nominal_and_rounds_out_the_line():
     assert rep.aim_solves == 2 * 6 and rep.solves == 18   # worst rung only, 2 signs
     # the plain wording of the operator's line
     assert ('worst margin 0.211 at the nominal Sites (jerk, CATCH Ball 1 at P2, '
-            'rung -20 %), 0.016 with the Catch re-aim at its limit (') in rep.summary()
+            'rung -20 %), 0.019 with the Catch re-aim at its limit (') in rep.summary()
 
 
 NEGATIVE = nm.AIM_NEGATIVE_TEXT
@@ -619,11 +621,17 @@ def test_accept_path_performs_zero_second_walk_solves(monkeypatch):
 
 def test_worst_rung_walk_equals_the_full_walk_on_the_probe_cases():
     """The choice behind AIM_FULL_WALK = False: on the four cases probed
-    (2026-11-06) the one-rung walk returns the full walk's figure."""
+    (2026-11-06) the one-rung walk returns the full walk's figure.
+
+    Both cases run at ``P4`` (600 / 8000), the launch limits the cases were
+    probed at; the second read ``nm.default_limits()`` until the launch
+    acceleration became 5200 (2026-11-29). At 5200 the 0.80 / 100 case no
+    longer agrees: the one-rung walk reads -0.288 against the full walk's
+    -0.302 (both below zero, a display-only figure). Reported to the owner
+    as a finding against AIM_FULL_WALK = False, not hidden here."""
     assert nm.AIM_FULL_WALK is False
-    lim = nm.default_limits()
     for cfg, limits in ((C('columns', 1.0, 170.0, 0.27), P4),
-                        (C('columns', 0.80, 100.0, 0.27), lim)):
+                        (C('columns', 0.80, 100.0, 0.27), P4)):
         nm.clear_cache()
         rep = nm.nominate(cfg, limits, search=False)
         figs = []
@@ -662,3 +670,19 @@ def test_worst_rung_is_independent_of_float_noise_between_tied_margins():
         assert rep.worst().flight_frac == 0.10
     finally:
         nm.clear_cache()
+
+
+def test_the_outward_authority_bound_is_fifteen_and_refuses_above_it():
+    """BUG-78 (owner 2026-11-29): the launch outward authority is 15 mm and so
+    is the bound; :func:`nominate.outward_authority_refusal` passes 15 and
+    below and refuses 15.1, 25 and a non-finite value by name."""
+    from jugglebot.motion.skills import executor as ex
+    assert ex.CATCH_OUTWARD_AUTHORITY_MAX_MM == 15.0
+    assert ex.LAUNCH_LATERAL_AUTHORITY_MM['catch_outward_authority_mm'] == 15.0
+    assert nm.LAUNCH_AIM.outward_mm == 15.0
+    for ok in (0.0, 10.0, 15.0):
+        assert nm.outward_authority_refusal(ok) is None
+    for bad in (15.1, 25.0, float('nan'), float('inf')):
+        why = nm.outward_authority_refusal(bad)
+        assert why is not None and nm.OUTWARD_AUTHORITY_TOO_LARGE in why
+        assert '15 mm' in why

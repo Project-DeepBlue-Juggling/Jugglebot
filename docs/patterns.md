@@ -30,7 +30,7 @@ All two-ball one-Hand Patterns share one timing identity: throws alternate every
 | JP-8 | Oval | - | 2 | each ball is caught at one Site and carried to the other inside the Dwell | destination | [two-ball-oval plan](https://github.com/Project-DeepBlue-Juggling/Jugglebot/blob/main/plans/active/two-ball-oval.md) |
 | JP-9 | High-low columns | `columns_highlow` | 2 | Columns with Ball 1 at Apex 1.05 m and Ball 2 at 0.95 m; the low ball holds longer | idea | [IDEA-10](https://github.com/Project-DeepBlue-Juggling/Jugglebot/blob/main/map/idea-jp-9-high-low-columns-ball-1-at-apex-1-05-m-ball-2-at-0-95-m.md) |
 | JP-10 | Turned columns | `columns_turned` | 2 | Columns with the Site pair at a fixed angle about +z (pose planner only) | flown | [IDEA-11](https://github.com/Project-DeepBlue-Juggling/Jugglebot/blob/main/map/idea-jp-10-turned-columns-the-columns-pair-at-fixed-angles-about.md) |
-| JP-11 | Rotating columns | - | 2 per Beat | the Site pair turns a few degrees every Beat | idea | [IDEA-12](https://github.com/Project-DeepBlue-Juggling/Jugglebot/blob/main/map/idea-jp-11-rotating-columns-the-pair-turns-a-few-degrees-every.md) |
+| JP-11 | Rotating columns | `columns_rotating` | 2 per Beat | the Site pair turns a few degrees every Beat | idea | [IDEA-12](https://github.com/Project-DeepBlue-Juggling/Jugglebot/blob/main/map/idea-jp-11-rotating-columns-the-pair-turns-a-few-degrees-every.md) |
 | JP-12 | Walking columns | - | 2 per Beat | the Site pair translates, across its axis today, along it at the P4 working point | unfiled | this page |
 | JP-13 | Rising and sinking columns | - | 2 per Beat | the whole Pattern rides the Platform up and down in z; the planes stay fixed to the Platform centroid | idea | [IDEA-13](https://github.com/Project-DeepBlue-Juggling/Jugglebot/blob/main/map/idea-jp-13-rising-and-sinking-columns-the-whole-pattern-rides-the.md) |
 | JP-14 | Centre and orbit | - | 1 + N | Ball 1 in a column at the centre, Ball 2 stepping around a circle of radius about 100 mm | idea | [IDEA-14](https://github.com/Project-DeepBlue-Juggling/Jugglebot/blob/main/map/idea-jp-14-centre-and-orbit-ball-1-in-a-column-ball-2-on-a-circle.md) |
@@ -48,6 +48,12 @@ All two-ball one-Hand Patterns share one timing identity: throws alternate every
 
 - JP-10 (IDEA-11): Rung accepted by the owner 2026-11-18. 45 deg flew 20/20 twice; 90 deg flew 20/20 and 19/19 at Apex 0.975 with no tilt-back on plant `turned90`, scatter inside the control bars. The outward first Throw of 2026-11-03 (BUG-63) has not recurred.
 - JP-5 (IDEA-9): flown 2026-11-20, 25/25 then 29/29 consecutive Catches.
+
+**Rung status, 2026-11-30 (JP-11 first flight, gate not met; stays *idea*).**
+
+- JP-11 (IDEA-12): first flown 2026-11-30 as `columns_rotating`. 5 deg per Beat: 26/27 and 13/14. 10 deg per Beat (the gate, 36 consecutive Catches): 7/8, then two Attempts ended LANE_REFUSED at about 7 and 18 real Catches (BUG-58 class, a Hand cover lapse after a bridge stall; the counted 9/9 and 21/21 include Throws that never flew, BUG-167). 20 deg per Beat: 10/12, 7/8, 3/5.
+- JP-10 (IDEA-11): 2026-11-30, no Attempt completed: 90 deg 0 of 5 (best 6/8), 45 deg 0 of 3 (best 14/15), with Ball Butler's Feed 38 mm short (BUG-160).
+- JP-17 (IDEA-16): `human_catch`, the one-Ball step toward it, first flew Armed 2026-11-30: 5 of 15 and 7 of 15 lobs Caught (gate 10); 10 lobs of the first goal landed outside the 0.150 m box and were refused with nothing moved.
 
 ## With a human partner
 

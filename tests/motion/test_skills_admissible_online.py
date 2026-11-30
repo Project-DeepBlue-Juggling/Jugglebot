@@ -215,6 +215,35 @@ def test_an_unevaluated_check_fails_closed_after_one_call():
     assert len(fn.calls) == 1
 
 
+def test_binding_detail_names_the_limiting_cell_with_value_and_limit():
+    """BUG-170: acceleration 95.5% of the 0.9 cap binds, not vel / jerk."""
+    text = adm.binding_detail(_Report(300.0, 7640.0, 1000.0), _Limits)
+    assert text.startswith('leg acceleration')
+    assert '7640' in text and '7200' in text and 'mm/s^2' in text
+    assert adm.binding_detail(_Report(560.0, 100.0, 100.0),
+                              _Limits).startswith('leg velocity')
+    assert adm.binding_detail(_Report(1.0, 1.0, 190000.0),
+                              _Limits).startswith('leg jerk')
+    assert adm.binding_detail(None, _Limits) == 'no gate report'
+
+
+def test_the_refusal_text_carries_the_binding_detail_and_nothing_else_moves():
+    why = 'binding leg acceleration, max over the 6 Legs: peak 7640 vs ...'
+    v = adm.CommandVerdict(False, -0.061, 'MARGIN', True, why)
+    v0 = adm.CommandVerdict(False, -0.026, 'MARGIN', True, why)
+    fn = _Script([(U_CAND, v), (U_MODEL, v0)])
+    with pytest.raises(adm.AdmissibleError) as ei:
+        adm.resolve_command(fn, U_CAND, U_MODEL)
+    assert str(ei.value).count(why) == 2 and '(margin -0.061, ' in str(ei.value)
+    assert len(fn.calls) == 2       # the tried candidates are unchanged
+    # a verdict with no detail prints exactly the pre-BUG-170 text
+    plain = adm.CommandVerdict(False, -0.061, 'MARGIN', True)
+    fn = _Script([(U_CAND, plain), (U_MODEL, plain)])
+    with pytest.raises(adm.AdmissibleError) as ei:
+        adm.resolve_command(fn, U_CAND, U_MODEL)
+    assert '(margin -0.061)' in str(ei.value)
+
+
 def test_a_refused_candidate_equal_to_the_model_raises_after_one_call():
     fn = _Script([(U_MODEL, adm.CommandVerdict(False, -0.05, 'MARGIN', True))])
     with pytest.raises(adm.AdmissibleError, match='MARGIN'):
