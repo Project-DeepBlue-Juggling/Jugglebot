@@ -213,3 +213,44 @@ def test_residual_of_a_level_cup_is_the_arrival_angle(lobs):
     v = lob.vel_mm_s
     angle = math.degrees(math.atan2(np.hypot(v[0], v[1]), -v[2]))
     assert g.residual_deg((0.0, 0.0), v) == pytest.approx(angle, abs=1e-6)
+
+
+# -- the Banking scale and ladder (IDEA-32 / TKT-119, 2026-12-01) ------------
+
+@pytest.fixture(scope='module')
+def ladder(lobs):
+    gate = g.HumanCatchGate(limits=g.SITTING_LIMITS, banking_ladder=True)
+    return {r.id: r for r in gate.run(lobs)}
+
+
+def test_the_ladder_off_is_one_full_banking_solve_per_lob(level):
+    for r in level.values():
+        assert len(r.tried) == 1 and r.tried[0][0] == 1.0
+        assert r.banking_scale == (1.0 if r.ok else None)
+
+
+def test_the_ladder_takes_lob_541_at_half_banking(ladder):
+    """541: full Banking LIMIT_JERK (264k on Leg 2, 0.10 s after touch-down),
+    half Banking plans (161.5k, the same peak as no Banking)."""
+    r = ladder[541]
+    assert [c for _s, c in r.tried] == ['LIMIT_JERK', 'OK']
+    assert r.banking_scale == 0.5 and r.peaks[2] <= 200000.0
+
+
+def test_the_ladder_keeps_full_banking_wherever_it_plans(level, ladder):
+    for i, r in level.items():
+        if r.ok:
+            assert ladder[i].banking_scale == 1.0
+            assert ladder[i].peaks == r.peaks
+        if r.code == 'SETTLE_SITE':     # no Banking changes it: one solve
+            assert ladder[i].tried == ((1.0, 'SETTLE_SITE'),)
+
+
+def test_no_banking_plans_541_too_at_less_leg_jerk(lobs, level):
+    off = {r.id: r for r in g.HumanCatchGate(limits=g.SITTING_LIMITS,
+                                             banking_scale=0.0).run(lobs)}
+    ok_on = {i for i, r in level.items() if r.ok}
+    ok_off = {i for i, r in off.items() if r.ok}
+    assert ok_off == ok_on | {541}
+    med = lambda rs, ids: float(np.median([rs[i].peaks[2] for i in ids]))  # noqa: E731
+    assert med(off, ok_on) < 0.85 * med(level, ok_on)

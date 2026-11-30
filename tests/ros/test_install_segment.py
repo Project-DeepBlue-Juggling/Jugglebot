@@ -1707,6 +1707,13 @@ _CATCH_WIRE_EXCLUDED = {
         '2026-10-02 receive_tilt class. Wiring it is the first step of any '
         'node unit that flies it.'
     ),
+    'banking_scale': (
+        'NOT wire-plumbed on purpose (IDEA-32, 2026-12-01): the human Catch '
+        'Banking scale / ladder is sim only (sim/human_catch_gate.py); no '
+        'live caller sets it, and skill_node._installer REFUSES a CATCH '
+        'terminal whose banking_scale is not 1.0 (BANKING_SCALE_NOT_ON_WIRE) '
+        'instead of silently planning the full Banking.'
+    ),
 }
 
 

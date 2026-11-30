@@ -2785,6 +2785,16 @@ class SkillNode(Node):
                 False, 'FIXED_TILT_NOT_ON_WIRE',
                 'a CATCH with a fixed_tilt cannot be installed: the field is '
                 'not on the InstallSegment wire (nothing was sent)', 0.0)
+        if (kind == CATCH
+                and float(getattr(terminal, 'banking_scale', 1.0)) != 1.0):
+            # IDEA-32 (2026-12-01): a partial-Banking Catch is sim only; the
+            # field is not on the wire, and dropping it would plan the full
+            # Banking the caller asked to avoid. Refused before the wire.
+            return InstallResult(
+                False, 'BANKING_SCALE_NOT_ON_WIRE',
+                'a CATCH with banking_scale %r cannot be installed: the field '
+                'is not on the InstallSegment wire (nothing was sent)'
+                % (float(terminal.banking_scale),), 0.0)
         req = self._segment_request(kind, terminal, ball_id=ball_id)
 
         if not self._install_cli.wait_for_service(timeout_sec=_SERVICE_WAIT_S):

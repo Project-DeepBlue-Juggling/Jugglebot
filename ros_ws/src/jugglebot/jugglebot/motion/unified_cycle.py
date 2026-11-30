@@ -509,6 +509,12 @@ class CycleGoals:
     #: tracker landing estimate produces).
     catch_t_s: Optional[float] = None
     banking_enabled: bool = True
+    #: The fraction of the banking prescription this window tracks, in
+    #: ``[0, 1]`` (``cup_realize.RealizeConfig.banking_scale``; IDEA-32, the
+    #: human Catch's Banking ladder).  ``1.0`` (the default) is every window
+    #: planned before it, bit for bit.  Read only where banking is on (not
+    #: under ``hold_tilt`` / ``fixed_tilt`` / ``rest_tilt``).
+    banking_scale: float = 1.0
     #: Whether the cup is holding a ball at knot 0 — C-CUP-2's contact window
     #: opens there when it is.  EXPLICIT, never inferred from ``post_release``:
     #: the re-plan/splice paths solve mid-carry tails with ``post_release=False``
@@ -1341,6 +1347,7 @@ def is_release_terminal(meta: CycleMeta) -> bool:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def build_realize_config(limits, *, banking: bool = True,
+                         banking_scale: float = 1.0,
                          z_float: Optional[bool] = None,
                          z_band_mm: Optional[float] = None) -> cr.RealizeConfig:
     """A :class:`cup_realize.RealizeConfig` whose tilt caps follow ``limits``.
@@ -1377,6 +1384,7 @@ def build_realize_config(limits, *, banking: bool = True,
     jerk_cap = (cr.TILT_ACCEL_BUDGET_FRACTION * float(limits.leg_jerk_mmps3)
                 / cr.TILT_ACCEL_LEVER_MM)
     kwargs = dict(banking_enabled=bool(banking),
+                  banking_scale=float(banking_scale),
                   tilt_accel_limit_rad_s2=accel_cap,
                   tilt_jerk_limit_rad_s3=jerk_cap)
     if z_float is not None:
@@ -1942,6 +1950,10 @@ def plan_cycle(kind: str, goals: CycleGoals, state: CycleState,
             "receive_tilt is a catch field (%s or %s): only a window with a "
             "touch-down has a receive attitude to pin. Got kind %r."
             % (LANDING, STEADY, kind))
+    if not (np.isfinite(goals.banking_scale)
+            and 0.0 <= float(goals.banking_scale) <= 1.0):
+        raise ValueError("banking_scale must be in [0, 1], got %r"
+                         % (goals.banking_scale,))
     if goals.fixed_tilt is not None:
         if kind != LANDING:
             raise ValueError(
@@ -1965,7 +1977,8 @@ def plan_cycle(kind: str, goals: CycleGoals, state: CycleState,
     rcfg = (build_realize_config(limits, banking=(bool(goals.banking_enabled)
                                                   and goals.hold_tilt is None
                                                   and goals.fixed_tilt is None
-                                                  and goals.rest_tilt is None))
+                                                  and goals.rest_tilt is None),
+                                 banking_scale=goals.banking_scale)
             if realize_cfg is None else realize_cfg)
 
     hold_knots = int(goals.hold_platform_knots)

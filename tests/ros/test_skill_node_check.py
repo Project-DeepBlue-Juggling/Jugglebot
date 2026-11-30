@@ -187,3 +187,19 @@ def test_installer_request_is_field_for_field_what_it_was(make, over):
     assert chk.pop('check_only') is True
     exp.pop('check_only')
     assert chk == exp
+
+
+@pytest.mark.parametrize('scale', [0.5, 0.0])
+def test_a_partial_banking_catch_is_refused_before_the_wire(scale):
+    """IDEA-32: ``CatchTerminal.banking_scale`` is not on the InstallSegment
+    wire; an install that carries anything but 1.0 is refused, nothing sent
+    (dropping it would plan the full Banking the caller asked to avoid)."""
+    import dataclasses
+    node, client = _node_with_client(response=_response())
+    kind, term = _catch()
+    res = node._installer(kind, dataclasses.replace(term, banking_scale=scale),
+                          100.0, ball_id=0)
+    assert (res.accepted, res.code) == (False, 'BANKING_SCALE_NOT_ON_WIRE')
+    assert client.calls == []
+    node._installer(kind, term, 100.0, ball_id=0)      # 1.0: today's path
+    assert len(client.calls) == 1

@@ -184,9 +184,24 @@ class CatchTerminal:
     #: ``None`` changes nothing.  Excludes ``hold_tilt``, ``receive_tilt``
     #: and ``then_throw``.
     fixed_tilt: Optional[Tuple[float, float]] = None
+    #: The fraction of the default Banking this STANDALONE catch plans with,
+    #: in ``[0, 1]`` -- ``unified_cycle.CycleGoals.banking_scale`` unchanged
+    #: (IDEA-32: the human Catch's Banking ladder re-plans a refused Catch at
+    #: a lower rung, ``human_catch.walk_banking_ladder``).  ``1.0`` (the
+    #: default) is every catch planned before it, bit for bit.  Not on the
+    #: InstallSegment wire: ``skill_node._installer`` refuses any other value.
+    #: Excludes ``then_throw`` (the folded STEADY + SETTLE tail is not scaled).
+    banking_scale: float = 1.0
 
     def __post_init__(self):
         object.__setattr__(self, 'landing_mm', _vec3(self.landing_mm, 'landing_mm'))
+        scale = float(self.banking_scale)
+        if not (np.isfinite(scale) and 0.0 <= scale <= 1.0):
+            raise ValueError('banking_scale must be in [0, 1], got %r'
+                             % (self.banking_scale,))
+        if scale != 1.0 and self.then_throw is not None:
+            raise ValueError('banking_scale is a standalone catch field: it '
+                             'excludes then_throw')
         if self.fixed_tilt is not None and (
                 self.hold_tilt is not None or self.receive_tilt is not None
                 or self.then_throw is not None):
@@ -444,6 +459,7 @@ def _plan_catch(seed, terminal: CatchTerminal, cfg: SegmentConfig,
                           hold_tilt=terminal.hold_tilt,
                           receive_tilt=terminal.receive_tilt,
                           fixed_tilt=terminal.fixed_tilt,
+                          banking_scale=float(terminal.banking_scale),
                           hold_platform_knots=_hold_knots(cfg, seed))
     plan, meta = uc.plan_landing(goals, seed, limits, geom,
                                  warm_start=warm_start)

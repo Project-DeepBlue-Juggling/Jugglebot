@@ -176,6 +176,92 @@ def arrival_deg_from_vel(vel_mm_s) -> Optional[float]:
         return None
     return math.degrees(math.atan2(math.hypot(vx, vy), abs(vz)))
 
+
+# -- the Banking ladder (IDEA-32 / TKT-119) ---------------------------------
+
+#: The Banking ladder's rungs, as fractions of the policy's ``banking_scale``,
+#: tried IN ORDER on a refused Catch plan (owner ask, TKT-119, 2026-12-01):
+#: the full Banking, half of it, none.  ``segments.CatchTerminal
+#: .banking_scale`` carries a rung into the planner.
+BANKING_LADDER_RUNGS = (1.0, 0.5, 0.0)
+
+#: Refusals no Banking scale can change, so the walk stops at them: the aim's
+#: rest Site outside the box, a window or origin already too late (a later
+#: rung would only be later still), a malformed terminal, the service gone,
+#: a terminal field the wire cannot carry.
+LADDER_FINAL_CODES = frozenset((
+    'SETTLE_SITE', 'WINDOW_TOO_SHORT', 'ORIGIN_TOO_LATE', 'UNREACHABLE',
+    'SERVICE_UNAVAILABLE', 'SERVICE_TIMEOUT', 'SOLVER_UNAVAILABLE',
+    'SKIPPED_LATE', 'FIXED_TILT_NOT_ON_WIRE', 'BANKING_SCALE_NOT_ON_WIRE'))
+
+
+@dataclasses.dataclass(frozen=True)
+class LadderWalk:
+    """One walk of the Banking ladder (:func:`walk_banking_ladder`).
+
+    ``result`` is the planning rung's result, or the LAST rung's refusal when
+    none planned; ``scale`` the planning rung's Banking scale (None when none
+    planned); ``tried`` one ``(scale, code)`` per rung solved, in order."""
+
+    result: object
+    scale: Optional[float]
+    tried: Tuple[Tuple[float, str], ...]
+
+    @property
+    def planned(self) -> bool:
+        return self.scale is not None
+
+    @property
+    def rung(self) -> Optional[int]:
+        """The planning rung's index (0 = the first rung), or None."""
+        return len(self.tried) - 1 if self.planned else None
+
+
+def walk_banking_ladder(plan, rungs, accepted, code=None,
+                        final_codes=LADDER_FINAL_CODES) -> LadderWalk:
+    """Plan at each Banking scale of ``rungs`` in order and stop at the first
+    that ``accepted`` admits (TKT-119).
+
+    ``plan(scale)`` solves the Catch at that Banking scale and returns its
+    result (an ``executor.CheckResult``, an ``InstallResult``, ...);
+    ``accepted(result)`` says whether it plans; ``code(result)`` names it
+    for :attr:`LadderWalk.tried` (default: the result's ``code`` attribute,
+    ``'OK'`` when accepted).  A refusal whose code is in ``final_codes``
+    ends the walk there (:data:`LADDER_FINAL_CODES`: no Banking scale
+    changes it).  A one-rung ``rungs`` is the plain single solve,
+    so a policy with the ladder off calls ``plan`` exactly once.  PURE: no
+    clock; the caller times the solves."""
+    rungs = tuple(float(r) for r in rungs)
+    if not rungs:
+        raise ValueError('the Banking ladder needs at least one rung')
+    tried = []
+    result = None
+    for scale in rungs:
+        result = plan(scale)
+        ok = bool(accepted(result))
+        name = ('OK' if ok and code is None
+                else str(code(result) if code is not None
+                         else getattr(result, 'code', '?')))
+        tried.append((scale, name))
+        if ok:
+            return LadderWalk(result, scale, tuple(tried))
+        if name in final_codes:
+            break
+    return LadderWalk(result, None, tuple(tried))
+
+
+def format_banking_line(key, walk: LadderWalk) -> str:
+    """The one ``HUMAN-CATCH-BANKING`` line of a ladder walk, so a Sitting can
+    count the rungs: ``HUMAN-CATCH-BANKING id=<n> seq=<m> rung=<i>|NONE
+    scale=<s>|NONE tried=<s>:<code>,...``."""
+    tried = ','.join('%g:%s' % (s, c) for s, c in walk.tried)
+    if walk.planned:
+        head = 'rung=%d scale=%g' % (walk.rung, walk.scale)
+    else:
+        head = 'rung=NONE scale=NONE'
+    return 'HUMAN-CATCH-BANKING id=%d seq=%d %s tried=%s' % (
+        key[0], key[1], head, tried)
+
 # -- cup states (the I-POSS-1 seam's vocabulary) ----------------------------
 
 CUP_EMPTY = 'EMPTY'
@@ -343,6 +429,18 @@ class HumanCatchPolicy:
         1; the node also caps the executor's ``resend_max_per_catch`` at
         ``min(resend_max, this)``).  The second re-aim was refused 3 of 3
         times on 2026-11-30.  A large value restores the earlier behaviour.
+    :param banking_scale: the fraction of the planner's default Banking a
+        Catch plans with, in [0, 1] (IDEA-32, default 1.0 = today's level
+        Catch, bit for bit; 0.0 = no Banking, only the level pins move the
+        attitude).  Sim only: ``segments.CatchTerminal.banking_scale`` is not
+        on the InstallSegment wire and ``skill_node._installer`` refuses any
+        other value.  Evidence (``sim/human_catch_gate.py``, 27 lobs of
+        2026-11-30, limits 600/5200/200000/4500): 1.0 plans 15 of the 17
+        reachable lobs, 0.0 plans 16, median peak Leg jerk 99k vs 75k.
+    :param banking_ladder: on a refused Catch plan, re-plan at the lower
+        rungs of :data:`BANKING_LADDER_RUNGS` (times ``banking_scale``) and
+        take the first that plans (:meth:`banking_rungs`,
+        :func:`walk_banking_ladder`).  Default False = one solve, today.
     """
 
     #: Rule G: this Pattern writes no Memory row (no Throw, no row).
@@ -367,7 +465,9 @@ class HumanCatchPolicy:
                  edge_aim_mm: float = 35.0,
                  landing_drag_k: float = 0.0,
                  reaim_min_lead_s: float = 0.49,
-                 max_reaims_per_throw: int = 1):
+                 max_reaims_per_throw: int = 1,
+                 banking_scale: float = 1.0,
+                 banking_ladder: bool = False):
         self.home_xy_mm = np.asarray(home_xy_mm, dtype=float)[:2].copy()
         self.first_lead_s = float(first_lead_s)
         self.plan_lead_s = float(plan_lead_s)
@@ -393,6 +493,12 @@ class HumanCatchPolicy:
         self.landing_drag_k = float(landing_drag_k)
         self.reaim_min_lead_s = float(reaim_min_lead_s)
         self.max_reaims_per_throw = int(max_reaims_per_throw)
+        self.banking_scale = float(banking_scale)
+        if not (math.isfinite(self.banking_scale)
+                and 0.0 <= self.banking_scale <= 1.0):
+            raise ValueError('banking_scale must be in [0, 1], got %r'
+                             % (banking_scale,))
+        self.banking_ladder = bool(banking_ladder)
         if np.any(np.abs(self.home_xy_mm) > self.workspace_half_mm):
             raise ValueError('home_xy_mm %r is outside the +-%.0f mm cup '
                              'workspace' % (tuple(self.home_xy_mm),
@@ -523,6 +629,20 @@ class HumanCatchPolicy:
                  % (evt.key[0], evt.key[1], lead, self.plan_lead_s))
                 if first else None)
         return self._claim(evt, lead, dist)
+
+    def banking_rungs(self) -> Tuple[float, ...]:
+        """The Banking scales a Catch plan tries, in order: just
+        ``(banking_scale,)`` with the ladder off; with it on,
+        :data:`BANKING_LADDER_RUNGS` times ``banking_scale``, duplicates
+        dropped (``banking_scale`` 0 is one rung either way)."""
+        if not self.banking_ladder:
+            return (self.banking_scale,)
+        out = []
+        for r in BANKING_LADDER_RUNGS:
+            v = float(r) * self.banking_scale
+            if v not in out:
+                out.append(v)
+        return tuple(out)
 
     def edge_aim(self, evt: HumanThrowEvt
                  ) -> Tuple[HumanThrowEvt, float, bool]:
