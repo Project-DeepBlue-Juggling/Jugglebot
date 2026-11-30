@@ -329,6 +329,73 @@ def test_bb_accuracy_calibration_refusal_and_cancel_have_lines():
     assert len(log.at('ERROR')) == 2
 
 
+def test_bb_startup_line_names_the_aim_learner_and_the_table(tmp_path, monkeypatch):
+    monkeypatch.setenv('JUGGLEBOT_RUNTIME_DIR', str(tmp_path))
+    with patch.object(MockLogger, 'info', lambda self, msg, **kw: lines.append(msg)):
+        lines = []
+        _bb_node()
+    up = [m for m in lines if m.startswith('Ball Butler node up')]
+    assert up == ['Ball Butler node up: aim learner ON g=0.3 cap 40 mm; starts at '
+                  'zero (no state yet); aim correction table off']
+
+
+def _learner_feed(tmp_path, monkeypatch, c, landing_dx, cap=40.0):
+    """One Feed at 'jugglebot' with learner correction c, then a converged Fit
+    landing landing_dx (world == BB-local here) from the announcement."""
+    from jugglebot.bb_aim_learner import KeyState
+    from jugglebot_interfaces.msg import BallState, BallStateArray
+    from geometry_msgs.msg import Vector3
+    from tests.ros.conftest import MockTime, MsgTime
+    monkeypatch.setenv('JUGGLEBOT_RUNTIME_DIR', str(tmp_path))
+    n = _bb_node()
+    n._aim_learner.cfg.cap_mm = cap
+    n._aim_learner.states['jugglebot'] = KeyState(c_mm=c, updated_wall_s=1.0)
+    clock = SimpleNamespace(t=0.0)
+    n._clock = SimpleNamespace(now=lambda: MockTime(int(round(clock.t * 1e9))))
+    log = _calibrated(n)
+    _bodies(n, 'jugglebot', (1200.0, 400.0, 0.0))
+    req = BallButlerThrow.Request()
+    req.target_name = 'jugglebot'
+    assert n._svc_throw_at_target(req, BallButlerThrow.Response()).success
+    tt = next(iter(n._aim_pending))
+    e = n._aim_pending[tt]
+    for i in range(25):
+        clock.t = e['t_land'] - 0.3 + i * 0.01
+        b = BallState(source='ball_butler', status=1, landing_from_fit=True,
+                      throw_time=MsgTime(sec=int(tt), nanosec=int(round((tt % 1) * 1e9))),
+                      landing_position=Point(x=1200.0 + landing_dx[0],
+                                             y=400.0 + landing_dx[1], z=0.0),
+                      landing_velocity=Vector3(x=0.0, y=0.0, z=-5000.0))
+        n._on_balls(BallStateArray(balls=[b]))
+    clock.t = e['t_land'] + 0.6
+    n._aim_learner_tick()
+    return log
+
+
+def test_bb_throw_line_names_the_aim_learner_correction(tmp_path, monkeypatch):
+    log = _learner_feed(tmp_path, monkeypatch, (12.0, -1.0), (0.0, 0.0))
+    throw = [m for m in log.at('INFO') if m.startswith('Throw at jugglebot')]
+    assert len(throw) == 1 and throw[0].endswith(' · aim learner (+12, -1) mm')
+
+
+def test_bb_aim_learner_per_feed_line(tmp_path, monkeypatch):
+    log = _learner_feed(tmp_path, monkeypatch, (0.0, 0.0), (10.0, 0.0))
+    feed = [m for m in log.at('INFO') if m.startswith('BB aim learner')]
+    # target bearing atan2(400, 1200): along = 10 cos, lateral = -10 sin
+    assert feed == ['BB aim learner jugglebot: landed (+10, +0) mm from the '
+                    'announcement (along +9 / lateral -3) · LEARNED · correction '
+                    '(+0, +0) -> (-3, +0) mm · n=1']
+    assert log.at('WARN') == []
+
+
+def test_bb_aim_learner_cap_warns(tmp_path, monkeypatch):
+    log = _learner_feed(tmp_path, monkeypatch, (38.0, 0.0), (-20.0, 0.0))
+    assert log.at('WARN') == [
+        'BB aim learner jugglebot: correction at the 40 mm cap (asked 44) -- check BB']
+    feed = [m for m in log.at('INFO') if m.startswith('BB aim learner')]
+    assert feed[0].endswith('· LEARNED · correction (+38, +0) -> (+40, +0) mm · n=1')
+
+
 def test_bb_destroy_node_destroys_action_client_once():
     n = _bb_node()
     client = n._throw_action

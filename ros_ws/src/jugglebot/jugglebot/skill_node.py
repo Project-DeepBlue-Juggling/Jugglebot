@@ -1760,6 +1760,14 @@ class SkillNode(Node):
             QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                        durability=DurabilityPolicy.TRANSIENT_LOCAL),
             callback_group=self._sub_cbgroup)
+        # Ball Butler's online aim learner (BUG-160): its latched status, read
+        # only to WARN when `columns_feed_bb_bias_mm` is non-zero while the
+        # learner is ON (two integrators on the same Feed error).
+        self.create_subscription(
+            String, 'bb/aim_learner_status', self._on_bb_aim_learner_status,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                       durability=DurabilityPolicy.TRANSIENT_LOCAL),
+            callback_group=self._sub_cbgroup)
 
         self.create_subscription(
             DiagnosticStatus, 'mocap/status', self._on_mocap_status, 10,
@@ -2105,6 +2113,22 @@ class SkillNode(Node):
                 'columns_feed_bb_bias_mm %r outside +-60 mm per axis -- '
                 'using [%.3f, %.3f]' % (raw, bx, by))
         return (bx, by)
+
+    def _on_bb_aim_learner_status(self, msg) -> None:
+        """`bb/aim_learner_status` (latched; ball_butler_node republishes it
+        after every Feed it learns from): WARN when it reads ON and
+        `columns_feed_bb_bias_mm` is non-zero. The learner already moves Ball
+        Butler's aim by the Feed error this bias walks the Catch prior by, so
+        the two would integrate one error twice; the bias must be [0, 0]."""
+        words = (getattr(msg, 'data', '') or '').split()
+        if not words or words[0] != 'ON':
+            return
+        bx, by = self._columns_feed_bb_bias_mm()
+        if bx != 0.0 or by != 0.0:
+            self.get_logger().warn(
+                'columns_feed_bb_bias_mm is [%.1f, %.1f] while Ball Butler\'s aim '
+                'learner is ON: both correct the same Feed error -- set it to '
+                '[0, 0]' % (bx, by))
 
     def _catch_aim_source(self) -> str:
         """The validated ``catch_aim_source`` parameter. An unknown value

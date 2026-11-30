@@ -27,6 +27,7 @@ import json
 import math
 import os
 import random
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Optional, Tuple
@@ -49,6 +50,7 @@ from ament_index_python.packages import get_package_share_directory
 from jugglebot_interfaces.msg import (
     BallButlerCalibrationResult,
     BallButlerHeartbeat,
+    BallStateArray,
     RigidBodyPoses,
     ThrowAnnouncement,
 )
@@ -56,7 +58,10 @@ from jugglebot_interfaces.srv import BallButlerAim, BallButlerThrow
 from jugglebot_interfaces.action import BallButlerThrowCmd
 
 import jugglebot.hardware_config as hw
+from jugglebot import bb_aim_learner as bal
+from jugglebot import runtime_paths as rtp
 from jugglebot import throw_identity
+from jugglebot.motion.tilt_map import find_repo_root
 from jugglebot.can.throw_ballistics import (
     ThrowSolution,
     bb_release_state,
@@ -138,6 +143,42 @@ BB_FLIGHT_BIAS_S = 0.000
 # through the BB hardware, the ball lands at the desired position.
 # The default file is packaged as a share/jugglebot/resources/ artifact.
 _DEFAULT_AIM_CORRECTION_FILE = 'throw_affine_correction.json'
+
+# ── Online aim learner (BUG-160, 2026-11-30) ──
+# The repo root for the learner's runtime state (`runtime_paths.runtime_base`,
+# the same resolver the Memory uses: honours JUGGLEBOT_RUNTIME_DIR and refuses
+# a real checkout under pytest). None for a detached install: the learner then
+# runs in memory only.
+_REPO_ROOT = find_repo_root(__file__)
+# /balls BallState.status IN_FLIGHT (BallState.msg BallStatus).
+_BALL_STATUS_IN_FLIGHT = 1
+# A Fit sample counts only when received this long before the announced landing
+# (the Cup or the floor is close after it; the offline dataset used 30 ms).
+_AIM_FIT_CUTOFF_S = 0.02
+# A Feed is finalised this long after its announced landing when it has a Fit...
+_AIM_FINALISE_AFTER_S = 0.5
+# ...and given up (NO_FIT) this long after it when it has none.
+_AIM_GIVE_UP_AFTER_S = 5.0
+# A /balls track matches a pending Feed when its throw_time is within this of
+# the announcement's (the Tracker copies it verbatim; float round trip < 1 us).
+_AIM_THROW_TIME_TOL_S = 1e-3
+# Bound on Feeds awaiting their Fit (two are in flight at most: Ball 1, Ball 2).
+_AIM_PENDING_MAX = 16
+
+
+def _stamp_s(t) -> float:
+    """A builtin_interfaces/Time (sec, nanosec) as float seconds; NaN if not one."""
+    try:
+        return float(t.sec) + float(t.nanosec) * 1e-9
+    except (AttributeError, TypeError, ValueError):
+        return float('nan')
+
+
+def _as_bool(v) -> bool:
+    """A launch-substituted boolean parameter ('true'/'false' strings included)."""
+    if isinstance(v, str):
+        return v.strip().lower() in ('true', '1', 'yes', 'on')
+    return bool(v)
 
 
 def _bb_state_name(state: Optional[int]) -> str:
@@ -261,10 +302,40 @@ class BallButlerNode(Node):
         self._aim_correction_matrix: Optional[Tuple[Tuple[float, float, float],
                                                     Tuple[float, float, float]]] = None
         self._aim_correction_source: str = '(disabled)'
-        if self.get_parameter('apply_aim_correction').value:
-            self._load_aim_correction(
-                self.get_parameter('aim_correction_file').value,
-                invert=bool(self.get_parameter('invert_aim_correction').value))
+
+        # ── Online aim learner (BUG-160; bb_aim_learner.py) ──
+        # One offset per target key, learned Feed by Feed from the Tracker's
+        # Fit. It REPLACES the table above on a real throw; the two are never
+        # stacked. `aim_learner` (launch arg `bb_aim_learner`) is the off
+        # switch: off, the command is exactly what it was before the learner.
+        self.declare_parameter('aim_learner', True)
+        self.declare_parameter('aim_learner_gain', 0.3)
+        self.declare_parameter('aim_learner_cap_mm', 40.0)
+        self.declare_parameter('aim_learner_reject_mm', 60.0)
+        self.declare_parameter('aim_learner_min_fit_samples', 20)
+        self.declare_parameter('aim_learner_max_fit_spread_mm', 15.0)
+        self.declare_parameter('aim_learner_stale_h', 12.0)
+        self.declare_parameter('aim_learner_reset', False)
+        self._aim_learner: Optional[bal.BBAimLearner] = None
+        self._aim_learner_path: Optional[str] = None
+        self._aim_learner_note = 'aim learner off'
+        # Feeds awaiting their Fit, keyed by the announcement's throw_time (s).
+        self._aim_pending: Dict[float, dict] = {}
+        # What the last _throw_at_global_point commanded: (x_l, y_l, z_l,
+        # x_cmd, y_cmd, source) with source 'learner' / 'table' / '' (none).
+        self._last_aim: Optional[Tuple[float, float, float, float, float, str]] = None
+        if _as_bool(self.get_parameter('aim_learner').value):
+            self._init_aim_learner()
+        if _as_bool(self.get_parameter('apply_aim_correction').value):
+            if self._aim_learner is not None:
+                self.get_logger().error(
+                    'apply_aim_correction and aim_learner are both on: the aim '
+                    'learner runs ALONE and the correction table is NOT loaded '
+                    '(never stacked)')
+            else:
+                self._load_aim_correction(
+                    self.get_parameter('aim_correction_file').value,
+                    invert=bool(self.get_parameter('invert_aim_correction').value))
 
         # ── Accuracy-calibration session params ──
         self.declare_parameter('calib_grid_center_mm', [0.0, 0.0, 750.0])
@@ -358,6 +429,20 @@ class BallButlerNode(Node):
         self.throw_outcome_pub = self.create_publisher(
             String, 'bb/throw_outcome', 10)
 
+        # ── Aim learner: latched status, the Fit feed and the finaliser ──
+        # `bb/aim_learner_status` (latched): first token ON / OFF. skill_node
+        # WARNs when it reads ON with a non-zero columns_feed_bb_bias_mm (two
+        # integrators on one error); the GUI shows it. With the learner off
+        # nothing else is created: no /balls subscription, no timer, no file.
+        self.aim_learner_status_pub = self.create_publisher(
+            String, 'bb/aim_learner_status', latched)
+        if self._aim_learner is not None:
+            self.create_subscription(
+                BallStateArray, 'balls', self._on_balls, 10)
+            self._aim_learner_timer = self.create_timer(
+                0.2, self._aim_learner_tick)
+        self._publish_aim_learner_status()
+
         # ── Service servers ─────────────────────────────────────
         self.create_service(
             BallButlerThrow, 'bb/throw_at_target', self._svc_throw_at_target)
@@ -372,10 +457,10 @@ class BallButlerNode(Node):
         self.create_service(
             Trigger, 'bb/cancel_throw', self._svc_cancel_throw)
 
+        table = ('aim correction table ON' if self._aim_correction_matrix is not None
+                 else 'aim correction table off')
         self.get_logger().info(
-            'Ball Butler node up (aim correction '
-            f'{"ON" if self._aim_correction_matrix is not None else "off"})'
-        )
+            f'Ball Butler node up: {self._aim_learner_note}; {table}')
         self.get_logger().debug(
             f'Aim correction source: {self._aim_correction_source}')
 
@@ -512,6 +597,184 @@ class BallButlerNode(Node):
         return a * x_l + b * y_l + tx, c * x_l + d * y_l + ty
 
     # ─────────────────────────────────────────────────────────────────
+    # Online aim learner (BUG-160): state, Fit latch, finaliser
+    # ─────────────────────────────────────────────────────────────────
+
+    def _init_aim_learner(self) -> None:
+        """Build the learner from the parameters and load its state. Never
+        raises: a bad parameter leaves the learner OFF (ERROR); a bad state
+        file starts it at zero (ERROR). Sets the startup note."""
+        p = self.get_parameter
+        try:
+            cfg = bal.BBAimLearnerConfig(
+                gain=p('aim_learner_gain').value,
+                cap_mm=p('aim_learner_cap_mm').value,
+                reject_mm=p('aim_learner_reject_mm').value,
+                min_fit_samples=p('aim_learner_min_fit_samples').value,
+                max_fit_spread_mm=p('aim_learner_max_fit_spread_mm').value,
+                stale_after_s=float(p('aim_learner_stale_h').value) * 3600.0)
+        except (TypeError, ValueError) as exc:
+            self.get_logger().error(
+                f'aim learner NOT started: bad parameter ({exc}); throws are '
+                'uncorrected by it')
+            self._aim_learner_note = 'aim learner off (bad parameter)'
+            return
+        learner = bal.BBAimLearner(cfg)
+        why = ''
+        if _REPO_ROOT is None:
+            self.get_logger().warning(
+                'aim learner: no repo root found; its state is kept in memory '
+                'only this launch')
+            why = 'in memory only'
+        else:
+            try:
+                self._aim_learner_path = bal.state_path(rtp.runtime_base(_REPO_ROOT))
+            except Exception as exc:  # noqa: BLE001 -- never crash on a path
+                self.get_logger().error(
+                    f'aim learner: state path refused ({exc}); in memory only')
+                why = 'in memory only'
+        if self._aim_learner_path is not None:
+            if _as_bool(p('aim_learner_reset').value):
+                why = 'aim_learner_reset'
+            else:
+                try:
+                    d = bal.load_state(self._aim_learner_path)
+                    if d is None:
+                        why = 'no state yet'
+                    else:
+                        learner = bal.BBAimLearner.from_json(d, cfg)
+                except (OSError, ValueError) as exc:
+                    self.get_logger().error(
+                        f'aim learner state {self._aim_learner_path} refused '
+                        f'({exc}); every key starts at zero')
+                    learner = bal.BBAimLearner(cfg)
+                    why = 'state file refused'
+        now_wall = time.time()
+        ages = {k: now_wall - s.updated_wall_s for k, s in learner.states.items()}
+        stale = dict(learner.expire_stale(now_wall))
+        self._aim_learner = learner
+        parts = []
+        for k in sorted(ages):
+            if k in stale:
+                parts.append(f'{k} starts at zero (state {stale[k] / 3600.0:.1f} h old)')
+            else:
+                c = learner.correction(k)
+                parts.append(f'{k} c=({c[0]:+.0f}, {c[1]:+.0f}) mm from '
+                             f'{ages[k] / 3600.0:.1f} h ago, n={learner.states[k].n_learned}')
+        if not parts:
+            parts.append(f'starts at zero ({why or "no keys"})')
+        self._aim_learner_note = (
+            f'aim learner ON g={cfg.gain:g} cap {cfg.cap_mm:.0f} mm; ' + '; '.join(parts))
+
+    def _publish_aim_learner_status(self) -> None:
+        """The latched `bb/aim_learner_status`: 'ON g=.. cap=.. key=(cx,cy)/nN ...' or 'OFF'."""
+        L = self._aim_learner
+        if L is None:
+            text = 'OFF'
+        else:
+            keys = ' '.join(
+                f'{k}=({L.correction(k)[0]:+.1f},{L.correction(k)[1]:+.1f})/n{s.n_learned}'
+                for k, s in sorted(L.states.items()))
+            text = f'ON g={L.cfg.gain:g} cap={L.cfg.cap_mm:g}' + (f' {keys}' if keys else '')
+        self.aim_learner_status_pub.publish(String(data=text))
+
+    def _now_s(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
+
+    def _register_aim_feed(self, throw_time_s: float, landing_time_s: float,
+                           key: str, target_g: Tuple[float, float, float],
+                           target_l: Tuple[float, float], c_used) -> None:
+        """A real throw the learner applied to: wait for its Fit."""
+        if len(self._aim_pending) >= _AIM_PENDING_MAX:
+            oldest = min(self._aim_pending)
+            self._aim_pending.pop(oldest)
+        self._aim_pending[float(throw_time_s)] = dict(
+            key=key, target=tuple(float(v) for v in target_g),
+            target_l=(float(target_l[0]), float(target_l[1])),
+            yaw=float(self._bb_yaw_offset_rad), c=(float(c_used[0]), float(c_used[1])),
+            t_land=float(landing_time_s), latch=bal.FitLatch())
+
+    def _on_balls(self, msg) -> None:
+        """Latch each pending Feed's converged Fit: source ball_butler, the
+        Feed's own throw_time (within 1 ms), IN_FLIGHT, landing_from_fit,
+        received before t_land - 20 ms."""
+        if not self._aim_pending:
+            return
+        now_s = self._now_s()
+        for b in msg.balls:
+            if (b.source != 'ball_butler' or not b.landing_from_fit
+                    or int(b.status) != _BALL_STATUS_IN_FLIGHT):
+                continue
+            tt = _stamp_s(b.throw_time)
+            entry = next((e for k, e in self._aim_pending.items()
+                          if abs(k - tt) <= _AIM_THROW_TIME_TOL_S), None)
+            if entry is None or now_s >= entry['t_land'] - _AIM_FIT_CUTOFF_S:
+                continue
+            lp, lv = b.landing_position, b.landing_velocity
+            entry['latch'].offer(now_s, (lp.x, lp.y, lp.z), (lv.x, lv.y, lv.z))
+
+    def _aim_learner_tick(self) -> None:
+        """5 Hz: finalise each Feed at t_land + 0.5 s with a Fit, or as NO_FIT
+        at t_land + 5 s without one."""
+        if not self._aim_pending or self._aim_learner is None:
+            return
+        now_s = self._now_s()
+        for tt in sorted(self._aim_pending):
+            e = self._aim_pending[tt]
+            has_fit = e['latch'].n > 0
+            if ((has_fit and now_s >= e['t_land'] + _AIM_FINALISE_AFTER_S)
+                    or now_s >= e['t_land'] + _AIM_GIVE_UP_AFTER_S):
+                del self._aim_pending[tt]
+                self._finalise_aim_feed(tt, e)
+
+    def _finalise_aim_feed(self, throw_time_s: float, e: dict) -> None:
+        """Observe, save after a LEARNED, log one line, republish the status."""
+        latch = e['latch']
+        r = None
+        fit_age_s = math.inf
+        if latch.n > 0:
+            r = bal.residual_bb_local(latch.last_landing, latch.last_velocity,
+                                      e['target'], e['yaw'])
+            fit_age_s = e['t_land'] - latch.last_t_s
+        obs = self._aim_learner.observe(
+            e['key'], r, n_fit=latch.n, spread_mm=latch.spread_mm(),
+            fit_age_s=fit_age_s, wall_s=time.time(),
+            last=dict(throw_time_s=float(throw_time_s),
+                      c_used_mm=[e['c'][0], e['c'][1]]))
+        if obs.verdict == bal.LEARNED and self._aim_learner_path is not None:
+            try:
+                bal.save_atomic(self._aim_learner_path, self._aim_learner.to_json())
+            except (OSError, ValueError) as exc:
+                self.get_logger().error(
+                    f'aim learner state NOT saved to {self._aim_learner_path}: {exc}')
+        self.get_logger().info(self._aim_feed_line(e, obs))
+        if obs.capped:
+            self.get_logger().warning(
+                f'BB aim learner {e["key"]}: correction at the '
+                f'{self._aim_learner.cfg.cap_mm:.0f} mm cap (asked '
+                f'{obs.asked_norm_mm:.0f}) -- check BB')
+        self._publish_aim_learner_status()
+
+    @staticmethod
+    def _aim_feed_line(e: dict, obs) -> str:
+        """The per-Feed INFO line (text only)."""
+        r = obs.residual_mm
+        if r is not None and all(math.isfinite(v) for v in r):
+            tx, ty = e['target_l']
+            n = math.hypot(tx, ty)
+            ux, uy = (tx / n, ty / n) if n > 1e-9 else (1.0, 0.0)
+            along = r[0] * ux + r[1] * uy
+            lat = -r[0] * uy + r[1] * ux
+            landed = (f'landed ({r[0]:+.0f}, {r[1]:+.0f}) mm from the announcement '
+                      f'(along {along:+.0f} / lateral {lat:+.0f})')
+        else:
+            landed = 'no converged Fit'
+        c0, c1 = obs.c_before, obs.c_after
+        return (f'BB aim learner {e["key"]}: {landed} · {obs.verdict} · correction '
+                f'({c0[0]:+.0f}, {c0[1]:+.0f}) -> ({c1[0]:+.0f}, {c1[1]:+.0f}) mm · '
+                f'n={obs.n_learned}')
+
+    # ─────────────────────────────────────────────────────────────────
     # Core throw logic — shared by named-target service and calibration
     # ─────────────────────────────────────────────────────────────────
 
@@ -523,12 +786,21 @@ class BallButlerNode(Node):
         target_id: str,
         throw_delay_s: Optional[float] = None,
         throw: bool = True,
+        aim_learner: bool = False,
     ) -> Tuple[bool, str, Optional[ThrowSolution], float]:
         """Solve IK and send a throw command for a global-frame target.
 
         Returns (ok, message, solution, delay_s). When ``throw`` is False the
         speed is sent as 0 (track-only / aim-only).
+
+        ``aim_learner`` (True only from `bb/throw_at_target`, never from the
+        accuracy-calibration grid): when the learner is ON, command at the
+        target + its correction for ``target_id`` (capped, `bb_aim_learner`)
+        in place of the table; a real throw also registers the Feed for
+        learning. The ANNOUNCED landing stays the uncorrected target. With the
+        learner off this is the table path exactly as before.
         """
+        self._last_aim = None
         if self._bb_position_mm is None:
             return False, 'BB calibration not yet received', None, 0.0
 
@@ -537,12 +809,25 @@ class BallButlerNode(Node):
             bb_position_mm=self._bb_position_mm,
             yaw_offset_rad=self._bb_yaw_offset_rad,
         )
-        x_cmd, y_cmd = self._apply_aim_correction(x_l, y_l)
+        use_learner = aim_learner and self._aim_learner is not None
+        c_used = (0.0, 0.0)
+        if use_learner:
+            c_used = self._aim_learner.correction(target_id)
+            x_cmd, y_cmd = x_l + c_used[0], y_l + c_used[1]
+            source = 'learner'
+        else:
+            x_cmd, y_cmd = self._apply_aim_correction(x_l, y_l)
+            source = 'table' if self._aim_correction_matrix is not None else ''
 
         try:
             sol = solve_throw_local(x_cmd, y_cmd, z_l)
         except ValueError as e:
-            return False, f'Inverse-ballistics failed: {e}', None, 0.0
+            note = ''
+            if use_learner and (c_used[0] or c_used[1]):
+                note = (f' (aim learner correction ({c_used[0]:+.0f}, '
+                        f'{c_used[1]:+.0f}) mm applied)')
+            return False, f'Inverse-ballistics failed: {e}{note}', None, 0.0
+        self._last_aim = (x_l, y_l, z_l, x_cmd, y_cmd, source)
 
         self._last_commanded_yaw_deg = math.degrees(sol.yaw_rad)
         self._last_commanded_pitch_deg = math.degrees(sol.pitch_rad)
@@ -607,19 +892,26 @@ class BallButlerNode(Node):
                 self._on_throw_goal_response(fut, tid, counted, rel))
 
         if throw:
-            self._publish_throw_announcement(
+            # The announcement carries the UNCORRECTED target (x_g, y_g, z_g):
+            # the Catch is planned where the ball is wanted, never where BB
+            # was told to aim to get it there.
+            throw_time_s, landing_time_s = self._publish_throw_announcement(
                 target_name=target_id,
                 target_global_mm=(x_g, y_g, z_g),
                 sol=sol,
                 delay_s=delay_s,
                 now=now,
             )
+            if use_learner:
+                self._register_aim_feed(throw_time_s, landing_time_s, target_id,
+                                        (x_g, y_g, z_g), (x_l, y_l), c_used)
 
         correction_note = ''
-        if self._aim_correction_matrix is not None:
+        if source:
             dx, dy = x_cmd - x_l, y_cmd - y_l
             if abs(dx) > 0.5 or abs(dy) > 0.5:
-                correction_note = f' [aim corr: Δxy=({dx:+.0f},{dy:+.0f}) mm BB-local]'
+                correction_note = (f' [aim {"learner" if use_learner else "corr"}: '
+                                   f'Δxy=({dx:+.0f},{dy:+.0f}) mm BB-local]')
 
         verb = 'Throwing at' if throw else 'Aiming at'
         msg = (
@@ -895,18 +1187,15 @@ class BallButlerNode(Node):
             target_id=target_id,
             throw_delay_s=req.throw_delay_s,
             throw=not req.aim_only,
+            aim_learner=True,
         )
 
         x_l = y_l = x_cmd = y_cmd = 0.0
-        # Echo back the *commanded* (post-correction) BB-local position so
-        # callers can see where the solver actually aimed.
-        if sol is not None:
-            x_l, y_l, z_l = global_to_bb_local(
-                x_g, y_g, z_g,
-                bb_position_mm=self._bb_position_mm,
-                yaw_offset_rad=self._bb_yaw_offset_rad,
-            )
-            x_cmd, y_cmd = self._apply_aim_correction(x_l, y_l)
+        source = ''
+        # Echo back the *commanded* (post-correction: table or learner)
+        # BB-local position so callers can see where the solver actually aimed.
+        if sol is not None and self._last_aim is not None:
+            x_l, y_l, z_l, x_cmd, y_cmd, source = self._last_aim
             res.target_position_bb_local_mm = Point(x=x_cmd, y=y_cmd, z=z_l)
             res.yaw_rad = float(sol.yaw_rad)
             res.pitch_rad = float(sol.pitch_rad)
@@ -922,7 +1211,7 @@ class BallButlerNode(Node):
         if ok:
             self.get_logger().info(self._throw_summary(req, x_g, y_g, z_g, target_id,
                                                        x_l, y_l, x_cmd, y_cmd,
-                                                       sol, delay_s))
+                                                       sol, delay_s, source))
             self.get_logger().debug(msg)
         else:
             if not all(math.isfinite(v) for v in (x_g, y_g, z_g)):
@@ -931,13 +1220,15 @@ class BallButlerNode(Node):
         return res
 
     def _throw_summary(self, req, x_g, y_g, z_g, target_id,
-                       x_l, y_l, x_cmd, y_cmd, sol, delay_s) -> str:
+                       x_l, y_l, x_cmd, y_cmd, sol, delay_s,
+                       source: str = '') -> str:
         """The ONE operator line for an accepted throw / aim (log text only)."""
         name = target_id or f'({x_g:.0f}, {y_g:.0f}, {z_g:.0f}) mm'
         dx, dy = x_cmd - x_l, y_cmd - y_l
         corr = ''
-        if self._aim_correction_matrix is not None and (abs(dx) > 0.5 or abs(dy) > 0.5):
-            corr = f' · aim correction ({dx:+.0f}, {dy:+.0f}) mm'
+        if source and (abs(dx) > 0.5 or abs(dy) > 0.5):
+            what = 'aim learner' if source == 'learner' else 'aim correction'
+            corr = f' · {what} ({dx:+.0f}, {dy:+.0f}) mm'
         if req.aim_only:
             return (f'Aiming at {name}: yaw {math.degrees(sol.yaw_rad):.1f}°, '
                     f'pitch {math.degrees(sol.pitch_rad):.1f}°{corr}')
@@ -947,7 +1238,8 @@ class BallButlerNode(Node):
     def _publish_throw_announcement(self, target_name: str,
                                     target_global_mm: Tuple[float, float, float],
                                     sol: ThrowSolution, delay_s: float,
-                                    now: Optional[rclpy.time.Time] = None) -> None:
+                                    now: Optional[rclpy.time.Time] = None
+                                    ) -> Tuple[float, float]:
         """Publish a ThrowAnnouncement with solver-correct landing geometry.
 
         Unlike can_node's predict_throw-based announcement (which uses the
@@ -1016,6 +1308,7 @@ class BallButlerNode(Node):
         ann.landing_time = landing_time.to_msg()
 
         self.throw_announcement_pub.publish(ann)
+        return throw_time.nanoseconds * 1e-9, landing_time.nanoseconds * 1e-9
 
     # ─────────────────────────────────────────────────────────────────
     # Accuracy-calibration session

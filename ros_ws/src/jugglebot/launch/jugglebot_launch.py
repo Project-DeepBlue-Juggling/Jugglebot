@@ -316,13 +316,31 @@ def generate_launch_description():
     # silently ignores unknown launch args, so apply_aim_correction:=true was
     # a no-op and ball_butler_node started "(disabled)".
     apply_aim_correction = LaunchConfiguration('apply_aim_correction')
+    # Default FALSE since 2026-11-30 (BUG-160): the 2026-10-09 table now ADDS
+    # about 30 mm of shortfall (pooled median |dx| 23.9 mm with it, 10.5 mm
+    # without); the online aim learner below replaces it on every Feed. The
+    # table and its loader stay for the BallButler accuracy-calibration
+    # workflow. Both on: ball_butler_node logs an ERROR and runs the learner
+    # alone (never stacked).
     apply_aim_correction_arg = DeclareLaunchArgument(
         'apply_aim_correction',
-        default_value='true',   # production spatial-accuracy path (validated 2026-06-18)
-        description='Load + apply the deployed throw aim-correction affine '
+        default_value='false',
+        description='Load + apply the 2026-10-09 throw aim-correction affine '
                     'in ball_butler_node (resources/throw_affine_correction.json). '
-                    'Default true: it is the production spatial-accuracy path; pair with '
-                    'the temporal release-latency offset (BB_OP_THROW_RELEASE_LATENCY_MS).',
+                    'Default false (BUG-160): superseded by bb_aim_learner; kept for '
+                    'the accuracy-calibration workflow. Never stacked with the learner.',
+    )
+
+    # Ball Butler's online aim learner (BUG-160, jugglebot/bb_aim_learner.py):
+    # one capped offset per target, learned Feed by Feed from the Tracker's
+    # Fit; the announced landing stays the uncorrected target. false = the
+    # off switch (the command is then exactly the pre-learner one).
+    bb_aim_learner = LaunchConfiguration('bb_aim_learner')
+    bb_aim_learner_arg = DeclareLaunchArgument(
+        'bb_aim_learner',
+        default_value='true',
+        description="Ball Butler's online aim learner (BUG-160): g 0.3, cap 40 mm, "
+                    'state in temp/runtime/bb_aim/. false = off, the pre-learner command.',
     )
 
     # Pre-release platform hold (R4, 2026-09-29): seconds before every release
@@ -613,7 +631,8 @@ def generate_launch_description():
     ball_butler_node = Node(
         package='jugglebot',
         executable='ball_butler_node',
-        parameters=[{'apply_aim_correction': apply_aim_correction}],
+        parameters=[{'apply_aim_correction': apply_aim_correction,
+                     'aim_learner': bb_aim_learner}],
         prefix=_low_priority,   # see _low_priority above
     )
 
@@ -1042,6 +1061,7 @@ def generate_launch_description():
         record_arg,
         friction_ff_enable_arg,
         apply_aim_correction_arg,
+        bb_aim_learner_arg,
         pre_release_hold_s_arg,
         teensy_ip_arg,
         enable_setpoint_output_arg,

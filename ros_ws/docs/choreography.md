@@ -34,8 +34,14 @@
 ### `balls`
 
 - **publishers:** `ball_tracker_node`
-- **subscribers:** `skill_node`
+- **subscribers:** `ball_butler_node`, `skill_node`
 - **type:** `jugglebot_interfaces.msg.BallStateArray`
+
+### `bb/aim_learner_status`
+
+- **publishers:** `ball_butler_node`
+- **subscribers:** `skill_node`
+- **type:** `std_msgs.msg.String`
 
 ### `bb/axis_estimates`
 

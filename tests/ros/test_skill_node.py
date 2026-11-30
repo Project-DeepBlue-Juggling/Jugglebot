@@ -5034,6 +5034,53 @@ def test_columns_bb_announcement_installs_the_fed_schedule(tmp_path):
     assert first.ball_id == 1
 
 
+def test_the_fed_catch_is_planned_on_the_announced_landing(tmp_path):
+    """BUG-160: Ball Butler's aim learner moves where BB AIMS, never what it
+    ANNOUNCES -- the announcement's landing_position is the uncorrected
+    target. This pins the other half: the fed Catch's landing prior is that
+    announced landing (through the same world -> schedule transform), so a
+    learner correction can never move the Catch."""
+    node, _client = _node_with_client()
+    _columns_bb_started(node, tmp_path)
+    aim = node._reload_ctx.aim_site.cup_mm
+    landing = (float(aim[0]) + 7.0, float(aim[1]) - 4.0, float(aim[2]))
+    ann = _bb_announcement(
+        target_id=node._robot_name, landing_mm=landing,
+        landing_vel_mm_s=(0.0, 0.0, -3000.0), throw_time_s=0.5,
+        landing_time_s=5.0)
+    want, _v = node._world_to_schedule(landing, (0.0, 0.0, -3000.0))
+    node._on_announcement(ann)
+    catches = [s for s in node._executor.schedule.skills if s.kind == sn.CATCH]
+    first = min(catches, key=lambda s: s.t_abs_s)
+    assert np.allclose(first.landing_prior.pos_mm, want)
+
+
+@pytest.mark.parametrize('status,bias,warned', [
+    ('ON g=0.3 cap=40 jugglebot=(+3.0,-1.0)/n4', [29.0, 25.0], True),
+    ('ON g=0.3 cap=40', [0.0, 0.0], False),
+    ('OFF', [29.0, 25.0], False),
+    ('', [29.0, 25.0], False),
+])
+def test_a_bb_bias_with_the_aim_learner_on_warns(status, bias, warned):
+    """BUG-160: `columns_feed_bb_bias_mm` must be [0, 0] while Ball Butler's
+    aim learner runs (two integrators on one Feed error): its latched status
+    reading ON with a non-zero bias WARNs, once per status message."""
+    from std_msgs.msg import String
+    node, _client = _node_with_client()
+    from rclpy.qos import DurabilityPolicy
+    sub = node._subscriptions['bb/aim_learner_status']
+    assert sub.qos.durability == DurabilityPolicy.TRANSIENT_LOCAL
+    node.set_parameters([_MockParameter(bias, name='columns_feed_bb_bias_mm')])
+    warns = []
+    node._logger.warn = lambda msg, **kw: warns.append(msg)
+    node._on_bb_aim_learner_status(String(data=status))
+    assert bool(warns) is warned
+    if warned:
+        assert warns == ["columns_feed_bb_bias_mm is [29.0, 25.0] while Ball Butler's "
+                         'aim learner is ON: both correct the same Feed error -- set '
+                         'it to [0, 0]']
+
+
 def _announce_displaced_feed(node, dx_mm):
     """Announce a Ball Butler landing `dx_mm` in x from the feed site."""
     feed_site = node._reload_ctx.site     # hop: the bridge parks AT the feed site
