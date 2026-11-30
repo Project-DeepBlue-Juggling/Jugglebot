@@ -4,7 +4,7 @@ kind: bug
 title: Ball Butler's Feed of Ball 2 lands 25-29 mm short of its announced landing in Columns
 status: in_progress
 created: '2026-11-28'
-updated: '2026-11-30T13:34:18Z'
+updated: '2026-11-30T21:42:48Z'
 owners: []
 priority: high
 effort: s
@@ -106,3 +106,4 @@ Ball Butler's Feed of Ball 2 in Columns lands about 25 to 29 mm short of the poi
 - 2026-11-30: (design) an online aim learner, one offset per target in Ball Butler's frame, c <- c - 0.3 r from the Tracker's Fit after every Feed, gated on Fit quality, capped at 40 mm (largest needed in replay 29.7). Replayed from zero: launch 3 8.8 mm (from 19.1), launch 2 7.7 mm (from 23.2), 6.4 mm pooled, inside 10 mm from about Feed 4.
 - 2026-11-30: The Catch side does not learn from past Feeds, so the two do not interact.
 - 2026-12-01: (built 2026-12-01) Ball Butler aim learner: on by default (launch arg bb_aim_learner), gain 0.3, cap 40 mm, three outliers in a row reset the correction to zero; the old table's launch default is now off and the two never stack. It acts only on Feeds the skill stack requests. An independent audit verified the sign, the frame, the cap and the uncorrected announcement. Not flown.
+- 2026-12-01: Owner confirmed 2026-12-01: the aim learner's 40 mm cap, and the reset of the correction to zero after three outliers in a row. Next: the no-motion rehearsal and a flown pass at the next Sitting.

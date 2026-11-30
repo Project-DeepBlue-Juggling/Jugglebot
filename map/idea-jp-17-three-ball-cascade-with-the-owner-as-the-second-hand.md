@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-11-30T14:15:13Z'
+updated: '2026-11-30T21:42:54Z'
 owners: []
 priority: medium
 effort: xl
@@ -175,3 +175,4 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-01: (2026-12-01) pre-tilt not built yet: with today's planner an 8 deg pre-tilt plans 0 of 17 lobs with the held-axis Catch (CATCH_AXIS) and 3 with only the touch-down attitude pinned (Leg jerk 204k to 295k mid-move); 4 deg pinned plans 11. It needs a Catch that holds a constant attitude from the wait pose through touch-down, and every goal exit must level the Platform before Stow.
 - 2026-12-01: (built 2026-12-01) re-aim rule: an ask under 0.49 s of lead, or after the Throw's one re-aim, is declined before the solve (0.53 would have declined the installed re-aim of lob 462, which was Caught; four installs in the sample). One HUMAN-CATCH-LOB summary line per lob.
 - 2026-12-01: (built 2026-12-01) constant-attitude Catch in the planner and sim gate only; no pre-tilt reaches the node (FEAT-74 holds the solver that would make a tilt free). The live Leg acceleration limit on 2026-11-30 was 5200 mm/s^2.
+- 2026-12-01: Owner confirmed 2026-12-01: 0.49 s as the starting minimum re-aim lead; revisit from the HUMAN-CATCH-LOB lines after the next human Throw run.
