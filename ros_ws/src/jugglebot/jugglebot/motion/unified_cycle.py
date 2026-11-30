@@ -1817,7 +1817,14 @@ def _events_for(kind: str, goals: CycleGoals):
             # I-CATCH-6: a held catch that ENDS AT REST (the reload / feed
             # CATCH) may capture onto a refined line inside its window; a held
             # STEADY keeps the off-line-seed refusal.
-            capture=(kind == LANDING and axis is not None)))
+            capture=(kind == LANDING and axis is not None),
+            # FEAT-74 tilted frame: ``fixed_tilt`` ONLY (one constant
+            # attitude from the seed to the rest terminal), never
+            # ``hold_tilt`` / ``receive_tilt``.  A zero tilt gives a zero
+            # lever, which ``CatchEvent`` maps to None: today's program.
+            lateral_lever=(None if goals.fixed_tilt is None
+                           else tg.cup_axis(float(goals.fixed_tilt[0]),
+                                            float(goals.fixed_tilt[1]))[:2])))
     if has_throw:
         _require(goals, kind, 'throw_site_mm', 'throw_target_mm', 'flight_s')
         events.append(cc.ThrowEvent(

@@ -194,18 +194,8 @@ def test_fixed_tilt_is_a_landing_field_only():
                          g.StewartGeometry())
 
 
-@pytest.mark.parametrize('lob_id, code', [(469, 'LIMIT_JERK'),
-                                          (543, 'MARGIN')])
-def test_a_4_deg_fixed_pretilt_loses_lobs_the_level_catch_plans(lobs, level,
-                                                                lob_id, code):
-    """The 2026-12-01 finding the acceptance rule turns on: from 3 deg up
-    the constant-attitude Catch refuses lobs the level gate plans (2 deg is
-    the largest angle that plans all of them), because the Legs cancel the
-    lateral component of the Hand's stroke along a tilted axis (4 deg, 469:
-    143k -> 200k jerk; 543: 111k -> 196k, margin below 0)."""
-    assert level[lob_id].ok
-    lob = next(lob for lob in lobs if lob.id == lob_id)
-    assert _tilted_gate(4.0).check(lob).code == code
+# The tilted-frame counts at 4 and 8 deg (FEAT-74 P1) are pinned in
+# ``test_human_catch_tilted_frame.py``.
 
 
 def test_residual_of_a_level_cup_is_the_arrival_angle(lobs):

@@ -2028,3 +2028,154 @@ def test_the_between_knot_rows_are_bit_identical_to_the_per_row_loop(
     if build is _columns_pose_window_band30:      # the dz path really ran
         assert rewrites and any(t and t[0] == 'pzm'
                                 for (_, _, ct, _), _ in rewrites for t in ct)
+
+
+# ---------------------------------------------------------------------------
+# FEAT-74 P1: the TILTED FRAME (``CatchEvent.lateral_lever``)
+# Plan: ``plans/active/tilted-frame-cup-solver.md`` § 1 and § 6 P1.
+# ---------------------------------------------------------------------------
+
+def _tf_lever(deg=8.0, az_deg=36.0):
+    """decompose's ``axis_xy`` for a Tilt of ``deg`` leaning toward ``az``."""
+    from jugglebot.motion.trajectory import tilt_geometry as tg
+    a = np.radians(az_deg)
+    t = np.radians(deg)
+    # the rotation vector that leans the Cup axis toward azimuth ``az``:
+    # R(rv)·ẑ = (sin t cos az, sin t sin az, cos t) for rv = t·(-sin az, cos az)
+    tilt = (float(-t * np.sin(a)), float(t * np.cos(a)))
+    axis = tg.cup_axis(*tilt)
+    return tilt, axis[:2].copy()
+
+
+def _tf_case(lever=None):
+    """A LANDING from rest at the wait Site: a lob 40 mm off it."""
+    state0 = cc.CupState(pos=np.array([0.0, 0.0, 0.75]), vel=np.zeros(3),
+                         acc=np.zeros(3), detach_axis=None,
+                         post_release=False)
+    site = np.array([0.03, -0.025, 0.83])
+    catch = cc.CatchEvent(0, 0.45, site, np.array([0.35, 0.45, -4.0]),
+                          lateral_lever=lever)
+    settle = np.array([site[0], site[1], 0.75])
+    return state0, catch, 0.80, settle
+
+
+_TF_PROG_FIELDS = ('H', 'f', 'Aeq', 'beq', 'C', 'bc')
+
+
+def test_a_zero_lateral_lever_is_none_and_assembles_todays_program():
+    """Zero Tilt is today's plan bit for bit: ``(0, 0)`` maps to None in
+    ``CatchEvent.__post_init__``, so the new branch is never entered (a BLAS
+    sum in another order would not be bit-identical)."""
+    s0, catch, period, settle = _tf_case(None)
+    zero = dataclasses.replace(catch, lateral_lever=(0.0, 0.0))
+    assert zero.lateral_lever is None
+    a = cc._assemble(s0, None, catch, period, _window_cfg(),
+                     settle_site=settle)
+    b = cc._assemble(s0, None, zero, period, _window_cfg(),
+                     settle_site=settle)
+    for name in _TF_PROG_FIELDS:
+        assert np.array_equal(getattr(a, name), getattr(b, name)), name
+
+
+def test_lateral_lever_is_validated():
+    with pytest.raises(ValueError):
+        cc.CatchEvent(0, 0.4, np.zeros(3), np.zeros(3),
+                      lateral_lever=(np.nan, 0.0))
+    s0, catch, period, settle = _tf_case(_tf_lever()[1])
+    held = dataclasses.replace(catch, axis=np.array([0.0, 0.0, 1.0]))
+    with pytest.raises(ValueError, match='excludes axis'):
+        cc._assemble(s0, None, held, period, _window_cfg(),
+                     settle_site=settle)
+    throw = cc.ThrowEvent(1, period, _W_THROW, _W_THROW, _W_FLIGHT_S)
+    with pytest.raises(ValueError, match='LANDING'):
+        cc._assemble(s0, throw, catch, period, _window_cfg())
+
+
+def test_tilted_frame_rows_read_the_platform_channel():
+    """The lateral jerk box reads ``j_xy - lam·j_z`` and the lateral
+    objective is the Platform's mean-square acceleration; every other row
+    (equalities, z rows, workspace box, runway) is today's."""
+    _tilt, lam = _tf_lever()
+    s0, catch, period, settle = _tf_case(None)
+    tilted = dataclasses.replace(catch, lateral_lever=lam)
+    cfg = _window_cfg()
+    a = cc._assemble(s0, None, catch, period, cfg, settle_site=settle)
+    b = cc._assemble(s0, None, tilted, period, cfg, settle_site=settle)
+    n = a.n_steps
+    assert np.array_equal(a.Aeq, b.Aeq) and np.array_equal(a.beq, b.beq)
+    assert a.C.shape == b.C.shape
+    # The C columns that differ are exactly the lateral jerk box (upper and
+    # lower, two axes, every knot), each carrying -lam[axis] on the z jerk of
+    # its own knot; the raw bound is still max_jerk_xy.  (``_assemble``
+    # scales every column to unit norm, so compare in the lateral entry's
+    # own units.)
+    diff = np.flatnonzero(np.any(a.C != b.C, axis=0))
+    assert len(diff) == 2 * 2 * n
+    same = np.setdiff1d(np.arange(a.C.shape[1]), diff)
+    assert np.array_equal(a.bc[same], b.bc[same])
+    seen = set()
+    for j in diff:
+        col_a, col_b = a.C[:, j], b.C[:, j]
+        nz = np.flatnonzero(col_a)
+        assert len(nz) == 1 and nz[0] < 2 * n          # a lateral jerk box row
+        ax, k = divmod(int(nz[0]), n)
+        expect = np.zeros_like(col_a)
+        expect[nz[0]] = 1.0
+        expect[2 * n + k] = -lam[ax]
+        assert np.allclose(col_b / col_b[nz[0]], expect, rtol=0, atol=1e-15)
+        assert (b.bc[j] / col_b[nz[0]]
+                == pytest.approx(a.bc[j] / col_a[nz[0]], rel=1e-12))
+        seen.add((ax, k, float(np.sign(col_a[nz[0]]))))
+    assert len(seen) == 4 * n
+    # The objective: the only change to x'Hx/2 + f'x is the lateral term,
+    # which moves from the cup's acceleration to the Platform's
+    # ``a_xy - lam·a_z`` (the z term and every other term are today's).
+    lat_w = float(cc._cfg(cfg, 'lateral_accel_weight'))
+    _Ap, _Av, Aa, _Cp, _Cv, Ca = cc._integrator_maps(n, float(cc._cfg(cfg, 'dt')))
+    ca = Ca @ np.array([s0.pos, s0.vel, s0.acc])
+
+    def lateral(x, lever):
+        acc = np.stack([Aa @ x[i * n:(i + 1) * n] + ca[:, i]
+                        for i in range(3)], axis=1)
+        return ((1.0 + lat_w) / n
+                * np.sum((acc[:, :2] - np.outer(acc[:, 2], lever)) ** 2))
+
+    def qp(prog, x):
+        return 0.5 * x @ prog.H @ x + prog.f @ x
+
+    zero = np.zeros(3 * n)
+    rng = np.random.default_rng(7)
+    for _ in range(3):
+        x = rng.normal(scale=50.0, size=3 * n)
+        want = ((lateral(x, lam) - lateral(zero, lam))
+                - (lateral(x, np.zeros(2)) - lateral(zero, np.zeros(2))))
+        assert qp(b, x) - qp(a, x) == pytest.approx(want, rel=1e-9)
+        assert abs(want) > 1e-5 * abs(qp(a, x))      # a real change
+
+
+def test_a_tilted_plan_realises_its_platform_channel_inside_the_box():
+    """Decompose-consistency: with the attitude constant, the realised
+    centroid jerk (``decompose`` -> pose xy) equals the QP's Platform
+    channel ``j_xy - lam·j_z`` and stays inside ``max_jerk_xy``."""
+    from jugglebot.motion.trajectory import cup_realize as cr
+    tilt, lam = _tf_lever()
+    s0, catch, period, settle = _tf_case(lam)
+    cfg = _window_cfg()
+    plan = cc.plan_window([catch], s0, cfg, period_s=period,
+                          settle_site=settle)
+    box = float(cc._cfg(cfg, 'max_jerk_xy'))
+    chan = plan.jerk[:, :2] - np.outer(plan.jerk[:, 2], lam)      # m/s^3
+    assert np.max(np.abs(chan)) <= box * (1.0 + 1e-9)
+    # the Platform does translate (the lob is 40 mm off the seed)
+    assert np.hypot(*np.ptp(plan.pos[:, :2], axis=0)) > 0.03
+    n = plan.pos.shape[0]
+    rc = cr.decompose(plan, np.tile(np.asarray(tilt), (n, 1)))
+    dt = float(plan.dt)
+    centroid = rc.pose[:, :2]                                     # mm
+    qp_chan = (plan.pos[:, :2] - np.outer(plan.pos[:, 2], lam)) * 1000.0
+    j_real = np.diff(centroid, n=3, axis=0) / dt ** 3             # mm/s^3
+    j_qp = np.diff(qp_chan, n=3, axis=0) / dt ** 3
+    assert np.max(np.abs(j_real - j_qp)) <= 1e-6 * box * 1000.0
+    # A third difference of a piecewise-constant jerk is a convex
+    # combination of neighbouring knot jerks, so it is inside the box too.
+    assert np.max(np.abs(j_real)) <= box * 1000.0 * (1.0 + 1e-6)

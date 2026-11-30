@@ -627,6 +627,32 @@ class CatchEvent:
     #: byte for byte whatever this flag says, and a held catch that carries a
     #: throw keeps today's refusal (``_assemble``'s capture block says why).
     capture: bool = False
+    #: The TILTED FRAME (FEAT-74, ``plans/active/tilted-frame-cup-solver.md``
+    #: § 1): the lateral lever ``lam = axis_xy`` (2,) of an attitude held
+    #: CONSTANT over the whole window (``CycleGoals.fixed_tilt``, the
+    #: ``human_catch`` pre-tilt; ``unified_cycle._events_for`` is its only
+    #: setter).  Under a constant attitude ``decompose`` maps the cup to the
+    #: Platform as ``centroid_xy = cup_xy - lam·(cup_z - C)``, so the Platform's
+    #: lateral jerk is ``j_xy - lam·j_z``: with this set, ``_assemble`` writes
+    #: the lateral acceleration objective and the lateral jerk box on that
+    #: PLATFORM channel instead of on the cup's world xy (the Legs pay for the
+    #: Platform, not for the stroke's lateral projection ``lam·j_z``).  Every
+    #: cup row (catch position, runway, z box, workspace box, soft match,
+    #: seed and terminal equalities) is unchanged.  ``None`` is today's
+    #: program, and ``__post_init__`` maps an all-zero lever to ``None``, so a
+    #: level window cannot take the new branch (bit-for-bit parity).  Excludes
+    #: :attr:`axis` (a held line already slaves the lateral channel) and a
+    #: throw in the window (the attitude is constant only to a rest terminal).
+    lateral_lever: Optional[np.ndarray] = None
+
+    def __post_init__(self):
+        lever = self.lateral_lever
+        if lever is None:
+            return
+        lever = np.array(lever, dtype=float).reshape(2)
+        if not np.all(np.isfinite(lever)):
+            raise ValueError("lateral_lever must be finite, got %r" % (lever,))
+        self.lateral_lever = lever if np.any(lever != 0.0) else None
 
 
 @dataclasses.dataclass
@@ -1409,11 +1435,44 @@ def _assemble(state0: CupState, throw: Optional[ThrowEvent],
     H = np.zeros((nvar, nvar))
     f = np.zeros(nvar)
 
+    # ---- the TILTED FRAME (see CatchEvent.lateral_lever) --------------------
+    # Validated before a row is written.  ``lam`` is decompose's own
+    # coefficient (``axis_xy``), so the channel boxed below is exactly the
+    # centroid the realised gate measures.  ``None`` (every window but a
+    # ``fixed_tilt`` LANDING) leaves every row below on today's code path.
+    lam = None if catch is None else getattr(catch, 'lateral_lever', None)
+    if lam is not None:
+        lam = np.asarray(lam, dtype=float).reshape(2)
+        if getattr(catch, 'axis', None) is not None:
+            raise ValueError(
+                "lateral_lever excludes axis: a held line already slaves the "
+                "lateral channel to the stroke")
+        if throw is not None:
+            raise ValueError(
+                "lateral_lever is a rest-terminal (LANDING) field: the "
+                "attitude is constant only to a rest terminal, not to a "
+                "release")
+
     # ---- objective: mean-square acceleration (+ the lateral extra) ---------
     lat_w = float(_cfg(cfg, 'lateral_accel_weight'))
     for a in range(3):
         w = (1.0 + (lat_w if a < 2 else 0.0)) / n
         sl = slice(a * n, (a + 1) * n)
+        if lam is not None and a < 2:
+            # Tilted frame: the lateral term on the PLATFORM's acceleration
+            # ``a_xy - lam·a_z = Aa·(x_a - lam·x_z) + (ca_a - lam·ca_z)``.
+            # The z term below is the stroke's, unchanged.
+            sz = slice(2 * n, 3 * n)
+            AtA = Aa.T @ Aa
+            k_a = float(lam[a])
+            r = Aa.T @ (ca[:, a] - k_a * ca[:, 2])
+            H[sl, sl] += 2.0 * w * AtA
+            H[sl, sz] -= 2.0 * w * k_a * AtA
+            H[sz, sl] -= 2.0 * w * k_a * AtA
+            H[sz, sz] += 2.0 * w * k_a * k_a * AtA
+            f[sl] += 2.0 * w * r
+            f[sz] -= 2.0 * w * k_a * r
+            continue
         H[sl, sl] += 2.0 * w * (Aa.T @ Aa)
         f[sl] += 2.0 * w * (Aa.T @ ca[:, a])
 
@@ -2062,6 +2121,12 @@ def _assemble(state0: CupState, throw: Optional[ThrowEvent],
     # boxing ``j_xy`` would again cap the STROKE at ``(300 − |j_e|)/κ`` — the
     # mis-attribution the paragraph above removed from the held span.  Same
     # columns, same order; only the row's ``−κ`` entry is new.
+    #
+    # In the TILTED FRAME (``lam``, a ``fixed_tilt`` LANDING: no held span, no
+    # capture span) the same reasoning covers every knot: the box is on the
+    # Platform's lateral jerk ``j_xy − lam·j_z`` (decompose's centroid), so it
+    # bounds what the Legs see rather than capping the stroke through its
+    # lateral projection.  Same columns, same order; only the ``−lam`` entry.
     for a in (0, 1, 2):
         lim = jerk_z if a == 2 else jerk_xy
         for k in range(n):
@@ -2071,6 +2136,8 @@ def _assemble(state0: CupState, throw: Optional[ThrowEvent],
             row[a * n + k] = 1.0
             if a < 2 and k < capture_k:
                 row[2 * n + k] = -kappa[a]
+            elif a < 2 and lam is not None:
+                row[2 * n + k] = -lam[a]
             box_rows.append(row); box_const.append(0.0)
             box_lo.append(-lim); box_hi.append(lim)
             box_tags.append(('jz', k) if a == 2 else None)
