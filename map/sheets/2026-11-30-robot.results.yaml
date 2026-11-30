@@ -41,6 +41,74 @@ steps:
       Run this as part of the debrief.
     saved_at: 2026-11-30 19:46
     status: skipped
+  13:
+    comments: ''
+    saved_at: 2026-11-30 19:48
+    status: done
+  14:
+    comments: ''
+    saved_at: 2026-11-30 19:48
+    status: done
+  15:
+    comments: ''
+    saved_at: 2026-11-30 19:48
+    status: done
+  16:
+    comments: ''
+    saved_at: 2026-11-30 19:51
+    status: done
+  17:
+    comments: ''
+    saved_at: 2026-11-30 19:51
+    status: done
+  18:
+    comments: ''
+    saved_at: 2026-11-30 19:51
+    status: done
+  19:
+    comments: 'Attempts: 1 - Beautiful 2 - Ball2 collided with the Platform, messing
+      up its catch (and throw) 3 - Same as attempt 2 4 - Ended with a mid-air collision
+      5 - Same as attempt 2 6 - Same as attempt 2 7 - Really clean. Very nice Ball2
+      feed 8 - Clean finish'
+    saved_at: 2026-11-30 19:59
+    status: done
+  21:
+    comments: ''
+    saved_at: 2026-11-30 20:03
+    status: done
+  22:
+    comments: 'Ran a normal columns as well, just as a comparison. Went quite well!
+      For the turned columns, I ran five Attempts: 1 - I think this was a ball-ball
+      collision 2 - Collision with the top of the Platform 3 - Same as 2 4 - Ball-ball
+      collision 5 - Same as 2 Most Ball1 feeds were really smooth.'
+    saved_at: 2026-11-30 20:08
+    status: done
+  24:
+    comments: ''
+    saved_at: 2026-11-30 20:11
+    status: done
+  25:
+    comments: 'Attempts: 1 - Went really well! Ball-ball collision ended the attempt
+      2 - Decent. Mis-catch ended the attempt'
+    saved_at: 2026-11-30 20:14
+    status: done
+  27:
+    comments: 'Attempts: 1 - Went quite well! Ball-ball ended the attempt 2 - Bit
+      messy. Not exactly sure what ended it. 3 - Ball-ball collision.'
+    saved_at: 2026-11-30 20:21
+    status: done
+  28:
+    comments: ''
+    saved_at: 2026-11-30 20:21
+    status: done
+  30:
+    comments: ''
+    saved_at: 2026-11-30 20:26
+    status: done
+  31:
+    comments: ''
+    saved_at: 2026-11-30 20:26
+    status: done
 verdicts:
   9:
     BUG-122:
@@ -51,3 +119,24 @@ verdicts:
     FEAT-69:
       notes: ODrives rebooted as expected!
       saved_at: 2026-11-30 19:45
+  20:
+    FEAT-27:
+      notes: Observationally, this is definitely quite a bit worse than the Step 19
+        Attempts. Seemed much more aggressive and jerky, and the catches seemed less
+        smooth.
+      saved_at: 2026-11-30 20:02
+  23:
+    BUG-75:
+      notes: 1 - Ball-ball collision and a ball jammed under the hand 2 - Seemed a
+        little wobbly, Ended by a messy (uncatchable) throw 3 - Ball-ball collision
+      saved_at: 2026-11-30 20:11
+  26:
+    IDEA-12:
+      notes: 'Attempts: 1 - Ball-ball collision ended it pretty quickly 2 - LANE_REFUSED
+        3 - MAX_DEVIATION then LANE_REFUSED'
+      saved_at: 2026-11-30 20:17
+  29:
+    IDEA-16:
+      notes: Started around 20:21. Went quite well! When the Platform starts tilting
+        to receive the balls, this will be really good!
+      saved_at: 2026-11-30 20:26
