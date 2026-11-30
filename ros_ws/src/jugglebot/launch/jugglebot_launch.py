@@ -488,6 +488,15 @@ def generate_launch_description():
                     'so its setpoint thread waits at most about that long per GIL '
                     'hand-off (Python default 5 ms). Accepted 0.5..5; anything else '
                     'logs an ERROR and keeps the default. 0 (default) = off, unchanged.')
+    bridge_merge_timers = LaunchConfiguration('bridge_merge_timers')
+    bridge_merge_timers_arg = DeclareLaunchArgument(
+        'bridge_merge_timers', default_value='false',
+        description='FEAT-72 arm D (BUG-58): true -> teensy_bridge_node merges its '
+                    'static default-group timers per period into one executor timer '
+                    'each (100 / 10 / 1 Hz), callbacks in their unmerged order, so a 10 Hz '
+                    'or 1 Hz instant wakes the executor once instead of several times. '
+                    'One INFO line names the merge. false (default) = one timer per '
+                    'callback, unchanged.')
     cpu_partition = LaunchConfiguration('cpu_partition')
     cpu_partition_arg = DeclareLaunchArgument(
         'cpu_partition', default_value='false',
@@ -761,6 +770,8 @@ def generate_launch_description():
             'cpu_partition': PythonExpression(["'", cpu_partition, "' == 'true'"]),
             'bridge_gil_switch_interval_ms': PythonExpression(
                 ["float('", bridge_gil_switch_interval_ms, "')"]),   # FEAT-72 arm C
+            'bridge_merge_timers': PythonExpression(
+                ["'", bridge_merge_timers, "' == 'true'"]),   # FEAT-72 arm D
             'hand_capture_dir': PythonExpression([
                 "'", os.path.expanduser('~/Desktop/Jugglebot/temp/hand_capture'),
                 "' if '", hand_capture, "' == 'true' else ''"]),
@@ -1084,6 +1095,7 @@ def generate_launch_description():
         gc_freeze_arg,      # BUG-58 opt-in cures (default off)
         stream_forwarder_arg,  # I-STREAM-3 / U6b (default off)
         bridge_gil_switch_interval_ms_arg,  # FEAT-72 arm C (default 0 = off)
+        bridge_merge_timers_arg,  # FEAT-72 arm D (default false = off)
         cpu_partition_arg,
         hand_capture_arg,  # TEMPORARY (BUG-57 diagnostic capture)
         shm_clean_arg,     # BUG-129 experiment

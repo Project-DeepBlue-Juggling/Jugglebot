@@ -22,6 +22,8 @@ Modes
              mergerate  every default-group timer merged per period (one dispatcher per rate,
                         today's creation order); timers in other groups untouched
              single     SingleThreadedExecutor (comparison only; ruled out for production)
+             mergeswitch  the REAL switch: the node built with ``bridge_merge_timers:=true``
+                        (rclpy init args), no monkeypatch (FEAT-72 arm D)
            ``--switch-ms 1`` sets ``sys.setswitchinterval`` (FEAT-72 arm C); ``--load N`` adds N
            CPU-burner processes and is refused while a robot session is live
            (tools/lib/live_session.sh). ``--gc-freeze`` = the bridge's gc_freeze.
@@ -55,12 +57,12 @@ from typing import Dict, List, Optional, Sequence, Tuple
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT_DIR = os.path.join(ROOT, 'temp', 'probes', 'bridge_tick_profile')
 
-ARMS = ('base', 'null', 'nullall', 'merge100', 'mergerate', 'single')
+ARMS = ('base', 'null', 'nullall', 'merge100', 'mergerate', 'single', 'mergeswitch')
 #: The 100 Hz drains merged by the ``merge100`` arm, in today's creation order.
 DRAINS_100HZ = ('_drain_cone_catch_events', '_drain_wave_record_events',
                 '_publish_bb_axis_estimates', '_publish_leg_cmd_executed')
 STALL_LOG_MS = 4.0
-TICK_REF = '_publish_bb_heartbeat'   # a 10 Hz callback present in every arm
+TICK_REF = ('_publish_bb_heartbeat', 'merged_10Hz')   # the 10 Hz tick in every arm
 
 
 # ── pure helpers (tested without rclpy) ─────────────────────────
@@ -373,7 +375,9 @@ def main(argv=None):
         return 0
     _ros_setup()
     import rclpy
-    rclpy.init()
+    # mergeswitch: the node's own parameter, exactly as the launch passes it
+    rclpy.init(args=(['--ros-args', '-p', 'bridge_merge_timers:=true']
+                     if a.arm == 'mergeswitch' else None))
     try:
         res = run_direct(a) if a.mode == 'direct' else run_spin(a)
     finally:

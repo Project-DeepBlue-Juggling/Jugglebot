@@ -53,7 +53,7 @@ def test_mergerate_merges_default_group_per_period_and_leaves_other_groups():
 
 
 def test_other_arms_merge_nothing():
-    for arm in ('base', 'null', 'nullall', 'single'):
+    for arm in ('base', 'null', 'nullall', 'single', 'mergeswitch'):
         assert btp.merge_plan(TIMERS, arm) == []
 
 

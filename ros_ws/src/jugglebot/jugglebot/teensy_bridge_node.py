@@ -129,6 +129,7 @@ from teensy_link import rpc_args
 from teensy_link.rpc import HandMoveToUnavailable, RpcTimeout
 from teensy_link.fault_logic import LinkLossLatch
 from jugglebot import stream_tuning as _tuning
+from jugglebot import timer_merge as _timer_merge
 from teensy_link.gap_monitor import (
     EMPTY_STATS, GapStats, HAND_C1_COVER_MS, SCHED_COVER_LEG_MS, SCHED_COVER_MS,
     DownlinkLossTracker, EpisodeLatch, GapTracker, StallRing)
@@ -2206,6 +2207,13 @@ class TeensyBridgeNode(Node):
         self._hand_fb_watch = HandFeedbackWatch()
         self._hfw_last_frames = None
         self._hand_capture_start(self.get_parameter('hand_capture_dir').value)
+        # FEAT-72 arm D (BUG-58), default OFF: true -> the static default-group
+        # timers (every _default_group_timer call below) are merged per period
+        # into one executor timer each, built once after the last of them
+        # (jugglebot.timer_merge). Off: _default_group_timer is create_timer.
+        self.declare_parameter('bridge_merge_timers', False)
+        self._timer_merge = (_timer_merge.TimerMerge()
+                             if bool(self.get_parameter('bridge_merge_timers').value) else None)
         # BUG-58: opt-in GC pause probe (default off: nothing installed).
         self._gc_probe = None
         self.declare_parameter('gc_probe', False)
@@ -2213,7 +2221,7 @@ class TeensyBridgeNode(Node):
             from jugglebot import gc_probe as _gcp
             self._gc_probe = _gcp.GcProbe()
             self._gc_probe.install()
-            self.create_timer(1.0, self._gc_probe_tick)   # 1 Hz, not the 500 Hz path
+            self._default_group_timer(1.0, self._gc_probe_tick)   # 1 Hz, not the 500 Hz path
         # BUG-129: stall watchdog (default off here; the launch turns it on). When
         # the whole process, or the setpoint loop alone, stops for longer than
         # stall_watchdog_timeout_s, a GIL-free faulthandler timer writes every
@@ -2618,7 +2626,7 @@ class TeensyBridgeNode(Node):
         self._hand_fan_cbgroup = ReentrantCallbackGroup()
         self.create_service(SetHandFan, 'hand_fan/set', self._svc_hand_fan_set,
                             callback_group=self._hand_fan_cbgroup)
-        self.create_timer(self._HAND_FAN_PUBLISH_PERIOD_S, self._hand_fan_status_tick)
+        self._default_group_timer(self._HAND_FAN_PUBLISH_PERIOD_S, self._hand_fan_status_tick)
         self.create_service(Trigger, 'camera/record_start', self._svc_wave_record_start,
                             callback_group=self._wave_cbgroup)
         self.create_service(Trigger, 'camera/record_stop', self._svc_wave_record_stop,
@@ -2657,29 +2665,32 @@ class TeensyBridgeNode(Node):
             callback_group=self._bb_throw_cbgroup)
 
         # ── Timers (publish on the executor thread) ────────────
-        self.create_timer(0.01, self._publish_robot_state)     # 100 Hz (telem rate)
-        self.create_timer(0.01, self._publish_hand_telemetry)  # 100 Hz
-        self.create_timer(0.1, self._publish_link_status)      # 10 Hz (heartbeat rate)
-        self.create_timer(0.1, self._publish_bb_heartbeat)     # 10 Hz BB (matches CAN1 rate)
-        self.create_timer(0.01, self._drain_cone_catch_events) # 100 Hz cone events (cheap when idle)
-        self.create_timer(0.1, self._publish_cone_heartbeat)   # 10 Hz cone (matches the cone heartbeat)
-        self.create_timer(0.01, self._drain_wave_record_events)  # 100 Hz camera events (cheap when idle)
-        self.create_timer(0.1, self._publish_wave_heartbeat)   # 10 Hz camera (matches WAVE_HEARTBEAT)
-        self.create_timer(1.0, self._publish_wave_diag)        # 1 Hz camera_diag (WAVE_INFO pages)
-        self.create_timer(0.01, self._publish_bb_axis_estimates)  # 100 Hz drain (BB pitch/hand est.)
-        self.create_timer(0.01, self._publish_leg_cmd_executed)   # 100 Hz drain (Teensy post-clamp leg cmd)
+        self._default_group_timer(0.01, self._publish_robot_state)     # 100 Hz (telem rate)
+        self._default_group_timer(0.01, self._publish_hand_telemetry)  # 100 Hz
+        self._default_group_timer(0.1, self._publish_link_status)      # 10 Hz (heartbeat rate)
+        self._default_group_timer(0.1, self._publish_bb_heartbeat)     # 10 Hz BB (matches CAN1 rate)
+        self._default_group_timer(0.01, self._drain_cone_catch_events) # 100 Hz cone events (cheap when idle)
+        self._default_group_timer(0.1, self._publish_cone_heartbeat)   # 10 Hz cone (matches the cone heartbeat)
+        self._default_group_timer(0.01, self._drain_wave_record_events)  # 100 Hz camera events (cheap when idle)
+        self._default_group_timer(0.1, self._publish_wave_heartbeat)   # 10 Hz camera (matches WAVE_HEARTBEAT)
+        self._default_group_timer(1.0, self._publish_wave_diag)        # 1 Hz camera_diag (WAVE_INFO pages)
+        self._default_group_timer(0.01, self._publish_bb_axis_estimates)  # 100 Hz drain (BB pitch/hand est.)
+        self._default_group_timer(0.01, self._publish_leg_cmd_executed)   # 100 Hz drain (Teensy post-clamp leg cmd)
         # 1 Hz is ample for a ~30 s (worst case 500 ms) anchor cadence, and keeps
         # a queue that is empty 99 % of the time off the 100 Hz timer group.
-        self.create_timer(1.0, self._publish_clock_diag)          # 1 Hz drain (per-anchor clock diag)
+        self._default_group_timer(1.0, self._publish_clock_diag)          # 1 Hz drain (per-anchor clock diag)
         # Matches the frame's own 1 Hz emit cadence: at most one sample is ever
         # waiting, so the queue exists for thread hand-off, not for buffering.
-        self.create_timer(1.0, self._publish_cache_diag)          # 1 Hz drain (encoder-cache census)
+        self._default_group_timer(1.0, self._publish_cache_diag)          # 1 Hz drain (encoder-cache census)
         # Matches the frame's own 1 Hz emit cadence, as with /cache_diag above.
-        self.create_timer(1.0, self._publish_ring_diag)           # 1 Hz drain (RX-ring occupancy census)
-        self.create_timer(0.5, self._publish_bb_odrive)        # 2 Hz BB ODrive diag (CAN1 ~1 Hz src)
-        self.create_timer(1.0, self._publish_profile)          # 1 Hz (profile rate)
-        self.create_timer(1.0, self._publish_udp_diag)         # 1 Hz per-type UDP census
-        self.create_timer(1.0, self._health_check)             # 1 Hz link watchdog
+        self._default_group_timer(1.0, self._publish_ring_diag)           # 1 Hz drain (RX-ring occupancy census)
+        self._default_group_timer(0.5, self._publish_bb_odrive)        # 2 Hz BB ODrive diag (CAN1 ~1 Hz src)
+        self._default_group_timer(1.0, self._publish_profile)          # 1 Hz (profile rate)
+        self._default_group_timer(1.0, self._publish_udp_diag)         # 1 Hz per-type UDP census
+        self._default_group_timer(1.0, self._health_check)             # 1 Hz link watchdog
+        # FEAT-72 arm D: switch on, create the merged timers here, before the
+        # blocking-RPC timers below (no-op with the switch off).
+        self._build_merged_timers()
         self.create_timer(1.0, self._version_check_poll,
                           callback_group=self._blocking_rpc_cbgroup)  # 1 Hz firmware-version handshake (no-op once resolved)
         self.create_timer(1.0, self._bb_version_check_poll,
@@ -3016,6 +3027,37 @@ class TeensyBridgeNode(Node):
             self._fwd_start_initial()
         # BUG-129: last statement of __init__, after everything the heartbeat reads exists.
         self._stall_watchdog_start()
+
+    def _default_group_timer(self, period_s, callback):
+        """A static timer in the node's default callback group (FEAT-72 arm D).
+
+        Switch off (``bridge_merge_timers`` false, the default): exactly
+        ``self.create_timer(period_s, callback)``, today's call. Switch on: the
+        callback is registered with the :class:`~jugglebot.timer_merge.TimerMerge`
+        and created by :meth:`_build_merged_timers`. Only for timers created once in
+        ``__init__`` whose handle nobody keeps: nothing may cancel, reset or destroy
+        a merged timer, because it no longer exists on its own.
+        """
+        if self._timer_merge is None:
+            return self.create_timer(period_s, callback)
+        self._timer_merge.add(period_s, callback)
+        return None
+
+    def _build_merged_timers(self) -> None:
+        """FEAT-72 arm D: create one timer per period for the registered callbacks, once.
+
+        No-op with the switch off. On: one INFO line naming the counts, so a launch
+        log proves which arm flew.
+        """
+        if self._timer_merge is None:
+            return
+        merged, dispatchers, plain = self._timer_merge.build(self.create_timer)
+        self.get_logger().info(
+            'FEAT-72 bridge_merge_timers ON: %d default-group timers merged into %d '
+            'dispatchers (periods %s s); %d left as plain timers'
+            % (merged, dispatchers,
+               ', '.join('%g' % p for p, cbs in self._timer_merge.plan() if len(cbs) > 1),
+               plain))
 
     def _apply_gil_switch_interval(self, setter=None, getter=None) -> None:
         """FEAT-72 arm C: set ``sys.setswitchinterval`` from ``bridge_gil_switch_interval_ms``.
