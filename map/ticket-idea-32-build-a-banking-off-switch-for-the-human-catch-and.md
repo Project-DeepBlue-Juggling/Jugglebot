@@ -2,9 +2,9 @@
 id: TKT-119
 kind: ticket
 title: 'IDEA-32: build a banking-off switch for the human Catch and fly an A/B, keep banking on, or fold it into FEAT-74?'
-status: open
+status: complete
 created: '2026-12-01'
-updated: '2026-11-30T16:03:27Z'
+updated: '2026-11-30T21:33:11Z'
 owners: []
 priority: low
 effort: xs
@@ -31,3 +31,7 @@ IDEA-32: in the sim gate a level human Catch with banking off plans 16 of the 17
 1: a night or day unit for the switch and a Sitting step. 2: the Idea closes. 3: it moves under FEAT-74.
 
 Recommendation: 1, because the switch is small and only a flown A/B can show whether banking helps the seat.
+
+## Answer
+
+I'm confused why having banking on results in fewer planned lob catches. Is it possible to have the catch planner attempt to solve the catch in more than one way if the lob is refused with default settings? eg. if "full banking" is rejected, maybe the Platform only banks by half? I am quite confident that banking to receive the lobs will be necessary for three-ball partner juggling. No doubt it will take a bit of practice for me to get good at throwing to the right location and height for Jugglebot.
