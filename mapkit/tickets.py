@@ -13,7 +13,7 @@ import subprocess
 import sys
 from typing import Dict, List
 
-from mapkit.items import INBOX_KINDS, Item, ItemError, load_item, load_items, write_item
+from mapkit.items import INBOX_KINDS, Item, ItemError, load_item, load_items, over_cap_refusals, write_item
 from mapkit.plans import load_plans
 
 MAP_DIR = "map"
@@ -142,6 +142,9 @@ def resolve(repo_root: str, slug: str, answer: str, push: bool = True) -> Item:
     if item.status == "complete":
         raise TicketError("ticket %r is already complete" % slug)
     body = item.body.rstrip("\n") + "\n\n## Answer\n\n" + answer.strip("\n") + "\n"
+    refusals = over_cap_refusals(answer)
+    if refusals:
+        raise TicketError("answer refused: " + "; ".join(refusals))
     item.meta["status"] = "complete"
     item.meta["updated"] = _now()
     item.body = body

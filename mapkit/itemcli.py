@@ -21,7 +21,7 @@ from typing import Dict, List, Optional
 
 from mapkit import checks, derive, gen_docs, ids, similar
 from mapkit.items import (KINDS, NIGHT_SKIP_FIELDS, NIGHT_SKIP_REASONS, METRIC_ENUMS, METRIC_FIELDS, STATUS_SETS, Item, ItemError, is_stale, has_answer,
-                          load_item, load_items, stale_clock, write_item)
+                          load_item, load_items, over_cap_refusals, stale_clock, write_item)
 from mapkit.plans import load_plans
 
 MAP_DIR = "map"
@@ -177,7 +177,11 @@ def set_status(repo_root: str, slug: str, status: str, note: Optional[str] = Non
     item.meta["updated"] = _now()
     body = item.body
     if note:
-        body = _append_progress(body, "- %s: %s" % (_today(), " ".join(note.split())))
+        line = "- %s: %s" % (_today(), " ".join(note.split()))
+        refusals = over_cap_refusals("", line)
+        if refusals:
+            raise ItemCliError("%s: %s" % (item.slug, "; ".join(refusals)))
+        body = _append_progress(body, line)
     item.body = body
     item.changed = write_item(item.path, item.meta, body)
     if not item.changed:
@@ -468,6 +472,9 @@ def new_item(repo_root: str, kind: str, title: str, parent: Optional[str] = None
         meta["type"] = ticket_type or "task"
     if kind == "pathway":
         meta["destination"] = destination or ""
+    refusals = over_cap_refusals(body)
+    if refusals:
+        raise ItemCliError("body refused: " + "; ".join(refusals))
     slug = _unique_slug(map_dir, slugify(title)[:60].strip("-") or kind)
     path = os.path.join(map_dir, "%s-%s.md" % (kind, slug))
     write_item(path, meta, (body.strip() + "\n") if body.strip() else "")
