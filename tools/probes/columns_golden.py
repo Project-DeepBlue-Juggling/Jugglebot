@@ -73,7 +73,8 @@ _SKIPPED = {('Schedule', 'source')}
 #: (the fixture has no such key), while any non-``None`` value IS serialised and
 #: shows up as a difference: a Columns Schedule that started setting it would
 #: fail the golden, which is the point.
-_OMITTED_WHEN_NONE = {('Skill', 'catch_open_abs_s')}
+_OMITTED_WHEN_NONE = {('Skill', 'catch_open_abs_s'),
+                      ('Skill', 'fixed_tilt')}   # IDEA-16, 2026-12-01: human_catch's constant-attitude Catch
 
 
 def ser(v):

@@ -712,7 +712,7 @@ jugglebot_odrive_defaults:
                                          # 2026-11-03, with ODrive current_hard_max 20 -> 30, the
                                          # fault trip, NVM only): a 10 A margin to the trip, as the
                                          # Hand's 70/80; ~102 N string tension per leg at 20 A.
-                                         # Rides the two-ball-oval P4 working point (600/8000).
+                                         # Rides the two-ball-oval P4 working point (600/8000; acc 5200 since 2026-11-29).
                                          # History: 10.0 -> 15.0 (owner decision, 2026-10-06): legs 1 and 2 carry every x transit and
                                          # touch the 10 A clamp ~1% of transit time (peak 10.3 A,
                                          # p95 6-7 A); when the clamp binds the position loop has
@@ -906,19 +906,33 @@ trajectory_op:
   # 0.95 m, separation 125 mm, dwell 0.27 s) was swept at on 2026-10-04 and flown
   # at through sittings 3 and 4 (tests/hardware/session_skills_r5_sitting3.md
   # onward), and the admissible box carries the limits it was swept under
-  # (motion/skills/admissible.py check_limits): every pattern was refused at
+  # (then motion/skills/admissible.py check_limits): every pattern was refused at
   # launch until the operator ramped to it by hand, and R5 sitting 5 lost its
-  # first three launches to exactly that (logbook 2026-10-05). The launch default
-  # and the committed box now agree by construction —
-  # tests/motion/test_skills_admissible.py pins the box's limits to these
-  # values, so moving either alone fails the suite. Changing this point means a
-  # re-sweep (tools/admissible_sweep.py, BLAS one thread; one full round plus a
-  # byte-for-byte spot check, owner 2026-11-03) in the same commit.
+  # first three launches to exactly that (logbook 2026-10-05).
   # P4 working point (2026-11-03, plans/active/two-ball-oval.md P4): 350/5000/200000 ->
   # 600/8000/200000 and the acceleration ceiling 5000 -> 10000. The box was re-swept
   # as one full round plus a byte-for-byte spot check (owner, 2026-11-03).
+  # NO RE-SWEEP is needed on a limit change any more: the admissible box, its
+  # sweep (tools/admissible_sweep.py) and its limits pin were retired 2026-11-06
+  # (P3c, logbook/2026-11-06-learner-generalisation-p3c-box-retirement.md). A goal
+  # is now nominated at the LIVE Sitting limits (skill_node._nomination_limits ->
+  # nominate.sitting_limits) and every command is checked at them
+  # (admissible.check_segment), so moving these values re-judges every Pattern
+  # at the next goal. Re-run the nomination margins per Pattern instead.
+  # ACCELERATION 8000 -> 5200 (owner decision 2026-11-29, BUG-78): on 2026-11-28 a
+  # Catch re-aim planned at about 5230 mm/s^2 lifted Leg 1 off its Base joint and a
+  # near miss planned about 5750; none of the 379 Catches of that morning's two
+  # Sittings planned above 4700. Nothing on the plan checks Leg tension or Base-joint
+  # load, so the acceleration limit itself is lowered. 5000 was measured to end 3 of 5
+  # seeds of the 74-Throw Columns sim gate on LIMIT_ACC, so the owner accepted the
+  # smaller margin of 5200. At 5200 every flown Pattern still nominates (Columns
+  # 0.95/125/0.27 worst margin 0.150, columns_turned 0.026). Velocity 600, jerk 200000,
+  # the ceilings and the Leg current limits are unchanged. The Banking tilt-acceleration
+  # cap is derived from this value (cup_realize.TILT_ACCEL_LIMIT_DEFAULT_RAD_S2, 8.09 ->
+  # 5.26 rad/s^2 at the shipped value; unified_cycle.build_realize_config re-derives
+  # it from the live Sitting limit).
   leg_vel_limit_mmps: 600.0        # Session leg velocity limit {mm/s} at launch (set_limits to change)
-  leg_acc_limit_mmps2: 8000.0      # Session leg acceleration limit {mm/s^2} at launch
+  leg_acc_limit_mmps2: 5200.0      # Session leg acceleration limit {mm/s^2} at launch (8000 -> 5200, 2026-11-29)
   leg_jerk_limit_mmps3: 200000.0   # Session leg jerk limit {mm/s^3} at launch — the binding constraint
   # Ceilings OPENED 280/4000/200000 → 5000/5000/200000 (2026-07-16, operator decision):
   # they are now ADMINISTRATIVE clamps, deliberately ABOVE both the drive-trackable

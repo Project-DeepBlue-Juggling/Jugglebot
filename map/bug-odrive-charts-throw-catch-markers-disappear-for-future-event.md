@@ -4,7 +4,7 @@ kind: bug
 title: ODrive Charts' Throw/Catch markers disappear for future events
 status: in_progress
 created: '2026-11-27'
-updated: '2026-11-27T17:37:53Z'
+updated: '2026-11-28T18:31:41Z'
 owners:
 - night-shift
 priority: medium
@@ -26,3 +26,4 @@ Filed from the Robot tab at 2026-11-27T17:39:52+11:00.
 ## Progress
 
 - 2026-11-28: Night Shift 2026-11-28: held on night-shift/2026-11-28-BUG-150: gate suite red on main's own BUG-154 test plus one load flake, not this change; 0 audit findings open
+- 2026-11-29: Night Shift 2026-11-29: held on night-shift/2026-11-28-BUG-150: whole-recording markers with no capture selected, per TKT-108; 2 small audit findings open, not gated; unblocked by TKT-112

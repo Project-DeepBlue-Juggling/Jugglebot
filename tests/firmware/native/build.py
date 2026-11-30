@@ -90,6 +90,13 @@ _BINARIES = {
         NATIVE_DIR / "test_fault_machine.cpp",
         ["axis_state", "ball_butler_state", "fake_hal", "leg_stow_gate"],
     ),
+    # Stall-chain replay driver (stdin-driven, not doctest): the REAL leg_interp.cpp and fault_machine.cpp on one
+    # fake clock, so a Hand delivery stall can be replayed STOP -> refusal -> guard exceed -> E-STOP latch.
+    # Same TU/link arrangement as test_fault_machine. Used by tests/firmware/test_stall_stop_guard_chain.py.
+    "stall_chain": (
+        NATIVE_DIR / "stall_chain.cpp",
+        ["axis_state", "ball_butler_state", "fake_hal", "leg_stow_gate"],
+    ),
     "test_leg_interp": (
         NATIVE_DIR / "test_leg_interp.cpp",
         ["axis_state", "ball_butler_state", "fake_hal", "fault_hand_dev_stub"],

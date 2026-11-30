@@ -85,3 +85,79 @@ def test_watchdog_on_during_normal_construction_reports_no_stall(monkeypatch, tm
         assert node._setpoint_loop_age_s() is None
     finally:
         _teardown(teensy, client, node)
+
+
+def test_stall_ring_drain_logs_one_info_line_per_event_with_the_event_time():
+    teensy, client, node = _build_paired_node()
+    try:
+        lines = []
+
+        class _L:
+            def info(self, m, *a, **k): lines.append(m)
+            def warning(self, *a, **k): pass
+            def warn(self, *a, **k): pass
+            def error(self, *a, **k): pass
+            def debug(self, *a, **k): pass
+        node.get_logger = lambda: _L()
+        node._stall_ring._wall = lambda: 1795850001.234567
+        assert node._stall_ring.threshold_s == 0.020
+        node._stall_ring.observe(10.0, None)
+        node._stall_ring.observe(10.047, 9.995)
+        node._drain_stall_ring()
+        assert lines == ['setpoint loop stall: gap 47.0 ms ending at 1795850001.234567 '
+                         '(forward gap 52.0 ms)']
+        node._drain_stall_ring()
+        assert len(lines) == 1
+    finally:
+        _teardown(teensy, client, node)
+
+
+class _Rec:
+    def __init__(self):
+        self.info_l, self.warn_l = [], []
+
+    def info(self, m, *a, **k): self.info_l.append(m)
+    def warning(self, m, *a, **k): self.warn_l.append(m)
+    warn = warning
+    def error(self, *a, **k): pass
+    def debug(self, *a, **k): pass
+
+
+def test_stall_ring_drain_caps_lines_per_tick_and_counts_the_remainder():
+    teensy, client, node = _build_paired_node()
+    try:
+        rec = _Rec()
+        node.get_logger = lambda: rec
+        t = 10.0
+        node._stall_ring.observe(t, None)
+        for _ in range(20):
+            t += 0.05
+            node._stall_ring.observe(t, None)
+        node._drain_stall_ring()
+        stall = [m for m in rec.info_l if m.startswith('setpoint loop stall: gap')]
+        assert len(stall) == 16
+        assert rec.info_l[-1] == ('setpoint loop stall: 4 further event(s) not listed '
+                                  '(cap 16 lines per tick)')
+        node._drain_stall_ring()
+        assert len(rec.info_l) == 17            # nothing left over
+    finally:
+        _teardown(teensy, client, node)
+
+
+def test_a_raising_stall_ring_drain_cannot_skip_the_cover_warn():
+    teensy, client, node = _build_paired_node()
+    try:
+        rec = _Rec()
+        node.get_logger = lambda: rec
+
+        def boom():
+            raise RuntimeError('drain broke')
+        node._drain_stall_ring = boom
+        node._mpc_active = True
+        now = time.monotonic()
+        node._fwd_gap.record(now - 0.3)
+        node._fwd_gap.record(now - 0.1)           # a 200 ms forward gap, inside the window
+        node._update_gap_snapshot()
+        assert any('exceeded the' in m and 'firmware STOP cover' in m for m in rec.warn_l)
+    finally:
+        _teardown(teensy, client, node)

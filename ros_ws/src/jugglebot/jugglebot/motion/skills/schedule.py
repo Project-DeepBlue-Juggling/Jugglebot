@@ -587,6 +587,14 @@ class Skill:
     #: ``landing_prior=feed``). ``None`` (every other CATCH) keeps the
     #: auto-banked receive tilt. Mutually exclusive with ``hold_tilt``.
     receive_tilt: Optional[Tuple[float, float]] = None
+    #: CATCH only: the attitude (rx, ry) rad this standalone catch holds
+    #: CONSTANT from its seed through its rest terminal while the cup
+    #: translates freely — passed to ``segments.CatchTerminal.fixed_tilt``
+    #: unchanged (``unified_cycle.CycleGoals.fixed_tilt`` has the reason).
+    #: ``compile_human_catch(fixed_tilt=...)`` is the one caller (the
+    #: human_catch pre-tilt, IDEA-16); ``None`` changes nothing. Excludes
+    #: ``hold_tilt``, ``receive_tilt`` and ``then_throw``.
+    fixed_tilt: Optional[Tuple[float, float]] = None
     #: REST only: the attitude (rx, ry) rad this REST ENDS at — passed to
     #: ``segments.RestTerminal.tilt`` unchanged.  ``None`` (every pre-R4 REST)
     #: is the level rest.
@@ -690,6 +698,13 @@ class Skill:
                 'give hold_tilt OR receive_tilt, not both (see '
                 'unified_cycle.CycleGoals.receive_tilt for why the two are '
                 'mutually exclusive)')
+        if self.fixed_tilt is not None and (
+                self.kind != CATCH or self.hold_tilt is not None
+                or self.receive_tilt is not None
+                or self.then_throw is not None):
+            raise ValueError('fixed_tilt is a standalone CATCH\'s whole '
+                             'attitude: it excludes hold_tilt, receive_tilt '
+                             'and then_throw (kind=%r)' % (self.kind,))
         if self.rest_tilt is not None and self.kind != REST:
             raise ValueError('only a REST may carry rest_tilt (kind=%r)'
                               % (self.kind,))
@@ -2805,7 +2820,8 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
 
 
 def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
-                        t_now_s: float, dispatch_lead_s: float) -> Schedule:
+                        t_now_s: float, dispatch_lead_s: float,
+                        fixed_tilt=None) -> Schedule:
     """The per-Throw Schedule of the ``human_catch`` Pattern (PWAY-11 P2,
     ``design-human-catch.md`` section 2.1): ONE level CATCH at a human
     Throw's predicted Landing, planned from the REST the machine is holding at
@@ -2842,6 +2858,12 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
     feed CATCH's rule), so a lob's lateral arrival velocity never banks the
     Platform; ``ball_id=0`` carries no Memory row (no Throw follows).
 
+    ``fixed_tilt`` (the pre-tilt, IDEA-16): a non-level (rx, ry) rad makes
+    the CATCH hold that attitude CONSTANT from the pre-tilted wait REST
+    through its rest terminal (``Skill.fixed_tilt``, instead of the level
+    ``receive_tilt`` pin), the cup translating freely; the seed must rest at
+    it.  ``None`` or ``(0, 0)`` is the level Catch above, bit for bit.
+
     **The CATCH's verdict window opens at ``t_now_s``**
     (``Skill.catch_open_abs_s``, schedule clock 0.0 before the shift): this
     Schedule holds no release, so the MISSED_CATCH rule's usual anchor (the
@@ -2873,13 +2895,17 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
     window = t_rel - lookahead - LEAD_S
     _check_window('the human_catch CATCH (event + dispatch look-ahead + '
                   'install lead to touch-down)', window)
+    fixed = (None if fixed_tilt is None
+             else (float(fixed_tilt[0]), float(fixed_tilt[1])))
+    tilted = fixed is not None and bool(np.hypot(*fixed) > 0.0)
     site = Site(name='HC', cup_mm=np.array([landing[0], landing[1],
                                             CATCH_CUP_Z_MM]))
     skills = [Skill(kind=CATCH, ball_id=0, site=site, t_abs_s=t_rel,
                     window_s=window,
                     landing_prior=LandingPrior(pos_mm=landing, vel_mm_s=vel,
                                                t_land_abs_s=t_land),
-                    receive_tilt=(0.0, 0.0),
+                    receive_tilt=None if tilted else (0.0, 0.0),
+                    fixed_tilt=fixed if tilted else None,
                     catch_open_abs_s=0.0)]
     skills = _assign_leads(skills)
     skills = [_shifted(s, t_now) for s in skills]

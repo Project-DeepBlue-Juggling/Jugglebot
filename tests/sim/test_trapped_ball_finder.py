@@ -140,3 +140,38 @@ def test_marker_on_the_platform_top_does_not_explain_a_stall():
     st = tbf.find_stalls(_hand(True))
     tbf.coincide(st, d)
     assert st[0]["trapped"] == []
+
+
+def _parked(iq_peak, frozen=True, dur=10.0, pos=0.0, hz=100):
+    """Hand parked at `pos` for `dur` s, command 9.5 rev (BUG-171 shape)."""
+    t = np.arange(0.0, dur, 1.0 / hz)
+    cmd = np.full_like(t, 9.5)
+    if not frozen:
+        cmd = cmd + 0.01 * np.arange(len(t))      # a command still being streamed
+    iq = np.full_like(t, iq_peak)
+    return np.stack([t, cmd, np.full_like(t, pos), np.zeros_like(t), iq], axis=1)
+
+
+def test_parked_hand_with_stale_command_is_held_not_a_stall():
+    h = _parked(2.7)
+    assert tbf.find_stalls(h) == []
+    held = tbf.find_held_stale(h)
+    assert len(held) == 1 and held[0]["peak_iq_a"] == 2.7 and held[0]["cmd_rev"] == 9.5
+    txt = tbf.render({"bag": "x", "n_frames": 0, "dwells": [], "stalls": [], "held_stale": held})
+    assert "Held with a stale command" in txt
+
+
+def test_low_current_error_with_a_live_command_is_still_a_stall():
+    h = _parked(2.7, frozen=False)
+    assert len(tbf.find_stalls(h)) == 1 and tbf.find_held_stale(h) == []
+
+
+def test_error_at_moderate_current_with_frozen_command_is_still_a_stall():
+    """9 A (the unexplained 2026-11-20 windows) stays above the stale ceiling."""
+    h = _parked(9.0)
+    assert len(tbf.find_stalls(h)) == 1 and tbf.find_held_stale(h) == []
+
+
+def test_clamp_current_is_never_held_even_with_frozen_command():
+    h = _parked(70.0)
+    assert len(tbf.find_stalls(h)) == 1 and tbf.find_held_stale(h) == []

@@ -269,6 +269,54 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _TIME_RE = re.compile(r"^(\d{2}):(\d{2})$")
 
 
+#: A notes line stays one line up to this many characters; longer notes are written as
+#: ``- notes (split into bullets):`` plus indented bullets of at most ``_BULLET_CAP``. Both sit
+#: under ``mapkit.items.BLOCK_CAP`` (500), the map's readability cap, with room for the marker.
+_NOTES_ONE_LINE = 440
+_BULLET_CAP = 400
+
+
+def _split_long(piece: str, cap: int) -> List[str]:
+    """Cut one over-long sentence at the last clause boundary (``;``/``,``) within ``cap``,
+    else the last space, else hard at ``cap``."""
+    out: List[str] = []
+    while len(piece) > cap:
+        window = piece[:cap + 1]
+        cut = max(window.rfind("; "), window.rfind(", "))
+        cut = cut + 1 if cut > cap // 3 else window.rfind(" ")
+        if cut <= 0:
+            cut = cap
+        out.append(piece[:cut].strip())
+        piece = piece[cut:].strip()
+    if piece:
+        out.append(piece)
+    return out
+
+
+def split_notes(text: str, cap: int = _BULLET_CAP) -> List[str]:
+    """``text`` as chunks of at most ``cap`` characters, cut at sentence boundaries (packed
+    greedily), an over-long sentence at a clause or word boundary; no text is lost."""
+    chunks: List[str] = []
+    cur = ""
+    for sent in re.split(r"(?<=[.!?])\s+", text.strip()):
+        for piece in (_split_long(sent, cap) if len(sent) > cap else [sent]):
+            if cur and len(cur) + 1 + len(piece) > cap:
+                chunks.append(cur)
+                cur = piece
+            else:
+                cur = (cur + " " + piece).strip()
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def _notes_lines(notes: str) -> str:
+    """The ``notes`` bullet of a Sitting result: one line when short, else split into bullets."""
+    if len("- notes: " + notes) <= _NOTES_ONE_LINE:
+        return "- notes: %s\n" % notes
+    return "- notes (split into bullets):\n" + "".join("  - %s\n" % c for c in split_notes(notes))
+
+
 def append_sitting_result(body: str, date: str, verdict: str, notes: str,
                           time: Optional[str] = None) -> str:
     """Append ``## Sitting result (<date>)`` (``(<date> HH:MM)`` with ``time``) before any
@@ -283,8 +331,8 @@ def append_sitting_result(body: str, date: str, verdict: str, notes: str,
         if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
             raise ValueError("time must be HH:MM (00:00-23:59), got %r" % (time,))
         stamp = "%s %s" % (date, time)
-    block = "## Sitting result (%s)\n\n- verdict: %s\n- notes: %s\n" % (
-        stamp, verdict, " ".join(notes.split()))
+    block = "## Sitting result (%s)\n\n- verdict: %s\n%s" % (
+        stamp, verdict, _notes_lines(" ".join(notes.split())))
     lines = body.split("\n")
     for idx, line in enumerate(lines):
         if re.match(r"^##\s+progress\s*$", line, re.IGNORECASE):

@@ -1,0 +1,525 @@
+{
+ "source": "Sitting 2026-11-30, launch 2026-11-30-19-47-17 lines 17700-19487 + bag 2026-11-30_19-47-17 /human_throws; offline analysis report-human-catch.md (IDEA-16)",
+ "frame": "schedule frame orientation (Robot frame less the idle Platform xy); xy relative to the wait Site (-50, 0) mm",
+ "fields": {
+  "fit_from_wait_mm": "the Fit Landing xy the policy saw at the plan instant",
+  "vel_mm_s": "its arrival velocity",
+  "truth_from_wait_mm": "the final (frozen) Fit, which the Mocap ball track matches to 1-16 mm",
+  "plan_lead_s": "landing time less the plan instant"
+ },
+ "lobs": [
+  {
+   "id": 459,
+   "goal": 1,
+   "outcome": "REFUSED_SETTLE_SITE",
+   "plan_lead_s": 0.613,
+   "fit_from_wait_mm": [
+    -27.1,
+    257.9
+   ],
+   "vel_mm_s": [
+    -908.0,
+    148.7,
+    -4259.0
+   ],
+   "truth_from_wait_mm": [
+    -2.5,
+    270.6
+   ]
+  },
+  {
+   "id": 462,
+   "goal": 1,
+   "outcome": "CAUGHT",
+   "plan_lead_s": 0.611,
+   "fit_from_wait_mm": [
+    -62.1,
+    -20.1
+   ],
+   "vel_mm_s": [
+    -195.9,
+    -825.1,
+    -4340.1
+   ],
+   "truth_from_wait_mm": [
+    -39.7,
+    -49.2
+   ]
+  },
+  {
+   "id": 465,
+   "goal": 1,
+   "outcome": "REFUSED_SETTLE_SITE",
+   "plan_lead_s": 0.612,
+   "fit_from_wait_mm": [
+    -235.9,
+    231.3
+   ],
+   "vel_mm_s": [
+    -535.6,
+    -448.3,
+    -4280.1
+   ],
+   "truth_from_wait_mm": [
+    -245.6,
+    188.1
+   ]
+  },
+  {
+   "id": 469,
+   "goal": 1,
+   "outcome": "CAUGHT",
+   "plan_lead_s": 0.609,
+   "fit_from_wait_mm": [
+    -78.1,
+    -176.3
+   ],
+   "vel_mm_s": [
+    -284.5,
+    -874.2,
+    -4097.3
+   ],
+   "truth_from_wait_mm": [
+    -66.0,
+    -124.4
+   ]
+  },
+  {
+   "id": 474,
+   "goal": 1,
+   "outcome": "CAUGHT",
+   "plan_lead_s": 0.583,
+   "fit_from_wait_mm": [
+    77.0,
+    32.6
+   ],
+   "vel_mm_s": [
+    -249.2,
+    -693.4,
+    -3934.6
+   ],
+   "truth_from_wait_mm": [
+    38.0,
+    40.7
+   ]
+  },
+  {
+   "id": 476,
+   "goal": 1,
+   "outcome": "REFUSED_SETTLE_SITE",
+   "plan_lead_s": 0.595,
+   "fit_from_wait_mm": [
+    256.0,
+    126.9
+   ],
+   "vel_mm_s": [
+    -10.4,
+    -464.9,
+    -4469.6
+   ],
+   "truth_from_wait_mm": [
+    308.2,
+    113.3
+   ]
+  },
+  {
+   "id": 478,
+   "goal": 1,
+   "outcome": "CAUGHT",
+   "plan_lead_s": 0.607,
+   "fit_from_wait_mm": [
+    -90.4,
+    60.3
+   ],
+   "vel_mm_s": [
+    -735.2,
+    -515.8,
+    -4133.5
+   ],
+   "truth_from_wait_mm": [
+    -30.2,
+    79.1
+   ]
+  },
+  {
+   "id": 480,
+   "goal": 1,
+   "outcome": "REFUSED_SETTLE_SITE",
+   "plan_lead_s": 0.605,
+   "fit_from_wait_mm": [
+    -129.5,
+    156.9
+   ],
+   "vel_mm_s": [
+    -857.9,
+    -450.3,
+    -4312.9
+   ],
+   "truth_from_wait_mm": [
+    -82.7,
+    178.4
+   ]
+  },
+  {
+   "id": 484,
+   "goal": 1,
+   "outcome": "REFUSED_SETTLE_SITE",
+   "plan_lead_s": 0.601,
+   "fit_from_wait_mm": [
+    -190.3,
+    -20.9
+   ],
+   "vel_mm_s": [
+    -767.7,
+    -475.2,
+    -4184.5
+   ],
+   "truth_from_wait_mm": [
+    -164.5,
+    28.0
+   ]
+  },
+  {
+   "id": 487,
+   "goal": 1,
+   "outcome": "REFUSED_SETTLE_SITE",
+   "plan_lead_s": 0.608,
+   "fit_from_wait_mm": [
+    40.3,
+    -223.6
+   ],
+   "vel_mm_s": [
+    -458.1,
+    -485.7,
+    -5048.3
+   ],
+   "truth_from_wait_mm": [
+    15.1,
+    -205.3
+   ]
+  },
+  {
+   "id": 490,
+   "goal": 1,
+   "outcome": "CAUGHT",
+   "plan_lead_s": 0.597,
+   "fit_from_wait_mm": [
+    52.2,
+    -23.8
+   ],
+   "vel_mm_s": [
+    -458.2,
+    -329.6,
+    -4493.9
+   ],
+   "truth_from_wait_mm": [
+    49.2,
+    -23.8
+   ]
+  },
+  {
+   "id": 493,
+   "goal": 1,
+   "outcome": "REFUSED_SETTLE_SITE",
+   "plan_lead_s": 0.567,
+   "fit_from_wait_mm": [
+    -269.5,
+    126.3
+   ],
+   "vel_mm_s": [
+    -980.1,
+    -116.6,
+    -3902.0
+   ],
+   "truth_from_wait_mm": [
+    -233.6,
+    138.7
+   ]
+  },
+  {
+   "id": 499,
+   "goal": 1,
+   "outcome": "REFUSED_SETTLE_SITE",
+   "plan_lead_s": 0.6,
+   "fit_from_wait_mm": [
+    -149.9,
+    93.0
+   ],
+   "vel_mm_s": [
+    -757.1,
+    -145.1,
+    -4097.7
+   ],
+   "truth_from_wait_mm": [
+    -158.4,
+    142.9
+   ]
+  },
+  {
+   "id": 505,
+   "goal": 1,
+   "outcome": "REFUSED_SETTLE_SITE",
+   "plan_lead_s": 0.596,
+   "fit_from_wait_mm": [
+    -145.0,
+    -77.7
+   ],
+   "vel_mm_s": [
+    -740.4,
+    -310.4,
+    -4066.3
+   ],
+   "truth_from_wait_mm": [
+    -117.7,
+    -54.1
+   ]
+  },
+  {
+   "id": 512,
+   "goal": 1,
+   "outcome": "REFUSED_SETTLE_SITE",
+   "plan_lead_s": 0.617,
+   "fit_from_wait_mm": [
+    -251.0,
+    109.2
+   ],
+   "vel_mm_s": [
+    -981.7,
+    -13.8,
+    -4572.4
+   ],
+   "truth_from_wait_mm": [
+    -189.3,
+    155.5
+   ]
+  },
+  {
+   "id": 520,
+   "goal": 2,
+   "outcome": "MISSED",
+   "plan_lead_s": 0.604,
+   "fit_from_wait_mm": [
+    -108.7,
+    27.4
+   ],
+   "vel_mm_s": [
+    -803.7,
+    -63.1,
+    -4644.7
+   ],
+   "truth_from_wait_mm": [
+    -48.1,
+    69.4
+   ]
+  },
+  {
+   "id": 522,
+   "goal": 2,
+   "outcome": "MISSED",
+   "plan_lead_s": 0.612,
+   "fit_from_wait_mm": [
+    -0.5,
+    79.4
+   ],
+   "vel_mm_s": [
+    -755.1,
+    -29.8,
+    -4701.3
+   ],
+   "truth_from_wait_mm": [
+    43.4,
+    120.2
+   ]
+  },
+  {
+   "id": 529,
+   "goal": 2,
+   "outcome": "REFUSED_SETTLE_SITE",
+   "plan_lead_s": 0.604,
+   "fit_from_wait_mm": [
+    -253.5,
+    -3.0
+   ],
+   "vel_mm_s": [
+    -867.7,
+    -494.1,
+    -4352.1
+   ],
+   "truth_from_wait_mm": [
+    -210.8,
+    75.9
+   ]
+  },
+  {
+   "id": 530,
+   "goal": 2,
+   "outcome": "MISSED",
+   "plan_lead_s": 0.606,
+   "fit_from_wait_mm": [
+    25.1,
+    -89.3
+   ],
+   "vel_mm_s": [
+    -569.4,
+    -610.2,
+    -4537.6
+   ],
+   "truth_from_wait_mm": [
+    -14.2,
+    -66.7
+   ]
+  },
+  {
+   "id": 532,
+   "goal": 2,
+   "outcome": "MISSED",
+   "plan_lead_s": 0.616,
+   "fit_from_wait_mm": [
+    -81.0,
+    -178.9
+   ],
+   "vel_mm_s": [
+    -695.7,
+    -772.8,
+    -4521.2
+   ],
+   "truth_from_wait_mm": [
+    -118.5,
+    -126.1
+   ]
+  },
+  {
+   "id": 534,
+   "goal": 2,
+   "outcome": "CAUGHT",
+   "plan_lead_s": 0.606,
+   "fit_from_wait_mm": [
+    13.3,
+    -24.8
+   ],
+   "vel_mm_s": [
+    -510.1,
+    -598.2,
+    -4700.6
+   ],
+   "truth_from_wait_mm": [
+    -1.9,
+    -17.3
+   ]
+  },
+  {
+   "id": 538,
+   "goal": 2,
+   "outcome": "CAUGHT",
+   "plan_lead_s": 0.616,
+   "fit_from_wait_mm": [
+    -31.6,
+    74.9
+   ],
+   "vel_mm_s": [
+    -609.0,
+    -446.8,
+    -4303.4
+   ],
+   "truth_from_wait_mm": [
+    -30.1,
+    72.6
+   ]
+  },
+  {
+   "id": 539,
+   "goal": 2,
+   "outcome": "MISSED",
+   "plan_lead_s": 0.576,
+   "fit_from_wait_mm": [
+    79.8,
+    41.5
+   ],
+   "vel_mm_s": [
+    -586.2,
+    -590.2,
+    -4264.6
+   ],
+   "truth_from_wait_mm": [
+    71.2,
+    82.7
+   ]
+  },
+  {
+   "id": 541,
+   "goal": 2,
+   "outcome": "MISSED",
+   "plan_lead_s": 0.544,
+   "fit_from_wait_mm": [
+    82.6,
+    -140.1
+   ],
+   "vel_mm_s": [
+    -590.0,
+    -886.7,
+    -4113.4
+   ],
+   "truth_from_wait_mm": [
+    50.4,
+    -104.8
+   ]
+  },
+  {
+   "id": 543,
+   "goal": 2,
+   "outcome": "MISSED",
+   "plan_lead_s": 0.57,
+   "fit_from_wait_mm": [
+    -97.6,
+    -50.7
+   ],
+   "vel_mm_s": [
+    -800.1,
+    -787.5,
+    -4100.9
+   ],
+   "truth_from_wait_mm": [
+    -88.9,
+    -32.5
+   ]
+  },
+  {
+   "id": 548,
+   "goal": 2,
+   "outcome": "CAUGHT",
+   "plan_lead_s": 0.618,
+   "fit_from_wait_mm": [
+    -55.5,
+    131.4
+   ],
+   "vel_mm_s": [
+    -692.0,
+    -495.6,
+    -4268.8
+   ],
+   "truth_from_wait_mm": [
+    -52.4,
+    127.3
+   ]
+  },
+  {
+   "id": 550,
+   "goal": 2,
+   "outcome": "CAUGHT",
+   "plan_lead_s": 0.611,
+   "fit_from_wait_mm": [
+    -6.2,
+    -24.9
+   ],
+   "vel_mm_s": [
+    -612.8,
+    -719.0,
+    -4318.3
+   ],
+   "truth_from_wait_mm": [
+    -37.6,
+    -16.2
+   ]
+  }
+ ]
+}

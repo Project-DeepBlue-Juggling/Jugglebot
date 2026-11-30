@@ -452,6 +452,21 @@ def readability_violations(body: str) -> List[str]:
     return out
 
 
+def over_cap_refusals(body: str, note_line: str = "") -> List[str]:
+    """What a write must refuse BEFORE touching the file: a ``## Progress`` ``note_line`` over
+    PROGRESS_CAP, and any paragraph or list item of ``body`` over BLOCK_CAP. The commit path's
+    ``check_readability`` catches these only on ``--commit``; the writers call this so a
+    ``--no-commit`` write is refused the same way."""
+    out: List[str] = []
+    if len(note_line) > PROGRESS_CAP:
+        out.append("note is %d characters (cap %d): split it into two notes (two "
+                   "`item set-status ... --note` calls)" % (len(note_line), PROGRESS_CAP))
+    for v in readability_violations(body):
+        if v.startswith("block of"):
+            out.append(v + ": break the paragraph or list item into shorter ones")
+    return out
+
+
 def stale_clock(item: Item) -> datetime.date:
     """Date the staleness clock started: the newest dated ``## Progress``
     line, else ``created``.

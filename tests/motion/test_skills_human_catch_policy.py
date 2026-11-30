@@ -648,15 +648,15 @@ def test_the_edge_aimed_catch_passes_the_real_gate_where_the_fit_is_refused():
 def test_a_reaim_target_gets_the_same_rule_and_is_logged_once_per_throw():
     p = _waiting()
     _plan(p, 0.0, 0.0)
-    a, line = p.reaim_target(_evt(165.0, 10.0, 0.62, rev=1))
+    a, line = p.reaim_target(_evt(165.0, 10.0, 0.62, rev=1), 0.0)
     assert a.landing_mm[:2] == (150.0, 10.0) and a.revision == 1
     assert line.startswith('HUMAN-CATCH-EDGE-REAIM id 1 seq 0 rev 1: Fit Landing (165, 10) mm')
-    a2, line2 = p.reaim_target(_evt(170.0, 10.0, 0.62, rev=2))
+    a2, line2 = p.reaim_target(_evt(170.0, 10.0, 0.62, rev=2), 0.0)
     assert a2.landing_mm[:2] == (150.0, 10.0) and line2 is None
     far = _evt(190.0, 10.0, 0.62, rev=3)                  # 40 mm out: unchanged
-    assert p.reaim_target(far) == (far, None)
+    assert p.reaim_target(far, 0.0) == (far, None)
     inside = _evt(100.0, 10.0, 0.62, rev=4)
-    assert p.reaim_target(inside) == (inside, None)
+    assert p.reaim_target(inside, 0.0) == (inside, None)
 
 
 def test_edge_aim_zero_is_the_old_behaviour_and_a_bad_value_refuses():
@@ -686,3 +686,149 @@ def test_the_clip_lives_in_the_policy_only_compile_and_gate_are_unchanged():
                                10.62, 10.0, 0.035)
     assert tuple(s.skills[0].site.cup_mm[:2]) == (171.3, -160.7)
     assert tuple(s.skills[0].landing_prior.pos_mm[:2]) == (171.3, -160.7)
+
+
+# -- landing_drag_k: the lob Fit's drag-like bias correction (IDEA-16) ---------
+
+_LOB_VEL = (-700.0, -500.0, -4300.0)   # a lob travelling away from the thrower
+
+
+def _lob(x, y, t_land, tid=1, rev=0):
+    return hc.HumanThrowEvt(track_id=tid, flight_seq=0, revision=rev,
+                            landing_mm=(x, y, 830.0), landing_vel_mm_s=_LOB_VEL,
+                            landing_time_s=t_land)
+
+
+def test_drag_k_defaults_to_zero_and_leaves_the_event_itself():
+    p = _waiting()
+    assert p.landing_drag_k == 0.0
+    e = _lob(-20.0, 30.0, 0.6)
+    d = p.on_event(e, now_s=0.0)
+    assert d.kind == hc.PLAN and d.evt is e          # bit for bit: same object
+    assert p.reaim_target(_lob(-25.0, 31.0, 0.6, rev=1), 0.1)[0].landing_mm \
+        == (-25.0, 31.0, 830.0)
+
+
+def test_drag_k_moves_the_first_aim_back_along_the_lateral_velocity():
+    k, lead = 0.05, 0.6
+    p = _waiting(landing_drag_k=k)
+    d = p.on_event(_lob(-20.0, 30.0, lead), now_s=0.0)
+    assert d.kind == hc.PLAN
+    np.testing.assert_allclose(
+        d.evt.landing_mm, (-20.0 + k * 700.0 * lead, 30.0 + k * 500.0 * lead,
+                           830.0))
+    assert d.evt.landing_vel_mm_s == _LOB_VEL and d.evt.landing_time_s == lead
+
+
+def test_drag_k_runs_before_the_edge_aim():
+    """A Fit 10 mm outside the box whose correction brings it inside is aimed
+    at the corrected point, not clipped; one the correction leaves outside is
+    clipped from the corrected point."""
+    k, lead = 0.05, 0.6                       # +21 mm in x, +15 in y
+    p = _waiting(landing_drag_k=k)
+    d = p.on_event(_lob(-160.0, 0.0, lead, tid=1), now_s=0.0)
+    assert d.log is None and d.evt.landing_mm[0] == pytest.approx(-139.0)
+    p2 = _waiting(landing_drag_k=k)
+    d2 = p2.on_event(_lob(-190.0, 0.0, lead, tid=2), now_s=0.0)
+    assert 'EDGE-AIM' in d2.log and d2.evt.landing_mm[0] == -150.0
+    assert d2.outside_mm == pytest.approx(19.0)
+
+
+def test_drag_k_on_a_reaim_uses_the_lead_left_and_vanishes_at_touch_down():
+    k = 0.05
+    p = _waiting(landing_drag_k=k)
+    p.on_event(_lob(-20.0, 30.0, 1.0), now_s=0.4)
+    late = p.reaim_target(_lob(-20.0, 30.0, 1.0, rev=3), 0.8)[0]
+    np.testing.assert_allclose(late.landing_mm[:2],
+                               (-20.0 + k * 700.0 * 0.2, 30.0 + k * 500.0 * 0.2))
+    at = p.reaim_target(_lob(-20.0, 30.0, 1.0, rev=4), 1.0)[0]
+    assert at.landing_mm == (-20.0, 30.0, 830.0)
+
+
+@pytest.mark.parametrize('k', [-0.01, float('nan'), float('inf')])
+def test_a_bad_drag_k_is_refused(k):
+    with pytest.raises(ValueError):
+        hc.HumanCatchPolicy(landing_drag_k=k)
+
+
+# -- the re-aim rule and the lob summary line (IDEA-16, 2026-12-01) -----------
+
+def test_reaim_rule_defaults_and_validation():
+    p = _waiting()
+    assert p.reaim_min_lead_s == 0.49 and p.max_reaims_per_throw == 1
+    with pytest.raises(ValueError):
+        hc.HumanCatchPolicy(home_xy_mm=HOME, reaim_min_lead_s=-0.1)
+    with pytest.raises(ValueError):
+        hc.HumanCatchPolicy(home_xy_mm=HOME, max_reaims_per_throw=-1)
+
+
+def test_a_reaim_ask_below_the_min_lead_is_declined_once_with_a_line():
+    p = _waiting()
+    cur = _lob(-20.0, 30.0, 0.6)
+    p.on_event(cur, now_s=0.0)
+    ask = _lob(-5.0, 30.0, 0.6, rev=1)                      # 15 mm move
+    reason, line = p.reaim_declined(ask, 0.15)              # lead 0.45 s
+    assert reason == 'LEAD'
+    assert line.startswith('HUMAN-CATCH-REAIM-DECLINED LEAD id 1 seq 0 rev 1: lead 0.450 s')
+    again = p.reaim_declined(_lob(-4.0, 30.0, 0.6, rev=2), 0.16, 0, cur)
+    assert again == ('LEAD', None)                          # once per Throw
+    assert p.reaims_declined[(1, 0)] == 1
+
+
+def test_a_decline_for_a_move_inside_the_ask_tolerance_prints_nothing():
+    p = _waiting()
+    cur = _lob(-20.0, 30.0, 0.6)
+    p.on_event(cur, now_s=0.0)
+    assert p.reaim_declined(_lob(-15.0, 30.0, 0.6, rev=1), 0.2, 0, cur) \
+        == ('LEAD', None)
+    assert (1, 0) not in p.reaims_declined
+
+
+def test_a_reaim_ask_at_or_above_the_min_lead_is_not_declined():
+    p = _waiting()
+    assert p.reaim_declined(_lob(-5.0, 30.0, 0.6, rev=1), 0.06) == (None, None)
+    assert p.reaim_declined(_lob(-5.0, 30.0, 0.6, rev=1), 0.0) == (None, None)
+
+
+def test_a_second_reaim_is_declined_by_count_and_count_wins_over_lead():
+    p = _waiting()
+    reason, line = p.reaim_declined(_lob(-5.0, 30.0, 0.9, rev=1), 0.0, 1)
+    assert reason == 'COUNT' and 'installed 1 of 1' in line
+    assert p.reaim_declined(_lob(-5.0, 30.0, 0.6, rev=1), 0.5, 1)[0] == 'COUNT'
+
+
+def test_the_rule_off_restores_the_old_behaviour():
+    p = _waiting(reaim_min_lead_s=0.0, max_reaims_per_throw=10 ** 6)
+    for installed in (0, 1, 2, 5):
+        for now in (0.0, 0.3, 0.59):
+            assert p.reaim_declined(_lob(-5.0, 30.0, 0.6, rev=1), now,
+                                    installed) == (None, None)
+
+
+def test_first_lead_is_the_lead_at_the_keys_first_event():
+    p = _waiting()
+    p.on_event(_lob(-20.0, 30.0, 0.8), now_s=0.1)
+    p.on_event(_lob(-19.0, 30.0, 0.8, rev=1), now_s=0.4)
+    assert p.lead_at_first_event((1, 0)) == pytest.approx(0.7)
+    assert p.lead_at_first_event((9, 9)) is None
+
+
+def test_the_claim_carries_the_raw_plan_fit():
+    p = _waiting(landing_drag_k=0.05)
+    d = p.on_event(_lob(-20.0, 30.0, 0.6), now_s=0.0)
+    assert d.plan_fit_mm == (-20.0, 30.0, 830.0) and d.evt.landing_mm != d.plan_fit_mm
+
+
+def test_format_lob_line_full_and_with_fields_left_out():
+    full = hc.format_lob_line((7, 0), 'CAUGHT', lead_first_s=0.7312,
+                              lead_plan_s=0.6, fit_err_plan_mm=41.6,
+                              aim_xy=(-112.4, -22.9), reaims_installed=1,
+                              reaims_asked=2, arrival_deg=11.04,
+                              landing_xy=(-101.0, -20.2))
+    assert full == ('HUMAN-CATCH-LOB id=7 seq=0 outcome=CAUGHT lead_first_s=0.731 '
+                    'lead_plan_s=0.600 fit_err_plan_mm=42 aim=(-112,-23) '
+                    'reaims=1/2 arrival_deg=11.0 landing=(-101,-20)')
+    bare = hc.format_lob_line((7, 1), 'REFUSED_SETTLE_SITE')
+    assert bare == 'HUMAN-CATCH-LOB id=7 seq=1 outcome=REFUSED_SETTLE_SITE reaims=0/0'
+    assert hc.arrival_deg_from_vel((0.0, 0.0, -4000.0)) == 0.0
+    assert hc.arrival_deg_from_vel((0.0, 0.0, 0.0)) is None

@@ -287,3 +287,26 @@ def test_the_blas_cap_is_not_applied_launch_wide(launch_src, executable):
             f'{executable} now carries {var} — the cap was scoped to '
             f'CAPPED_NODES on purpose. If that is intended, update this test '
             f'and say why in the launch file.')
+
+
+# ── Ball Butler aim: the online learner replaces the table (BUG-160) ──────
+
+def _launch_arg_default(launch_src, name):
+    m = re.search(r"DeclareLaunchArgument\(\s*'%s',\s*default_value='([^']*)'" % name,
+                  launch_src, re.S)
+    assert m, f'launch arg {name} not declared'
+    return m.group(1)
+
+
+def test_bb_aim_learner_defaults_on_and_the_table_off(launch_src):
+    assert _launch_arg_default(launch_src, 'bb_aim_learner') == 'true'
+    assert _launch_arg_default(launch_src, 'apply_aim_correction') == 'false'
+
+
+def test_bb_aim_learner_arg_reaches_ball_butler_node(launch_src, launch_description_body):
+    block = _node_block(launch_src, 'ball_butler_node')
+    assert "'aim_learner': bb_aim_learner" in block
+    assert "'apply_aim_correction': apply_aim_correction" in block
+    assert "bb_aim_learner = LaunchConfiguration('bb_aim_learner')" in launch_src
+    assert re.search(r'\bbb_aim_learner_arg\b', launch_description_body)
+    assert re.search(r'\bapply_aim_correction_arg\b', launch_description_body)
