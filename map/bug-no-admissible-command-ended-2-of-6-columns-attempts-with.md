@@ -29,6 +29,15 @@ Launch 3 ran far closer to the limit than launch 2: 67 % of CATCH installs at 89
 
 Next: log the limiting quantity with the margin. Any change to MARGIN_FRAC is the owner's decision; two Attempts are thin evidence for one.
 
+## Options (2026-12-01)
+
+1. MARGIN_FRAC 0.90 to 0.94: admits the plain model command in both refused Attempts; installs already flew at up to 92.6 % of the limit.
+2. Raise the Leg acceleration limit to about 5800 mm/s^2: peaks at 82 to 86 %. Against it: 5230 already lifted Leg 1 (BUG-78).
+3. Change nothing and fly more Columns 0.95/125 Attempts with the new binding-quantity log line: two Attempts are thin evidence.
+4. Price the Mocap frame difference between the two launches first (origin moved 65 mm, yaw 2.5 deg).
+
+Recommendation: 3. Two refusals in six Attempts is thin, the log line that names the binding quantity is new, and both changes touch the Leg-limit margin that BUG-78 showed is real.
+
 ## Progress
 
 - 2026-11-30: (logging) a refused ADMISSIBILITY check and the NO_ADMISSIBLE_COMMAND end now name the binding Leg quantity (velocity, acceleration or jerk) with peak against 0.9 x limit. Which Leg is not named: the gate report keeps only the maximum over the six.
