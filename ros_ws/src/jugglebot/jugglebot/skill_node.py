@@ -642,6 +642,17 @@ _CUP_RULE = {
 }
 
 
+def _binding_of(message) -> str:
+    """The limiting-quantity text of a refused check reply (BUG-170), lifted
+    from the ``[binding: ...]`` suffix `check_segment` appends; ``''`` when
+    the reply carries none."""
+    text = str(message)
+    i = text.find(adm.BINDING_TAG)
+    if i < 0:
+        return ''
+    return 'binding ' + text[i + len(adm.BINDING_TAG):].rstrip().rstrip(']')
+
+
 def accept_cup_decision(pattern: str, evidence: str) -> Tuple[Optional[str], bool]:
     """``(refusal_code, reload)`` for a goal-ACCEPT given the debounced cup
     ``evidence`` (`SkillNode._accept_cup_decision` supplies it).
@@ -930,6 +941,10 @@ class SkillNode(Node):
         self._possession_evidence = ball_possession.EVIDENCE_UNKNOWN
         # Debounced twin for the ladder's SEATED precondition (see _on_hand_telemetry).
         self._possession_evidence_stable = ball_possession.EVIDENCE_UNKNOWN
+        # BUG-168: the cup evidence the goal-ACCEPT decision was made on
+        # (None before any goal); `_cup_changed_refusal` re-reads it against
+        # the live cup just before the first Ball Butler Feed request.
+        self._accept_cup_evidence = None
         # The MISSED_CATCH evidence rule's own history (R5 sitting 4,
         # 2026-10-04 evening, `report_a1.md` Q3/brief item 3): a bounded
         # ring of `(wall arrival time, valid, raw, held)`, one entry per
@@ -941,10 +956,6 @@ class SkillNode(Node):
         self._hand_telemetry_hist = collections.deque(maxlen=400)
         # The deque is appended on `_sub_cbgroup`'s thread and iterated on
         # `_on_tick`'s (MultiThreadedExecutor): CPython raises
-        # BUG-168: the cup evidence the goal-ACCEPT decision was made on
-        # (None before any goal); `_cup_changed_refusal` re-reads it against
-        # the live cup just before the first Ball Butler Feed request.
-        self._accept_cup_evidence = None
         # 'deque mutated during iteration' on that race, so both sides
         # take this lock (audit, 2026-10-04).
         self._hand_hist_lock = threading.Lock()
@@ -2862,11 +2873,13 @@ class SkillNode(Node):
                                       evaluated=False)
         if bool(resp.accepted):
             ok = margin >= 0.0     # NaN compares False: no report = not ok
-            return adm.CommandVerdict(ok=ok, margin=margin,
-                                      code='OK' if ok else 'MARGIN',
-                                      evaluated=True)
+            return adm.CommandVerdict(
+                ok=ok, margin=margin, code='OK' if ok else 'MARGIN',
+                evaluated=True,
+                detail='' if ok else _binding_of(resp.message))
         return adm.CommandVerdict(ok=False, margin=margin, code=code,
-                                  evaluated=True)
+                                  evaluated=True,
+                                  detail=_binding_of(resp.message))
 
     def _bump_kwargs(self) -> dict:
         """``SkillExecutor`` kwargs for the catch bump: the goal's per-pattern
@@ -5545,19 +5558,6 @@ class SkillNode(Node):
                     '(ball_held_valid false)')
         return evidence, age_s, ''
 
-    def _accept_cup_decision(self, pattern: str) -> Tuple[Optional[str], bool]:
-        """The goal-ACCEPT cup check (owner ask 2026-10-14; cup-keyed since
-        2026-10-17): ``(refusal_message | None, reload)``. The cup's debounced
-        evidence goes through :func:`accept_cup_decision`; ``reload`` is the
-        DERIVED "attempt opens with the Ball Butler reload catch" flag. Checked
-        before any motion and before any Ball Butler dispatch.
-
-        A dead or stale sensor REFUSES (`REJECTED_BALL_UNKNOWN`), it does not
-        pass -- the launch-time ladder's philosophy (`executor.
-        precondition_refusals`), which stays as the second line at every
-        THROW."""
-        evidence, _age_s, why = self._cup_state()
-        code, reload = accept_cup_decision(pattern, evidence)
     def _cup_changed_refusal(self) -> Optional[str]:
         """BUG-168: a refusal message when the debounced cup no longer reads
         what the goal-ACCEPT decision was made on, else ``None``. Called at
@@ -5594,6 +5594,20 @@ class SkillNode(Node):
                 'is not started and Ball Butler is not asked'
                 % (ex.REJECTED_BALL_IN_HAND, before))
 
+    def _accept_cup_decision(self, pattern: str) -> Tuple[Optional[str], bool]:
+        """The goal-ACCEPT cup check (owner ask 2026-10-14; cup-keyed since
+        2026-10-17): ``(refusal_message | None, reload)``. The cup's debounced
+        evidence goes through :func:`accept_cup_decision`; ``reload`` is the
+        DERIVED "attempt opens with the Ball Butler reload catch" flag. Checked
+        before any motion and before any Ball Butler dispatch.
+
+        A dead or stale sensor REFUSES (`REJECTED_BALL_UNKNOWN`), it does not
+        pass -- the launch-time ladder's philosophy (`executor.
+        precondition_refusals`), which stays as the second line at every
+        THROW."""
+        evidence, _age_s, why = self._cup_state()
+        self._accept_cup_evidence = evidence
+        code, reload = accept_cup_decision(pattern, evidence)
         if code is None:
             return None, reload
         if code == ex.REJECTED_BALL_UNKNOWN:
@@ -5606,7 +5620,6 @@ class SkillNode(Node):
                     'cup first' % (code,)), False
         if code == ex.REJECTED_BALL_IN_HAND:
             return ('%s -- refused: ball already in hand -- %s opens with the '
-        self._accept_cup_evidence = evidence
                     'Ball Butler reload catch and needs an EMPTY cup; empty '
                     'the cup (or run a throwing pattern) first'
                     % (code, pattern)), False
@@ -6414,6 +6427,17 @@ class SkillNode(Node):
         ``chain_ctx=None`` (every accept-path call) the behaviour is the
         pre-P3 one, unchanged.
         """
+        if chain_ctx is None:
+            # BUG-168: before the bridge streams and before any Ball Butler
+            # request -- the accept read may be seconds old by now. (A chain
+            # step is a later phase of an accepted goal, the cup legitimately
+            # differs there.)
+            stale = self._cup_changed_refusal()
+            if stale is not None:
+                response.success = False
+                response.message = stale
+                self.get_logger().warning(stale)
+                return response
         aim_site = site if aim_site is None else aim_site
         now = self.get_clock().now().nanoseconds / 1e9
         lift_s = float(lift_s)
@@ -6427,17 +6451,6 @@ class SkillNode(Node):
             deficit = now - probe.skills[0].dispatch_s()
             # + _DISPATCH_LOOKAHEAD_S: the executor dispatches that far ahead
             # of its tick, so without it the first skill would go out on
-        if chain_ctx is None:
-            # BUG-168: before the bridge streams and before any Ball Butler
-            # request -- the accept read may be seconds old by now. (A chain
-            # step is a later phase of an accepted goal, the cup legitimately
-            # differs there.)
-            stale = self._cup_changed_refusal()
-            if stale is not None:
-                response.success = False
-                response.message = stale
-                self.get_logger().warning(stale)
-                return response
             # the start tick itself rather than one tick after it.
             t0 = (now + max(deficit, 0.0) + (1.0 / _TICK_HZ)
                   + _DISPATCH_LOOKAHEAD_S)

@@ -2313,19 +2313,28 @@ def check_segment(record: Optional[PlanRecord],
             _terminal_on_segment_clock(kind, terminal, org.t_origin),
             cfg, limits, geom, warm_start=warm_start)
     except uc.CycleInfeasible as exc:
-        return CheckResult(False, exc.code, exc.outcome(),
-                           adm.margin(exc.report, gate_limits), 0.0)
+        m_exc = adm.margin(exc.report, gate_limits)
+        return CheckResult(
+            False, exc.code,
+            exc.outcome() + ('' if exc.report is None else (
+                adm.BINDING_TAG + adm.binding_detail(exc.report, gate_limits)
+                + ']')),
+            m_exc, 0.0)
     except ValueError as exc:
         return CheckResult(False, UNREACHABLE, str(exc), nan, 0.0)
     m = adm.margin(seg.meta.report, gate_limits)
+    # BUG-170: a margin refusal names its limiting quantity (log text only;
+    # nothing is computed on the passing path).
+    binding = ('' if not m < 0.0 else adm.BINDING_TAG + adm.binding_detail(
+        seg.meta.report, gate_limits) + ']')
     if org.fresh:
         origin = 'a fresh origin'
     else:
         origin = 'the splice at knot %d%s' % (
             org.k_s, ' (post-release)' if org.post_release else '')
     return CheckResult(True, 'OK',
-                       CHECK_OK_PREFIX + '%s from %s: margin %.3f' % (
-                           kind, origin, m),
+                       CHECK_OK_PREFIX + '%s from %s: margin %.3f%s' % (
+                           kind, origin, m, binding),
                        m, float(seg.meta.plan_wall_s))
 
 
@@ -3570,8 +3579,8 @@ class SkillExecutor:
                            else ' passed m=%.3f' % (v.margin,))
         uxy = np.asarray(res.u[0], dtype=float).reshape(2)
         final = res.verdicts[-1] if res.how == 'stepped' else res.verdicts[1]
-        return (head + ' refused %s m=%.3f -> %s (%+.1f, %+.1f) mm apex %.3f '
-                'm=%.3f' % (v.code, v.margin,
+        return (head + ' refused %s m=%.3f%s -> %s (%+.1f, %+.1f) mm apex '
+                '%.3f m=%.3f' % (v.code, v.margin, adm._why(v),
                             'stepped to' if res.how == 'stepped'
                             else 'model command',
                             uxy[0] * 1e3, uxy[1] * 1e3, float(res.u[1]),

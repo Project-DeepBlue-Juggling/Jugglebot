@@ -94,3 +94,15 @@ def test_check_states_the_command_path_line():
     node._params['admissibility_early_command'] = False
     resp = node._svc_check(Trigger.Request(), Trigger.Response())
     assert 'early_command=false)' in resp.message
+
+
+def test_binding_of_lifts_the_refusal_suffix_of_a_check_reply():
+    """BUG-170: `_checker` carries the limiting quantity into the verdict."""
+    from jugglebot import skill_node as _sn
+    from jugglebot.motion.skills import admissible as _adm
+    msg = ('checked CATCH from a fresh origin: margin -0.061'
+           + _adm.BINDING_TAG + 'leg acceleration, peak 7640 vs 0.9 x limit '
+           '8000 = 7200 mm/s^2 (106.1% of the cap)]')
+    assert _sn._binding_of(msg).startswith('binding leg acceleration')
+    assert _sn._binding_of(msg).endswith('of the cap)')
+    assert _sn._binding_of('checked CATCH from a fresh origin: margin 0.2') == ''
