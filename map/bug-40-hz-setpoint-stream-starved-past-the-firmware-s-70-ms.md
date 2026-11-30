@@ -4,7 +4,7 @@ kind: bug
 title: 'Firmware scheduler STOPs a streamed lane while frames arrive on time and the host stream is clean: LANE_REFUSED ends, cause unseen'
 status: in_progress
 created: '2026-11-02'
-updated: '2026-11-30T12:44:58Z'
+updated: '2026-11-30T13:33:24Z'
 owners:
 - jugglebot-50
 priority: high
@@ -30,6 +30,7 @@ links:
 - logbook/2026-11-20-sitting-debrief.md
 - logbook/2026-11-29-bridge-stall-chain-and-the-stream-delivery-contract.md
 - logbook/2026-11-30-sitting-debrief.md
+- logbook/2026-11-30-bridge-gil-switch-interval-switch.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-11-22'
@@ -182,3 +183,4 @@ Recommendation: 1, flown at the next Sitting with the instrumentation, then 2 or
 - 2026-11-30: (offline) the stall is inside teensy_bridge_node, on its own 10 Hz timer tick. In launch 2, 66 % of 709 stalls start in the 25 ms before a bridge /link_status publish (uniform 25 %); the bridge's own 100 Hz publishing gaps in 37 to 41 % of stalls, mocap's in 5 %. Only 2 of 709 hold a GC pause. Frames reached the bridge on time and none was lost on the wire.
 - 2026-11-30: (offline) a bridge-shaped harness on an isolated DDS domain reproduces 20 to 51 ms stalls on the timer tick and none without the timers; sys.setswitchinterval(0.001) halved them. Fix candidates, none a limit change: the stream forwarder process (FEAT-72 arm B), slimming or staggering the bridge's timer work, the 1 ms switch interval as a stopgap.
 - 2026-11-30: Which callbacks hold the GIL is unproven.
+- 2026-12-01: (built 2026-12-01) default-off launch arg bridge_gil_switch_interval_ms (0.5 to 5 ms) for FEAT-72's arm C; /link_status now carries tick_wall_s in every arm; tools/probes/bridge_stall_phase.py gives the per-arm share of stalls on the bridge's tick. Quiet-box harness: stalls of 20 ms or more 2 and 4 at 5 ms against 1 and 0 at 1 ms.
