@@ -648,15 +648,15 @@ def test_the_edge_aimed_catch_passes_the_real_gate_where_the_fit_is_refused():
 def test_a_reaim_target_gets_the_same_rule_and_is_logged_once_per_throw():
     p = _waiting()
     _plan(p, 0.0, 0.0)
-    a, line = p.reaim_target(_evt(165.0, 10.0, 0.62, rev=1))
+    a, line = p.reaim_target(_evt(165.0, 10.0, 0.62, rev=1), 0.0)
     assert a.landing_mm[:2] == (150.0, 10.0) and a.revision == 1
     assert line.startswith('HUMAN-CATCH-EDGE-REAIM id 1 seq 0 rev 1: Fit Landing (165, 10) mm')
-    a2, line2 = p.reaim_target(_evt(170.0, 10.0, 0.62, rev=2))
+    a2, line2 = p.reaim_target(_evt(170.0, 10.0, 0.62, rev=2), 0.0)
     assert a2.landing_mm[:2] == (150.0, 10.0) and line2 is None
     far = _evt(190.0, 10.0, 0.62, rev=3)                  # 40 mm out: unchanged
-    assert p.reaim_target(far) == (far, None)
+    assert p.reaim_target(far, 0.0) == (far, None)
     inside = _evt(100.0, 10.0, 0.62, rev=4)
-    assert p.reaim_target(inside) == (inside, None)
+    assert p.reaim_target(inside, 0.0) == (inside, None)
 
 
 def test_edge_aim_zero_is_the_old_behaviour_and_a_bad_value_refuses():
@@ -686,3 +686,66 @@ def test_the_clip_lives_in_the_policy_only_compile_and_gate_are_unchanged():
                                10.62, 10.0, 0.035)
     assert tuple(s.skills[0].site.cup_mm[:2]) == (171.3, -160.7)
     assert tuple(s.skills[0].landing_prior.pos_mm[:2]) == (171.3, -160.7)
+
+
+# -- landing_drag_k: the lob Fit's drag-like bias correction (IDEA-16) ---------
+
+_LOB_VEL = (-700.0, -500.0, -4300.0)   # a lob travelling away from the thrower
+
+
+def _lob(x, y, t_land, tid=1, rev=0):
+    return hc.HumanThrowEvt(track_id=tid, flight_seq=0, revision=rev,
+                            landing_mm=(x, y, 830.0), landing_vel_mm_s=_LOB_VEL,
+                            landing_time_s=t_land)
+
+
+def test_drag_k_defaults_to_zero_and_leaves_the_event_itself():
+    p = _waiting()
+    assert p.landing_drag_k == 0.0
+    e = _lob(-20.0, 30.0, 0.6)
+    d = p.on_event(e, now_s=0.0)
+    assert d.kind == hc.PLAN and d.evt is e          # bit for bit: same object
+    assert p.reaim_target(_lob(-25.0, 31.0, 0.6, rev=1), 0.1)[0].landing_mm \
+        == (-25.0, 31.0, 830.0)
+
+
+def test_drag_k_moves_the_first_aim_back_along_the_lateral_velocity():
+    k, lead = 0.05, 0.6
+    p = _waiting(landing_drag_k=k)
+    d = p.on_event(_lob(-20.0, 30.0, lead), now_s=0.0)
+    assert d.kind == hc.PLAN
+    np.testing.assert_allclose(
+        d.evt.landing_mm, (-20.0 + k * 700.0 * lead, 30.0 + k * 500.0 * lead,
+                           830.0))
+    assert d.evt.landing_vel_mm_s == _LOB_VEL and d.evt.landing_time_s == lead
+
+
+def test_drag_k_runs_before_the_edge_aim():
+    """A Fit 10 mm outside the box whose correction brings it inside is aimed
+    at the corrected point, not clipped; one the correction leaves outside is
+    clipped from the corrected point."""
+    k, lead = 0.05, 0.6                       # +21 mm in x, +15 in y
+    p = _waiting(landing_drag_k=k)
+    d = p.on_event(_lob(-160.0, 0.0, lead, tid=1), now_s=0.0)
+    assert d.log is None and d.evt.landing_mm[0] == pytest.approx(-139.0)
+    p2 = _waiting(landing_drag_k=k)
+    d2 = p2.on_event(_lob(-190.0, 0.0, lead, tid=2), now_s=0.0)
+    assert 'EDGE-AIM' in d2.log and d2.evt.landing_mm[0] == -150.0
+    assert d2.outside_mm == pytest.approx(19.0)
+
+
+def test_drag_k_on_a_reaim_uses_the_lead_left_and_vanishes_at_touch_down():
+    k = 0.05
+    p = _waiting(landing_drag_k=k)
+    p.on_event(_lob(-20.0, 30.0, 1.0), now_s=0.4)
+    late = p.reaim_target(_lob(-20.0, 30.0, 1.0, rev=3), 0.8)[0]
+    np.testing.assert_allclose(late.landing_mm[:2],
+                               (-20.0 + k * 700.0 * 0.2, 30.0 + k * 500.0 * 0.2))
+    at = p.reaim_target(_lob(-20.0, 30.0, 1.0, rev=4), 1.0)[0]
+    assert at.landing_mm == (-20.0, 30.0, 830.0)
+
+
+@pytest.mark.parametrize('k', [-0.01, float('nan'), float('inf')])
+def test_a_bad_drag_k_is_refused(k):
+    with pytest.raises(ValueError):
+        hc.HumanCatchPolicy(landing_drag_k=k)

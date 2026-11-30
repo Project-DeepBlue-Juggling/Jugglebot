@@ -265,6 +265,26 @@ class HumanCatchPolicy:
         in-reach lobs refused with the Fit 1 to 11 mm outside (replay, 7 to 9
         of 14 inside 35 mm).  0 turns the edge aim off.  NOT a widening of
         the box: the aim never leaves it.
+    :param landing_drag_k: the lob Fit's drag-like bias correction {s/s, i.e.
+        mm per (mm/s x s)}, applied to the Fit's Landing xy BEFORE the edge
+        aim, on the first plan and on every re-aim target:
+        ``landing_xy -= landing_drag_k * v_xy * lead`` (``v_xy`` the Fit's
+        lateral arrival velocity, ``lead`` = landing time less now), so the
+        aim moves back toward the thrower, short of the Fit, by an amount
+        that shrinks to 0 at touch-down.  Default 0.0 = the uncorrected Fit,
+        bit for bit.  Evidence (offline, 2026-12-01, IDEA-16,
+        report-human-catch.md section 1): non-final Fits at lead 0.55-0.66 s
+        against each Throw's final Fit, fitted on one set and scored on
+        another: k = 0.061 (Sitting 2026-11-30 goal 1) lifts goal 2's share
+        within 35 mm 27 -> 45 %, k = 0.052 (goal 2) lifts goal 1's 19 ->
+        81 %, and k 0.052-0.061 lifts the 2026-11-27 lob bag 77 -> 83 %; but
+        the same k LOWERS the 2026-11-20 lob bag 91 -> 75-76 % (in-sample k
+        there 0.013).  The fitted k spans 0.013-0.061 across three bags that
+        also differ in the Fit's ``gravity_world_xy_mmps2`` ((0, 0) on 11-20
+        and 11-27, (43, 83) on 11-30) and in the lob (lateral speed 625 vs
+        966 mm/s), so the default stays 0 until a rehearsal bag decides it.
+        Human Throws only: the Ball Butler and robot-Throw Fits never pass
+        through this policy.
     """
 
     #: Rule G: this Pattern writes no Memory row (no Throw, no row).
@@ -286,7 +306,8 @@ class HumanCatchPolicy:
                  n_throws: int = 0,
                  catch_plane_z_mm: float = 830.0,
                  workspace_half_mm: float = 150.0,
-                 edge_aim_mm: float = 35.0):
+                 edge_aim_mm: float = 35.0,
+                 landing_drag_k: float = 0.0):
         self.home_xy_mm = np.asarray(home_xy_mm, dtype=float)[:2].copy()
         self.first_lead_s = float(first_lead_s)
         self.plan_lead_s = float(plan_lead_s)
@@ -309,6 +330,7 @@ class HumanCatchPolicy:
         if not self.workspace_half_mm > 0.0:
             raise ValueError('workspace_half_mm must be > 0')
         self.edge_aim_mm = float(edge_aim_mm)
+        self.landing_drag_k = float(landing_drag_k)
         if np.any(np.abs(self.home_xy_mm) > self.workspace_half_mm):
             raise ValueError('home_xy_mm %r is outside the +-%.0f mm cup '
                              'workspace' % (tuple(self.home_xy_mm),
@@ -316,7 +338,7 @@ class HumanCatchPolicy:
         for name in ('first_lead_s', 'max_fit_age_s', 'assoc_radius_mm',
                      'reaim_authority_mm', 'wait_radius_mm',
                      'wait_deadband_mm', 'clear_s', 'return_s',
-                     'edge_aim_mm'):
+                     'edge_aim_mm', 'landing_drag_k'):
             v = getattr(self, name)
             if not (math.isfinite(v) and v >= 0.0):
                 raise ValueError('%s must be finite and >= 0, got %r'
@@ -453,12 +475,28 @@ class HumanCatchPolicy:
             evt, landing_mm=(float(edge[0]), float(edge[1]), z)),
             outside, True)
 
-    def reaim_target(self, evt: HumanThrowEvt
+    def drag_corrected(self, evt: HumanThrowEvt, lead_s: float
+                       ) -> HumanThrowEvt:
+        """``evt`` with its Landing xy moved by ``-landing_drag_k * v_xy *
+        lead_s`` (``landing_drag_k``'s docstring); ``evt`` itself when the
+        coefficient is 0 or the lead is not positive.  Pure."""
+        lead = float(lead_s)
+        if self.landing_drag_k == 0.0 or not (math.isfinite(lead)
+                                              and lead > 0.0):
+            return evt
+        x, y, z = (float(v) for v in evt.landing_mm)
+        vx, vy = (float(v) for v in evt.landing_vel_mm_s[:2])
+        f = self.landing_drag_k * lead
+        return dataclasses.replace(evt, landing_mm=(x - f * vx, y - f * vy, z))
+
+    def reaim_target(self, evt: HumanThrowEvt, now_s: float
                      ) -> Tuple[HumanThrowEvt, Optional[str]]:
         """A later revision of the CLAIMED key, as the live CATCH's re-aim
-        should see it: :meth:`edge_aim` applied (the same rule as the first
-        plan), and a log line the first time this key's re-aim target is
-        clipped (None otherwise; revisions arrive every Mocap frame)."""
+        should see it at ``now_s``: :meth:`drag_corrected` then
+        :meth:`edge_aim` applied (the same rules as the first plan), and a
+        log line the first time this key's re-aim target is clipped (None
+        otherwise; revisions arrive every Mocap frame)."""
+        evt = self.drag_corrected(evt, evt.landing_time_s - float(now_s))
         aimed, outside, clipped = self.edge_aim(evt)
         if not clipped or (evt.key, 'EDGE_REAIM') in self._logged:
             return aimed, None
@@ -476,6 +514,7 @@ class HumanCatchPolicy:
         self.claimed_key = evt.key
         self.claimed += 1
         self.phase = CATCHING
+        evt = self.drag_corrected(evt, lead)
         aimed, outside, clipped = self.edge_aim(evt)
         if not clipped:
             return Decision(PLAN, 'OK', evt.key, lead, dist, None, evt=evt)

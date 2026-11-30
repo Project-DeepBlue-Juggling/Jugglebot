@@ -486,7 +486,7 @@ def run_attempt(events, truth, xf, policy_kw, authority_mm=None, hold_s=1.0,
         elif live is not None and pol.phase == hcp.CATCHING:
             ev_live = latest.get(live['key'])
             if ev_live is not None:      # the node's re-aim target: the policy's edge aim
-                ev_live = pol.reaim_target(ev_live)[0]
+                ev_live = pol.reaim_target(ev_live, t)[0]
             _reaim(live, ev_live, t, auth, resend_max)
         if live is not None:
             _finalise(live, truth, xf, key_k, cap_mm, time_tol_ms)

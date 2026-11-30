@@ -10,7 +10,8 @@ Usage (from the repo root, the project venv)::
 What it does, per recorded lob (``sim/human_catch_lobs_2026-11-30.json``,
 27 lobs of the Sitting of 2026-11-30 with bag-side numbers): the Landing the
 policy saw at the plan instant, through the policy's own aim rules
-(:meth:`HumanCatchPolicy.edge_aim`, the 35 mm edge aim), compiled by ``schedule.compile_human_catch`` at the lob's
+(:meth:`HumanCatchPolicy.drag_corrected` with ``--drag-k``, default 0,
+then :meth:`HumanCatchPolicy.edge_aim`, the 35 mm edge aim), compiled by ``schedule.compile_human_catch`` at the lob's
 recorded plan lead, then checked by ``executor.check_segment`` from REST at
 the wait Site -- the same call ``install_segment`` makes, at the Sitting
 limits given.  It scores PLANNING admissibility and the Leg peaks only: there
@@ -155,7 +156,7 @@ class HumanCatchGate:
 
     def __init__(self, *, limits=SITTING_LIMITS, wait_xy=WAIT_XY,
                  pretilt_deg: float = 0.0, pretilt_az_deg: float = 36.0,
-                 catch_mode: str = 'receive'):
+                 catch_mode: str = 'receive', drag_k: float = 0.0):
         if catch_mode not in ('receive', 'held'):
             raise ValueError('catch_mode is receive or held, got %r'
                              % (catch_mode,))
@@ -166,7 +167,8 @@ class HumanCatchGate:
         self.wait_xy = np.asarray(wait_xy, dtype=float)
         self.tilt = pretilt(pretilt_deg, pretilt_az_deg)
         self.held = bool(np.hypot(*self.tilt) > 0.0)
-        self.policy = hc.HumanCatchPolicy(home_xy_mm=tuple(self.wait_xy))
+        self.policy = hc.HumanCatchPolicy(home_xy_mm=tuple(self.wait_xy),
+                                          landing_drag_k=drag_k)
 
     def seed(self):
         site = st.Site('W', np.array([self.wait_xy[0], self.wait_xy[1],
@@ -186,7 +188,8 @@ class HumanCatchGate:
                         st.CATCH_CUP_Z_MM),
             landing_vel_mm_s=tuple(float(v) for v in lob.vel_mm_s),
             landing_time_s=t_land)
-        aimed, _outside, edge = self.policy.edge_aim(evt)
+        aimed, _outside, edge = self.policy.edge_aim(
+            self.policy.drag_corrected(evt, lob.plan_lead_s))
         aim = np.asarray(aimed.landing_mm, dtype=float)
         sched = sc.compile_human_catch(aim, lob.vel_mm_s, t_land, T_NOW,
                                        DISPATCH_LOOKAHEAD_S)
@@ -251,13 +254,15 @@ def main(argv=None) -> int:
                     help='Leg vel,acc,jerk and Hand acc')
     ap.add_argument('--pretilt-deg', type=float, default=0.0)
     ap.add_argument('--pretilt-az-deg', type=float, default=36.0)
+    ap.add_argument('--drag-k', type=float, default=0.0,
+                    help='HumanCatchPolicy landing_drag_k')
     ap.add_argument('--catch-mode', choices=('receive', 'held'),
                     default='receive')
     a = ap.parse_args(argv)
     lim = tuple(float(v) for v in a.limits.split(','))
     gate = HumanCatchGate(limits=lim, pretilt_deg=a.pretilt_deg,
                           pretilt_az_deg=a.pretilt_az_deg,
-                          catch_mode=a.catch_mode)
+                          catch_mode=a.catch_mode, drag_k=a.drag_k)
     res = gate.run(load_lobs(a.lobs))
     print('id    code           margin  vel   acc     jerk    aim (x, y)  '
           'edge  aim_err  residual_deg')
