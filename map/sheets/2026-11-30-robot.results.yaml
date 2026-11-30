@@ -109,6 +109,30 @@ steps:
     comments: ''
     saved_at: 2026-11-30 20:26
     status: done
+  32:
+    comments: ''
+    saved_at: 2026-11-30 20:27
+    status: done
+  33:
+    comments: ''
+    saved_at: 2026-11-30 20:27
+    status: done
+  34:
+    comments: ''
+    saved_at: 2026-11-30 20:27
+    status: done
+  35:
+    comments: ''
+    saved_at: 2026-11-30 20:28
+    status: done
+  36:
+    comments: ''
+    saved_at: 2026-11-30 20:28
+    status: done
+  38:
+    comments: ''
+    saved_at: 2026-11-30 20:34
+    status: done
 verdicts:
   9:
     BUG-122:
@@ -140,3 +164,9 @@ verdicts:
       notes: Started around 20:21. Went quite well! When the Platform starts tilting
         to receive the balls, this will be really good!
       saved_at: 2026-11-30 20:26
+  37:
+    BUG-160:
+      notes: 'Attempts: 1 - ended quickly with NO_ADMISSIBLE_COMMAND 2 - Clean completion
+        3 - Made it through to completion, but Leg2 almost separated a few times 4
+        - Clean completion 5 - Same as attempt 1 6 - Clean completion'
+      saved_at: 2026-11-30 20:34
