@@ -4,7 +4,7 @@ kind: bug
 title: Ball Butler's Feed of Ball 2 lands 25-29 mm short of its announced landing in Columns
 status: in_progress
 created: '2026-11-28'
-updated: '2026-11-30T11:05:20Z'
+updated: '2026-11-30T12:45:36Z'
 owners: []
 priority: high
 effort: s
@@ -101,3 +101,6 @@ Ball Butler's Feed of Ball 2 in Columns lands about 25 to 29 mm short of the poi
 - 2026-11-28: The BUG-161 re-aim fix is on main, so at the default 10 mm authority the Cup now moves to the clamp edge on a short Feed. Judge the trim on the Feed's dx against the Site, which the fix does not change; read the lost-Feed count with that in mind.
 - 2026-11-29: Failed at the Sitting of 2026-11-28 (evening): trim [-25, 5] left Ball 2 Feed median |dx| 15.3 mm against the 10 mm bar, 3 of 6 Attempts lost to the Feed. Steady-bias hypothesis withdrawn; lead is BB's static aim correction table; refit it against the new Mocap (detail below)
 - 2026-11-30: Failed at the Sitting of 2026-11-30: with Ball Butler's aim correction off, Ball 2's Feed lands a median 19.5 mm short in x (6 Attempts, 0 lost to the Feed); with the old table on, 38.1 mm short and 4 of 8 Attempts lost. The old table makes the shortfall worse. Bar is 10 mm. Next: the refit, or as an owner decision a Feed trim of about +20 mm in x.
+- 2026-11-30: 2026-11-30 offline, 153 Feeds from 10 launches: the error is a drifting range error along the throw line (launch means -18 to +17 mm; lateral -5 to +2 mm) that jumps within a launch at the same target. The 2026-10-09 table now adds about 30 mm of shortfall (pooled median |dx| 23.9 mm with it, 10.5 without). Scatter floor about 5.7 mm.
+- 2026-11-30: (design) an online aim learner, one offset per target in Ball Butler's frame, c <- c - 0.3 r from the Tracker's Fit after every Feed, gated on Fit quality, capped at 40 mm (largest needed in replay 29.7). Replayed from zero: launch 3 8.8 mm (from 19.1), launch 2 7.7 mm (from 23.2), 6.4 mm pooled, inside 10 mm from about Feed 4.
+- 2026-11-30: The Catch side does not learn from past Feeds, so the two do not interact.

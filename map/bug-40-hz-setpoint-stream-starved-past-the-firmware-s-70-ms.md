@@ -4,7 +4,7 @@ kind: bug
 title: 'Firmware scheduler STOPs a streamed lane while frames arrive on time and the host stream is clean: LANE_REFUSED ends, cause unseen'
 status: in_progress
 created: '2026-11-02'
-updated: '2026-11-30T11:06:24Z'
+updated: '2026-11-30T12:44:58Z'
 owners:
 - jugglebot-50
 priority: high
@@ -179,3 +179,6 @@ Recommendation: 1, flown at the next Sitting with the instrumentation, then 2 or
 - 2026-11-29: Now owned by PWAY-12. The 2026-11-28 stalls are inside the bridge process (bridge publishers gap in 6 of 9 events, Tracker in 0 of 9); FEAT-72 names the cause with a 30 ms Watchdog. FW 54 deep frames ride through a late frame to 143 ms predicted (FEAT-73). Closes with the FW 54 flight.
 - 2026-11-30: Sitting of 2026-11-30: three LANE_REFUSED ends in 30 fed Attempts, each after a bridge setpoint-loop stall of 34 to 54 ms (forward gap 64.6 to 82.5 ms, the next Knot 4.3 to 16.7 ms after the Hand cover ended). The Guard then latched Hand MAX_DEVIATION at 4.7 to 8.7 rev against the plan still streaming while the Hand sat within 0.03 rev of its held command.
 - 2026-11-30: For these three the on-time-frames hypothesis is withdrawn: each STOP follows a stall.
+- 2026-11-30: (offline) the stall is inside teensy_bridge_node, on its own 10 Hz timer tick. In launch 2, 66 % of 709 stalls start in the 25 ms before a bridge /link_status publish (uniform 25 %); the bridge's own 100 Hz publishing gaps in 37 to 41 % of stalls, mocap's in 5 %. Only 2 of 709 hold a GC pause. Frames reached the bridge on time and none was lost on the wire.
+- 2026-11-30: (offline) a bridge-shaped harness on an isolated DDS domain reproduces 20 to 51 ms stalls on the timer tick and none without the timers; sys.setswitchinterval(0.001) halved them. Fix candidates, none a limit change: the stream forwarder process (FEAT-72 arm B), slimming or staggering the bridge's timer work, the 1 ms switch interval as a stopgap.
+- 2026-11-30: Which callbacks hold the GIL is unproven.

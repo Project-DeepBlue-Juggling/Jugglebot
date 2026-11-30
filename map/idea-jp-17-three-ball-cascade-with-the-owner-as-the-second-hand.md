@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-11-30T11:05:36Z'
+updated: '2026-11-30T12:45:25Z'
 owners: []
 priority: medium
 effort: xl
@@ -165,3 +165,7 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-11-27: 2026-11-27 replay (offline): at the 0.62 s plan window the Fit overshoots along the flight by 11 mm (sd 15) and predicts touch-down 5.6 ms early over 20 lobs (likely drag, unchecked). /human_throws reaches subscribers a median 44 ms after its frame stamp (Mocap itself 8.5 ms). human_catch_replay.py now takes --transport-ms.
 - 2026-11-27: 2026-11-27 replay, Robot frame: 14 lobs in reach, 10 planned, 7 inside 35 mm at zero delay; 5 to 6 of 14 with the measured 44 ms delay. 3 in-reach lobs were refused SETTLE_SITE with the Fit 1 to 11 mm outside the 150 mm box though the Ball crossed inside it. Every re-aim was refused (0 of 12). Owner decisions listed for step P3 of the partner plan.
 - 2026-11-30: Failed at the Sitting of 2026-11-30 (first armed flight): 5 of 15 and 7 of 15 lobs Caught, gate 10. Goal 1: 10 lobs refused SETTLE_SITE (landing 0.20 to 0.46 m out, box 0.150 m) and all 5 aimed lobs Caught. Goal 2: 14 aimed, 7 Caught. 11 of 30 lobs had their re-aim refused LIMIT_JERK. No Catch was planned on a phantom. The owner's note: tilting the Platform to receive would help.
+- 2026-11-30: (analysis) none of the 7 misses was late detection (lead at least 0.61 s). Six were Fit error at the plan instant (42 to 74 mm against a 35 mm Cup) with a drag-like bias of about (+17, +21) mm; three arrived steeper than any Caught lob (13.0 to 15.3 deg against 12.6).
+- 2026-11-30: Re-aims are refused on lead, not size: below about 0.50 s even 5 mm fails LIMIT_JERK (9 refusals, peaks 244k to 437k mm/s^3, plus 1 REPLAN_WINDOW).
+- 2026-11-30: (design) a full dynamic tilt in the 0.335 s window is refused (LIMIT_JERK, HAND_LIMIT_C2); 3 deg always passes. Proposed: an 8 deg static pre-tilt toward the thrower at the wait Site plus a trim of up to 3 deg at the plan instant, and a drag term in the lob Fit (0.0515 x v_xy x lead lifts Fits inside 35 mm from 35 % to 50 % in sample).
+- 2026-11-30: A larger reach box admits at most 4 to 5 of the 11 refused lobs (owner decision).

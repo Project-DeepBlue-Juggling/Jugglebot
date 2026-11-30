@@ -2,9 +2,9 @@
 id: BUG-170
 kind: bug
 title: 'NO_ADMISSIBLE_COMMAND ended 2 of 6 Columns Attempts with Ball Butler''s aim correction off: learned commands sit at the Leg-limit margin'
-status: inbox
+status: in_progress
 created: '2026-11-30'
-updated: '2026-11-30T11:07:10Z'
+updated: '2026-11-30T12:44:47Z'
 owners: []
 priority: medium
 effort: m
@@ -17,6 +17,7 @@ blocked_by: []
 links:
 - logbook/2026-11-30-sitting-debrief.md
 - bug-ball-butler-s-feed-of-ball-2-lands-25-29-mm-short-of-its
+- logbook/2026-11-30-admissibility-refusal-names-limit.md
 filed_by: claude
 ---
 
@@ -27,3 +28,10 @@ The gate refused correctly; no defect was found in candidate generation or the c
 Launch 3 ran far closer to the limit than launch 2: 67 % of CATCH installs at 89 % or more of the Leg acceleration limit against 6 %, and launch 2 had no such refusal (smallest margin +0.020). A link to the aim correction being off is not proven.
 
 Next: log the limiting quantity with the margin. Any change to MARGIN_FRAC is the owner's decision; two Attempts are thin evidence for one.
+
+## Progress
+
+- 2026-11-30: (logging) a refused ADMISSIBILITY check and the NO_ADMISSIBLE_COMMAND end now name the binding Leg quantity (velocity, acceleration or jerk) with peak against 0.9 x limit. Which Leg is not named: the gate report keeps only the maximum over the six.
+- 2026-11-30: (replay) not the Learner and not the aim correction. The plain model command was refused too (-0.043 and -0.026). Implied peak 91.9 to 95.5 % of the 5200 mm/s^2 limit, inside the check's 10 % band; installs flew at up to 92.6 %.
+- 2026-11-30: The 8000 to 5200 change of 2026-11-29 put Columns 0.95/125/0.27 on the edge in both launches (plain-Columns install median 84 to 89 % in launch 2, 89 % in launch 3).
+- 2026-11-30: Owner numbers, no change made: MARGIN_FRAC 0.94 would admit the model command in both Attempts and 0.96 every candidate; a 5800 limit would put the peaks at 82 to 86 %, but 5230 lifted Leg 1 (BUG-78). Unpriced difference between the launches: the Mocap frame (origin moved 65 mm, yaw 2.5 deg).

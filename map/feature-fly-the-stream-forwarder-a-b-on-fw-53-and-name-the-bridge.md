@@ -4,7 +4,7 @@ kind: feature
 title: Fly the stream forwarder A/B on FW 53 and name the bridge stall
 status: inbox
 created: '2026-11-29'
-updated: '2026-11-30T11:05:52Z'
+updated: '2026-11-30T12:45:04Z'
 owners: []
 priority: high
 effort: s
@@ -40,3 +40,5 @@ Expected with the forwarder on, on FW 53: the firmware sequence-gap count climbs
 ## Progress
 
 - 2026-11-30: Sitting of 2026-11-30 lead: bridge stalls start on mocap_node's 1 Hz timer phase (120 of 709 starts at x.70 s in launch 2; the peak moves with that timer in launch 3). Add a stall-phase histogram per arm to the A/B.
+- 2026-11-30: (offline) the mocap_node lead of the debrief is withdrawn. The bridge's own 1 Hz diag timers ran within 4 ms of mocap's in both launches of 2026-11-30; the 2026-11-28 19:38 launch separates them (6 of 25 drop ends on the bridge's phase, 0 of 25 on mocap's). Record per arm the share of stalls against the bridge's /link_status phase.
+- 2026-11-30: Arming is needed: the setpoint thread exists only while armed.
