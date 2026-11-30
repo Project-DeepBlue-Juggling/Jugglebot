@@ -884,6 +884,7 @@ def generate_launch_description():
             # /mocap_data because neither was recorded.
             '/robot_frame',
             '/plumb_line/gravity_world_xy',   # latched plumb-line gravity vector (FEAT-27)
+            '/bb/aim_learner_status',         # latched Ball Butler aim learner state, republished per Feed (BUG-160)
             '/mocap/status',
             '/orchestrator_state',
             '/control_mode_topic',
