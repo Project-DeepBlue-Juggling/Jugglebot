@@ -4027,7 +4027,8 @@ class SkillExecutor:
                              t_land_s=float(landing.t_land_abs_s),
                              rest_site_mm=self._catch_rest_mm(skill, landing),
                              then_throw=then, hold_tilt=skill.hold_tilt,
-                             receive_tilt=skill.receive_tilt)
+                             receive_tilt=skill.receive_tilt,
+                             fixed_tilt=skill.fixed_tilt)
 
     def _forward_model_xy(self, x, y_d_si,
                           ctx: Optional['lrn.ThrowContext'] = None):
@@ -4551,7 +4552,8 @@ class SkillExecutor:
                              t_land_s=float(landing.t_land_abs_s),
                              rest_site_mm=rest_mm, then_throw=then_throw,
                              hold_tilt=skill.hold_tilt,
-                             receive_tilt=skill.receive_tilt)
+                             receive_tilt=skill.receive_tilt,
+                             fixed_tilt=skill.fixed_tilt)
 
     def _rest_terminal(self, skill: Skill) -> RestTerminal:
         """A REST's terminal. ``rest_site_mm`` / ``tilt`` / ``holds_ball``
@@ -5470,7 +5472,7 @@ class SkillExecutor:
         if ls.kind == REST:
             tilt = ls.rest_tilt
         elif ls.kind == CATCH and ls.then_throw is None:
-            tilt = ls.hold_tilt
+            tilt = ls.hold_tilt if ls.fixed_tilt is None else ls.fixed_tilt
         else:
             return
         if not self._tilted(tilt):

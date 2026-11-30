@@ -561,6 +561,24 @@ class CycleGoals:
     #: overlapping questions, and a window that named both would have the
     #: catch knot's tilt fought over by two callers.
     receive_tilt: Optional[Tuple[float, float]] = None
+    #: The attitude (rx, ry) rad a standalone catch (:data:`LANDING`) HOLDS
+    #: CONSTANT from its seed through its rest terminal while the cup
+    #: TRANSLATES FREELY — the ``human_catch`` pre-tilt (IDEA-16,
+    #: ``logbook/2026-11-30-human-catch-fit-and-pretilt.md``).  The attitude
+    #: half is :attr:`hold_tilt`'s (banking off, the seed must already be AT
+    #: it within ``HOLD_TILT_SEAM_TOL_RAD``, the terminal keeps it); the
+    #: translation half is :attr:`receive_tilt`'s (no held line, no capture
+    #: move, the soft catch MATCH projected onto this axis, and the catch
+    #: evidence is a ``'level_pin'`` program so CATCH_CLOSING_SPEED applies).
+    #: Why neither existing field: ``hold_tilt`` slaves the lateral channel to
+    #: the stroke on the held line, so a lob 20-200 mm from the wait Site is a
+    #: capture move past ``CAPTURE_MAX_OFFSET_M`` (``CATCH_AXIS`` on all 27
+    #: recorded lobs); ``receive_tilt`` keeps banking on, so the attitude
+    #: un-tilts and re-tilts during the sideways move (LIMIT_JERK 204-295k at
+    #: 8 deg) and the rest terminal re-levels after the touch-down.  ``None``
+    #: (every other catch) changes nothing.  Mutually exclusive with
+    #: ``hold_tilt``, ``receive_tilt`` and ``rest_tilt``.
+    fixed_tilt: Optional[Tuple[float, float]] = None
     #: The attitude (rx, ry) rad a SETTLE ENDS at — the PRE-TILT that puts the
     #: platform at the receive attitude before the ball arrives, and the DECAY
     #: REST that takes it back to level after the seat.  ``None`` is the
@@ -1769,7 +1787,9 @@ def _events_for(kind: str, goals: CycleGoals):
                                  float(goals.hold_tilt[1])))
         catch_vel_m_s = _vec3(goals.catch_vel_mm_s, 'catch_vel_mm_s') / 1000.0
         vel_target = None
-        if goals.receive_tilt is not None:
+        pin = (goals.receive_tilt if goals.fixed_tilt is None
+               else goals.fixed_tilt)
+        if pin is not None:
             # 2026-10-11 (bag 2026-10-11_11-27-53, columns_1ball_fed x4): a
             # receive_tilt-pinned catch matched the RAW arrival's lateral
             # velocity, so the legs chased a 23-26 deg fed arrival sideways at
@@ -1778,8 +1798,9 @@ def _events_for(kind: str, goals: CycleGoals):
             # hold_tilt's equality, with its own seed preconditions); it only
             # retargets the soft match onto the pinned cup axis. ``vel`` stays
             # raw: the catch-runway gate decelerates the TRUE vertical speed.
-            recv_axis = tg.cup_axis(float(goals.receive_tilt[0]),
-                                    float(goals.receive_tilt[1]))
+            # A ``fixed_tilt`` catch is the same soft match onto its
+            # constant axis (no held line either).
+            recv_axis = tg.cup_axis(float(pin[0]), float(pin[1]))
             vel_target = recv_axis * float(np.dot(catch_vel_m_s, recv_axis))
         events.append(cc.CatchEvent(
             ball_id=int(goals.ball_id), t_s=goals.catch_time_s(),
@@ -1921,6 +1942,17 @@ def plan_cycle(kind: str, goals: CycleGoals, state: CycleState,
             "receive_tilt is a catch field (%s or %s): only a window with a "
             "touch-down has a receive attitude to pin. Got kind %r."
             % (LANDING, STEADY, kind))
+    if goals.fixed_tilt is not None:
+        if kind != LANDING:
+            raise ValueError(
+                "fixed_tilt is a %s field: only a standalone catch that ends at "
+                "rest holds one attitude from its seed to its terminal. Got "
+                "kind %r." % (LANDING, kind))
+        if (goals.hold_tilt is not None or goals.receive_tilt is not None
+                or goals.rest_tilt is not None):
+            raise ValueError(
+                "fixed_tilt excludes hold_tilt, receive_tilt and rest_tilt: it "
+                "already names the attitude of every knot of the window.")
     if goals.rest_tilt is not None and kind != SETTLE:
         raise ValueError(
             "rest_tilt is a %s field: only a window that just moves and stops "
@@ -1932,6 +1964,7 @@ def plan_cycle(kind: str, goals: CycleGoals, state: CycleState,
     # answer to the question the attitude field has already answered.
     rcfg = (build_realize_config(limits, banking=(bool(goals.banking_enabled)
                                                   and goals.hold_tilt is None
+                                                  and goals.fixed_tilt is None
                                                   and goals.rest_tilt is None))
             if realize_cfg is None else realize_cfg)
 
@@ -2453,7 +2486,8 @@ def _realize(kind, cup, goals, state, limits, geom, rcfg, *, t_wall,
     start_tilt, start_tilt_rate = _seed_tilt_pins(state, correction)
     rest_slew = False
     held_from_k = None
-    if goals.hold_tilt is not None:
+    held = goals.hold_tilt if goals.fixed_tilt is None else goals.fixed_tilt
+    if held is not None:
         # The HELD receive attitude: one constant over the QP's held span, which
         # is what its held-axis rows assumed when they slaved the cup's lateral
         # channel to the stroke.  A schedule that slews inside the span would
@@ -2467,7 +2501,15 @@ def _realize(kind, cup, goals, state, limits, geom, rcfg, *, t_wall,
         # runs.  A LANDING's CAPTURE move (I-CATCH-6) needs nothing here: it
         # is a pure platform translation at this same constant attitude, the
         # held line starting at the contact window's first knot.
-        hold = np.asarray(goals.hold_tilt, dtype=float).reshape(2)
+        #
+        # A ``fixed_tilt`` LANDING (human_catch pre-tilt) takes this SAME
+        # attitude program: one constant from the seed to the rest terminal,
+        # banking off (``rcfg``), the seam check below.  Only its QP differs
+        # (no held line: ``_events_for`` gives it no axis), and with a
+        # constant attitude ``decompose`` maps any cup translation to a pure
+        # platform translation, so the lever-arm walk the seam check guards
+        # against cannot arise inside the window either.
+        hold = np.asarray(held, dtype=float).reshape(2)
         recv = hold
         if kind == STEADY:
             held_from_k = 0
@@ -2599,7 +2641,8 @@ def _realize(kind, cup, goals, state, limits, geom, rcfg, *, t_wall,
             vel_mm_s=_vec3(goals.catch_vel_mm_s, 'catch_vel_mm_s'),
             axis=tg.cup_axis(*np.asarray(recv, dtype=float)[:2]),
             program=('held_axis' if goals.hold_tilt is not None
-                     else 'level_pin' if goals.receive_tilt is not None
+                     else 'level_pin' if (goals.receive_tilt is not None
+                                          or goals.fixed_tilt is not None)
                      else 'match')),)
     plan = CyclePlan.from_realized(
         realized, contact_knots=getattr(cup, 'contact_knots', None),

@@ -2777,6 +2777,14 @@ class SkillNode(Node):
                 'DEBUG %s: this CATCH was refused on purpose (nothing was '
                 'sent to trajectory/install_segment)'
                 % _DEBUG_FORCE_CATCH_REFUSAL_PARAM, 0.0)
+        if kind == CATCH and getattr(terminal, 'fixed_tilt', None) is not None:
+            # IDEA-16 (2026-12-01): the constant-attitude Catch is not on the
+            # InstallSegment wire; dropping it would plan an auto-banked
+            # catch from a tilted seed. Refused before the wire.
+            return InstallResult(
+                False, 'FIXED_TILT_NOT_ON_WIRE',
+                'a CATCH with a fixed_tilt cannot be installed: the field is '
+                'not on the InstallSegment wire (nothing was sent)', 0.0)
         req = self._segment_request(kind, terminal, ball_id=ball_id)
 
         if not self._install_cli.wait_for_service(timeout_sec=_SERVICE_WAIT_S):

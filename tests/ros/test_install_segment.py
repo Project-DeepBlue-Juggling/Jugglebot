@@ -1697,8 +1697,22 @@ def test_every_throw_terminal_field_is_wire_mapped_or_excluded():
     _assert_wire_map_complete(sk_seg.ThrowTerminal, _THROW_WIRE_MAP, {})
 
 
+_CATCH_WIRE_EXCLUDED = {
+    'fixed_tilt': (
+        'NOT wire-plumbed on purpose (IDEA-16, 2026-12-01): the human_catch '
+        'constant-attitude Catch is sim/offline only (sim/human_catch_gate.py) '
+        'because no pre-tilt angle passed its acceptance; no live caller sets '
+        'it, and skill_node._installer REFUSES a CATCH terminal that carries '
+        'one (FIXED_TILT_NOT_ON_WIRE) instead of silently dropping it -- the '
+        '2026-10-02 receive_tilt class. Wiring it is the first step of any '
+        'node unit that flies it.'
+    ),
+}
+
+
 def test_every_catch_terminal_field_is_wire_mapped_or_excluded():
-    _assert_wire_map_complete(sk_seg.CatchTerminal, _CATCH_WIRE_MAP, {})
+    _assert_wire_map_complete(sk_seg.CatchTerminal, _CATCH_WIRE_MAP,
+                              _CATCH_WIRE_EXCLUDED)
 
 
 def test_every_rest_terminal_field_is_wire_mapped_or_excluded():
