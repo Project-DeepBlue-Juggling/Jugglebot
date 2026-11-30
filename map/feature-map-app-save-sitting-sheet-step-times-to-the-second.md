@@ -2,9 +2,9 @@
 id: FEAT-75
 kind: feature
 title: 'Map app: save Sitting sheet step times to the second'
-status: inbox
+status: complete
 created: '2026-12-01'
-updated: '2026-11-30T14:14:39Z'
+updated: '2026-11-30T16:26:24Z'
 owners: []
 priority: low
 effort: xs
@@ -15,6 +15,7 @@ area: map-app
 blocked_by: []
 links:
 - logbook/2026-11-30-sitting-times-hardening.md
+- logbook/2026-12-01-sheet-step-times-to-the-second.md
 filed_by: claude
 ---
 
