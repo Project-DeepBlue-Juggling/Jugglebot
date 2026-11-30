@@ -34,4 +34,6 @@ Recommendation: 1, because the switch is small and only a flown A/B can show whe
 
 ## Answer
 
-I'm confused why having banking on results in fewer planned lob catches. Is it possible to have the catch planner attempt to solve the catch in more than one way if the lob is refused with default settings? eg. if "full banking" is rejected, maybe the Platform only banks by half? I am quite confident that banking to receive the lobs will be necessary for three-ball partner juggling. No doubt it will take a bit of practice for me to get good at throwing to the right location and height for Jugglebot.
+I'm confused why having banking on results in fewer planned lob catches. Is it possible to have the catch planner attempt to solve the catch in more than one way if the lob is refused with default settings? eg. if "full banking" is rejected, maybe the Platform only banks by half?
+
+I am quite confident that banking to receive the lobs will be necessary for three-ball partner juggling. No doubt it will take a bit of practice for me to get good at throwing to the right location and height for Jugglebot.
