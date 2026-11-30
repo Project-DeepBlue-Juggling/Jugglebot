@@ -4,7 +4,7 @@ kind: feature
 title: Install the host hold within one tick of a firmware scheduler STOP so a guard latch becomes a recoverable LANE_REFUSED
 status: backlog
 created: '2026-11-04'
-updated: '2026-11-28T02:07:46Z'
+updated: '2026-11-30T11:05:47Z'
 owners: []
 priority: medium
 effort: m
@@ -16,6 +16,8 @@ blocked_by: []
 links:
 - logbook/2026-11-04-sitting-debrief.md
 - bug-teensy-guard-max-deviation-latched-on-the-hand-8-4-rev-mid
+- logbook/2026-11-29-bridge-stall-chain-and-the-stream-delivery-contract.md
+- logbook/2026-11-30-sitting-debrief.md
 filed_by: claude
 night_skip: waiting-trigger
 night_skip_on: '2026-11-22'
@@ -140,3 +142,5 @@ Parked on the owner's answer in TKT-45. The guard stays the authority and a latc
 - 2026-11-05: Probe done 2026-11-05 (option 1): STOP -> hold 130-340 / 300 / 320 / 275 ms; WARN lag from 10 Hz link_status 0-130 ms, then 110-210 ms END -> hold installed. Guard latched before the hold in 2 of 4 (L1399 by 170 ms, L2361 by 51 ms). Publishing on change helps; the END -> install leg is the larger term.
 - 2026-11-08: Night Shift 2026-11-08: parked on the owner's answer in TKT-45 until a LANE_REFUSED or guard latch within 300 ms of a STOP on FW 40 with lost 0 (detail below)
 - 2026-11-28: three more Hand MAX_DEVIATION ends (Attempts 7, 3 and 7 of the two Sittings) with the same chain: bridge loop gap 34-58 ms, newer knot forwarded at lag 46-52 ms, firmware STOP stamp gap, refused plan, guard trip. Hand current under 4 A, not the motor. Base rate about 0.10 per Attempt since 2026-11-18 (15 in about 149).
+- 2026-11-29: Superseded in design by PWAY-12: FW 54 sends a STOP event within 5 ms and the stream forwarder holds the stopped group itself (I-STREAM-2, I-FW-22), measured worst deviation 0.24 rev against the 2.5 rev Guard offline. Held on offline/stall-fw54-int; bench at FEAT-73. Close this Item when the FW 54 flight passes.
+- 2026-11-30: Sitting of 2026-11-30: at three firmware STOPs the Guard latched 218 to 298 ms after the STOP and the host hold arrived 401 to 501 ms after it (once refused LIMIT_JERK 228,719 mm/s^3), so the hold cannot win today. A hold asked for after the guard descent is installed is reported as 'trajectory/hold failed'.

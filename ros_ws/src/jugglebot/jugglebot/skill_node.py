@@ -642,6 +642,17 @@ _CUP_RULE = {
 }
 
 
+def _binding_of(message) -> str:
+    """The limiting-quantity text of a refused check reply (BUG-170), lifted
+    from the ``[binding: ...]`` suffix `check_segment` appends; ``''`` when
+    the reply carries none."""
+    text = str(message)
+    i = text.find(adm.BINDING_TAG)
+    if i < 0:
+        return ''
+    return 'binding ' + text[i + len(adm.BINDING_TAG):].rstrip().rstrip(']')
+
+
 def accept_cup_decision(pattern: str, evidence: str) -> Tuple[Optional[str], bool]:
     """``(refusal_code, reload)`` for a goal-ACCEPT given the debounced cup
     ``evidence`` (`SkillNode._accept_cup_decision` supplies it).
@@ -667,7 +678,9 @@ _HC_HOLDING_LOG_S = 5.0     # HOLDING visibility cadence (no timeout)
 _HC_PARAM_NAMES = ('first_lead_s', 'plan_lead_s', 'max_fit_age_s',
                    'assoc_radius_mm', 'reaim_authority_mm', 'resend_max',
                    'mean_n', 'wait_radius_mm', 'wait_deadband_mm', 'clear_s',
-                   'return_s', 'nominal_apex_m', 'edge_aim_mm')
+                   'return_s', 'nominal_apex_m', 'edge_aim_mm',
+                   'landing_drag_k', 'reaim_min_lead_s',
+                   'max_reaims_per_throw')
 _HC_DEFAULTS = {name: p.default for name, p in
                 inspect.signature(hcp.HumanCatchPolicy).parameters.items()}
 #: The code a `human_catch` Attempt ends with when its RETURNING REST cannot
@@ -930,6 +943,10 @@ class SkillNode(Node):
         self._possession_evidence = ball_possession.EVIDENCE_UNKNOWN
         # Debounced twin for the ladder's SEATED precondition (see _on_hand_telemetry).
         self._possession_evidence_stable = ball_possession.EVIDENCE_UNKNOWN
+        # BUG-168: the cup evidence the goal-ACCEPT decision was made on
+        # (None before any goal); `_cup_changed_refusal` re-reads it against
+        # the live cup just before the first Ball Butler Feed request.
+        self._accept_cup_evidence = None
         # The MISSED_CATCH evidence rule's own history (R5 sitting 4,
         # 2026-10-04 evening, `report_a1.md` Q3/brief item 3): a bounded
         # ring of `(wall arrival time, valid, raw, held)`, one entry per
@@ -1459,8 +1476,12 @@ class SkillNode(Node):
         # and 2 of the 2026-10-11 sitting's 3 LIMIT refusals were exactly that;
         # offline replay (q_drive) passes with >= 2 % margin to 10 mm, fails
         # at 20. Inward re-aims keep the full authority. >= the lateral
-        # authority = symmetric (no effect).
-        self.declare_parameter('catch_outward_authority_mm', 10.0)
+        # authority = symmetric (no effect). 15.0 since 2026-11-29 (owner,
+        # BUG-78): 15 flew 8 Attempts cleanly on 2026-11-28 and 25 lifted
+        # Leg 1 off its Base joint; ex.CATCH_OUTWARD_AUTHORITY_MAX_MM (15) is
+        # also the hard bound (`_catch_outward_authority_m`). A literal
+        # because test_gate_lateral_authorities_match_the_launch parses it.
+        self.declare_parameter('catch_outward_authority_mm', 15.0)
         # How far (mm) a CATCH aim -- the dispatch prior or a tracker re-aim
         # -- may move the landing INWARD, toward the pattern's other site,
         # about the schedule's landing (executor.catch_inward_authority_m;
@@ -1741,6 +1762,17 @@ class SkillNode(Node):
             QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                        durability=DurabilityPolicy.TRANSIENT_LOCAL),
             callback_group=self._sub_cbgroup)
+        # Ball Butler's online aim learner (BUG-160): its latched status, read
+        # only to WARN when `columns_feed_bb_bias_mm` is non-zero while the
+        # learner is ON (two integrators on the same Feed error). The status
+        # is cached so the Feed's own bias read can WARN too, once per goal.
+        self._bb_aim_learner_on = False
+        self._bb_bias_warned_this_goal = False   # reset per goal (_start_pattern_body)
+        self.create_subscription(
+            String, 'bb/aim_learner_status', self._on_bb_aim_learner_status,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                       durability=DurabilityPolicy.TRANSIENT_LOCAL),
+            callback_group=self._sub_cbgroup)
 
         self.create_subscription(
             DiagnosticStatus, 'mocap/status', self._on_mocap_status, 10,
@@ -1957,9 +1989,24 @@ class SkillNode(Node):
 
     def _catch_outward_authority_m(self) -> float:
         """`catch_outward_authority_mm` in metres, floored at 0 (a negative
-        value is meaningless -- 'outward' is a magnitude bound)."""
-        return max(float(self.get_parameter(
-            'catch_outward_authority_mm').value), 0.0) / 1000.0
+        value is meaningless -- 'outward' is a magnitude bound) and CLAMPED to
+        ``ex.CATCH_OUTWARD_AUTHORITY_MAX_MM`` (15) with an ERROR above it
+        (BUG-78, owner 2026-11-29). Every executor build and the nomination's
+        re-aim figure read the authority here, so a larger value is never
+        flown. Clamped, not refused: the nomination already refuses it at goal
+        accept (`_nominate`) and a ``ros2 param set`` above it is not applied
+        (`_on_set_parameters`), so only a launch override reaches this, and
+        refusing a dispatch mid-Attempt would end the Attempt with Balls in
+        the air; the smaller re-aim is the safe direction (same shape as
+        `_catch_resend_max`). A non-finite value uses the bound."""
+        raw = float(self.get_parameter('catch_outward_authority_mm').value)
+        cap = float(ex.CATCH_OUTWARD_AUTHORITY_MAX_MM)
+        mm = min(max(raw, 0.0), cap) if math.isfinite(raw) else cap
+        if mm < raw or not math.isfinite(raw):
+            self.get_logger().error(
+                'catch_outward_authority_mm %r above the %.0f mm bound '
+                '(BUG-78) -- using %.1f' % (raw, cap, mm))
+        return mm / 1000.0
 
     def _catch_inward_authority_m(self) -> float:
         """`catch_inward_authority_mm` in metres, floored at 0 (a magnitude
@@ -2071,6 +2118,37 @@ class SkillNode(Node):
                 'columns_feed_bb_bias_mm %r outside +-60 mm per axis -- '
                 'using [%.3f, %.3f]' % (raw, bx, by))
         return (bx, by)
+
+    def _on_bb_aim_learner_status(self, msg) -> None:
+        """`bb/aim_learner_status` (latched; ball_butler_node republishes it
+        after every Feed it learns from): WARN when it reads ON and
+        `columns_feed_bb_bias_mm` is non-zero. The learner already moves Ball
+        Butler's aim by the Feed error this bias walks the Catch prior by, so
+        the two would integrate one error twice; the bias must be [0, 0]."""
+        words = (getattr(msg, 'data', '') or '').split()
+        self._bb_aim_learner_on = bool(words) and words[0] == 'ON'
+        if not self._bb_aim_learner_on:
+            return
+        bx, by = self._columns_feed_bb_bias_mm()
+        if bx != 0.0 or by != 0.0:
+            self.get_logger().warn(
+                'columns_feed_bb_bias_mm is [%.1f, %.1f] while Ball Butler\'s aim '
+                'learner is ON: both correct the same Feed error -- set it to '
+                '[0, 0]' % (bx, by))
+
+    def _warn_bias_with_aim_learner(self, bias) -> None:
+        """At the Feed's own bias read: WARN, once per goal (the flag is reset
+        in `_start_pattern_body`), when the cached aim-learner status is ON
+        and the bias applied is non-zero (`_on_bb_aim_learner_status`)."""
+        if (bias is None or not self._bb_aim_learner_on
+                or (bias[0] == 0.0 and bias[1] == 0.0)
+                or self._bb_bias_warned_this_goal):
+            return
+        self._bb_bias_warned_this_goal = True
+        self.get_logger().warn(
+            'Feed aimed with columns_feed_bb_bias_mm [%.1f, %.1f] while Ball '
+            'Butler\'s aim learner is ON: both correct the same Feed error -- '
+            'set it to [0, 0]' % (bias[0], bias[1]))
 
     def _catch_aim_source(self) -> str:
         """The validated ``catch_aim_source`` parameter. An unknown value
@@ -2699,6 +2777,14 @@ class SkillNode(Node):
                 'DEBUG %s: this CATCH was refused on purpose (nothing was '
                 'sent to trajectory/install_segment)'
                 % _DEBUG_FORCE_CATCH_REFUSAL_PARAM, 0.0)
+        if kind == CATCH and getattr(terminal, 'fixed_tilt', None) is not None:
+            # IDEA-16 (2026-12-01): the constant-attitude Catch is not on the
+            # InstallSegment wire; dropping it would plan an auto-banked
+            # catch from a tilted seed. Refused before the wire.
+            return InstallResult(
+                False, 'FIXED_TILT_NOT_ON_WIRE',
+                'a CATCH with a fixed_tilt cannot be installed: the field is '
+                'not on the InstallSegment wire (nothing was sent)', 0.0)
         req = self._segment_request(kind, terminal, ball_id=ball_id)
 
         if not self._install_cli.wait_for_service(timeout_sec=_SERVICE_WAIT_S):
@@ -2839,11 +2925,13 @@ class SkillNode(Node):
                                       evaluated=False)
         if bool(resp.accepted):
             ok = margin >= 0.0     # NaN compares False: no report = not ok
-            return adm.CommandVerdict(ok=ok, margin=margin,
-                                      code='OK' if ok else 'MARGIN',
-                                      evaluated=True)
+            return adm.CommandVerdict(
+                ok=ok, margin=margin, code='OK' if ok else 'MARGIN',
+                evaluated=True,
+                detail='' if ok else _binding_of(resp.message))
         return adm.CommandVerdict(ok=False, margin=margin, code=code,
-                                  evaluated=True)
+                                  evaluated=True,
+                                  detail=_binding_of(resp.message))
 
     def _bump_kwargs(self) -> dict:
         """``SkillExecutor`` kwargs for the catch bump: the goal's per-pattern
@@ -2964,6 +3052,19 @@ class SkillNode(Node):
             return
         physics = self._release_physics(kind, terminal)
         if physics is None or not result.accepted or t_release_mono <= 0.0:
+            return
+        # BUG-167: no Throw is announced once the firmware STOP / Guard latch
+        # is known. The install was planned before the refusal and can come
+        # back accepted after it (2026-11-30: announced 325 ms after the STOP,
+        # 107 ms after the latch), but the Hand is held and the release will
+        # never happen: an announcement would mint a Tracker track and a
+        # FlightLatch for a ball that cannot fly.
+        now_mono = time.perf_counter()
+        if self._hand_lane_refused(now_mono) or self._guard_latched(now_mono):
+            self.get_logger().debug(
+                'skill NOT announced %s: the firmware lane is refused / the '
+                'Guard latched, the release will not happen'
+                % (ball_label(ball_id),))
             return
         release_abs_s, site_mm, target_mm, flight_s_ = physics
         if self._announced_release_s.get(int(ball_id)) == release_abs_s:
@@ -3344,7 +3445,8 @@ class SkillNode(Node):
                 self._end_label() or 'attempt', end_code,
                 '' if message == end_code else message, self._goal_reports,
                 fed=self._attempt_fed,
-                missed_catches=int(self._goal_missed_catches))
+                missed_catches=int(self._goal_missed_catches),
+                human_tally=self._human_tally())
             self._log_at(severity, text)
 
     def _check_reload_timeout(self) -> None:
@@ -3691,6 +3793,7 @@ class SkillNode(Node):
         # in the mocap frame -- the same thing only while R is the identity).
         bias = (self._columns_feed_bb_bias_mm() if ctx.kind == 'columns'
                 else None)
+        self._warn_bias_with_aim_learner(bias)
         frame = self._snapshot_frame()
         aim_x, aim_y, aim_z = _mocap_aim_point_mm(
             ctx.aim_site, CATCH_CUP_Z_MM, self._mocap_to_schedule_mm,
@@ -4056,6 +4159,17 @@ class SkillNode(Node):
                         reason='a goal is active -- set carry_zvd between '
                                'attempts')
                 continue
+            if param.name == 'catch_outward_authority_mm':
+                # BUG-78 (owner 2026-11-29): above the bound is refused here
+                # by name; `_catch_outward_authority_m` still clamps what a
+                # launch override (which bypasses this hook) brings in.
+                why = nom.outward_authority_refusal(param.value)
+                if why is not None:
+                    self.get_logger().warning(
+                        'REFUSED catch_outward_authority_mm=%r (param NOT '
+                        'applied): %s' % (param.value, why))
+                    return SetParametersResult(successful=False, reason=why)
+                continue
             if param.name == 'columns_angle_deg':
                 if (self._attempt_running()
                         and float(param.value)
@@ -4216,6 +4330,14 @@ class SkillNode(Node):
             self._goal_reports.append(report)
             self._goal_outcome_lines.append(text)
 
+    def _human_tally(self):
+        """``(claimed, caught)`` human Throws for a ``human_catch`` goal's end
+        line (BUG-169), else ``None``: the Throws are a person's, booked on
+        their own, so the generic Feed tally would read ``0/0``."""
+        if self._end_label() != 'human_catch':
+            return None
+        return (int(self._goal_human_claimed), int(self._goal_human_caught))
+
     def _end_label(self) -> str:
         """The label an END line prints (BUG-77): the bare pattern, so a
         search for `<pattern> ENDED` finds a goal a Feed entered too; the
@@ -4251,7 +4373,8 @@ class SkillNode(Node):
         severity, text = rp.end_line(
             self._end_label() or 'attempt', ended, '', self._goal_reports,
             fed=self._attempt_fed,
-            missed_catches=int(self._goal_missed_catches))
+            missed_catches=int(self._goal_missed_catches),
+            human_tally=self._human_tally())
         self._log_at(severity, text)
 
     def _log_attempt_end(self, executor) -> None:
@@ -4279,7 +4402,8 @@ class SkillNode(Node):
             final_catch_unverifiable=isinstance(
                 getattr(executor, 'final_catch_unverifiable', None), int),
             fed=self._attempt_fed,
-            missed_catches=int(self._goal_missed_catches))
+            missed_catches=int(self._goal_missed_catches),
+            human_tally=self._human_tally())
         self._log_at(severity, text)
 
     def _maybe_signal_goal_done(self) -> None:
@@ -4615,6 +4739,7 @@ class SkillNode(Node):
             self._goal_armed = False
             self._goal_done_event.clear()
         self._attempt_fed = bool(reload and pattern != 'reload')
+        self._bb_bias_warned_this_goal = False
         self._attempt_label = pattern + (' (reload)' if self._attempt_fed
                                          else '')
         # The late catch re-aim BUMP's per-pattern switch (I-CATCH-5, owner
@@ -4880,6 +5005,14 @@ class SkillNode(Node):
         is shared and a second concurrent solve of the same config would be
         wasted work). ``report`` is ``None`` for a workspace refusal."""
         ws = self._workspace_refusal(config)
+        if ws is None:
+            # BUG-78: the RAW parameter, before `_catch_outward_authority_m`'s
+            # clamp, so a launch override above the bound is named here
+            # instead of being flown clamped without the operator knowing.
+            ws = nom.outward_authority_refusal(float(self.get_parameter(
+                'catch_outward_authority_mm').value))
+            if ws is not None:
+                ws = '%s %s' % (config.pattern, ws)
         if ws is not None:
             return SimpleNamespace(ok=False, summary=ws, lines=[ws],
                                    report=None, seconds=0.0)
@@ -5479,6 +5612,42 @@ class SkillNode(Node):
                     '(ball_held_valid false)')
         return evidence, age_s, ''
 
+    def _cup_changed_refusal(self) -> Optional[str]:
+        """BUG-168: a refusal message when the debounced cup no longer reads
+        what the goal-ACCEPT decision was made on, else ``None``. Called at
+        the top of :meth:`_start_reload` (the one place a Ball Butler Feed is
+        requested), because nomination, the memory load and the Learner fit
+        run between the accept read and that request (about 10 s on
+        2026-11-30) and a Feed already asked for cannot be cancelled once
+        thrown. Nothing has moved and Ball Butler has not been asked when it
+        refuses. SEATED -> EMPTY: `REJECTED_NO_BALL` (the hop entry would
+        throw an empty cup). EMPTY -> SEATED: `REJECTED_BALL_IN_HAND` (the
+        goal was built to open with a catch-only reload, which a seated Ball
+        would collide with; send the goal again and the cup decides afresh).
+        UNKNOWN: `REJECTED_BALL_UNKNOWN`, as at accept. ``None`` (no accept
+        read recorded) skips the check."""
+        before = self._accept_cup_evidence
+        if before is None:
+            return None
+        now, _age_s, why = self._cup_state()
+        if now == before:
+            return None
+        if now == ball_possession.EVIDENCE_UNKNOWN:
+            return ('%s -- refused: the cup read %s at accept but now cannot '
+                    'be read (%s); the bridge REST is not started and Ball '
+                    'Butler is not asked'
+                    % (ex.REJECTED_BALL_UNKNOWN, before, why))
+        if now == ball_possession.EVIDENCE_EMPTY:
+            return ('%s -- refused: the cup read %s at accept but is EMPTY '
+                    'now (the Ball left during goal setup); a Feed would '
+                    'meet an empty Cup, so the bridge REST is not started and '
+                    'Ball Butler is not asked' % (ex.REJECTED_NO_BALL, before))
+        return ('%s -- refused: the cup read %s at accept but holds a Ball '
+                'now; this goal opens with a Ball Butler reload catch. '
+                'Send the goal again (the cup decides afresh); the bridge REST '
+                'is not started and Ball Butler is not asked'
+                % (ex.REJECTED_BALL_IN_HAND, before))
+
     def _accept_cup_decision(self, pattern: str) -> Tuple[Optional[str], bool]:
         """The goal-ACCEPT cup check (owner ask 2026-10-14; cup-keyed since
         2026-10-17): ``(refusal_message | None, reload)``. The cup's debounced
@@ -5491,6 +5660,7 @@ class SkillNode(Node):
         precondition_refusals`), which stays as the second line at every
         THROW."""
         evidence, _age_s, why = self._cup_state()
+        self._accept_cup_evidence = evidence
         code, reload = accept_cup_decision(pattern, evidence)
         if code is None:
             return None, reload
@@ -6311,6 +6481,17 @@ class SkillNode(Node):
         ``chain_ctx=None`` (every accept-path call) the behaviour is the
         pre-P3 one, unchanged.
         """
+        if chain_ctx is None:
+            # BUG-168: before the bridge streams and before any Ball Butler
+            # request -- the accept read may be seconds old by now. (A chain
+            # step is a later phase of an accepted goal, the cup legitimately
+            # differs there.)
+            stale = self._cup_changed_refusal()
+            if stale is not None:
+                response.success = False
+                response.message = stale
+                self.get_logger().warning(stale)
+                return response
         aim_site = site if aim_site is None else aim_site
         now = self.get_clock().now().nanoseconds / 1e9
         lift_s = float(lift_s)
@@ -6555,6 +6736,7 @@ class SkillNode(Node):
               for name in _HC_PARAM_NAMES}
         kw['resend_max'] = int(kw['resend_max'])
         kw['mean_n'] = int(kw['mean_n'])
+        kw['max_reaims_per_throw'] = int(kw['max_reaims_per_throw'])
         home = (float(self.get_parameter('human_catch_home_x_mm').value),
                 float(self.get_parameter('human_catch_home_y_mm').value))
         return hcp.HumanCatchPolicy(home_xy_mm=home, n_throws=int(n_throws),
@@ -6572,7 +6754,11 @@ class SkillNode(Node):
             catch_aim_source=self._catch_aim_source(),
             planner_mode=self._planner_mode(),
             carry_zvd=self._carry_zvd(),
-            resend_max_per_catch=int(policy.resend_max),
+            # the re-aim count rule (IDEA-16): the executor's own CAP-SPENT
+            # decline is the exact enforcement, the policy's COUNT line the
+            # visible one
+            resend_max_per_catch=min(int(policy.resend_max),
+                                     int(policy.max_reaims_per_throw)),
             learner=None, on_experience=None,
             lateral_authority_m=float(policy.reaim_authority_mm) / 1000.0,
             catch_outward_authority_m=None, catch_inward_authority_m=None,
@@ -6713,11 +6899,21 @@ class SkillNode(Node):
         with self._reload_lock:
             if self._reload_ctx is not ctx or self._ended_code_for_swap():
                 return
+            if evt.key == ctx.key:
+                ctx.last_fit = evt      # the lob summary line's final Fit
             if (ctx.latest is not None and evt.key == ctx.key
                     and evt.revision > ctx.latest.revision):
                 # the live CATCH re-aims on it, through the SAME edge-aim
-                # rule as its first plan (the policy's `edge_aim`)
-                ctx.latest, edge_line = ctx.policy.reaim_target(evt)
+                # rule as its first plan (the policy's `edge_aim`), unless
+                # the re-aim rule declines the ask before the solve (lead
+                # under `reaim_min_lead_s` or the Throw's re-aim spent): the
+                # Catch then keeps the aim it holds, as after a refused
+                # install; the revision still counts as the latest Fit.
+                installed, _solved = self._hc_reaim_counts(ctx.executor)
+                reason, edge_line = ctx.policy.reaim_declined(
+                    evt, now, installed, ctx.latest)
+                if reason is None:
+                    ctx.latest, edge_line = ctx.policy.reaim_target(evt, now)
             d = ctx.policy.on_event(evt, now)
             if d.kind == hcp.PLAN:
                 ctx.plan_due = d
@@ -6725,6 +6921,43 @@ class SkillNode(Node):
             self.get_logger().info(edge_line)
         if d.log:
             self.get_logger().info(d.log)
+
+    @staticmethod
+    def _hc_reaim_counts(executor) -> Tuple[int, int]:
+        """``(installed, solved)`` re-aims of a per-Throw CATCH executor: its
+        install results after the first (the plan), accepted and all."""
+        rs = list(getattr(executor, 'results', None) or [])[1:]
+        return sum(1 for r in rs if bool(r[2].accepted)), len(rs)
+
+    def _hc_lob_line(self, ctx, executor, outcome: str,
+                     aim_evt=None) -> Optional[str]:
+        """The ``HUMAN-CATCH-LOB`` summary of the claimed Throw (caller holds
+        `_reload_lock`; ``aim_evt`` the last admitted aim). None
+        when there is no claimed decision. Values the node has: no Tracker
+        field is added."""
+        d = getattr(ctx, 'decision', None)
+        if d is None:
+            return None
+        last = getattr(ctx, 'last_fit', None)
+        plan_fit = d.plan_fit_mm
+        err = None
+        if last is not None and plan_fit is not None:
+            err = float(np.linalg.norm(
+                np.asarray(last.landing_mm[:2], dtype=float)
+                - np.asarray(plan_fit[:2], dtype=float)))
+        aim = aim_evt if aim_evt is not None else d.evt
+        installed, solved = self._hc_reaim_counts(executor)
+        asked = solved + int(ctx.policy.reaims_declined.get(d.key, 0))
+        return hcp.format_lob_line(
+            d.key, outcome,
+            lead_first_s=ctx.policy.lead_at_first_event(d.key),
+            lead_plan_s=getattr(ctx, 'plan_lead_s', None),
+            fit_err_plan_mm=err,
+            aim_xy=None if aim is None else aim.landing_mm[:2],
+            reaims_installed=installed, reaims_asked=asked,
+            arrival_deg=(None if last is None else
+                         hcp.arrival_deg_from_vel(last.landing_vel_mm_s)),
+            landing_xy=None if last is None else last.landing_mm[:2])
 
     def _hc_plan(self, ctx, d, now: float) -> List[str]:
         """Compile and swap in the per-Throw CATCH for PLAN decision ``d``
@@ -6743,7 +6976,14 @@ class SkillNode(Node):
             return ['HUMAN-CATCH-REFUSED %s id %d seq %d: dist %.0f mm lead '
                     '%.3f s -- nothing moved (%s)'
                     % (ex.WINDOW_TOO_SHORT, d.key[0], d.key[1], d.dist_mm,
-                       lead, exc)]
+                       lead, exc),
+                    hcp.format_lob_line(
+                        d.key, 'REFUSED_%s' % ex.WINDOW_TOO_SHORT,
+                        lead_first_s=ctx.policy.lead_at_first_event(d.key),
+                        lead_plan_s=lead, aim_xy=evt.landing_mm[:2],
+                        arrival_deg=hcp.arrival_deg_from_vel(
+                            evt.landing_vel_mm_s),
+                        landing_xy=evt.landing_mm[:2])]
         except Exception as exc:  # noqa: BLE001 -- the claim must not leak
             # The policy already claimed this event (phase CATCHING): release
             # it through its done path with a code OUTSIDE the allowlist, so
@@ -6759,6 +6999,8 @@ class SkillNode(Node):
         ctx.executor = executor
         ctx.key = d.key
         ctx.latest = evt
+        ctx.last_fit = None
+        ctx.plan_lead_s = lead
         ctx.decision = d
         self._executor = executor
         self._goal_human_claimed += 1
@@ -6891,7 +7133,8 @@ class SkillNode(Node):
             self._end_label() or 'attempt', code,
             '' if message == code else message, self._goal_reports,
             fed=self._attempt_fed,
-            missed_catches=int(self._goal_missed_catches))
+            missed_catches=int(self._goal_missed_catches),
+            human_tally=self._human_tally())
         self._log_at(severity, text)
 
     def _hc_on_retire(self, executor) -> None:
@@ -6913,9 +7156,20 @@ class SkillNode(Node):
             pol = ctx.policy
             code = str(executor.end_code or '')
             if pol.phase == hcp.CATCHING:
+                final_aim = ctx.latest
                 ctx.latest = None
                 moved = any(bool(r.accepted) for _i, _s, r in executor.results)
                 out = pol.on_executor_done(code or 'COMPLETED', moved)
+                if out.next == hcp.TO_HOLDING:
+                    outcome = ('CAUGHT' if getattr(executor, 'human_caught', 0)
+                               else 'NOT_CONFIRMED')
+                elif out.next == hcp.TO_RETURNING:
+                    outcome = 'MISSED'
+                else:
+                    outcome = 'REFUSED_%s' % (code or 'COMPLETED',)
+                lob_line = self._hc_lob_line(ctx, executor, outcome, final_aim)
+                if lob_line:
+                    lines.append(lob_line)
                 if out.next == hcp.END_ATTEMPT:
                     self._reload_ctx = None
                 else:

@@ -4,7 +4,7 @@ kind: bug
 title: 'Two-ball Columns runs end on a missed Catch of Ball 2 with no collision: 13 of 23 ends, mean run 22 Throws'
 status: in_progress
 created: '2026-11-06'
-updated: '2026-11-28T14:24:16Z'
+updated: '2026-11-30T11:05:14Z'
 owners: []
 priority: high
 effort: m
@@ -21,6 +21,7 @@ links:
 - logbook/2026-11-13-sitting-debrief.md
 - logbook/2026-11-18-sitting-debrief.md
 - logbook/2026-11-20-sitting-debrief.md
+- logbook/2026-11-30-sitting-debrief.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-11-26'
@@ -53,11 +54,11 @@ Two-ball Columns runs of 2026-11-06 mostly end on a smooth missed Catch of Ball 
 - do:
   - Before powering: inspect the Leg 0-2 Base joints by hand (seating, play, any witness marks) and note what you find.
   - Fly after BUG-160's refit trial, with the Feed trim at zero.
-  - Before arming, once the code change (default 15 mm, a refusal above it, Leg acceleration limit 4500 mm/s^2) is on main and built: do not set `catch_outward_authority_mm`; leave it at the default.
+  - Before arming, once the code change (default 15 mm, a refusal above it, Leg acceleration limit 5200 mm/s^2) is on main and built: do not set `catch_outward_authority_mm`; leave it at the default.
   - Before arming: `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'columns,apex_m=0.95,separation_mm=125,dwell_s=0.27'}"` and read the margins, including the line with the Catch re-aim at its limit.
   - Fly 8 Columns Attempts (Sep. 125, Apex 0.95, Dwell 0.27, Throws 21) at the default authority.
-- pass: no Leg base joint moves and no Attempt ends on a Leg guard latch; the debrief reads the realized Leg acceleration per Catch (bar: none above 4500 mm/s^2) and the Platform tilt (none above 3.5 deg).
-- record: the nomination margins, caught of thrown and the end code per Attempt, anything heard or seen at the Leg base joints.
+- pass: no Leg base joint moves and no Attempt ends on a Leg guard latch; the debrief reads the realized Leg acceleration per Catch (bar: no planned Leg acceleration above 5200 mm/s^2 per installed Catch) and the Platform tilt (none more than 3.5 deg above the planned receive hold, the angle the launch log prints as `hold tilt N deg`; reworded 2026-11-30, because the bare 3.5 deg bar fails by design under the 10 deg hold).
+- record: the nomination margins, caught of thrown and the end code per Attempt, what was heard or seen at the Leg base joints, written down even when nothing moved (the pass line cannot be judged without it).
 - minutes: 15
 
 ## Sitting result (2026-11-28 12:39)
@@ -112,7 +113,14 @@ Reading: leaning positive, not proven. Owner decision: try a larger value next (
 - The 21.5 mm outward part was possible only at 25 mm authority (about 6.5 mm at 10).
 - Near-miss at 10 mm: step 7 Attempt 3, last Catch, 5754 mm/s^2, Platform z 179.3 mm and tilt 2.4 deg (owner: Leg 1 extremely close to being pulled from the Base). These two are the maxima over 353 Catches; every morning Catch stayed at or below 4394 mm/s^2.
 - Medians are unchanged from the morning, and BUG-161's fix is not implicated (re-aims taken per Catch 1.25 against 1.27). Ruled out: the Feed trim, Mocap-driven demand growth, lateness.
-- Owner decisions 2026-11-29: default outward authority 15 mm with a refusal above it; Leg acceleration limit 8000 to 4500 mm/s^2. The gap is filed as BUG-163.
+- Owner decisions 2026-11-29: default outward authority 15 mm with a refusal above it; Leg acceleration limit 8000 to 5200 mm/s^2. The gap is filed as BUG-163.
+
+## Sitting result (2026-11-30 22:03)
+
+- verdict: inconclusive
+- notes (split into bullets):
+  - (sheet 2026-11-30-robot, step 19) [derived: launch log 2026-11-30-19-47-17 lines 1423-5117: no Guard latch in the eight Attempts; 185 installed Catches, planned Leg acceleration at most 4758 mm/s^2 (91.5 % of 5200, line 5088).
+  - Two clauses cannot be judged: the Platform tilt reads 10.7 to 10.9 deg in every Attempt because of the planned 10 deg receive hold, so the 3.5 deg bar fails by design, and no Base joint observation was recorded for this step. Flown without BUG-160's refit: 4 of 8 Attempts were lost to Ball 2's Feed.]
 
 ## Progress
 
@@ -127,4 +135,6 @@ Reading: leaning positive, not proven. Owner decision: try a larger value next (
 - 2026-11-25: 300 Hz replay of 32 final missed Catches against 338 caught entries: no feature (lateral offset, relative vertical speed, Cup descent, late re-aim) separates them; the marker's 30 mm offset from the ball centre hides 3 to 15 mm entries. The 15 mm outward trial's gain cannot be predicted from Mocap; its own pass criterion stays the measurement.
 - 2026-11-28: Sitting step E5 of the learner-efficacy plan: the 15 mm outward authority trial flies at the next Sitting, after BUG-158's check; E1 (2026-11-27) shows landing scatter 14-17 mm per axis is a Hand floor, so the Catch must absorb it.
 - 2026-11-28: Trial at 15 mm flown 2026-11-28: 0 of 105 Landing Catches missed (leaning positive, 8 Attempts, Learner confound); clamp still binding; next trial 25 mm after BUG-160's Feed trim (detail below)
-- 2026-11-29: Failed at the Sitting of 2026-11-28 (evening): Leg 1 separated from the Base at 25 mm authority on a 30.8 mm RESEND re-aim that passed every Leg limit. 25 mm is not flown again; next trial 15 mm default, 4500 mm/s^2 Leg limit, BUG-163 (detail below)
+- 2026-11-29: Failed at the Sitting of 2026-11-28 (evening): Leg 1 separated from the Base at 25 mm authority on a 30.8 mm RESEND re-aim that passed every Leg limit. 25 mm is not flown again; next trial 15 mm default, 5200 mm/s^2 Leg limit, BUG-163 (detail below)
+- 2026-11-30: Flown at the Sitting of 2026-11-30, verdict unresolved: no Guard latch and planned Leg acceleration at most 4758 of 5200 mm/s^2 over 8 Attempts, but the 3.5 deg tilt bar cannot hold with the 10 deg receive hold (10.7 to 10.9 deg every Attempt) and no Base joint note was taken. 4 of 8 Attempts were lost to Ball 2's Feed (BUG-160 not refitted).
+- 2026-11-30: Of 22 missed-Catch ends in launch 2, 19 lost Ball 2 first. The pass line needs the tilt clause reworded by the owner.

@@ -529,3 +529,27 @@ def test_accept_never_walks_the_aim_figure_and_the_service_does_not_while_busy()
                       lambda *a, **k: walked.append(1)):
         res = _nominate_req(node, 'hop,apex_m=0.9,separation_mm=250')
     assert walked == [] and 'unavailable' in res.message
+
+
+def test_the_nomination_refuses_an_outward_authority_above_fifteen_by_name():
+    """BUG-78 (owner 2026-11-29): a ``catch_outward_authority_mm`` above 15
+    (here as a launch override would bring it, straight into the parameter
+    table, past the set callback) is refused at the goal accept and by
+    ``skills/nominate`` BEFORE any solve, by name; 15 nominates as before.
+    (The executor builds clamp it too: ``test_skill_node.py``.)"""
+    nom.clear_cache()
+    node, _client = _ready_node('outward_cap')
+    cfg = node._nomination_config('hop', 0.9, 250.0, 0.27)
+    for bad in (15.1, 25.0):
+        node._params['catch_outward_authority_mm'] = bad
+        res = node._nominate(cfg)
+        assert not res.ok and res.report is None, bad
+        assert 'CATCH_OUTWARD_AUTHORITY_TOO_LARGE' in res.summary
+        assert 'hop refused' in res.summary
+        acc = sn.SkillNode._nominate_at_accept(node, 'hop', 0.9, 250.0, 0.27)
+        assert acc is not None and acc.success is False
+        assert 'CATCH_OUTWARD_AUTHORITY_TOO_LARGE' in acc.message
+    node._params['catch_outward_authority_mm'] = 15.0
+    assert node._nominate(cfg).ok
+    assert sn.SkillNode._nominate_at_accept(
+        node, 'hop', 0.9, 250.0, 0.27) is None

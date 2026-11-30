@@ -189,6 +189,10 @@ def test_a_check_request_round_trips_equal_to_in_process_check_segment(
         check=True))
     assert worker_rep.solve_s > 0.0 and worker_rep.cpu_s > 0.0
     assert worker_rep.vcsw >= 0 and worker_rep.ivcsw >= 0
+    # 2026-11-29: worker-side wall-clock epochs, ordered rx <= begin <= end, and the
+    # begin..end span matches solve_s.
+    assert 0.0 < worker_rep.rx_epoch_s <= worker_rep.begin_epoch_s <= worker_rep.end_epoch_s
+    assert abs((worker_rep.end_epoch_s - worker_rep.begin_epoch_s) - worker_rep.solve_s) < 0.05
 
 
 def test_a_late_check_is_skipped_late_whatever_its_kind(solver, limits, geom,

@@ -1122,5 +1122,5 @@ def test_gate_lateral_authorities_match_the_launch():
             '%s is now set in the launch; read it from there' % name)
     kw = sg._launch_authority_kwargs()
     assert kw == dict(lateral_authority_m=0.030,
-                      catch_outward_authority_m=0.010,
+                      catch_outward_authority_m=0.015,
                       catch_inward_authority_m=0.035)

@@ -316,13 +316,31 @@ def generate_launch_description():
     # silently ignores unknown launch args, so apply_aim_correction:=true was
     # a no-op and ball_butler_node started "(disabled)".
     apply_aim_correction = LaunchConfiguration('apply_aim_correction')
+    # Default FALSE since 2026-11-30 (BUG-160): the 2026-10-09 table now ADDS
+    # about 30 mm of shortfall (pooled median |dx| 23.9 mm with it, 10.5 mm
+    # without); the online aim learner below replaces it on every Feed. The
+    # table and its loader stay for the BallButler accuracy-calibration
+    # workflow. Both on: ball_butler_node logs an ERROR and runs the learner
+    # alone (never stacked).
     apply_aim_correction_arg = DeclareLaunchArgument(
         'apply_aim_correction',
-        default_value='true',   # production spatial-accuracy path (validated 2026-06-18)
-        description='Load + apply the deployed throw aim-correction affine '
+        default_value='false',
+        description='Load + apply the 2026-10-09 throw aim-correction affine '
                     'in ball_butler_node (resources/throw_affine_correction.json). '
-                    'Default true: it is the production spatial-accuracy path; pair with '
-                    'the temporal release-latency offset (BB_OP_THROW_RELEASE_LATENCY_MS).',
+                    'Default false (BUG-160): superseded by bb_aim_learner; kept for '
+                    'the accuracy-calibration workflow. Never stacked with the learner.',
+    )
+
+    # Ball Butler's online aim learner (BUG-160, jugglebot/bb_aim_learner.py):
+    # one capped offset per target, learned Feed by Feed from the Tracker's
+    # Fit; the announced landing stays the uncorrected target. false = the
+    # off switch (the command is then exactly the pre-learner one).
+    bb_aim_learner = LaunchConfiguration('bb_aim_learner')
+    bb_aim_learner_arg = DeclareLaunchArgument(
+        'bb_aim_learner',
+        default_value='true',
+        description="Ball Butler's online aim learner (BUG-160): g 0.3, cap 40 mm, "
+                    'state in temp/runtime/bb_aim/. false = off, the pre-learner command.',
     )
 
     # Pre-release platform hold (R4, 2026-09-29): seconds before every release
@@ -405,6 +423,22 @@ def generate_launch_description():
                     'stalls over 150 ms, and logs one WARN naming the file. '
                     'Diagnostic only; stall_watchdog:=false turns it off.')
 
+    # 2026-11-29 stall instrumentation: the watchdog's timeout and the setpoint-loop
+    # stall log threshold, as launch arguments (defaults = the node's own).
+    # stall_watchdog_timeout_s:=0.03 catches 30-35 ms freezes (re-arm period is
+    # derived from it); the setpoint thread's gaps over setpoint_stall_log_ms are
+    # logged with their own end time.
+    stall_watchdog_timeout_s = LaunchConfiguration('stall_watchdog_timeout_s')
+    stall_watchdog_timeout_arg = DeclareLaunchArgument(
+        'stall_watchdog_timeout_s', default_value='0.15',
+        description='Stall watchdog timeout in seconds (default 0.15; 0.03 to catch '
+                    '30-35 ms stalls). Only read when stall_watchdog is true.')
+    setpoint_stall_log_ms = LaunchConfiguration('setpoint_stall_log_ms')
+    setpoint_stall_log_arg = DeclareLaunchArgument(
+        'setpoint_stall_log_ms', default_value='20.0',
+        description='teensy_bridge_node logs one INFO line per setpoint-loop gap over '
+                    'this many ms ("setpoint loop stall: gap ... ending at <epoch>").')
+
     # BUG-129 experiment, two separate switches; the stall watchdog counts
     # whether the freezes continue (logbook 2026-11-23-bridge-shm-clean-at-launch).
     # shm_clean, default ON: before any node starts, remove the Fast DDS
@@ -437,6 +471,23 @@ def generate_launch_description():
         description='BUG-58: true -> trajectory_node and teensy_bridge_node '
                     'gc.collect()+gc.freeze() after init and raise the gc '
                     'thresholds (no gen2 pause over the 70 ms firmware cover).')
+    stream_forwarder = LaunchConfiguration('stream_forwarder')
+    stream_forwarder_arg = DeclareLaunchArgument(
+        'stream_forwarder', default_value='false',
+        description='I-STREAM-3 (U6b): true -> teensy_bridge_node forwards the 40 Hz '
+                    ':5557 Knot stream from the teensy_link.stream_forwarder PROCESS '
+                    '(no rclpy, no shared GIL) instead of its in-process setpoint '
+                    'thread. false (default) = the in-process path, unchanged. '
+                    'It never falls back silently: a forwarder that cannot start '
+                    'stops the node.')
+    bridge_gil_switch_interval_ms = LaunchConfiguration('bridge_gil_switch_interval_ms')
+    bridge_gil_switch_interval_ms_arg = DeclareLaunchArgument(
+        'bridge_gil_switch_interval_ms', default_value='0',
+        description='FEAT-72 arm C (BUG-58): >0 -> teensy_bridge_node calls '
+                    'sys.setswitchinterval(ms/1000) once before its executor spins, '
+                    'so its setpoint thread waits at most about that long per GIL '
+                    'hand-off (Python default 5 ms). Accepted 0.5..5; anything else '
+                    'logs an ERROR and keeps the default. 0 (default) = off, unchanged.')
     cpu_partition = LaunchConfiguration('cpu_partition')
     cpu_partition_arg = DeclareLaunchArgument(
         'cpu_partition', default_value='false',
@@ -588,7 +639,8 @@ def generate_launch_description():
     ball_butler_node = Node(
         package='jugglebot',
         executable='ball_butler_node',
-        parameters=[{'apply_aim_correction': apply_aim_correction}],
+        parameters=[{'apply_aim_correction': apply_aim_correction,
+                     'aim_learner': bb_aim_learner}],
         prefix=_low_priority,   # see _low_priority above
     )
 
@@ -702,8 +754,13 @@ def generate_launch_description():
             # TEMPORARY (BUG-57 diagnostic capture): '' = off.
             'gc_probe': PythonExpression(["'", gc_probe, "' == 'true'"]),
             'gc_freeze': PythonExpression(["'", gc_freeze, "' == 'true'"]),       # BUG-58
+            'stream_forwarder': PythonExpression(["'", stream_forwarder, "' == 'true'"]),  # U6b
             'stall_watchdog': PythonExpression(["'", stall_watchdog, "' == 'true'"]),  # BUG-129
+            'stall_watchdog_timeout_s': PythonExpression(["float('", stall_watchdog_timeout_s, "')"]),
+            'setpoint_stall_log_ms': PythonExpression(["float('", setpoint_stall_log_ms, "')"]),
             'cpu_partition': PythonExpression(["'", cpu_partition, "' == 'true'"]),
+            'bridge_gil_switch_interval_ms': PythonExpression(
+                ["float('", bridge_gil_switch_interval_ms, "')"]),   # FEAT-72 arm C
             'hand_capture_dir': PythonExpression([
                 "'", os.path.expanduser('~/Desktop/Jugglebot/temp/hand_capture'),
                 "' if '", hand_capture, "' == 'true' else ''"]),
@@ -836,6 +893,8 @@ def generate_launch_description():
             # 2026-10-19 14:24 sitting's move timeline had to be REPLAYED from
             # /mocap_data because neither was recorded.
             '/robot_frame',
+            '/plumb_line/gravity_world_xy',   # latched plumb-line gravity vector (FEAT-27)
+            '/bb/aim_learner_status',         # latched Ball Butler aim learner state, republished per Feed (BUG-160)
             '/mocap/status',
             '/orchestrator_state',
             '/control_mode_topic',
@@ -1013,13 +1072,18 @@ def generate_launch_description():
         record_arg,
         friction_ff_enable_arg,
         apply_aim_correction_arg,
+        bb_aim_learner_arg,
         pre_release_hold_s_arg,
         teensy_ip_arg,
         enable_setpoint_output_arg,
         auto_arm_arg,
         gc_probe_arg,  # BUG-58 diagnostic
         stall_watchdog_arg,  # BUG-129 diagnostic
+        stall_watchdog_timeout_arg,
+        setpoint_stall_log_arg,
         gc_freeze_arg,      # BUG-58 opt-in cures (default off)
+        stream_forwarder_arg,  # I-STREAM-3 / U6b (default off)
+        bridge_gil_switch_interval_ms_arg,  # FEAT-72 arm C (default 0 = off)
         cpu_partition_arg,
         hand_capture_arg,  # TEMPORARY (BUG-57 diagnostic capture)
         shm_clean_arg,     # BUG-129 experiment

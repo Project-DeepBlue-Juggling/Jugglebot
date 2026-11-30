@@ -31,7 +31,9 @@ WHAT IT DOES
    shortly before it appeared (the Ball it most likely was).
 5. Hand stalls come from ``/hand_telemetry`` (or a ``temp/hand_capture`` CSV):
    |iq| at the clamp, or the command more than 1 rev from the position for
-   more than 50 ms with the Hand not moving. A stall COINCIDES with a dwell when
+   more than 50 ms with the Hand not moving, unless the window is a Hand held with a
+   stale command (peak |iq| < ``STALE_IQ_MAX_A`` and ``pos_cmd`` never changing: parked
+   after a LANE_REFUSED, BUG-171), which is listed separately as section (c). A stall COINCIDES with a dwell when
    the dwell was in place at the stall time.
 
 USAGE
@@ -86,6 +88,13 @@ STALL_ERR_REV = 1.0           # |cmd - pos| ...
 STALL_ERR_MIN_S = 0.05        # ... for longer than this ...
 STALL_STOPPED_RPS = 2.0       # ... with the Hand not moving
 STALL_MERGE_S = 1.0
+STALE_IQ_MAX_A = 5.0          # a position-error window whose peak |iq| stays below this AND whose pos_cmd never
+                              # changes is the Hand parked outside the stream with the last streamed command still
+                              # on /hand_telemetry (BUG-171). Bag 2026-11-30_19-47-17: the two false windows peak
+                              # 2.2 and 2.7 A (earlier reports 1.3-3.4 A), pos_cmd bit-constant for 36 s and 72 s;
+                              # the two real stalls peak 71.5 and 68.3 A with a command that changes every cycle.
+                              # Far below the ~9 A of the unexplained 2026-11-20 windows, which stay stalls.
+STALE_CMD_TOL_REV = 1e-9      # "never changes": peak-to-peak of pos_cmd over the window
 COINCIDE_PAD_S = 0.05         # dwell must be in place at the stall instant (+/- this); 0.3 s admitted slow
                               # Ball-in-flight passes at the Apex
 
@@ -137,14 +146,12 @@ def find_dwells(frames: Sequence[Tuple[float, Sequence[Sequence[float]], float]]
     return sorted(done, key=lambda d: d["t0"])
 
 
-def find_stalls(hand: np.ndarray) -> List[dict]:
-    """hand: rows (t, pos_cmd, pos_meas, vel_meas, iq_meas) with iq NaN where unknown."""
-    if len(hand) == 0:
-        return []
+def _flag_windows(hand: np.ndarray) -> List[dict]:
+    """Every window that trips the clamp-current or the position-error test, each tagged ``stale``."""
     t, cmd, pos, vel, iq = hand[:, 0], hand[:, 1], hand[:, 2], hand[:, 3], hand[:, 4]
     flags = []
-    for mask, min_s in ((np.abs(np.nan_to_num(iq)) >= STALL_IQ_A, STALL_IQ_MIN_S),
-                        ((np.abs(cmd - pos) > STALL_ERR_REV) & (np.abs(vel) < STALL_STOPPED_RPS), STALL_ERR_MIN_S)):
+    for mask, min_s, err_test in ((np.abs(np.nan_to_num(iq)) >= STALL_IQ_A, STALL_IQ_MIN_S, False),
+                                  ((np.abs(cmd - pos) > STALL_ERR_REV) & (np.abs(vel) < STALL_STOPPED_RPS), STALL_ERR_MIN_S, True)):
         i = 0
         while i < len(mask):
             if mask[i]:
@@ -153,12 +160,21 @@ def find_stalls(hand: np.ndarray) -> List[dict]:
                     j += 1
                 if t[j] - t[i] >= min_s:
                     k = i + int(np.argmax(np.abs(cmd[i:j + 1] - pos[i:j + 1])))
+                    peak = float(np.nanmax(np.abs(iq[i:j + 1]))) if np.isfinite(iq[i:j + 1]).any() else None
+                    # Stale command: only the error test can be fooled (the clamp test needs >= 55 A), and only
+                    # a window with a known low current and an unchanging command qualifies. Unknown iq stays a stall.
+                    stale = bool(err_test and peak is not None and peak < STALE_IQ_MAX_A
+                                 and float(np.ptp(cmd[i:j + 1])) <= STALE_CMD_TOL_REV)
                     flags.append({"t": float(t[i]), "t_end": float(t[j]), "pos_rev": float(pos[k]),
-                                  "cmd_rev": float(cmd[k]), "peak_iq_a": float(np.nanmax(np.abs(iq[i:j + 1]))) if np.isfinite(iq[i:j + 1]).any() else None})
+                                  "cmd_rev": float(cmd[k]), "peak_iq_a": peak, "stale": stale})
                 i = j + 1
             else:
                 i += 1
-    flags.sort(key=lambda s: s["t"])
+    return flags
+
+
+def _merge(flags: List[dict]) -> List[dict]:
+    flags = sorted(flags, key=lambda s: s["t"])
     merged: List[dict] = []
     for s in flags:
         if merged and s["t"] - merged[-1]["t_end"] <= STALL_MERGE_S:
@@ -167,8 +183,27 @@ def find_stalls(hand: np.ndarray) -> List[dict]:
             if s["peak_iq_a"] is not None and (m["peak_iq_a"] is None or s["peak_iq_a"] > m["peak_iq_a"]):
                 m["peak_iq_a"] = s["peak_iq_a"]
         else:
-            merged.append(dict(s))
+            merged.append({k: v for k, v in s.items() if k != "stale"})
     return merged
+
+
+def find_stalls(hand: np.ndarray) -> List[dict]:
+    """hand: rows (t, pos_cmd, pos_meas, vel_meas, iq_meas) with iq NaN where unknown.
+
+    Real stalls only: a low-current position-error window with a frozen command is a
+    parked Hand (``find_held_stale``), not a stall.
+    """
+    if len(hand) == 0:
+        return []
+    return _merge([f for f in _flag_windows(hand) if not f["stale"]])
+
+
+def find_held_stale(hand: np.ndarray) -> List[dict]:
+    """Windows where the Hand sits (nearly) still, current low, while /hand_telemetry
+    keeps an unchanged ``pos_cmd`` (parked after a LANE_REFUSED, BUG-171). Not stalls."""
+    if len(hand) == 0:
+        return []
+    return _merge([f for f in _flag_windows(hand) if f["stale"]])
 
 
 def coincide(stalls: List[dict], dwells: List[dict], pad: float = COINCIDE_PAD_S) -> None:
@@ -290,7 +325,9 @@ def read_hand_csv(path: str) -> np.ndarray:
 
 def analyse(bag: str, hand_csv: Optional[str] = None, window: Optional[Tuple[float, float]] = None) -> dict:
     hand, balls, frames = read_bag(bag, window)
-    stalls = find_stalls(read_hand_csv(hand_csv) if hand_csv else hand)
+    hand_rows = read_hand_csv(hand_csv) if hand_csv else hand
+    stalls = find_stalls(hand_rows)
+    held = find_held_stale(hand_rows)
     ht = hand[:, 0] if len(hand) else np.zeros(0)
     rev = lambda t: float(np.interp(t, ht, hand[:, 2])) if len(ht) else 0.0
     cframes = [(t, loc, rev(t)) for t, loc, _w in frames]
@@ -310,7 +347,7 @@ def analyse(bag: str, hand_csv: Optional[str] = None, window: Optional[Tuple[flo
         d["world_mean"] = [float(v) for v in best] if best is not None else None
         d["ball"] = trace_ball(best, d["t0"], balls) if best is not None else None
     coincide(stalls, all_dwells)
-    return {"bag": os.path.basename(os.path.normpath(bag)), "n_frames": len(frames), "dwells": dwells, "stalls": stalls,
+    return {"bag": os.path.basename(os.path.normpath(bag)), "n_frames": len(frames), "dwells": dwells, "stalls": stalls, "held_stale": held,
             "params": {k: v for k, v in globals().items() if k.isupper() and isinstance(v, (int, float, tuple))}}
 
 
@@ -341,6 +378,12 @@ def render(res: dict) -> str:
                 _ts(m["t0"]), _ts(m["t1"]), m["dur_s"], *m["local_mean"],
                 (" <- Ball %d" % m["ball"]["ball_id"]) if m.get("ball") else "") for m in s["markers"]))
             if tr else "no trapped marker (cannot see)"))
+    held = res.get("held_stale", [])
+    L += ["", "(c) Held with a stale command (|cmd-pos|>%.1f rev, stopped, peak |iq| < %.0f A, pos_cmd unchanged; Hand parked outside the stream, NOT a stall):" % (STALL_ERR_REV, STALE_IQ_MAX_A)]
+    if not held:
+        L.append("  none")
+    for h in held:
+        L.append("  %s..%s pos %.2f cmd %.2f peak iq %.1f A" % (_ts(h["t"]), _ts(h["t_end"]), h["pos_rev"], h["cmd_rev"], h["peak_iq_a"]))
     L.append("")
     return "\n".join(L)
 

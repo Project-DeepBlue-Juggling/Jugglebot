@@ -1,6 +1,8 @@
 """GapTracker / EpisodeLatch (pure Python): the bridge forwarding-gap monitor."""
 from __future__ import annotations
 
+import pytest
+
 from teensy_link.gap_monitor import (
     EMPTY_STATS, HAND_C1_COVER_MS, HAND_C1_STOP_GRACE_MS, SCHED_COVER_MS, EpisodeLatch, GapTracker)
 
@@ -158,3 +160,48 @@ def test_last_unlocked_tracks_record_and_reset_without_the_lock():
         assert t.last_unlocked() == 10.0
     t.reset()
     assert t.last_unlocked() is None
+
+
+# ── StallRing (2026-11-29): loop stalls with their own end time ──────────────
+def test_stall_ring_records_only_gaps_over_the_threshold_with_the_wall_end_time():
+    from teensy_link.gap_monitor import StallRing
+    r = StallRing(threshold_s=0.020, cap=4, wall=lambda: 1795850001.234567)
+    r.observe(10.000, None)               # baseline
+    r.observe(10.001, 9.95)               # 1 ms: normal
+    r.observe(10.018, 9.95)               # 17 ms: below threshold
+    r.observe(10.065, 10.0)               # 47 ms stall; forward gap 65 ms
+    r.observe(10.066, None)
+    ev, lost = r.drain()
+    assert lost == 0 and len(ev) == 1
+    epoch, gap_ms, fwd_ms = ev[0]
+    assert epoch == 1795850001.234567
+    assert gap_ms == pytest.approx(47.0) and fwd_ms == pytest.approx(65.0)
+    assert r.drain() == ([], 0)           # drained once
+
+
+def test_stall_ring_unknown_forward_gap_and_restart_gaps_and_reset():
+    from teensy_link.gap_monitor import StallRing
+    r = StallRing(threshold_s=0.020, cap=4, idle_s=5.0, wall=lambda: 1.0)
+    r.observe(0.0)
+    r.observe(0.050)                      # forward gap unknown
+    r.observe(9.0)                        # >= idle_s: a stream restart, not a stall
+    r.reset()
+    r.observe(100.0)                      # baseline only after reset
+    ev, _ = r.drain()
+    assert len(ev) == 1 and ev[0][2] is None
+
+
+def test_stall_ring_overflow_counts_overwritten_and_keeps_the_newest():
+    from teensy_link.gap_monitor import StallRing
+    r = StallRing(threshold_s=0.020, cap=3, wall=iter(range(100)).__next__)
+    t = 0.0
+    r.observe(t)
+    for _ in range(5):
+        t += 0.040
+        r.observe(t)
+    ev, lost = r.drain()
+    assert lost == 2 and [e[0] for e in ev] == [2, 3, 4]
+    t += 0.040
+    r.observe(t)
+    ev, lost = r.drain()
+    assert lost == 0 and len(ev) == 1

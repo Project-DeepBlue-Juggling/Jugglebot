@@ -81,6 +81,8 @@ log/
 # The frozen Item-ID crosswalk (plan item-id-per-kind P4): its presence is what
 # switches mapkit to per-kind IDs, so every clone must carry it.
 !mapkit/legacy_ids.csv
+# The Sitting time ledger (tools/sitting_times.py): append-only measured times, tracked.
+!docs/sitting-times.csv
 # Wave Camera bench captures (tools/wave_console.py --out) are evidence cited by
 # ros_ws/docs/wave_camera_findings.md, so they ship despite the *.log rule above.
 !ros_ws/src/jugglebot/WaveCamera_ESP_code/bench_logs/*.log

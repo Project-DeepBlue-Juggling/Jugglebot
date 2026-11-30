@@ -2,14 +2,15 @@
 id: BUG-153
 kind: bug
 title: 'Plant model: a release kind with no rows rejects every row more than about 120 mm off its prior, so a cold carried kind cannot learn the oval''s 179 mm offset'
-status: inbox
+status: in_progress
 created: '2026-11-28'
-updated: '2026-11-27T15:50:25Z'
-owners: []
+updated: '2026-11-28T18:29:51Z'
+owners:
+- night-shift
 priority: low
 effort: s
 hardware: none
-owner: decision
+owner: none
 radius: subsystem
 diagnosis: confirmed
 area: learner
@@ -17,10 +18,6 @@ blocked_by: []
 links: []
 parent: learner-generalisation
 filed_by: claude-e2
-night_skip: input-decision
-night_skip_on: '2026-11-28'
-night_skip_note: Builds the recovery you choose, flips the 179 mm xfail and replays the live Memory; merges if the gate says MERGE.
-night_skip_input: 'Pick 1-4 in TKT-102: run-length recovery, a wider prior in config, a widening lateral gate, or leave it pinned by the xfail.'
 ---
 
 A release kind at its prior measures the plant model's 100 mm lateral gate against an offset of 0. The Apex gate widens while K is uncertain; the lateral one does not, and nothing re-seeds.
@@ -38,3 +35,7 @@ A release kind at its prior measures the plant model's 100 mm lateral gate again
 3. A widening term on the lateral gate like the Apex gate's; alone it reaches only about 112 to 127 mm.
 
 Any of these moves the model command, which the Learner's 30 mm cap does not bound, so it needs a replay. It matters only when the oval flies on a cold carried kind. Found at the BUG-138 merge, `logbook/2026-11-26-plant-model-lateral-law-per-release-kind.md`.
+
+## Progress
+
+- 2026-11-29: Night Shift 2026-11-29: held on night-shift/2026-11-29-BUG-153: run-length recovery built per TKT-102, live Memory replay unchanged, 0 findings open; gate not finished behind a day Session's test runs; unblocked by the next night's gate

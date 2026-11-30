@@ -8,9 +8,9 @@ The most Catches in one continuous Attempt on the robot (never the sim), per Pat
 
 ## Drops to date
 
-<!-- drops: live=183 since=2026-11-11 caught=3712 history=819 history_caught=6485 history_from=2026-07-23 history_through=2026-11-10 -->
+<!-- drops: live=213 since=2026-11-11 caught=4149 history=819 history_caught=6485 history_from=2026-07-23 history_through=2026-11-10 -->
 
-Drops to date: 1002 (183 counted live since 2026-11-11; 819 from history, 2026-07-23 to 2026-11-10). 11,199 Throws and Feeds to catch, 91.1 % caught, 8.9 % dropped. A drop is a ball thrown to be caught by Jugglebot that was not caught.
+Drops to date: 1032 (213 counted live since 2026-11-11; 819 from history, 2026-07-23 to 2026-11-10). 11,666 Throws and Feeds to catch, 91.2 % caught, 8.8 % dropped. A drop is a ball thrown to be caught by Jugglebot that was not caught.
 
 ## 1 ball
 
@@ -50,7 +50,10 @@ Drops to date: 1002 (183 counted live since 2026-11-11; 819 from history, 2026-0
 <!-- pattern: human_catch balls: 1 -->
 ### Human Throw — Catch
 
-_No record yet._
+| When | Throws | Catches | How it ended | Note | Parameters |
+|---|---:|---:|---|---|---|
+| 2026-11-30 20:23 | 15 | 5 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose |
+| 2026-11-30 20:25 | 15 | 7 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose |
 
 <!-- pattern: oval_1ball balls: 1 -->
 ### Oval — Ball 1
@@ -140,7 +143,9 @@ _No record yet._
 <!-- pattern: columns_rotating balls: 2 -->
 ### Columns — rotating
 
-_No record yet._
+| When | Throws | Catches | How it ended | Note | Parameters |
+|---|---:|---:|---|---|---|
+| 2026-11-30 20:12 | 27 | 26 | drop (MISSED_CATCH) |  | apex_m=0.95; separation_mm=125; dwell_s=0.27; step_deg=5; planner=pose |
 
 <!-- pattern: columns_turned balls: 2 -->
 ### Columns — turned
@@ -465,6 +470,24 @@ A landing score is the distance in mm from the Fit's landing to the target Site,
 | 2026-11-28 19:51 | 20 | 24 | 0 | 7 27 6 63 48 11 32 23 22 25 11 18 39 54 18 34 12 14 35 27 |
 | 2026-11-28 19:52 | 20 | 20 | 0 | 38 18 10 10 23 9 19 25 39 14 14 46 16 8 21 20 26 30 4 28 |
 | 2026-11-28 19:53 | 15 | 31 | 2 | 8 17 45 11 64 50 44 43 31 17 19 48 31 9 78 |
+| 2026-11-30 19:53 | 20 | 28 | 0 | 25 12 51 21 55 46 55 15 40 30 5 29 78 22 16 35 26 13 43 20 |
+| 2026-11-30 19:54 | 2 | 29 | 0 | 36 21 |
+| 2026-11-30 19:55 | 2 | 32 | 0 | 10 53 |
+| 2026-11-30 19:56 | 11 | 30 | 2 | 37 52 30 11 34 8 19 9 30 11 60 |
+| 2026-11-30 19:56 | 2 | 36 | 0 | 23 48 |
+| 2026-11-30 19:57 | 2 | 17 | 0 | 10 24 |
+| 2026-11-30 19:57 | 20 | 22 | 0 | 16 29 13 24 32 46 23 11 31 5 6 39 16 5 32 30 17 17 29 21 |
+| 2026-11-30 19:58 | 20 | 24 | 0 | 17 28 37 65 43 42 9 24 14 14 21 59 18 6 16 15 33 23 29 36 |
+| 2026-11-30 19:59 | 3 | 29 | 2 | 24 55 29 |
+| 2026-11-30 20:00 | 3 | 30 | 1 | 15 30 38 |
+| 2026-11-30 20:01 | 39 | 22 | 1 | 41 17 31 55 24 28 29 21 20 15 17 17 55 24 22 43 20 19 33 15 21 28 11 40 23 15 40 45 15 12 19 18 28 29 21 9 44 37 8 |
+| 2026-11-30 20:04 | 48 | 23 | 1 | 8 31 21 44 48 16 47 42 22 28 27 20 19 6 7 56 28 40 15 53 39 17 24 40 33 54 18 36 31 11 27 8 13 14 14 24 14 15 21 23 23 14 23 12 28 8 14 18 |
+| 2026-11-30 20:29 | 3 | 16 | 1 | 10 31 16 |
+| 2026-11-30 20:30 | 20 | 31 | 0 | 12 11 48 26 47 50 31 5 49 45 30 40 46 24 27 14 25 37 31 46 |
+| 2026-11-30 20:31 | 20 | 27 | 0 | 16 28 31 12 29 19 44 26 19 19 22 25 34 19 13 37 35 31 31 37 |
+| 2026-11-30 20:32 | 20 | 24 | 0 | 11 9 8 9 7 36 21 28 10 35 26 33 7 41 33 10 52 26 19 40 |
+| 2026-11-30 20:32 | 1 | 23 | 1 | 23 |
+| 2026-11-30 20:33 | 20 | 27 | 0 | 9 29 34 49 23 17 29 25 41 42 44 4 23 22 20 10 42 19 38 36 |
 
 <!-- scores: pattern=columns_highlow -->
 ### Columns — high-low
@@ -492,6 +515,20 @@ A landing score is the distance in mm from the Fit's landing to the target Site,
 | 2026-11-18 11:04 | 9 | 25 | 2 | 16 19 26 37 32 33 20 5 25 |
 | 2026-11-18 11:05 | 4 | 29 | 1 | 29 28 15 47 |
 | 2026-11-18 11:05 | 20 | 22 | 0 | 29 34 8 32 12 34 15 37 8 12 32 8 26 22 21 8 17 24 11 29 |
+
+<!-- scores: pattern=columns_rotating -->
+### Columns — rotating
+
+| When | Scored | Median mm | Without a Fit | Scores mm |
+|---|---:|---:|---:|---|
+| 2026-11-30 20:12 | 26 | 24 | 1 | 4 44 16 29 23 23 10 21 32 9 16 5 19 45 32 24 34 28 13 26 14 26 43 46 31 23 |
+| 2026-11-30 20:13 | 13 | 15 | 1 | 40 11 20 6 9 15 19 6 42 46 10 8 20 |
+| 2026-11-30 20:14 | 7 | 15 | 1 | 2 17 12 48 74 15 12 |
+| 2026-11-30 20:15 | 7 | 18 | 2 | 25 18 16 11 25 30 10 |
+| 2026-11-30 20:16 | 18 | 21 | 3 | 5 17 23 40 9 30 12 15 25 2 27 34 26 31 27 6 19 19 |
+| 2026-11-30 20:18 | 10 | 20 | 2 | 18 22 5 18 42 11 41 56 12 37 |
+| 2026-11-30 20:19 | 7 | 42 | 1 | 11 42 36 26 51 59 45 |
+| 2026-11-30 20:20 | 3 | 14 | 2 | 8 14 16 |
 
 <!-- scores: pattern=columns_turned -->
 ### Columns — turned
@@ -534,6 +571,14 @@ A landing score is the distance in mm from the Fit's landing to the target Site,
 | 2026-11-18 12:07 | 11 | 21 | 1 | 21 7 25 23 27 17 9 21 25 26 2 |
 | 2026-11-18 12:07 | 14 | 21 | 1 | 27 20 10 12 22 12 8 19 15 26 28 32 44 22 |
 | 2026-11-18 12:07 | 9 | 16 | 1 | 17 5 16 35 8 11 40 27 10 |
+| 2026-11-30 20:06 | 6 | 29 | 0 | 18 9 35 36 116 22 |
+| 2026-11-30 20:06 | 3 | 54 | 1 | 5 54 72 |
+| 2026-11-30 20:07 | 3 | 34 | 1 | 34 31 57 |
+| 2026-11-30 20:08 | 7 | 30 | 1 | 17 47 30 27 17 39 35 |
+| 2026-11-30 20:08 | 3 | 24 | 1 | 37 18 24 |
+| 2026-11-30 20:09 | 9 | 24 | 2 | 20 14 15 34 7 32 28 24 26 |
+| 2026-11-30 20:10 | 14 | 22 | 1 | 26 9 14 15 27 31 19 21 39 25 23 15 21 24 |
+| 2026-11-30 20:11 | 11 | 31 | 2 | 7 35 33 13 43 62 15 31 22 47 8 |
 
 <!-- feed-scores -->
 ### Feeds
@@ -666,3 +711,33 @@ A landing score is the distance in mm from the Fit's landing to the target Site,
 | 2026-11-28 19:51 | columns | 41 |
 | 2026-11-28 19:52 | columns | 42 |
 | 2026-11-28 19:53 | columns | 48 |
+| 2026-11-30 19:53 | columns | 48 |
+| 2026-11-30 19:56 | columns | 34 |
+| 2026-11-30 19:57 | columns | 14 |
+| 2026-11-30 19:58 | columns | 30 |
+| 2026-11-30 19:59 | columns | 33 |
+| 2026-11-30 20:00 | columns | 29 |
+| 2026-11-30 20:01 | columns | 31 |
+| 2026-11-30 20:04 | columns | 34 |
+| 2026-11-30 20:06 | columns_turned | 10 |
+| 2026-11-30 20:06 | columns_turned | 11 |
+| 2026-11-30 20:07 | columns_turned | 29 |
+| 2026-11-30 20:08 | columns_turned | 25 |
+| 2026-11-30 20:08 | columns_turned | 39 |
+| 2026-11-30 20:09 | columns_turned | 32 |
+| 2026-11-30 20:10 | columns_turned | 28 |
+| 2026-11-30 20:11 | columns_turned | 24 |
+| 2026-11-30 20:12 | columns_rotating | 33 |
+| 2026-11-30 20:13 | columns_rotating | 34 |
+| 2026-11-30 20:14 | columns_rotating | 24 |
+| 2026-11-30 20:15 | columns_rotating | 48 |
+| 2026-11-30 20:16 | columns_rotating | 19 |
+| 2026-11-30 20:18 | columns_rotating | 18 |
+| 2026-11-30 20:19 | columns_rotating | 13 |
+| 2026-11-30 20:20 | columns_rotating | 28 |
+| 2026-11-30 20:29 | columns | 31 |
+| 2026-11-30 20:30 | columns | 11 |
+| 2026-11-30 20:31 | columns | 36 |
+| 2026-11-30 20:32 | columns | 39 |
+| 2026-11-30 20:32 | columns | 33 |
+| 2026-11-30 20:33 | columns | 36 |

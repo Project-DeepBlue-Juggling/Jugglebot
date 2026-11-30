@@ -50,7 +50,8 @@ import jugglebot.hardware_config as hw
 #: The session leg velocity and acceleration the status fixture below carries:
 #: the shipped launch defaults (the working point the nominations plan at).
 #: Read from the generated config, so a working-point move
-#: (350 / 5000 from 2026-10-04, 600 / 8000 since the P4 commit, 2026-11-03)
+#: (350 / 5000 from 2026-10-04, 600 / 8000 from the P4 commit, 2026-11-03,
+#: 600 / 5200 since 2026-11-29)
 #: needs no edit here.
 _SESSION_LEG_VEL_MMPS = hw.JB_TRAJ_LEG_VEL_LIMIT_MMPS
 _SESSION_LEG_ACC_MMPS2 = hw.JB_TRAJ_LEG_ACC_LIMIT_MMPS2
@@ -125,8 +126,8 @@ def _pose_at(x, y):
 
 
 def _status(**overrides):
-    """A `trajectory/status` message at the shipped launch defaults (600/8000/200000
-    since the P4 working point 2026-11-03) — the LIVE limits `_run_one_ball`
+    """A `trajectory/status` message at the shipped launch defaults (600/5200/200000
+    since 2026-11-29; 600/8000/200000 from the P4 working point 2026-11-03) — the LIVE limits `_run_one_ball`
     reads and the nomination plans at."""
     st = TrajectoryStatus()
     st.leg_vel_limit_mmps = _SESSION_LEG_VEL_MMPS
@@ -597,15 +598,53 @@ def test_the_learner_lateral_authority_parameter_defaults_to_thirty():
     assert node.get_parameter('learner_lateral_authority_mm').value == 30.0
 
 
-def test_the_catch_outward_authority_parameter_defaults_to_ten_and_plumbs():
-    """2026-10-12: outward tracker re-aims are capped at 10 mm (replay: passes
-    with >= 2 % margin to 10 mm, refuses at the symmetric 20 mm); the helper
-    returns metres and floors a negative value at 0."""
+def test_the_catch_outward_authority_parameter_defaults_to_fifteen_and_plumbs():
+    """2026-10-12: outward tracker re-aims capped (then 10 mm); 15 mm since
+    2026-11-29 (owner, BUG-78: 15 flew 8 Attempts cleanly on 2026-11-28, 25
+    lifted Leg 1 off its Base joint). The helper returns metres, floors a
+    negative value at 0 and CLAMPS above the 15 mm bound with an ERROR, so
+    a launch override above it is never flown (every executor build and the
+    nomination figure read the helper)."""
+    from jugglebot.motion.skills import executor as ex
     node, _client = _node_with_client()
-    assert node.get_parameter('catch_outward_authority_mm').value == 10.0
-    assert node._catch_outward_authority_m() == pytest.approx(0.010)
+    assert ex.CATCH_OUTWARD_AUTHORITY_MAX_MM == 15.0
+    assert node.get_parameter('catch_outward_authority_mm').value == 15.0
+    assert node._catch_outward_authority_m() == pytest.approx(0.015)
     node._params['catch_outward_authority_mm'] = -5.0
     assert node._catch_outward_authority_m() == 0.0
+    for raw in (15.1, 25.0, float('inf'), float('nan')):
+        node._params['catch_outward_authority_mm'] = raw
+        assert node._catch_outward_authority_m() == pytest.approx(0.015), raw
+
+
+def test_setting_the_catch_outward_authority_above_fifteen_is_refused():
+    """BUG-78: ``ros2 param set ... catch_outward_authority_mm`` above 15 is
+    NOT applied and the reason names the bound; 15 and below pass."""
+    node, _client = _node_with_client()
+
+    def put(v):
+        return node._on_set_parameters(
+            [SimpleNamespace(name='catch_outward_authority_mm', value=v)])
+    for ok in (0.0, 10.0, 15.0):
+        assert put(ok).successful, ok
+    for bad in (15.1, 25.0, float('nan')):
+        res = put(bad)
+        assert not res.successful, bad
+        assert 'CATCH_OUTWARD_AUTHORITY_TOO_LARGE' in res.reason
+        assert '15 mm' in res.reason
+
+
+def test_setting_the_catch_outward_authority_to_a_non_number_is_refused():
+    """A string or bool value is refused with a reason, never raised inside
+    the callback, and the parameter is left unchanged."""
+    node, _client = _node_with_client()
+    before = node.get_parameter('catch_outward_authority_mm').value
+    for bad in ('abc', '10', True, False, b'10', None):
+        res = node._on_set_parameters(
+            [SimpleNamespace(name='catch_outward_authority_mm', value=bad)])
+        assert not res.successful, bad
+        assert 'CATCH_OUTWARD_AUTHORITY_TOO_LARGE' in res.reason
+    assert node.get_parameter('catch_outward_authority_mm').value == before
 
 
 def test_the_catch_inward_authority_parameter_defaults_to_35_and_plumbs():
@@ -4995,6 +5034,77 @@ def test_columns_bb_announcement_installs_the_fed_schedule(tmp_path):
     assert first.ball_id == 1
 
 
+def test_the_fed_catch_is_planned_on_the_announced_landing(tmp_path):
+    """BUG-160: Ball Butler's aim learner moves where BB AIMS, never what it
+    ANNOUNCES -- the announcement's landing_position is the uncorrected
+    target. This pins the other half: the fed Catch's landing prior is that
+    announced landing (through the same world -> schedule transform), so a
+    learner correction can never move the Catch."""
+    node, _client = _node_with_client()
+    _columns_bb_started(node, tmp_path)
+    aim = node._reload_ctx.aim_site.cup_mm
+    landing = (float(aim[0]) + 7.0, float(aim[1]) - 4.0, float(aim[2]))
+    ann = _bb_announcement(
+        target_id=node._robot_name, landing_mm=landing,
+        landing_vel_mm_s=(0.0, 0.0, -3000.0), throw_time_s=0.5,
+        landing_time_s=5.0)
+    want, _v = node._world_to_schedule(landing, (0.0, 0.0, -3000.0))
+    node._on_announcement(ann)
+    catches = [s for s in node._executor.schedule.skills if s.kind == sn.CATCH]
+    first = min(catches, key=lambda s: s.t_abs_s)
+    assert np.allclose(first.landing_prior.pos_mm, want)
+
+
+@pytest.mark.parametrize('status,bias,warned', [
+    ('ON g=0.3 cap=40 jugglebot=(+3.0,-1.0)/n4', [29.0, 25.0], True),
+    ('ON g=0.3 cap=40', [0.0, 0.0], False),
+    ('OFF', [29.0, 25.0], False),
+    ('', [29.0, 25.0], False),
+])
+def test_a_bb_bias_with_the_aim_learner_on_warns(status, bias, warned):
+    """BUG-160: `columns_feed_bb_bias_mm` must be [0, 0] while Ball Butler's
+    aim learner runs (two integrators on one Feed error): its latched status
+    reading ON with a non-zero bias WARNs, once per status message."""
+    from std_msgs.msg import String
+    node, _client = _node_with_client()
+    from rclpy.qos import DurabilityPolicy
+    sub = node._subscriptions['bb/aim_learner_status']
+    assert sub.qos.durability == DurabilityPolicy.TRANSIENT_LOCAL
+    node.set_parameters([_MockParameter(bias, name='columns_feed_bb_bias_mm')])
+    warns = []
+    node._logger.warn = lambda msg, **kw: warns.append(msg)
+    node._on_bb_aim_learner_status(String(data=status))
+    assert bool(warns) is warned
+    if warned:
+        assert warns == ["columns_feed_bb_bias_mm is [29.0, 25.0] while Ball Butler's "
+                         'aim learner is ON: both correct the same Feed error -- set '
+                         'it to [0, 0]']
+
+
+def test_the_feeds_bias_read_warns_once_per_goal_while_the_aim_learner_is_on(tmp_path):
+    """BUG-160 audit: the status is cached, and the Feed's own bias read
+    (`_fire_reload_throw`) WARNs when it is ON and the bias is non-zero --
+    once per goal, beside the WARN on the status's arrival."""
+    from std_msgs.msg import String
+    node, _client = _node_with_client()
+    node.set_parameters([_MockParameter([29.0, 25.0], name='columns_feed_bb_bias_mm')])
+    node._on_bb_aim_learner_status(String(data='ON g=0.3 cap=40'))
+    assert node._bb_aim_learner_on is True
+    warns = []
+    node._logger.warn = lambda msg, **kw: warns.append(msg)
+    _columns_bb_started(node, tmp_path)
+    feed = [m for m in warns if m.startswith('Feed aimed with columns_feed_bb_bias_mm')]
+    assert feed == ["Feed aimed with columns_feed_bb_bias_mm [29.0, 25.0] while Ball "
+                    "Butler's aim learner is ON: both correct the same Feed error -- "
+                    "set it to [0, 0]"]
+    node._warn_bias_with_aim_learner((29.0, 25.0))        # same goal: silent
+    assert len([m for m in warns if m.startswith('Feed aimed')]) == 1
+    node._on_bb_aim_learner_status(String(data='OFF'))
+    node._bb_bias_warned_this_goal = False                # a new goal
+    node._warn_bias_with_aim_learner((29.0, 25.0))        # learner OFF: silent
+    assert len([m for m in warns if m.startswith('Feed aimed')]) == 1
+
+
 def _announce_displaced_feed(node, dx_mm):
     """Announce a Ball Butler landing `dx_mm` in x from the feed site."""
     feed_site = node._reload_ctx.site     # hop: the bridge parks AT the feed site
@@ -8043,3 +8153,47 @@ def test_the_missed_ball_evidence_line_is_logged_at_info():
         'tracker last fit: NO FIT')
     assert not sn._tick_line_is_evidence('12.345 DISPATCH skill 7 CATCH')
     assert not sn._tick_line_is_evidence('12.345 END MISSED_CATCH skill 7')
+
+
+def test_human_catch_done_line_carries_the_human_tally_bug_169():
+    """A `human_catch` goal has no Feed ThrowReports: its done line used to
+    read `0/0 caught` ahead of the real `human_catch result:` line. It now
+    carries the goal's own human tally; other Patterns keep the generic one."""
+    node, _client = _node_with_client()
+    infos = []
+    node.get_logger().info = infos.append
+    node._attempt_label = 'human_catch'
+    node._goal_human_claimed, node._goal_human_caught = 15, 5
+    node._log_declined_end('')
+    node._attempt_label = 'columns'
+    node._log_declined_end('')
+    assert infos == ['human_catch done: 5/15 caught',
+                     'columns done: 0/0 caught'], infos
+
+
+def test_no_throw_is_announced_once_the_guard_latched_bug_167():
+    """BUG-167 (2026-11-30): an install planned before the Guard latch and
+    accepted after it was announced to the Tracker 107 ms after the latch; the
+    Hand was held and the release never happened. A fresh latched `fault_state`
+    (or a moved refusal counter) now suppresses the announcement and the
+    FlightLatch; without it the same install still announces."""
+    from jugglebot.motion.skills.segments import ThrowTerminal
+
+    def terminal():
+        return ThrowTerminal(site_mm=[0.0, 0.0, 860.0],
+                             target_mm=[0.0, 0.0, 830.0], flight_s=0.6,
+                             t_release_s=100.0)
+
+    node, _client = _node_with_client(
+        response=_response(t_event_mono=50.0, t_release_mono=0.0))
+    node._guard_fault_state = 'MAX_DEVIATION'
+    node._guard_fault_state_mono = time.perf_counter()
+    result = node._installer('THROW', terminal(), 100.0, ball_id=0)
+    assert result.accepted is True
+    assert node._announce_pub.published == []
+    assert 0 not in node._correlation
+
+    node, _client = _node_with_client(
+        response=_response(t_event_mono=50.0, t_release_mono=0.0))
+    node._installer('THROW', terminal(), 100.0, ball_id=0)
+    assert len(node._announce_pub.published) == 1

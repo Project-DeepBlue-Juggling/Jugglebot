@@ -4,7 +4,7 @@ kind: bug
 title: Ball Butler's Feed of Ball 2 lands 25-29 mm short of its announced landing in Columns
 status: in_progress
 created: '2026-11-28'
-updated: '2026-11-28T14:24:11Z'
+updated: '2026-11-30T13:34:18Z'
 owners: []
 priority: high
 effort: s
@@ -17,8 +17,13 @@ blocked_by: []
 links:
 - logbook/2026-11-28-first-flight-of-the-learner-merge-and-the-15-mm-catch-authority-trial.md
 - bug-two-ball-columns-runs-end-on-a-missed-catch-of-ball-2-with
+- logbook/2026-11-30-sitting-debrief.md
+- logbook/2026-11-30-bb-aim-learner.md
 parent: learner-generalisation
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-11-29'
+night_skip_note: Its Sitting section refits Ball Butler's static aim table against the calibrated Mocap and checks the Feed with the trim at zero.
 ---
 
 Ball Butler's Feed of Ball 2 in Columns lands about 25 to 29 mm short of the point it announced, so it arrives outward of Ball 2's Site, past the 10 mm outward Catch authority. The owner confirmed this matches what he sees and decided to trim it in software.
@@ -85,7 +90,19 @@ Ball Butler's Feed of Ball 2 in Columns lands about 25 to 29 mm short of the poi
 - The Mocap was re-calibrated before the Sitting: in the Robot frame Ball Butler's base origin moved (+10.5, +14.4) mm and its heading +0.8 deg, about 10 mm of lateral aim at 750 mm range (inferred, not demonstrated).
 - Owner decision 2026-11-29: refit the table against the new Mocap before flying Columns again; the software trim returns to [0, 0].
 
+## Sitting result (2026-11-30 22:03)
+
+- verdict: fail
+- notes (split into bullets):
+  - Attempts: 1 - ended quickly with NO_ADMISSIBLE_COMMAND 2 - Clean completion 3 - Made it through to completion, but Leg2 almost separated a few times 4 - Clean completion 5 - Same as attempt 1 6 - Clean completion (sheet 2026-11-30-robot, step 37) [derived: bag 2026-11-30_20-26-48, aim correction off: Ball 2 Feed dx -11.2, -11.7, -17.4, -27.2, -21.5, -23.9 mm, median |dx| 19.5 mm against 10; 0 of 6 Attempts lost to the Feed.
+  - With the old correction on (step 19, bag 2026-11-30_19-47-17): median |dx| 38.1 mm and 4 of 8 Attempts lost to the Feed. The old table makes the shortfall worse; without it the Feed is still about 20 mm short.]
+
 ## Progress
 
 - 2026-11-28: The BUG-161 re-aim fix is on main, so at the default 10 mm authority the Cup now moves to the clamp edge on a short Feed. Judge the trim on the Feed's dx against the Site, which the fix does not change; read the lost-Feed count with that in mind.
 - 2026-11-29: Failed at the Sitting of 2026-11-28 (evening): trim [-25, 5] left Ball 2 Feed median |dx| 15.3 mm against the 10 mm bar, 3 of 6 Attempts lost to the Feed. Steady-bias hypothesis withdrawn; lead is BB's static aim correction table; refit it against the new Mocap (detail below)
+- 2026-11-30: Failed at the Sitting of 2026-11-30: with Ball Butler's aim correction off, Ball 2's Feed lands a median 19.5 mm short in x (6 Attempts, 0 lost to the Feed); with the old table on, 38.1 mm short and 4 of 8 Attempts lost. The old table makes the shortfall worse. Bar is 10 mm. Next: the refit, or as an owner decision a Feed trim of about +20 mm in x.
+- 2026-11-30: 2026-11-30 offline, 153 Feeds from 10 launches: the error is a drifting range error along the throw line (launch means -18 to +17 mm; lateral -5 to +2 mm) that jumps within a launch at the same target. The 2026-10-09 table now adds about 30 mm of shortfall (pooled median |dx| 23.9 mm with it, 10.5 without). Scatter floor about 5.7 mm.
+- 2026-11-30: (design) an online aim learner, one offset per target in Ball Butler's frame, c <- c - 0.3 r from the Tracker's Fit after every Feed, gated on Fit quality, capped at 40 mm (largest needed in replay 29.7). Replayed from zero: launch 3 8.8 mm (from 19.1), launch 2 7.7 mm (from 23.2), 6.4 mm pooled, inside 10 mm from about Feed 4.
+- 2026-11-30: The Catch side does not learn from past Feeds, so the two do not interact.
+- 2026-12-01: (built 2026-12-01) Ball Butler aim learner: on by default (launch arg bb_aim_learner), gain 0.3, cap 40 mm, three outliers in a row reset the correction to zero; the old table's launch default is now off and the two never stack. It acts only on Feeds the skill stack requests. An independent audit verified the sign, the frame, the cap and the uncorrected announcement. Not flown.
