@@ -260,8 +260,10 @@ and Memory already committed (section 0). One Item at a time, `prepare` to `land
    SHAs, what stayed held and why, follow-ups filed, the rebuild if any); step 4 gives it its
    `logbook/INDEX.md` row.
 3. Record the measured times, once per closed sheet: `python tools/sitting_times.py record <name>` (it reads the launch logs
-   and appends to `docs/sitting-times.csv`; a re-record replaces that sheet's rows; it exits non-zero and writes nothing when
-   it cannot assign Attempts to steps, in which case say so in the entry and do not hand-write rows). Stage `docs/sitting-times.csv` in the debrief
+   and writes the sheet's wall time, launches, Patterns and best-effort step rows to `docs/sitting-times.csv`; a re-record
+   replaces that sheet's rows; an Attempt it cannot place on a step is reported as off-sheet or recorded with a `low` or
+   `medium` confidence, never a refusal. It exits non-zero and writes nothing only when the sheet is missing or not closed,
+   or no launch log is found: then follow its message (`--log <launch.log>`), and never hand-write rows). Stage `docs/sitting-times.csv` in the debrief
    commit, then run `python tools/sitting_times.py report` and paste its lines for the Patterns flown into the logbook entry under a
    `## Estimates` heading.
 4. `python -m mapkit gen` (`logbook/INDEX.md` gains the entry's row; the Sitting index `docs/runbook.md` drops the passed Items and keeps

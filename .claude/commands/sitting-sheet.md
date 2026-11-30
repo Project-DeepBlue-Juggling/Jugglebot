@@ -135,7 +135,7 @@ steps:
    anything misreadable. Fix what it finds and re-run the check.
 3. Run `python -m mapkit gen` (a new sheet changes the "On a sheet" column of `docs/runbook.md`), then commit
    `map/sheets/<name>.yaml` and the regenerated `docs/runbook.md` as `map: Sitting sheet <name>`, no trailer, push `HEAD:main`,
-   then in one short message give the operator: the line printed by `python tools/sitting_times.py estimate --sheet <name>` (the data-based total beside the hand-written total, taken from flown times in `docs/sitting-times.csv`), the page
+   then in one short message give the operator: the lines printed by `python tools/sitting_times.py estimate --sheet <name>` (the data-based total beside the hand-written total: the hand-written total times the median ratio of wall time to hand-written total over the Sittings recorded in `docs/sitting-times.csv`, with a per-launch cross-check and a note when the two disagree), the page
    (`http://192.168.20.34:8765`, Next Sitting), the step count and launches, the Items covered,
    anything `omitted` with its reason, each place a row disagreed with reality, and how to close out
    (`/sitting-debrief <date>`).
