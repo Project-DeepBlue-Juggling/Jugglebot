@@ -140,6 +140,42 @@ END_ATTEMPT = 'END_ATTEMPT'
 REAIM_ASK_TOL_MM = 10.0
 
 
+def format_lob_line(key, outcome: str, *, lead_first_s=None, lead_plan_s=None,
+                    fit_err_plan_mm=None, aim_xy=None, reaims_installed=0,
+                    reaims_asked=0, arrival_deg=None, landing_xy=None) -> str:
+    """The one per-lob summary line at a human Throw's end (IDEA-16,
+    2026-12-01), ``HUMAN-CATCH-LOB id=<n> seq=<m> outcome=<CAUGHT|MISSED|
+    REFUSED_<code>|NOT_CONFIRMED> lead_first_s=.. lead_plan_s=..
+    fit_err_plan_mm=.. aim=(x,y) reaims=<installed>/<asked> arrival_deg=..
+    landing=(x,y)``.  A field whose value is None is left out."""
+    parts = ['HUMAN-CATCH-LOB id=%d seq=%d outcome=%s'
+             % (key[0], key[1], outcome)]
+    for name, val, fmt in (('lead_first_s', lead_first_s, '%.3f'),
+                           ('lead_plan_s', lead_plan_s, '%.3f'),
+                           ('fit_err_plan_mm', fit_err_plan_mm, '%.0f')):
+        if val is not None and math.isfinite(float(val)):
+            parts.append(('%s=' + fmt) % (name, float(val)))
+    if aim_xy is not None:
+        parts.append('aim=(%.0f,%.0f)' % (aim_xy[0], aim_xy[1]))
+    parts.append('reaims=%d/%d' % (int(reaims_installed), int(reaims_asked)))
+    if arrival_deg is not None and math.isfinite(float(arrival_deg)):
+        parts.append('arrival_deg=%.1f' % float(arrival_deg))
+    if landing_xy is not None:
+        parts.append('landing=(%.0f,%.0f)' % (landing_xy[0], landing_xy[1]))
+    return ' '.join(parts)
+
+
+def arrival_deg_from_vel(vel_mm_s) -> Optional[float]:
+    """The Ball's arrival angle off vertical (deg) from its landing velocity,
+    or None when the velocity is not a finite, non-zero 3-vector."""
+    try:
+        vx, vy, vz = (float(v) for v in vel_mm_s[:3])
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in (vx, vy, vz)) or vx == vy == vz == 0.0:
+        return None
+    return math.degrees(math.atan2(math.hypot(vx, vy), abs(vz)))
+
 # -- cup states (the I-POSS-1 seam's vocabulary) ----------------------------
 
 CUP_EMPTY = 'EMPTY'
@@ -191,6 +227,9 @@ class Decision:
     #: the clipped aim) and how far outside the box it was (mm); else None/0.
     fit_mm: Optional[Tuple[float, float, float]] = None
     outside_mm: float = 0.0
+    #: On PLAN: the raw Fit Landing the plan was made from, before the drag
+    #: correction and the edge aim (the lob summary line's plan Fit).
+    plan_fit_mm: Optional[Tuple[float, float, float]] = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -390,8 +429,11 @@ class HumanCatchPolicy:
         self._empty_since_s: Optional[float] = None
         #: bounded: an until-Stop Attempt must not grow it without limit
         self.declines: 'collections.deque' = collections.deque(maxlen=256)
-        #: key -> re-asks the rule declined (:meth:`reaim_declined`); bounded
+        #: key -> re-asks the rule declined (:meth:`reaim_declined`) and the
+        #: lead at the key's first event (the lob summary line); both bounded
         self.reaims_declined: 'collections.OrderedDict' = (
+            collections.OrderedDict())
+        self._first_lead: 'collections.OrderedDict' = (
             collections.OrderedDict())
 
     # -- the rules ---------------------------------------------------------
@@ -420,6 +462,9 @@ class HumanCatchPolicy:
         xy = np.asarray(evt.landing_mm, dtype=float)[:2]
         dist = float(np.linalg.norm(xy - self.wait_xy_mm))
         lead = float(evt.landing_time_s) - now
+        self._first_lead.setdefault(evt.key, lead)
+        while len(self._first_lead) > 64:
+            self._first_lead.popitem(last=False)
         if dist > self.assoc_radius_mm:
             return self._decline(evt, NOT_AT_ROBOT, now, lead, dist,
                                  'Landing %.0f mm from the wait Site > %.0f '
@@ -517,6 +562,11 @@ class HumanCatchPolicy:
         f = self.landing_drag_k * lead
         return dataclasses.replace(evt, landing_mm=(x - f * vx, y - f * vy, z))
 
+    def lead_at_first_event(self, key) -> Optional[float]:
+        """The lead (landing time less now) at ``key``'s first event, or
+        None if it was never seen (or has been trimmed)."""
+        return self._first_lead.get(key)
+
     def reaim_declined(self, evt: HumanThrowEvt, now_s: float,
                        installed: int = 0, current: Optional[HumanThrowEvt]
                        = None) -> Tuple[Optional[str], Optional[str]]:
@@ -583,10 +633,12 @@ class HumanCatchPolicy:
         self.claimed_key = evt.key
         self.claimed += 1
         self.phase = CATCHING
+        plan_fit = tuple(float(v) for v in evt.landing_mm)
         evt = self.drag_corrected(evt, lead)
         aimed, outside, clipped = self.edge_aim(evt)
         if not clipped:
-            return Decision(PLAN, 'OK', evt.key, lead, dist, None, evt=evt)
+            return Decision(PLAN, 'OK', evt.key, lead, dist, None, evt=evt,
+                            plan_fit_mm=plan_fit)
         self.edge_aims += 1
         return Decision(
             PLAN, 'OK', evt.key, lead, dist,
@@ -597,7 +649,7 @@ class HumanCatchPolicy:
                 evt.landing_mm[1], outside, self.workspace_half_mm,
                 aimed.landing_mm[0], aimed.landing_mm[1])),
             evt=aimed, fit_mm=tuple(float(v) for v in evt.landing_mm),
-            outside_mm=outside)
+            outside_mm=outside, plan_fit_mm=plan_fit)
 
     def poll(self, now_s: float) -> Optional[Decision]:
         """The plan window for a held key, called every tick: None while

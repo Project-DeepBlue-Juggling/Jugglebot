@@ -355,6 +355,48 @@ def test_a_second_reaim_is_declined_by_count():
     assert 'installed 1 of 1' in dec[0]
 
 
+def _lob_lines(log):
+    return [t for t in _texts(log) if t.startswith('HUMAN-CATCH-LOB')]
+
+
+def test_one_lob_line_per_throw_with_the_values_the_node_has():
+    node, client, clock, _cup = _hc_node()
+    _start(node, clock)
+    t_land = clock.t + 0.60
+    _plan_one(node, clock, client, lead=0.60, x=-50.0, y=10.0)
+    clock.t += 0.03
+    _event(node, clock, lead=t_land - clock.t, x=-25.0, y=10.0, rev=1)
+    _tick(node, clock, clock.t + 0.03)
+    log = _lines(node)
+    _retire(node, clock, ex.MISSED_CATCH)
+    (line,) = _lob_lines(log)
+    assert line.startswith('HUMAN-CATCH-LOB id=7 seq=0 outcome=MISSED ')
+    assert 'lead_first_s=0.600' in line and 'lead_plan_s=0.5' in line
+    assert 'fit_err_plan_mm=25 ' in line and 'aim=(-25,10)' in line
+    assert 'reaims=1/1' in line and 'arrival_deg=0.0' in line
+    assert 'landing=(-25,10)' in line
+
+
+def test_the_lob_line_says_not_confirmed_without_cup_history_and_refused_codes():
+    node, client, clock, _cup = _hc_node()
+    _start(node, clock)
+    _plan_one(node, clock, client, lead=0.60, x=-50.0)
+    log = _lines(node)
+    _retire(node, clock, '')
+    (line,) = _lob_lines(log)
+    assert 'outcome=NOT_CONFIRMED' in line and 'reaims=0/0' in line
+    node, client, clock, _cup = _hc_node()
+    _start(node, clock)
+    client._response = _response(accepted=False, code='SETTLE_SITE',
+                                 message='settle site outside')
+    log = _lines(node)
+    _event(node, clock, lead=0.60, x=100.0)
+    _tick(node, clock, clock.t + 0.005)
+    _tick(node, clock, clock.t + 0.025)
+    (line,) = _lob_lines(log)
+    assert 'outcome=REFUSED_' in line
+
+
 # -- the edge aim (owner, 2026-11-27, plan P3) -------------------------------
 
 def test_a_fit_just_outside_the_box_catches_at_the_edge_and_says_so():

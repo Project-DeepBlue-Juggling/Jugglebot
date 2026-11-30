@@ -6891,6 +6891,8 @@ class SkillNode(Node):
         with self._reload_lock:
             if self._reload_ctx is not ctx or self._ended_code_for_swap():
                 return
+            if evt.key == ctx.key:
+                ctx.last_fit = evt      # the lob summary line's final Fit
             if (ctx.latest is not None and evt.key == ctx.key
                     and evt.revision > ctx.latest.revision):
                 # the live CATCH re-aims on it, through the SAME edge-aim
@@ -6919,6 +6921,36 @@ class SkillNode(Node):
         rs = list(getattr(executor, 'results', None) or [])[1:]
         return sum(1 for r in rs if bool(r[2].accepted)), len(rs)
 
+    def _hc_lob_line(self, ctx, executor, outcome: str,
+                     aim_evt=None) -> Optional[str]:
+        """The ``HUMAN-CATCH-LOB`` summary of the claimed Throw (caller holds
+        `_reload_lock`; ``aim_evt`` the last admitted aim). None
+        when there is no claimed decision. Values the node has: no Tracker
+        field is added."""
+        d = getattr(ctx, 'decision', None)
+        if d is None:
+            return None
+        last = getattr(ctx, 'last_fit', None)
+        plan_fit = d.plan_fit_mm
+        err = None
+        if last is not None and plan_fit is not None:
+            err = float(np.linalg.norm(
+                np.asarray(last.landing_mm[:2], dtype=float)
+                - np.asarray(plan_fit[:2], dtype=float)))
+        aim = aim_evt if aim_evt is not None else d.evt
+        installed, solved = self._hc_reaim_counts(executor)
+        asked = solved + int(ctx.policy.reaims_declined.get(d.key, 0))
+        return hcp.format_lob_line(
+            d.key, outcome,
+            lead_first_s=ctx.policy.lead_at_first_event(d.key),
+            lead_plan_s=getattr(ctx, 'plan_lead_s', None),
+            fit_err_plan_mm=err,
+            aim_xy=None if aim is None else aim.landing_mm[:2],
+            reaims_installed=installed, reaims_asked=asked,
+            arrival_deg=(None if last is None else
+                         hcp.arrival_deg_from_vel(last.landing_vel_mm_s)),
+            landing_xy=None if last is None else last.landing_mm[:2])
+
     def _hc_plan(self, ctx, d, now: float) -> List[str]:
         """Compile and swap in the per-Throw CATCH for PLAN decision ``d``
         (caller holds `_tick_lock` and `_reload_lock`). A window too short to
@@ -6936,7 +6968,14 @@ class SkillNode(Node):
             return ['HUMAN-CATCH-REFUSED %s id %d seq %d: dist %.0f mm lead '
                     '%.3f s -- nothing moved (%s)'
                     % (ex.WINDOW_TOO_SHORT, d.key[0], d.key[1], d.dist_mm,
-                       lead, exc)]
+                       lead, exc),
+                    hcp.format_lob_line(
+                        d.key, 'REFUSED_%s' % ex.WINDOW_TOO_SHORT,
+                        lead_first_s=ctx.policy.lead_at_first_event(d.key),
+                        lead_plan_s=lead, aim_xy=evt.landing_mm[:2],
+                        arrival_deg=hcp.arrival_deg_from_vel(
+                            evt.landing_vel_mm_s),
+                        landing_xy=evt.landing_mm[:2])]
         except Exception as exc:  # noqa: BLE001 -- the claim must not leak
             # The policy already claimed this event (phase CATCHING): release
             # it through its done path with a code OUTSIDE the allowlist, so
@@ -6952,6 +6991,8 @@ class SkillNode(Node):
         ctx.executor = executor
         ctx.key = d.key
         ctx.latest = evt
+        ctx.last_fit = None
+        ctx.plan_lead_s = lead
         ctx.decision = d
         self._executor = executor
         self._goal_human_claimed += 1
@@ -7107,9 +7148,20 @@ class SkillNode(Node):
             pol = ctx.policy
             code = str(executor.end_code or '')
             if pol.phase == hcp.CATCHING:
+                final_aim = ctx.latest
                 ctx.latest = None
                 moved = any(bool(r.accepted) for _i, _s, r in executor.results)
                 out = pol.on_executor_done(code or 'COMPLETED', moved)
+                if out.next == hcp.TO_HOLDING:
+                    outcome = ('CAUGHT' if getattr(executor, 'human_caught', 0)
+                               else 'NOT_CONFIRMED')
+                elif out.next == hcp.TO_RETURNING:
+                    outcome = 'MISSED'
+                else:
+                    outcome = 'REFUSED_%s' % (code or 'COMPLETED',)
+                lob_line = self._hc_lob_line(ctx, executor, outcome, final_aim)
+                if lob_line:
+                    lines.append(lob_line)
                 if out.next == hcp.END_ATTEMPT:
                     self._reload_ctx = None
                 else:

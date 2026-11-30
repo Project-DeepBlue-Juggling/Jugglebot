@@ -803,3 +803,32 @@ def test_the_rule_off_restores_the_old_behaviour():
         for now in (0.0, 0.3, 0.59):
             assert p.reaim_declined(_lob(-5.0, 30.0, 0.6, rev=1), now,
                                     installed) == (None, None)
+
+
+def test_first_lead_is_the_lead_at_the_keys_first_event():
+    p = _waiting()
+    p.on_event(_lob(-20.0, 30.0, 0.8), now_s=0.1)
+    p.on_event(_lob(-19.0, 30.0, 0.8, rev=1), now_s=0.4)
+    assert p.lead_at_first_event((1, 0)) == pytest.approx(0.7)
+    assert p.lead_at_first_event((9, 9)) is None
+
+
+def test_the_claim_carries_the_raw_plan_fit():
+    p = _waiting(landing_drag_k=0.05)
+    d = p.on_event(_lob(-20.0, 30.0, 0.6), now_s=0.0)
+    assert d.plan_fit_mm == (-20.0, 30.0, 830.0) and d.evt.landing_mm != d.plan_fit_mm
+
+
+def test_format_lob_line_full_and_with_fields_left_out():
+    full = hc.format_lob_line((7, 0), 'CAUGHT', lead_first_s=0.7312,
+                              lead_plan_s=0.6, fit_err_plan_mm=41.6,
+                              aim_xy=(-112.4, -22.9), reaims_installed=1,
+                              reaims_asked=2, arrival_deg=11.04,
+                              landing_xy=(-101.0, -20.2))
+    assert full == ('HUMAN-CATCH-LOB id=7 seq=0 outcome=CAUGHT lead_first_s=0.731 '
+                    'lead_plan_s=0.600 fit_err_plan_mm=42 aim=(-112,-23) '
+                    'reaims=1/2 arrival_deg=11.0 landing=(-101,-20)')
+    bare = hc.format_lob_line((7, 1), 'REFUSED_SETTLE_SITE')
+    assert bare == 'HUMAN-CATCH-LOB id=7 seq=1 outcome=REFUSED_SETTLE_SITE reaims=0/0'
+    assert hc.arrival_deg_from_vel((0.0, 0.0, -4000.0)) == 0.0
+    assert hc.arrival_deg_from_vel((0.0, 0.0, 0.0)) is None
