@@ -109,7 +109,17 @@ def test_decompose_seed_at_rest_changes_knot_zero_only():
     assert np.array_equal(rest.pose_vel[0], np.zeros(6))
     assert rest.slider_vel_rev_s[0] == 0.0
     assert np.array_equal(rest.pose_vel[1:], base.pose_vel[1:])
-    assert np.array_equal(rest.slider_vel_rev_s[1:], base.slider_vel_rev_s[1:])
+    # The Hand's tilt-drop rates are a clamped cubic spline pinned at both ends (BUG-146), which couples the
+    # whole series to its start rate: seeding from rest moves the later Hand rates by ~1e-5 rev/s (Knot 1:
+    # 8.5e-6 vs -1.7e-6, measured 2026-11-29). I-PLAN-17 asks only that Knot 0 be zero, so the later rates
+    # are held to a tolerance (owner answer TKT-109, option 1) and the series must stay C2 from that zero start.
+    assert np.allclose(rest.slider_vel_rev_s[1:], base.slider_vel_rev_s[1:], rtol=0.0, atol=1e-4)
+    assert not np.array_equal(rest.slider_vel_rev_s[1:], base.slider_vel_rev_s[1:])   # the spline did couple them
+    p, v = rest.slider_rev, rest.slider_vel_rev_s
+    # every interior knot satisfies the clamped-spline relation: the Hermite cubics meeting there share an acceleration
+    lhs = v[:-2] + 4.0 * v[1:-1] + v[2:]
+    rhs = 3.0 * (p[2:] - p[:-2]) / dt
+    assert np.allclose(lhs, rhs, rtol=0.0, atol=1e-9)
     assert np.array_equal(rest.pose, base.pose)
 
 
