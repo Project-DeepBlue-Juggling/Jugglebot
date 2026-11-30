@@ -19,6 +19,10 @@ links:
 - bug-ball-butler-s-feed-of-ball-2-lands-25-29-mm-short-of-its
 - logbook/2026-11-30-admissibility-refusal-names-limit.md
 filed_by: claude
+night_skip: input-decision
+night_skip_on: '2026-12-01'
+night_skip_note: Replays the two launches for the Mocap frame question, or writes the Sitting step for more Attempts, per your answer.
+night_skip_input: 'TKT-118: move MARGIN_FRAC to 0.94, raise the Leg acceleration limit, fly more Attempts first, or price the Mocap frame change.'
 ---
 
 Sitting of 2026-11-30, launch 3 (~/.ros/log/2026-11-30-20-26-48-321931-jetson-3978709/launch.log, lines 938 and 3384; apply_aim_correction:=false). Two Columns Attempts ended NO_ADMISSIBLE_COMMAND at the CATCH: 'ADMISSIBILITY skill 4: candidate (-2.8, 6.3) mm, apex 0.879 m refused MARGIN' and 'skill 2: candidate (1.9, 5.0) mm, apex 0.883 m', margins -0.021 and -0.061. The apex of 0.88 m is the Learner's command for a 0.95 m Throw (K about 1.08), not a low Throw.

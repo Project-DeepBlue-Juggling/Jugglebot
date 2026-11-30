@@ -17,6 +17,9 @@ links:
 - idea-jp-17-three-ball-cascade-with-the-owner-as-the-second-hand
 - logbook/2026-11-30-human-catch-fit-and-pretilt.md
 filed_by: claude
+night_skip: owner-session
+night_skip_on: '2026-12-01'
+night_skip_note: Filed by the owner's IDEA-16 Session today as its next design unit (tilted-frame Cup QP, large); the night leaves it to that Session.
 ---
 
 From IDEA-16 (owner, Sitting of 2026-11-30: 'when the Platform starts tilting to receive the balls, this will be really good').

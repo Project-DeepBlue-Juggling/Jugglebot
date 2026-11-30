@@ -17,6 +17,10 @@ blocked_by: []
 links: []
 parent: learner-generalisation
 filed_by: claude
+night_skip: input-decision
+night_skip_on: '2026-12-01'
+night_skip_note: Builds the answer you pick (re-pin at 5200 or AIM_FULL_WALK on) and merges if the gate says MERGE.
+night_skip_input: 'TKT-116: keep the one-rung walk and re-pin its test at 5200, walk every rung, or re-probe the four cases first.'
 ---
 
 AIM_FULL_WALK = False (one rung, chosen at the 8000 limit) gives -0.288 where the full walk gives -0.302 for Columns Apex 0.80, Sep. 100 at the 5200 default. test_worst_rung_walk_equals_the_full_walk_on_the_probe_cases was moved to explicit 8000 limits, so it no longer covers the live default. Re-decide the walk or re-pin at 5200.

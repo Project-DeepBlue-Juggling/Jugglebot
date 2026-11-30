@@ -17,6 +17,9 @@ blocked_by: []
 links:
 - logbook/2026-11-30-sheet-close-readable-results.md
 filed_by: claude
+night_skip: waiting-trigger
+night_skip_on: '2026-12-01'
+night_skip_note: Not reproduced at app HEAD 19fa7c9 (17 of 17 under load, suite 390 passed); findings on the Item. Reopens when the drawer tests fail again.
 ---
 
 Found 2026-12-01 running tools/night_shift_app_suite.sh against ~/night-shift/jugglebot-map (19fa7c9). Typecheck, build and the contract check pass; 'npm run test' fails 3 tests, on fixtures, identically with main's mapkit and with the changed one:
