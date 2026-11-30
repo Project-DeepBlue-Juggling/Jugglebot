@@ -8,4 +8,46 @@ steps:
     comments: ''
     saved_at: 2026-11-30 19:41
     status: done
-verdicts: {}
+  3:
+    comments: ''
+    saved_at: 2026-11-30 19:41
+    status: done
+  4:
+    comments: ''
+    saved_at: 2026-11-30 19:42
+    status: done
+  5:
+    comments: ''
+    saved_at: 2026-11-30 19:43
+    status: done
+  6:
+    comments: ''
+    saved_at: 2026-11-30 19:43
+    status: done
+  7:
+    comments: ''
+    saved_at: 2026-11-30 19:43
+    status: done
+  8:
+    comments: ''
+    saved_at: 2026-11-30 19:43
+    status: done
+  11:
+    comments: ''
+    saved_at: 2026-11-30 19:45
+    status: done
+  12:
+    comments: This was taking too long to run and I need to continue with the Sitting.
+      Run this as part of the debrief.
+    saved_at: 2026-11-30 19:46
+    status: skipped
+verdicts:
+  9:
+    BUG-122:
+      notes: As expected! 'Clear Errors' wasn't necessary; they auto-cleared with
+        the re-homing
+      saved_at: 2026-11-30 19:44
+  10:
+    FEAT-69:
+      notes: ODrives rebooted as expected!
+      saved_at: 2026-11-30 19:45
