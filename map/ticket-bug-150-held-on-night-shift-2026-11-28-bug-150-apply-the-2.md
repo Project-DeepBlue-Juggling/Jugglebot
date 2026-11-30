@@ -2,9 +2,9 @@
 id: TKT-115
 kind: ticket
 title: 'BUG-150 held on night-shift/2026-11-28-BUG-150: apply the audit''s 3 fixes, apply 2 of them, merge as is in your Session, or drop?'
-status: open
+status: complete
 created: '2026-12-01'
-updated: '2026-11-30T15:54:20Z'
+updated: '2026-11-30T21:27:44Z'
 owners: []
 priority: medium
 effort: xs
@@ -38,3 +38,7 @@ BUG-150 has your TKT-112 fixes tonight: the span scan retries when the replay so
 1 or 2: a merge the next night if the gate says MERGE. 3: your Session merges. 4: the Item reopens without a branch.
 
 Recommendation: 2. Finding 2 is a real gap against your answer and its fix is simpler code; finding 3 needs a page stub that costs more than the risk it covers. Look at one replay afterwards: whether the markers look right needs eyes.
+
+## Answer
+
+I agree with your recommendation: go with Option 2
