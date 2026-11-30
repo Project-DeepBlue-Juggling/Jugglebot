@@ -23,9 +23,9 @@ Sitting 2026-11-30, launch 2: two `columns_rotating` goals read the Cup SEATED a
 `SkillNode._accept_cup_decision` records the evidence it decided on (`_accept_cup_evidence`). `_start_reload` (the one place a Feed is requested; every runner reaches it after nomination, memory and Learner build) calls the new `_cup_changed_refusal()` first, for accept-path calls only (`chain_ctx is None`; a chain step is a later phase of an accepted goal). It re-reads the debounced `_cup_state()`:
 
 - SEATED at accept, EMPTY now: `REJECTED_NO_BALL`, no bridge REST started, no `bb/reload`, no throw request. Chosen over silently switching to the two-feed entry: the operator seated the Ball and the entry changes the Attempt (landing-offset and TRAJECTORY refusals were already evaluated for the other entry), so the goal is refused and the next request decides afresh.
-- EMPTY at accept, SEATED now (the opposite case): `REJECTED_BALL_IN_HAND`, same nothing-dispatched result; the goal was built to open with a catch-only reload that a seated Ball would meet.
+- EMPTY at accept, SEATED now (the opposite case): `REJECTED_BALL_IN_HAND`, same nothing-dispatched result; the goal was built to open with a catch-only Feed that a seated Ball would meet.
 - Now UNKNOWN: `REJECTED_BALL_UNKNOWN`, as at accept.
-- Unchanged: accepted as before. Entry rule table (`_CUP_RULE`) untouched; it only picks the entry. Patterns that open with no Feed (self-toss, hop, one-ball THROW_FIRST) never reach `_start_reload`, so they keep the THROW ladder as the second line (no Ball Butler involvement to waste); this fix is scoped to the Feed.
+- Unchanged: accepted as before. Entry rule table (`_CUP_RULE`) untouched; it only picks the entry. Patterns that open with no Feed (`self_toss`, hop, one-ball THROW_FIRST) never reach `_start_reload`, so they keep the THROW ladder as the second line (no Ball Butler involvement to waste); this fix is scoped to the Feed.
 
 No limit, timing, schedule or Segment changes; the THROW ladder is unchanged. Control path: the check sits before the bridge `SkillExecutor` exists, so no tick, feed-forward or emitted Segment sees it. `_prelevel` (a level-to-Idle tilt move) still runs before it, as in every existing refusal after it.
 
