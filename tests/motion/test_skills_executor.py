@@ -9111,3 +9111,56 @@ def test_the_empty_cup_relabel_changes_no_motion_or_bookkeeping(sites):
     assert new.done == old.done
     assert len(exps_new) == len(exps_old)
     assert [e.t_abs_s for e in exps_new] == [e.t_abs_s for e in exps_old]
+
+
+def _end_by_refusal_then_run_out(sites, observer, tracker):
+    """A single THROW dispatched, the lane refused BEFORE its release, then
+    ticked well past the finalise window (BUG-167). Returns (x, experiences,
+    all log lines)."""
+    p1, _p2 = sites
+    sch = _single_throw_schedule(p1, ball_id=0, t_release=ROS_T0)
+    state = {'refused': False}
+    experiences = []
+    x = ex.SkillExecutor(
+        sch, _FakeInstaller(), tracker=tracker, observer=observer,
+        observations=lambda t: _obs(hand_lane_refused=state['refused']),
+        on_experience=experiences.append)
+    lines = list(x.tick(sch.skills[0].dispatch_s()))
+    state['refused'] = True
+    t = ROS_T0 - 0.2
+    while t < ROS_T0 + sc.flight_s(APEX_M) + 3.0:
+        lines.extend(x.tick(t))
+        t += 0.025
+    return x, experiences, lines
+
+
+def test_a_throw_that_never_released_after_a_lane_refused_end_is_not_counted(
+        sites):
+    """BUG-167 (2026-11-30): a Throw dispatched before a LANE_REFUSED end but
+    scheduled to release after it never left the Hand (the cup still reads
+    SEATED, the previous ball); it used to finalise CAUGHT off that SEATED
+    read. No release evidence at the end: no ThrowReport (so no Catch, no
+    drop, no ledger count), no Memory row, and the OUTCOME line says why."""
+    x, experiences, lines = _end_by_refusal_then_run_out(
+        sites, observer=lambda b, t: bp.EVIDENCE_SEATED,
+        tracker=lambda b: None)
+    assert x.attempt_ended and x.end_code == ex.LANE_REFUSED
+    assert x.reports == []
+    assert experiences == []
+    assert any('never released' in ln for ln in lines), lines
+    assert x.done
+
+
+def test_a_throw_released_before_the_end_is_still_counted_after_it(sites):
+    """The control: the same refused end, but the cup read EMPTY after the
+    SEATED read at the release (the ball left) -- the release is confirmed
+    AFTER the end too (`_confirm_releases_after_end`), so the Throw keeps its
+    report."""
+    def observer(b, t):
+        return (bp.EVIDENCE_SEATED if t <= ROS_T0 + ex.RELEASE_SEAT_EPS_S
+                else bp.EVIDENCE_EMPTY)
+    x, _experiences, lines = _end_by_refusal_then_run_out(
+        sites, observer=observer, tracker=lambda b: None)
+    assert x.end_code == ex.LANE_REFUSED
+    assert len(x.reports) == 1, lines
+    assert x.reports[0].caught is False       # the ball flew; the cup never saw it

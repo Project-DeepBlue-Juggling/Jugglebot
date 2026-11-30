@@ -8098,3 +8098,31 @@ def test_human_catch_done_line_carries_the_human_tally_bug_169():
     node._log_declined_end('')
     assert infos == ['human_catch done: 5/15 caught',
                      'columns done: 0/0 caught'], infos
+
+
+def test_no_throw_is_announced_once_the_guard_latched_bug_167():
+    """BUG-167 (2026-11-30): an install planned before the Guard latch and
+    accepted after it was announced to the Tracker 107 ms after the latch; the
+    Hand was held and the release never happened. A fresh latched `fault_state`
+    (or a moved refusal counter) now suppresses the announcement and the
+    FlightLatch; without it the same install still announces."""
+    from jugglebot.motion.skills.segments import ThrowTerminal
+
+    def terminal():
+        return ThrowTerminal(site_mm=[0.0, 0.0, 860.0],
+                             target_mm=[0.0, 0.0, 830.0], flight_s=0.6,
+                             t_release_s=100.0)
+
+    node, _client = _node_with_client(
+        response=_response(t_event_mono=50.0, t_release_mono=0.0))
+    node._guard_fault_state = 'MAX_DEVIATION'
+    node._guard_fault_state_mono = time.perf_counter()
+    result = node._installer('THROW', terminal(), 100.0, ball_id=0)
+    assert result.accepted is True
+    assert node._announce_pub.published == []
+    assert 0 not in node._correlation
+
+    node, _client = _node_with_client(
+        response=_response(t_event_mono=50.0, t_release_mono=0.0))
+    node._installer('THROW', terminal(), 100.0, ball_id=0)
+    assert len(node._announce_pub.published) == 1

@@ -2984,6 +2984,19 @@ class SkillNode(Node):
         physics = self._release_physics(kind, terminal)
         if physics is None or not result.accepted or t_release_mono <= 0.0:
             return
+        # BUG-167: no Throw is announced once the firmware STOP / Guard latch
+        # is known. The install was planned before the refusal and can come
+        # back accepted after it (2026-11-30: announced 325 ms after the STOP,
+        # 107 ms after the latch), but the Hand is held and the release will
+        # never happen: an announcement would mint a Tracker track and a
+        # FlightLatch for a ball that cannot fly.
+        now_mono = time.perf_counter()
+        if self._hand_lane_refused(now_mono) or self._guard_latched(now_mono):
+            self.get_logger().debug(
+                'skill NOT announced %s: the firmware lane is refused / the '
+                'Guard latched, the release will not happen'
+                % (ball_label(ball_id),))
+            return
         release_abs_s, site_mm, target_mm, flight_s_ = physics
         if self._announced_release_s.get(int(ball_id)) == release_abs_s:
             return

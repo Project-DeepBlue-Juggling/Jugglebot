@@ -5338,6 +5338,8 @@ class SkillExecutor:
             lines.extend(self._advance_fault_settle(t_abs_s))
         if self.attempt_ended:
             lines.extend(self._advance_closing(t_abs_s))
+        if self.attempt_ended and self.observations is not None:
+            self._confirm_releases_after_end(t_abs_s)
         lines.extend(self._advance_outcomes(t_abs_s))
         return lines
 
@@ -6877,6 +6879,50 @@ class SkillExecutor:
         self._pending_catches = remaining
         return lines
 
+    def _look_for_release(self, pend: _PendingOutcome, t_abs_s: float,
+                          lines: List[str]) -> None:
+        """One tick of release evidence for ``pend`` (sets ``seated_seen`` /
+        ``release_confirmed``); the rules are
+        :meth:`_advance_release_evidence`'s docstring. Factored out so the
+        same evidence keeps being read AFTER the attempt has ended
+        (:meth:`_confirm_releases_after_end`, BUG-167)."""
+        if self.observer is not None:
+            ev = self.observer(pend.ball_id, t_abs_s)
+            if (ev == bp.EVIDENCE_SEATED
+                    and t_abs_s <= pend.t_release_s + RELEASE_SEAT_EPS_S):
+                pend.seated_seen = True
+            elif ev == bp.EVIDENCE_EMPTY:
+                if t_abs_s < pend.t_release_s:
+                    pend.seated_seen = False
+                elif pend.seated_seen:
+                    pend.release_confirmed = True
+        if (not pend.release_confirmed and self.tracker is not None
+                and t_abs_s >= pend.t_release_s):
+            landing = self.tracker(pend.ball_id)
+            if (landing is not None
+                    and bool(getattr(landing, 'from_fit', False))):
+                # The association gate subsumes the old RELEASE_FIT_TOL_S
+                # check: after release, inside the landing-time band, inside
+                # the identity bound.
+                landing, _refusal = self._release_landing(
+                    pend, landing, lines, band_cap_s=RELEASE_FIT_TOL_S)
+                if landing is not None:
+                    pend.release_confirmed = True
+
+    def _confirm_releases_after_end(self, t_abs_s: float) -> None:
+        """BUG-167: keep reading release evidence for the pending rows once
+        the attempt has ended. :meth:`_advance_release_evidence` stops with
+        the attempt, so a Throw dispatched before a LANE_REFUSED / fault end
+        but scheduled to release after it (the Hand held, nothing thrown)
+        never confirmed, yet its row still finalised and read the cup, which
+        still holds the previous ball, as a Catch. This only ever SETS
+        ``release_confirmed`` (never aborts, never drops): the verdict is in
+        :meth:`_finalise_outcome`."""
+        scratch: List[str] = []
+        for pend in self._pending_outcomes:
+            if not pend.release_confirmed:
+                self._look_for_release(pend, t_abs_s, scratch)
+
     def _advance_release_evidence(self, t_abs_s: float) -> List[str]:
         """Confirm every accepted release actually left the hand (PORT@R3,
         INVARIANTS.md § 8 ``ABORTED_NO_RELEASE``) -- called each tick from
@@ -6922,30 +6968,7 @@ class SkillExecutor:
         remaining = []
         for pend in self._pending_outcomes:
             if not pend.release_confirmed:
-                if self.observer is not None:
-                    ev = self.observer(pend.ball_id, t_abs_s)
-                    if (ev == bp.EVIDENCE_SEATED
-                            and t_abs_s <= pend.t_release_s
-                                       + RELEASE_SEAT_EPS_S):
-                        pend.seated_seen = True
-                    elif ev == bp.EVIDENCE_EMPTY:
-                        if t_abs_s < pend.t_release_s:
-                            pend.seated_seen = False
-                        elif pend.seated_seen:
-                            pend.release_confirmed = True
-                if (not pend.release_confirmed and self.tracker is not None
-                        and t_abs_s >= pend.t_release_s):
-                    landing = self.tracker(pend.ball_id)
-                    if (landing is not None
-                            and bool(getattr(landing, 'from_fit', False))):
-                        # The association gate subsumes the old
-                        # RELEASE_FIT_TOL_S check: after release, inside
-                        # the landing-time band, inside the identity bound.
-                        landing, _refusal = self._release_landing(
-                            pend, landing, lines,
-                            band_cap_s=RELEASE_FIT_TOL_S)
-                        if landing is not None:
-                            pend.release_confirmed = True
+                self._look_for_release(pend, t_abs_s, lines)
             if (not pend.release_confirmed
                     and t_abs_s >= pend.t_release_s + RELEASE_GRACE_S):
                 survivor = self._survivor_catch(pend.ball_id)
@@ -7546,6 +7569,16 @@ class SkillExecutor:
         memory.Experience`, or drop it — a blind flight teaches the memory
         nothing (plan § 2.5 step 6)."""
         u_apex = float(pend.u[2])
+        if (self.attempt_ended and self.observations is not None
+                and not pend.release_confirmed and pend.best_landing is None):
+            # BUG-167: the attempt ended before this Throw released and
+            # nothing shows it flew (no cup EMPTY after SEATED, no fitted
+            # landing): it never left the Hand. Not a Throw -- no report (so
+            # no Catch, no drop, no ledger row), no Memory row.
+            return ['%.3f OUTCOME %s: throw %d/%d never released (the '
+                    'attempt ended first) -- not counted, no row'
+                    % (finalise_at, ball_label(pend.ball_id), pend.throw_no,
+                       self.n_throws)]
         self._last_flight[pend.ball_id] = pend
         if pend.best_landing is None:
             if pend.rejected_reason:
