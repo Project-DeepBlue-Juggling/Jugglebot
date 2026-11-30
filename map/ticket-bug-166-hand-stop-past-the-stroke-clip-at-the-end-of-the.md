@@ -2,9 +2,9 @@
 id: TKT-117
 kind: ticket
 title: 'BUG-166: Hand stop past the stroke clip at the end of the grace: a speed-scaled grace, C1 when C2 would pass the clip, an Apex bound, or leave it?'
-status: open
+status: complete
 created: '2026-12-01'
-updated: '2026-11-30T16:03:04Z'
+updated: '2026-11-30T21:28:56Z'
 owners: []
 priority: medium
 effort: xs
@@ -32,3 +32,7 @@ BUG-166: a Hand stop that starts at the end of the C1 grace reaches 11.729 rev a
 1 to 3: a day Session builds it in the firmware, measured at the FEAT-73 bench. 4: the Item closes as accepted.
 
 Recommendation: 1, measured at the FEAT-73 bench, because the overrun grows with speed and a speed-scaled grace closes both cases at once.
+
+## Answer
+
+I agree with your recommendation: go with Option 1
