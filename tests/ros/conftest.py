@@ -440,6 +440,14 @@ class PoseStamped:
 
 
 @dataclass
+class Vector3Stamped:
+    """geometry_msgs/Vector3Stamped stand-in (mocap_node's latched
+    ``plumb_line/gravity_world_xy``)."""
+    header: object = field(default_factory=lambda: MagicMock())
+    vector: Vector3 = field(default_factory=Vector3)
+
+
+@dataclass
 class Transform:
     translation: Vector3 = field(default_factory=Vector3)
     rotation: Quaternion = field(default_factory=Quaternion)
@@ -925,7 +933,17 @@ class MockNode:
         return self._clock
 
     def declare_parameter(self, name, default_value):
+        """As rclpy (Foxy): declaring a parameter runs every registered
+        on-set-parameters callback with it, and a refusal raises. So a callback
+        that reads node state set up AFTER the declare fails here as it does on
+        the robot (ball_tracker_node died at start-up that way, 2026-11-29)."""
         self._params[name] = default_value
+        for cb in list(self._param_set_callbacks):
+            result = cb([_MockParameter(default_value, name=name)])
+            if result is not None and not getattr(result, 'successful', True):
+                raise ValueError(
+                    f'declare_parameter({name!r}) refused by an on-set-parameters callback: '
+                    f'{getattr(result, "reason", "")}')
         return _MockParameter(default_value)
 
     def get_parameter(self, name):
@@ -1170,6 +1188,7 @@ _create_mock_module('geometry_msgs.msg', {
     'Point': Point,
     'Quaternion': Quaternion,
     'Vector3': Vector3,
+    'Vector3Stamped': Vector3Stamped,
     'Pose': Pose,
     'PoseStamped': PoseStamped,
     'Transform': Transform,
@@ -1492,6 +1511,46 @@ def no_tilt_calibration(monkeypatch):
     # the failure it exists to prevent returns with no test naming it.
     from jugglebot.motion.tilt_map import TILT_MAP_ENV
     monkeypatch.setenv(TILT_MAP_ENV, _NO_TILT_CAL)
+
+
+_MOCAP_NODE_USERS: dict = {}
+
+
+def _module_uses_mocap_node(path) -> bool:
+    """Whether the test module's source names ``MocapNode`` (cached text check)."""
+    if path not in _MOCAP_NODE_USERS:
+        try:
+            with open(path, 'r', encoding='utf-8', errors='replace') as f:
+                _MOCAP_NODE_USERS[path] = 'MocapNode' in f.read()
+        except OSError:
+            _MOCAP_NODE_USERS[path] = False
+    return _MOCAP_NODE_USERS[path]
+
+
+@pytest.fixture(autouse=True)
+def no_real_plumb_line_state(request, monkeypatch, tmp_path):
+    """No `tests/ros` MocapNode reads the robot's last accepted plumb-line record.
+
+    `mocap_node.DEFAULT_PLUMB_LINE_STATE_FILE` is
+    ``~/bb_calibration_sessions/plumb_line_last_accepted.json`` -- on the Jetson
+    that file is REAL after the first adoption, and a MocapNode built in a test
+    would publish its vector at start-up and change every plumb assertion
+    (same class of failure as `no_tilt_calibration`). Pointed at a per-test tmp
+    path. Patched only when `jugglebot.mocap_node` is already imported, or the
+    test module itself names ``MocapNode`` (then imported here, cached by
+    sys.modules); every other test never imports it because of this fixture.
+    """
+    import sys
+    mn = sys.modules.get('jugglebot.mocap_node')
+    if mn is None and _module_uses_mocap_node(str(request.node.fspath)):
+        try:
+            import importlib
+            mn = importlib.import_module('jugglebot.mocap_node')
+        except Exception:                      # pragma: no cover - a broken import fails its own test
+            mn = None
+    if mn is not None:
+        monkeypatch.setattr(mn, 'DEFAULT_PLUMB_LINE_STATE_FILE',
+                            str(tmp_path / 'plumb_line_last_accepted.json'))
 
 
 @pytest.fixture(autouse=True)

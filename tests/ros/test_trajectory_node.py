@@ -588,9 +588,11 @@ def test_default_constructed_request_defers_to_shipped_lean_gain():
 
 
 def test_shipped_trajectory_defaults_are_the_r5_working_point():
-    """Tripwire: sitting limits (600, 8000, 200000) and lean_gain 0.6.
-    The two-ball-oval P4 working point (2026-11-03, plans/active/two-ball-oval.md
-    P4) SUPERSEDES the R5 point
+    """Tripwire: sitting limits (600, 5200, 200000) and lean_gain 0.6.
+    Acceleration 8000 -> 5200 (owner decision 2026-11-29, BUG-78: a Catch re-aim
+    at about 5230 mm/s^2 lifted Leg 1 off its Base joint on
+    2026-11-28). The two-ball-oval P4 working point (2026-11-03,
+    plans/active/two-ball-oval.md P4, 600 / 8000 / 200000) SUPERSEDES the R5 point
     (350, 5000, 200000). The R5 working point (2026-10-05) SUPERSEDED the R2/R3 point (300, 5000,
     150000; owner decision 2026-09-16, "300/5000/150000 are safe enough"),
     which itself superseded the S4 point (1000, 5000, 30000) of 2026-07-17.
@@ -607,7 +609,7 @@ def test_shipped_trajectory_defaults_are_the_r5_working_point():
     -1.0 (defer-to-config): without it the YAML gain is unreachable by
     default-constructed requests (the 2026-07-17 lesson)."""
     assert hw.JB_TRAJ_LEG_VEL_LIMIT_MMPS == pytest.approx(600.0)
-    assert hw.JB_TRAJ_LEG_ACC_LIMIT_MMPS2 == pytest.approx(8000.0)
+    assert hw.JB_TRAJ_LEG_ACC_LIMIT_MMPS2 == pytest.approx(5200.0)
     assert hw.JB_TRAJ_LEG_JERK_LIMIT_MMPS3 == pytest.approx(200000.0)
     assert hw.JB_TRAJ_LEAN_GAIN == pytest.approx(0.6)
     import re

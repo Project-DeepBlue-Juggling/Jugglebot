@@ -279,7 +279,7 @@ def test_the_default_tilt_accel_cap_is_derived_from_the_leg_budget():
         cr.TILT_ACCEL_BUDGET_FRACTION * hw.JB_TRAJ_LEG_ACC_LIMIT_MMPS2 / lever)
     # Sanity: the derived number must be in the band found workable (WP4: 5-7 rad/s²
     # validates on the demo cycle, 10 does not; the P4 working point, 2026-11-03,
-    # derives 8.09 at leg acc 8000 and the P4 box sweep and headroom probe plan at it).
+    # derived 8.09 at leg acc 8000; 5.26 at the 5200 of 2026-11-29).
     assert 3.0 < cr.TILT_ACCEL_LIMIT_DEFAULT_RAD_S2 < 8.5
 
 

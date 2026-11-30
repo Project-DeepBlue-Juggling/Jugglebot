@@ -92,3 +92,30 @@ def test_nonsense_flags_error(argv):
     with pytest.raises(SystemExit) as e:
         sg.main(argv)
     assert e.value.code == 2
+
+
+def test_main_runs_under_one_blas_thread_and_restores_the_pool(monkeypatch):
+    """BUG-155: the CLI caps its own BLAS pool at one thread for the whole of
+    ``main`` (the launch's cap on the planner nodes, ``run_tests.sh``'s on the
+    gate), so a nomination typed at a shell costs what the node's does.
+
+    Recipe confirmed 2026-11-29 (``OPENBLAS_NUM_THREADS=1 python -c ...`` in
+    the venv, threadpoolctl 3.5.0, numpy's OpenBLAS): ``threadpool_limits(4)``
+    raises the pool to 4 even when the environment capped it at 1, a nested
+    ``threadpool_limits(1)`` reads back 1, and leaving it reads back 4.  So
+    the test opens the pool itself and does not depend on how it was run."""
+    threadpoolctl = pytest.importorskip('threadpoolctl')
+    from jugglebot.motion import blas_threads
+
+    seen = []
+
+    def _stub(argv=None):
+        seen.append(blas_threads.read_blas_threads()[0])
+        return 0
+
+    monkeypatch.setattr(sg, '_main', _stub)
+    with threadpoolctl.threadpool_limits(limits=4):
+        assert blas_threads.read_blas_threads()[0] == 4
+        assert sg.main([]) == 0
+        assert seen == [1]
+        assert blas_threads.read_blas_threads()[0] == 4

@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-11-27T08:59:11Z'
+updated: '2026-11-30T14:15:13Z'
 owners: []
 priority: medium
 effort: xl
@@ -18,6 +18,9 @@ links:
 - logbook/2026-11-13-sitting-debrief.md
 - pathway-human-partner-juggling
 - logbook/2026-11-20-sitting-debrief.md
+- logbook/2026-11-30-sitting-debrief.md
+- logbook/2026-11-30-human-catch-fit-and-pretilt.md
+- logbook/2026-11-30-human-catch-reaim-rule.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 night_skip: sitting
 night_skip_on: '2026-11-28'
@@ -139,6 +142,13 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - verdict: pass
 - notes: Threw approximately 35 lobs (sheet 2026-11-27-robot, step 11) [derived: Bag ~/Desktop/rosbags/2026-11-27_13-49-34 replayed through human_catch_replay.py (13:50:30 to 13:54:30): 33 lobs, 26 crossed the Catch plane, 12 inside reach, 9 of those with an admitted plan; planned Cup centre to real crossing median 28 mm, p90 48 mm over the 14 planned lobs.]
 
+## Sitting result (2026-11-30 22:03)
+
+- verdict: fail
+- notes (split into bullets):
+  - Started around 20:21. Went quite well! When the Platform starts tilting to receive the balls, this will be really good! (sheet 2026-11-30-robot, step 29) [derived: launch log 2026-11-30-19-47-17 (lines 17779-19147 and the result lines after each done line): goal 1 '5 of 15 human Throws caught, 0 missed, 10 not confirmed', goal 2 '7 of 15 caught, 7 missed, 1 not confirmed'; C is 5 and 7.
+  - Goal 1: 10 lobs refused SETTLE_SITE (landing 0.20 to 0.46 m out, outside the 0.150 m box), all 5 aimed lobs Caught. Goal 2: 14 aimed, 7 Caught. No phantom: all 30 claimed lobs are real flights in bag 2026-11-30_19-47-17.]
+
 ## Progress
 
 - 2026-11-03: Human-throw bench landed: two human-only Sittings scored, owner decisions recorded, data Sitting section written (detail below)
@@ -156,3 +166,12 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-11-27: Sitting 2026-11-27 lob row flown: 33 single lobs replayed (human_catch_replay.py). 26 crossed the Catch plane, 12 inside the Cup's reach, 9 of those had an admitted plan; planned Cup centre to real crossing median 28 mm, p90 48 mm over 14 planned lobs. The 19 rejected tracks were under 500 mm/s (hand motion), no real lob lost.
 - 2026-11-27: 2026-11-27 replay (offline): at the 0.62 s plan window the Fit overshoots along the flight by 11 mm (sd 15) and predicts touch-down 5.6 ms early over 20 lobs (likely drag, unchecked). /human_throws reaches subscribers a median 44 ms after its frame stamp (Mocap itself 8.5 ms). human_catch_replay.py now takes --transport-ms.
 - 2026-11-27: 2026-11-27 replay, Robot frame: 14 lobs in reach, 10 planned, 7 inside 35 mm at zero delay; 5 to 6 of 14 with the measured 44 ms delay. 3 in-reach lobs were refused SETTLE_SITE with the Fit 1 to 11 mm outside the 150 mm box though the Ball crossed inside it. Every re-aim was refused (0 of 12). Owner decisions listed for step P3 of the partner plan.
+- 2026-11-30: Failed at the Sitting of 2026-11-30 (first armed flight): 5 of 15 and 7 of 15 lobs Caught, gate 10. Goal 1: 10 lobs refused SETTLE_SITE (landing 0.20 to 0.46 m out, box 0.150 m) and all 5 aimed lobs Caught. Goal 2: 14 aimed, 7 Caught. 11 of 30 lobs had their re-aim refused LIMIT_JERK. No Catch was planned on a phantom. The owner's note: tilting the Platform to receive would help.
+- 2026-11-30: (analysis) none of the 7 misses was late detection (lead at least 0.61 s). Six were Fit error at the plan instant (42 to 74 mm against a 35 mm Cup) with a drag-like bias of about (+17, +21) mm; three arrived steeper than any Caught lob (13.0 to 15.3 deg against 12.6).
+- 2026-11-30: Re-aims are refused on lead, not size: below about 0.50 s even 5 mm fails LIMIT_JERK (9 refusals, peaks 244k to 437k mm/s^3, plus 1 REPLAN_WINDOW).
+- 2026-11-30: (design) a full dynamic tilt in the 0.335 s window is refused (LIMIT_JERK, HAND_LIMIT_C2); 3 deg always passes. Proposed: an 8 deg static pre-tilt toward the thrower at the wait Site plus a trim of up to 3 deg at the plan instant, and a drag term in the lob Fit (0.0515 x v_xy x lead lifts Fits inside 35 mm from 35 % to 50 % in sample).
+- 2026-11-30: A larger reach box admits at most 4 to 5 of the 11 refused lobs (owner decision).
+- 2026-12-01: (built 2026-12-01) sim/human_catch_gate.py replays the 27 recorded lobs through the install check and reproduces 10 of 11 live refusals and 15 of 16 installs. Policy parameter landing_drag_k, default 0: the lob lands short of the Fit by k x v_xy x lead (the analysis had the sign reversed); k fitted 0.013, 0.036 and 0.052 to 0.061 on three bags, so no default is chosen.
+- 2026-12-01: (2026-12-01) pre-tilt not built yet: with today's planner an 8 deg pre-tilt plans 0 of 17 lobs with the held-axis Catch (CATCH_AXIS) and 3 with only the touch-down attitude pinned (Leg jerk 204k to 295k mid-move); 4 deg pinned plans 11. It needs a Catch that holds a constant attitude from the wait pose through touch-down, and every goal exit must level the Platform before Stow.
+- 2026-12-01: (built 2026-12-01) re-aim rule: an ask under 0.49 s of lead, or after the Throw's one re-aim, is declined before the solve (0.53 would have declined the installed re-aim of lob 462, which was Caught; four installs in the sample). One HUMAN-CATCH-LOB summary line per lob.
+- 2026-12-01: (built 2026-12-01) constant-attitude Catch in the planner and sim gate only; no pre-tilt reaches the node (FEAT-74 holds the solver that would make a tilt free). The live Leg acceleration limit on 2026-11-30 was 5200 mm/s^2.

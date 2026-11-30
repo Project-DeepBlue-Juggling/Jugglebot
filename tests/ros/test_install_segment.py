@@ -1697,8 +1697,22 @@ def test_every_throw_terminal_field_is_wire_mapped_or_excluded():
     _assert_wire_map_complete(sk_seg.ThrowTerminal, _THROW_WIRE_MAP, {})
 
 
+_CATCH_WIRE_EXCLUDED = {
+    'fixed_tilt': (
+        'NOT wire-plumbed on purpose (IDEA-16, 2026-12-01): the human_catch '
+        'constant-attitude Catch is sim/offline only (sim/human_catch_gate.py) '
+        'because no pre-tilt angle passed its acceptance; no live caller sets '
+        'it, and skill_node._installer REFUSES a CATCH terminal that carries '
+        'one (FIXED_TILT_NOT_ON_WIRE) instead of silently dropping it -- the '
+        '2026-10-02 receive_tilt class. Wiring it is the first step of any '
+        'node unit that flies it.'
+    ),
+}
+
+
 def test_every_catch_terminal_field_is_wire_mapped_or_excluded():
-    _assert_wire_map_complete(sk_seg.CatchTerminal, _CATCH_WIRE_MAP, {})
+    _assert_wire_map_complete(sk_seg.CatchTerminal, _CATCH_WIRE_MAP,
+                              _CATCH_WIRE_EXCLUDED)
 
 
 def test_every_rest_terminal_field_is_wire_mapped_or_excluded():
@@ -2728,6 +2742,24 @@ def test_the_solve_cpu_suffix_rides_inside_the_solve_phrase():
     assert tn._solve_cpu_suffix(rep) == ' (cpu 65.2 ms, ivcsw 12, vcsw 3)'
     assert tn._solve_cpu_suffix(SimpleNamespace(cpu_s=math.nan)) == ''
     assert tn._solve_cpu_suffix(SimpleNamespace()) == ''
+
+
+def test_the_solve_suffix_appends_worker_epochs_after_the_unchanged_prefix():
+    """2026-11-29: worker rx/begin/end wall-clock epochs ride AFTER the
+    ``(cpu .., ivcsw .., vcsw ..)`` text, so existing greps and the BUG-21 probes'
+    regexes (tools/probes/solve_starvation_scan.py, sched_probe.py) still match."""
+    import re
+    rep = SimpleNamespace(cpu_s=0.0652, ivcsw=12, vcsw=3, rx_epoch_s=1795850001.000001,
+                          begin_epoch_s=1795850001.001002, end_epoch_s=1795850001.083003)
+    suf = tn._solve_cpu_suffix(rep)
+    assert suf.startswith(' (cpu 65.2 ms, ivcsw 12, vcsw 3)')
+    assert suf.endswith(' [worker rx 1795850001.000001, begin 1795850001.001002, '
+                        'end 1795850001.083003]')
+    line = 'check_segment CATCH b1: planned: ok code=OK margin=0.1, plan 5.0 ms, solve 82.0 ms' + suf
+    assert re.search(r'solve ([\d.]+) ms \(cpu ([\d.]+) ms, ivcsw (\d+), vcsw (\d+)\)', line)
+    nan = SimpleNamespace(cpu_s=0.0652, ivcsw=12, vcsw=3, rx_epoch_s=math.nan,
+                          begin_epoch_s=math.nan, end_epoch_s=math.nan)
+    assert tn._solve_cpu_suffix(nan) == ' (cpu 65.2 ms, ivcsw 12, vcsw 3)'
 
 
 # ═════════════════════════════════════════════════════════════════════════════

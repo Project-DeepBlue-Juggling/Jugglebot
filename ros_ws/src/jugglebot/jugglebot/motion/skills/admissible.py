@@ -70,6 +70,10 @@ class CommandVerdict:
     margin: float
     code: str
     evaluated: bool
+    #: BUG-170: the limiting quantity of a refused evaluation (see
+    #: :func:`binding_detail`), ``''`` when none was supplied. Log text only;
+    #: no decision reads it.
+    detail: str = ''
 
 
 @dataclasses.dataclass(frozen=True)
@@ -107,10 +111,47 @@ def margin(report, limits, frac: float = MARGIN_FRAC) -> float:
         / (f * limits.leg_jerk_mmps3))
 
 
+#: Marks the binding-limit text a refused check appends to its reply message
+#: (``CheckResult.message``) so ``skill_node._checker`` can lift it into
+#: :attr:`CommandVerdict.detail` (BUG-170; log text only).
+BINDING_TAG = ' [binding: '
+
+
+def binding_detail(report, limits, frac: float = MARGIN_FRAC) -> str:
+    """Which limit :func:`margin` is bound by, for a REFUSED evaluation (log
+    text, BUG-170; called only on a refusal, never on the passing path).
+
+    Names the cell with the smallest headroom among leg velocity,
+    acceleration and jerk, as ``peak P vs frac x L = C unit (R% of the
+    margin cap)``; the report carries the maximum over the six Legs, not
+    which Leg, and the Hand channels are not part of :func:`margin`, so
+    neither is named. Same three expressions as :func:`margin`."""
+    if report is None:
+        return 'no gate report'
+    f = float(frac)
+    cells = (
+        ('leg velocity', report.peak_leg_vel_mmps, limits.leg_vel_mmps,
+         'mm/s'),
+        ('leg acceleration', report.peak_leg_acc_mmps2, limits.leg_acc_mmps2,
+         'mm/s^2'),
+        ('leg jerk', report.peak_leg_jerk_mmps3, limits.leg_jerk_mmps3,
+         'mm/s^3'))
+    name, peak, lim, unit = min(
+        cells, key=lambda c: (f * c[2] - c[1]) / (f * c[2]))
+    return ('%s, max over the 6 Legs: peak %.4g vs %.2g x limit %.4g = %.4g '
+            '%s (%.1f%% of the cap)'
+            % (name, peak, f, lim, f * lim, unit, 100.0 * peak / (f * lim)))
+
+
 def _fmt_u(u) -> str:
     xy = np.asarray(u[0], dtype=float)
     return '(%.1f, %.1f) mm, apex %.3f m' % (xy[0] * 1e3, xy[1] * 1e3,
                                              float(u[1]))
+
+
+def _why(v) -> str:
+    """``', <limiting quantity>'`` for a refused verdict that carries one."""
+    return ', %s' % (v.detail,) if v.detail else ''
 
 
 def resolve_command(verdict_fn, u_cand, u_model, *,
@@ -155,15 +196,16 @@ def resolve_command(verdict_fn, u_cand, u_model, *,
         raise AdmissibleError('check unavailable: %s' % (v.code,))
     if np.array_equal(xy_c, xy_m) and ap_c == ap_m:
         raise AdmissibleError(
-            'the model command %s is refused: %s (margin %.3f)'
-            % (_fmt_u(u_model), v.code, v.margin))
+            'the model command %s is refused: %s (margin %.3f%s)'
+            % (_fmt_u(u_model), v.code, v.margin, _why(v)))
     v0 = verdict_fn(u_model)
     if not v0.ok:
         raise AdmissibleError(
-            'candidate %s refused %s (margin %.3f) and the model command %s '
-            'refused %s (margin %.3f)%s'
-            % (_fmt_u(u_cand), v.code, v.margin, _fmt_u(u_model), v0.code,
-               v0.margin, '' if v0.evaluated else ' (check unavailable)'))
+            'candidate %s refused %s (margin %.3f%s) and the model command %s '
+            'refused %s (margin %.3f%s)%s'
+            % (_fmt_u(u_cand), v.code, v.margin, _why(v), _fmt_u(u_model),
+               v0.code, v0.margin, _why(v0),
+               '' if v0.evaluated else ' (check unavailable)'))
     m_u, m0 = float(v.margin), float(v0.margin)
     if math.isnan(m_u) or math.isnan(m0) or m_u >= 0.0 or m0 <= 0.0:
         s = 0.5                         # no usable slope: halve

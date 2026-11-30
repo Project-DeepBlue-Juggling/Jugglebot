@@ -4,7 +4,7 @@ kind: bug
 title: 'Mid-air ball collisions end half of two-ball Columns Attempts at Apex 1.00: closest approach about 70 mm at Sep. 100, 125 and 135'
 status: in_progress
 created: '2026-11-06'
-updated: '2026-11-28T14:24:33Z'
+updated: '2026-11-30T11:06:03Z'
 owners: []
 priority: medium
 effort: l
@@ -20,6 +20,7 @@ links:
 - logbook/2026-11-06-sitting-debrief-3.md
 - logbook/2026-11-18-sitting-debrief.md
 - logbook/2026-11-20-sitting-debrief.md
+- logbook/2026-11-30-sitting-debrief.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-11-26'
@@ -49,3 +50,4 @@ At the Sitting of 2026-11-06 four of eight two-ball Columns Attempts (Apex 1.00,
 - 2026-11-20: Sitting of 2026-11-20: closest pair distance 74-78 mm (one Ball diameter) in 6 of 18 Columns Attempts, 1.15-1.25 s before a lost landing in 3, but Kalman-velocity kinks only 17-77 mm/s; a graze is possible, not shown. The position-fit kink read was not run.
 - 2026-11-25: position-fit kink read, 5 bags, 195 pair events within 110 mm: 2 confirmed contacts (2026-11-20 13-48-32 Attempt 1, 74 mm, 174 and 281 mm/s; 2026-11-18 highlow Attempt 8, 75 mm) and 1 probable; noise floor 71 mm/s; 114 events unreadable. The Mocap marker sits about 30 mm off the ball centre, so clearances carry that error. Collisions stay a minor Attempt killer.
 - 2026-11-29: 2026-11-28 evening: five mid-air collisions in 16 Columns Attempts (step 7 Attempt 5; step 9 Attempts 2, 3, 4, 8), cause undetermined. The Feed trim is ruled out for the Feed's own flight window: the closest marker pair was 102 mm or more in all 16 Attempts
+- 2026-11-30: Sitting of 2026-11-30: 5 collision candidates among 22 missed-Catch ends in launch 2 (marker pair within 71 to 78 mm for 7 to 14 frames), 1 probable (step 19 Attempt 4, also the owner's call). The kink read was not run on them.

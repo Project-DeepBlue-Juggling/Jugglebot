@@ -330,6 +330,21 @@ def test_close_writes_each_item_once_after_confirm(good, repo):
     assert open(os.path.join(root, "map", "bug-a.md")).read().count("## Sitting result") == 1
 
 
+def test_close_writes_a_result_that_passes_the_readability_cap(good, repo):
+    from mapkit.items import load_item, readability_violations
+    from mapkit.sitting import parse_sitting_results
+    root = _closable(good, repo)
+    name = "2026-11-10-robot"
+    long_ev = "Leg 3 current rose to 21 A at the Site. " * 14 + "see temp/logs/x.csv"
+    res = sh.derive_results(good, sh.load_results(root, name), _derived(evidence=long_ev))
+    sh.write_results(root, name, sh.confirm_results(good, res, "2026-11-10 22:15"))
+    sh.close_sheet(root, name)
+    it = load_item(os.path.join(root, "map", "bug-a.md"))
+    assert readability_violations(it.body) == []
+    (r,) = parse_sitting_results(it.body)
+    assert "temp/logs/x.csv" in r["notes"] and "(sheet %s, step 3)" % name in r["notes"]
+
+
 def test_close_resumes_after_a_partial_run(good, repo):
     root = _closable(good, repo)
     name = "2026-11-10-robot"

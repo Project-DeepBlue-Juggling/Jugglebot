@@ -45,6 +45,7 @@ import {
     setHardwareVersionsRosLink,
 } from './hardware-versions.js';
 import { onRobotFrame, onMocapStatus } from './robot-frame.js';
+import { initPlumbLine, plumbLineOnMocapStatus, plumbLineReset } from './plumb-line.js';
 import { initCommands, updateCommandStates } from './commands.js';
 import { initConsoleView, consoleOnLog, attachConsoleReplay } from './console-view.js';
 import { getReplayMode } from './replay/wiring.js';
@@ -101,6 +102,7 @@ function init() {
     initCatchingConeModel();
     initStewartModel();
     initBallButlerModel();
+    initPlumbLine();
     initMocapMarkers();
     initTrails();
     initTrailSettingsUi();
@@ -307,6 +309,7 @@ function onConnectionStateChange(state) {
  */
 export function blankDisconnectedState() {
     setRobotAxisStates([]);
+    plumbLineReset();   // redrawn by the next mocap/status (5 Hz live; the seek baseline in replay)
     // Live disconnect only: a replay seek runs this via resetForSeek and the replay
     // trail window owns the trails there (D4).
     if (!clock.isReplay()) { const f = getTrailFeed(); if (f) f.reset(); }
@@ -399,6 +402,7 @@ function onMocapStatusMsg(m) {
     recordTopicMessage('mocap/status');
     reportMocapFrameHz(m);
     onMocapStatus(m);
+    plumbLineOnMocapStatus(m);
 }
 // mocap_node reports the QTM frame rate in mocap/status values (`qtm_frame_hz`); the
 // monitor rows for the unspied 300 Hz topics display it (panels.js REPORTED_TOPICS).

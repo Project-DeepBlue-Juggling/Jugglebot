@@ -98,7 +98,8 @@ from jugglebot.motion.skills import human_catch as hcp
 from jugglebot.motion.skills import schedule as sc
 from jugglebot.motion.skills import segments as sg
 from jugglebot.motion.skills import sites as st
-from jugglebot.motion.skills.executor import (LAUNCH_LATERAL_AUTHORITY_MM,
+from jugglebot.motion.skills.executor import (CATCH_OUTWARD_AUTHORITY_MAX_MM,
+                                              LAUNCH_LATERAL_AUTHORITY_MM,
                                               SkillExecutor, _previous_release,
                                               _terminal_on_segment_clock,
                                               release_site_of)
@@ -622,6 +623,33 @@ class AimAuthority:
 
 
 LAUNCH_AIM = AimAuthority.from_params(LAUNCH_LATERAL_AUTHORITY_MM)
+
+#: The refusal code of :func:`outward_authority_refusal`.
+OUTWARD_AUTHORITY_TOO_LARGE = 'CATCH_OUTWARD_AUTHORITY_TOO_LARGE'
+
+
+def outward_authority_refusal(outward_mm) -> Optional[str]:
+    """The nomination's refusal of a ``catch_outward_authority_mm`` above
+    ``executor.CATCH_OUTWARD_AUTHORITY_MAX_MM`` (BUG-78, owner 2026-11-29), or
+    ``None`` when it is within the bound.  A non-finite or non-numeric (string, bool) value is refused too.
+    Checked BEFORE any solve: a re-aim that wide passed every plan check and
+    still lifted a Leg off its Base joint on 2026-11-28."""
+    cap = float(CATCH_OUTWARD_AUTHORITY_MAX_MM)
+    try:
+        if isinstance(outward_mm, (bool, str, bytes)):
+            raise TypeError('not a number')
+        v = float(outward_mm)
+    except (TypeError, ValueError):
+        # A `ros2 param set` with a string or bool value must be refused by
+        # the callback, never raise inside it.
+        v = float('nan')
+    if math.isfinite(v) and v <= cap + 1e-9:
+        return None
+    return ('refused: %s -- catch_outward_authority_mm %r is above the %.0f mm '
+            'bound (a 25 mm re-aim lifted Leg 1 off its Base joint, Sitting '
+            '2026-11-28); set it to %.0f or less: ros2 param set /skill_node '
+            'catch_outward_authority_mm %.1f'
+            % (OUTWARD_AUTHORITY_TOO_LARGE, outward_mm, cap, cap, cap))
 
 #: The across signs the re-aim figure walks (one Schedule walk each, at the
 #: rungs :data:`AIM_FULL_WALK` picks).  Both signs: the

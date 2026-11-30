@@ -2,9 +2,9 @@
 id: BUG-122
 kind: bug
 title: Hand stays homed after its drive loses the position reference, so the next move rams the top stop
-status: in_progress
+status: complete
 created: '2026-11-20'
-updated: '2026-11-25T05:28:57Z'
+updated: '2026-11-30T11:04:58Z'
 owners: []
 priority: high
 effort: m
@@ -17,10 +17,8 @@ blocked_by: []
 links:
 - logbook/2026-11-20-sitting-debrief.md
 - bug-odrive-gui-save-resets-the-hand-zero-the-bridge-stays-homed
+- logbook/2026-11-30-sitting-debrief.md
 filed_by: claude
-night_skip: owner-session
-night_skip_on: '2026-11-26'
-night_skip_note: Day Session work on main (A6 and A7 host gates, 2026-11-25); the 2026-11-20 night branch is superseded; firmware check open.
 ---
 
 Sitting of 2026-11-20, launch 1 (bag `2026-11-20_12-49-25`). At 13:32:16.53 the Hand drive raised MISSING_ESTIMATE while resting at 5.40 rev; its position read NaN and came back as 0.40 rev, exactly 5.00 turns lost. `is_homed` stayed 1, so `clear_errors` went FAULT, BOOT, IDLE with no Homing (`state_machine.py:347-349`), and the next Feed Catch (polygon_walk, 13:34:22) drove the Hand into its top stop:
@@ -44,6 +42,11 @@ Fix: clear `is_homed` through the existing relay write when any axis reports MIS
 - record: the states the GUI showed after the clear, and the launch log line that clears the homed flag.
 - minutes: 5
 
+## Sitting result (2026-11-30 22:03)
+
+- verdict: pass
+- notes: As expected! 'Clear Errors' wasn't necessary; they auto-cleared with the re-homing (sheet 2026-11-30-robot, step 9) [derived: launch log 2026-11-30-19-41-31 line 718 homed flag cleared 19:43:44.8, lines 765-769 FAULT, BOOT, HOMING with no IDLE between, line 788 seven axes homed in 2.3 s; bag 2026-11-30_19-41-31 /robot_state is_homed False from 19:43:44.820 (93 ms after the fault) to 19:43:55.507. The same path repeated at the Stow reboot (lines 979-1028).]
+
 ## Progress
 
 - 2026-11-20: Fix held on night-shift/2026-11-20-BUG-122 (7748f72e): the bridge clears the homed flag on a rising MISSING_ESTIMATE or INITIALIZING on any Leg or the Hand, retried until the write lands, so clear_errors goes Fault, BOOT, Homing.
@@ -52,3 +55,4 @@ Fix: clear `is_homed` through the existing relay write when any axis reports MIS
 - 2026-11-25: follow-up 2026-11-25 (owner: never Home with the Platform up): as merged, one Leg losing its reference during Active made clear_errors start Homing while five Legs held the Platform up. ARMING_CONTRACT A6 now gates every entry into Homing on all six Legs having been Idle for 2 s; otherwise it refuses and names the remedy. Entry 2026-11-25-homing-only-from-a-lowered-platform.
 - 2026-11-25: Homing gate follow-up: Leg states older than 1 s count as unknown and refuse, and a gap in /robot_state restarts the 2 s settle; the /deactivate remedy is confirmed from source to work when not homed; the ungated manual paths (three bench scripts and a hand-typed service call) are listed in A6. A firmware check in homing_request is still open.
 - 2026-11-25: two follow-ups built. (1) Host Leg IDLE rule (ARMING_CONTRACT A7): BOOT and the legs-out exits claim IDLE only with six Idle Legs; reboot, encoder-search and manual home refuse otherwise. (2) A constructor race dropped a reference-loss edge at the 20:55 launch: subscriptions now register after all callback state (test_teensy_bridge_node_ctor_ordering.py).
+- 2026-11-30: Passed at the Sitting of 2026-11-30: after an E-stop button press at Stow the homed flag cleared in 93 ms and the robot went Fault, BOOT, Homing with no Idle; the errors cleared with the re-home. Flown on main; the superseded branch night-shift/2026-11-20-BUG-122 was not merged and can be deleted.

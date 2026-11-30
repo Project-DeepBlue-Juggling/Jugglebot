@@ -1900,8 +1900,8 @@ def test_build_realize_config_follows_the_live_leg_acc_limit():
     """The tilt-accel cap is DERIVED from the sitting limit, not from the shipped one.
 
     ``cup_realize``'s module constant is computed once, at import, from the
-    shipped ``JB_TRAJ_LEG_ACC_LIMIT_MMPS2`` (8000 mm/s² since the P4 working
-    point, 2026-11-03; 5000 before).  A unified sitting
+    shipped ``JB_TRAJ_LEG_ACC_LIMIT_MMPS2`` (5200 mm/s² since 2026-11-29; 8000
+    from the P4 working point, 2026-11-03; 5000 before).  A unified sitting
     raises the sitting limits at Sitting start, and the Phase-1 gate itself runs
     at 3000 — so leaving the schedule shaped for 5000 makes the smoother ask for
     tilt accelerations the session's own gate will then refuse.  Not a safety
