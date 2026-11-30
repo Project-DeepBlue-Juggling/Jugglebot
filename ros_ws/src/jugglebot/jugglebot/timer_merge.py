@@ -1,7 +1,7 @@
 """FEAT-72 arm D (BUG-58): one executor timer per rate for the bridge's default-group timers.
 
 Pure Python, no rclpy: :class:`TimerMerge` takes ``create_timer`` as an argument, so it is
-unit-tested without ROS (tests/ros/test_timer_merge.py).
+unit-tested without ROS (tests/ros/test_bridge_merge_timers.py).
 
 Why. ``teensy_bridge_node`` creates about twenty timers in the node's default
 (MutuallyExclusive) callback group at 100 / 10 / 2 / 1 Hz. Every timer is its own entity in
