@@ -2,9 +2,9 @@
 id: TKT-114
 kind: ticket
 title: 'BUG-153 held on night-shift/2026-11-29-BUG-153: add a 300 mm cap to the recovery run, merge as is, or drop?'
-status: open
+status: complete
 created: '2026-12-01'
-updated: '2026-11-30T15:54:02Z'
+updated: '2026-11-30T21:43:51Z'
 owners: []
 priority: low
 effort: xs
@@ -31,3 +31,7 @@ BUG-153's run-length recovery (your TKT-102 option 1) was brought up to date wit
 1: a merge the next night if the gate says MERGE. 2: the same, without the cap. 3: the Item reopens without a branch.
 
 Recommendation: 1. The cap costs one constant and one test, and 300 mm is well past the oval's 179 mm and well short of a lost-track row.
+
+## Answer
+
+Agreed. Go with Option 1
