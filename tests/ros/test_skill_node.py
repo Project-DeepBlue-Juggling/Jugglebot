@@ -5081,6 +5081,30 @@ def test_a_bb_bias_with_the_aim_learner_on_warns(status, bias, warned):
                          'it to [0, 0]']
 
 
+def test_the_feeds_bias_read_warns_once_per_goal_while_the_aim_learner_is_on(tmp_path):
+    """BUG-160 audit: the status is cached, and the Feed's own bias read
+    (`_fire_reload_throw`) WARNs when it is ON and the bias is non-zero --
+    once per goal, beside the WARN on the status's arrival."""
+    from std_msgs.msg import String
+    node, _client = _node_with_client()
+    node.set_parameters([_MockParameter([29.0, 25.0], name='columns_feed_bb_bias_mm')])
+    node._on_bb_aim_learner_status(String(data='ON g=0.3 cap=40'))
+    assert node._bb_aim_learner_on is True
+    warns = []
+    node._logger.warn = lambda msg, **kw: warns.append(msg)
+    _columns_bb_started(node, tmp_path)
+    feed = [m for m in warns if m.startswith('Feed aimed with columns_feed_bb_bias_mm')]
+    assert feed == ["Feed aimed with columns_feed_bb_bias_mm [29.0, 25.0] while Ball "
+                    "Butler's aim learner is ON: both correct the same Feed error -- "
+                    "set it to [0, 0]"]
+    node._warn_bias_with_aim_learner((29.0, 25.0))        # same goal: silent
+    assert len([m for m in warns if m.startswith('Feed aimed')]) == 1
+    node._on_bb_aim_learner_status(String(data='OFF'))
+    node._bb_bias_warned_this_goal = False                # a new goal
+    node._warn_bias_with_aim_learner((29.0, 25.0))        # learner OFF: silent
+    assert len([m for m in warns if m.startswith('Feed aimed')]) == 1
+
+
 def _announce_displaced_feed(node, dx_mm):
     """Announce a Ball Butler landing `dx_mm` in x from the feed site."""
     feed_site = node._reload_ctx.site     # hop: the bridge parks AT the feed site

@@ -32,8 +32,21 @@ tags: [feed, aim, learner]
 
 **Not yet flown.** BUG-160's flown pass is judged from Feed 4 on; expect about 6-9 mm median |dx|. The cap (40 mm) is the main session's decision for the owner's review.
 
+## Audit fixes (2026-12-01)
+
+An independent audit found nothing blocking (sign, frame, cap and the uncorrected announcement verified). The fixes the main session adjudicated, in one commit:
+1. **OUTLIER streak**: 3 OUTLIERs in a row for a key (config `outlier_reset_count`) reset `c` to zero, save, and WARN once; LEARNED restarts the count, NO_FIT / FIT_POOR neither count nor reset it. The streak is persisted with the key.
+2. **Tests**: a non-identity Ball Butler pose (150, -80 mm, yaw -40.3 deg) learns (+6, 0) BB-local from a Fit 20 mm short, unchanged when the yaw offset moves before the finaliser (the yaw at the throw is used); a track that ends early is FIT_POOR.
+3. **Keys**: the learner corrects and learns only for `use_target_point` with a real name (skill_node's Feed). The GUI's 'Coordinates', an empty name / 'point', and every named-body lookup fly uncorrected and register nothing (chosen over a `body:<name>` key: no body throw has a measured need, and uncorrected is the safe side).
+4. **No fsync** in the state save (`os.replace` keeps it whole; fsync on the single executor thread can stall heartbeats and bb/cancel_throw).
+5. **Plane carry with gravity**: the Fit landing is carried to the announced plane on the descending ballistic leg (g 9810 mm/s^2), linear fallback when the plane is above the apex.
+6. **Stale expiry at use** (INFO when a key resets); a key never learned reads "never learned" at startup; a non-zero `c` with no update time is treated as stale.
+7. **Operator visibility**: a runtime `ros2 param set` of any `aim_learner*` parameter is refused ("read at startup; relaunch with bb_aim_learner:=..."), every other parameter is accepted as before; the throw line ends ` · aim learner OFF` for a Feed thrown with the learner off.
+8. **skill_node**: the learner status is cached and the Feed's own bias read (`_fire_reload_throw`) WARNs once per goal when it is ON and the bias is non-zero.
+
 ## Verification
 
 - 2026-11-30, `python -m pytest tests/ros/test_bb_aim_learner.py -q`: 47 passed (stage 1).
 - 2026-12-01, `python -m pytest -q tests/ros/test_bb_aim_learner.py tests/ros/test_ball_butler_node.py tests/ros/test_perception_console_lines.py tests/ros/test_launch_nodes.py` plus every tests/ros file that reads `jugglebot_launch.py` (launch_priority, launch_console, runtime_writes_untracked, teensy_bridge_node_shutdown_stow, rosbridge_websocket_lean, stream_tuning, dds_shm, bridge_launch_sigterm, choreography_map, teensy_bridge_node_install_skew): 350 passed after regenerating `ros_ws/docs/choreography.md` (`python tools/gen_choreography_map.py`; the node graph gained `balls` -> ball_butler_node and `bb/aim_learner_status`).
 - 2026-12-01, `python -m pytest -q tests/ros/test_skill_node.py -k "aim_learner or bb_bias or columns_feed or columns_bb_announcement or fed_catch or subscri or announcement or latched or robot_frame"`: 43 passed. The full file was not run here (the shared test lock was held by the main session's gate); the full gate is the main session's.
+- Audit fixes, 2026-12-01: `flock /tmp/jugglebot-tests.lock python -m pytest -q tests/ros/test_bb_aim_learner.py tests/ros/test_ball_butler_node.py tests/ros/test_perception_console_lines.py tests/ros/test_launch_nodes.py tests/ros/test_choreography_map.py`: 228 passed; the same `test_skill_node.py -k` subset: 44 passed (the new per-goal WARN test included); `python3` 3.8 `-m py_compile` of the three changed sources OK.

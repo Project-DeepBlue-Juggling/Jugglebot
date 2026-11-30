@@ -1762,7 +1762,10 @@ class SkillNode(Node):
             callback_group=self._sub_cbgroup)
         # Ball Butler's online aim learner (BUG-160): its latched status, read
         # only to WARN when `columns_feed_bb_bias_mm` is non-zero while the
-        # learner is ON (two integrators on the same Feed error).
+        # learner is ON (two integrators on the same Feed error). The status
+        # is cached so the Feed's own bias read can WARN too, once per goal.
+        self._bb_aim_learner_on = False
+        self._bb_bias_warned_this_goal = False   # reset per goal (_start_pattern_body)
         self.create_subscription(
             String, 'bb/aim_learner_status', self._on_bb_aim_learner_status,
             QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
@@ -2121,7 +2124,8 @@ class SkillNode(Node):
         Butler's aim by the Feed error this bias walks the Catch prior by, so
         the two would integrate one error twice; the bias must be [0, 0]."""
         words = (getattr(msg, 'data', '') or '').split()
-        if not words or words[0] != 'ON':
+        self._bb_aim_learner_on = bool(words) and words[0] == 'ON'
+        if not self._bb_aim_learner_on:
             return
         bx, by = self._columns_feed_bb_bias_mm()
         if bx != 0.0 or by != 0.0:
@@ -2129,6 +2133,20 @@ class SkillNode(Node):
                 'columns_feed_bb_bias_mm is [%.1f, %.1f] while Ball Butler\'s aim '
                 'learner is ON: both correct the same Feed error -- set it to '
                 '[0, 0]' % (bx, by))
+
+    def _warn_bias_with_aim_learner(self, bias) -> None:
+        """At the Feed's own bias read: WARN, once per goal (the flag is reset
+        in `_start_pattern_body`), when the cached aim-learner status is ON
+        and the bias applied is non-zero (`_on_bb_aim_learner_status`)."""
+        if (bias is None or not self._bb_aim_learner_on
+                or (bias[0] == 0.0 and bias[1] == 0.0)
+                or self._bb_bias_warned_this_goal):
+            return
+        self._bb_bias_warned_this_goal = True
+        self.get_logger().warn(
+            'Feed aimed with columns_feed_bb_bias_mm [%.1f, %.1f] while Ball '
+            'Butler\'s aim learner is ON: both correct the same Feed error -- '
+            'set it to [0, 0]' % (bias[0], bias[1]))
 
     def _catch_aim_source(self) -> str:
         """The validated ``catch_aim_source`` parameter. An unknown value
@@ -3765,6 +3783,7 @@ class SkillNode(Node):
         # in the mocap frame -- the same thing only while R is the identity).
         bias = (self._columns_feed_bb_bias_mm() if ctx.kind == 'columns'
                 else None)
+        self._warn_bias_with_aim_learner(bias)
         frame = self._snapshot_frame()
         aim_x, aim_y, aim_z = _mocap_aim_point_mm(
             ctx.aim_site, CATCH_CUP_Z_MM, self._mocap_to_schedule_mm,
@@ -4710,6 +4729,7 @@ class SkillNode(Node):
             self._goal_armed = False
             self._goal_done_event.clear()
         self._attempt_fed = bool(reload and pattern != 'reload')
+        self._bb_bias_warned_this_goal = False
         self._attempt_label = pattern + (' (reload)' if self._attempt_fed
                                          else '')
         # The late catch re-aim BUMP's per-pattern switch (I-CATCH-5, owner

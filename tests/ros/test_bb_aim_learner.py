@@ -47,7 +47,8 @@ def test_cold_start_is_zero_for_any_key():
 def test_defaults_are_the_design_values():
     c = BBAimLearnerConfig()
     assert (c.gain, c.cap_mm, c.reject_mm, c.min_fit_samples, c.max_fit_spread_mm,
-            c.max_fit_age_s, c.stale_after_s) == (0.3, 40.0, 60.0, 20, 15.0, 0.15, 43200.0)
+            c.max_fit_age_s, c.stale_after_s, c.outlier_reset_count) == (
+                0.3, 40.0, 60.0, 20, 15.0, 0.15, 43200.0, 3)
 
 
 def test_constant_plant_converges_at_0_7_per_feed():
@@ -152,6 +153,7 @@ def test_keys_are_independent():
     ('cap_mm', -1.0), ('reject_mm', float('nan')), ('max_fit_spread_mm', float('inf')),
     ('max_fit_age_s', float('nan')), ('stale_after_s', float('nan')),
     ('min_fit_samples', 2.5), ('min_fit_samples', -1),
+    ('outlier_reset_count', 0), ('outlier_reset_count', 1.5),
 ])
 def test_a_non_finite_or_out_of_range_config_raises(field, value):
     with pytest.raises(ValueError):
@@ -240,7 +242,7 @@ def test_residual_is_brought_to_the_announced_plane_and_rotated():
     r = bal.residual_bb_local((105.0, 50.0, 840.0), (1000.0, 0.0, -5000.0),
                               (100.0, 50.0, 830.0), yaw)
     ex, ey = 7.0, 0.0
-    assert r == pytest.approx((ex * math.cos(yaw), -ex * math.sin(yaw)))
+    assert r == pytest.approx((ex * math.cos(yaw), -ex * math.sin(yaw)), abs=0.01)
     assert not all(math.isfinite(v) for v in bal.residual_bb_local(
         (float('nan'), 0.0, 830.0), (0.0, 0.0, -5000.0), (0.0, 0.0, 830.0), 0.0))
 
@@ -296,3 +298,89 @@ def test_replay_l3_inside_10_mm_from_feed_4():
         assert _norm(L.correction(KEY)) <= 40.0
     assert statistics.median(abs(v) for v in dx[4:]) <= 10.0
     assert statistics.median(abs(r[-1]) for r in L3_FEEDS) > 15.0
+
+
+# ── audit fixes (2026-12-01) ──────────────────────────────────────────────
+
+def test_three_consecutive_outliers_reset_c_to_zero():
+    L = _learner()
+    L.states[KEY] = KeyState(c_mm=(20.0, -5.0), updated_wall_s=10.0)
+    for i in range(2):
+        obs = L.observe(KEY, (70.0, 0.0), wall_s=11.0, **GOOD)
+        assert obs.verdict == bal.OUTLIER and not obs.outlier_reset
+        assert L.correction(KEY) == (20.0, -5.0)
+    L.observe(KEY, None, **GOOD)                                    # NO_FIT: no count,
+    L.observe(KEY, (5.0, 0.0), n_fit=3, spread_mm=0.1, fit_age_s=0.03)  # FIT_POOR: no reset
+    obs = L.observe(KEY, (70.0, 0.0), wall_s=12.0, **GOOD)
+    assert obs.outlier_reset and obs.c_after == (0.0, 0.0)
+    assert L.correction(KEY) == (0.0, 0.0) and L.states[KEY].outlier_streak == 0
+    obs = L.observe(KEY, (10.0, 0.0), **GOOD)                      # learns from zero
+    assert obs.verdict == bal.LEARNED and L.correction(KEY) == pytest.approx((-3.0, 0.0))
+
+
+def test_a_learned_feed_between_outliers_restarts_the_count():
+    L = _learner()
+    L.observe(KEY, (70.0, 0.0), **GOOD)
+    L.observe(KEY, (70.0, 0.0), **GOOD)
+    L.observe(KEY, (10.0, 0.0), **GOOD)                            # LEARNED
+    c = L.correction(KEY)
+    L.observe(KEY, (70.0, 0.0), **GOOD)
+    obs = L.observe(KEY, (70.0, 0.0), **GOOD)
+    assert not obs.outlier_reset and L.correction(KEY) == c
+    assert L.states[KEY].outlier_streak == 2
+
+
+def test_the_outlier_streak_survives_a_save(tmp_path):
+    L = _learner()
+    L.observe(KEY, (70.0, 0.0), **GOOD)
+    p = bal.state_path(str(tmp_path))
+    bal.save_atomic(p, L.to_json())
+    assert BBAimLearner.from_json(bal.load_state(p)).states[KEY].outlier_streak == 1
+
+
+def test_a_never_learned_zero_key_is_not_expired_but_an_undated_c_is():
+    L = BBAimLearner(BBAimLearnerConfig(), {
+        KEY: KeyState(n_skipped=4), 'b': KeyState(c_mm=(5.0, 0.0))})
+    reset = L.expire_stale(1e9)
+    assert reset == [('b', math.inf)]
+    assert L.states[KEY].n_skipped == 4 and L.correction('b') == (0.0, 0.0)
+
+
+def test_save_does_not_fsync(tmp_path, monkeypatch):
+    def _no(fd):
+        raise AssertionError('fsync called')
+    monkeypatch.setattr(bal.os, 'fsync', _no)
+    bal.save_atomic(str(tmp_path / 's.json'), {'schema': 1, 'keys': {}})
+
+
+def test_plane_carry_uses_gravity_for_a_large_drop():
+    """An analytic ballistic: launched at t=0 from (0, 0, 2000) mm with
+    (800, -300, 1500) mm/s. The Fit sample is the state at t1 = 0.6 s; the
+    announced plane is 500 mm below it; the expected landing is the
+    trajectory's own crossing of that plane on the way down."""
+    g = bal.G_MM_S2
+    x0, z0, vx, vy, vz0 = 0.0, 2000.0, 800.0, -300.0, 1500.0
+    t1 = 0.6
+    z1 = z0 + vz0 * t1 - 0.5 * g * t1 ** 2
+    vz1 = vz0 - g * t1
+    za = z1 - 500.0
+    t2 = (vz0 + math.sqrt(vz0 ** 2 + 2 * g * (z0 - za))) / g     # descending root
+    want = (x0 + vx * t2, vy * t2)
+    r = bal.residual_bb_local((x0 + vx * t1, vy * t1, z1), (vx, vy, vz1), (0.0, 0.0, za), 0.0)
+    assert r == pytest.approx(want, abs=1e-6)
+    # and from below the plane (Fit point past it): back up the same leg
+    r = bal.residual_bb_local((x0 + vx * t2, vy * t2, za), (vx, vy, vz0 - g * t2),
+                              (0.0, 0.0, z1), 0.0)
+    assert r == pytest.approx((x0 + vx * t1, vy * t1), abs=1e-6)
+
+
+def test_plane_carry_matches_the_linear_form_for_a_small_drop():
+    fit, vel, ann = (105.0, 50.0, 833.0), (1000.0, -400.0, -5000.0), (100.0, 50.0, 830.0)
+    dt = (ann[2] - fit[2]) / vel[2]
+    linear = (fit[0] + vel[0] * dt - ann[0], fit[1] + vel[1] * dt - ann[1])
+    assert bal.residual_bb_local(fit, vel, ann, 0.0) == pytest.approx(linear, abs=0.1)
+
+
+def test_plane_above_the_apex_falls_back_to_linear():
+    r = bal.residual_bb_local((0.0, 0.0, 800.0), (1000.0, 0.0, -100.0), (0.0, 0.0, 900.0), 0.0)
+    assert r == pytest.approx((-1000.0, 0.0))

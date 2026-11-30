@@ -1013,16 +1013,20 @@ def lnode(calibrated_node):
     return n
 
 
-def _feed(n, aim_only=False):
+def _feed(n, aim_only=False, name='jugglebot', point=TARGET, use_point=True):
+    """A Feed as skill_node requests it: use_target_point + the robot's name."""
     req = BallButlerThrow.Request()
-    req.target_name = 'jugglebot'
+    req.target_name = name
     req.aim_only = aim_only
+    req.use_target_point = use_point
+    req.target_point_global_mm = Point(x=point[0], y=point[1], z=point[2])
     return n._svc_throw_at_target(req, BallButlerThrow.Response())
 
 
-def _set_c(n, c):
+def _set_c(n, c, age_s=60.0):
+    import time as _t
     from jugglebot.bb_aim_learner import KeyState
-    n._aim_learner.states['jugglebot'] = KeyState(c_mm=c, updated_wall_s=1.0)
+    n._aim_learner.states['jugglebot'] = KeyState(c_mm=c, updated_wall_s=_t.time() - age_s)
 
 
 def _fly(n, landing, k=25, t0=None, tt=None):
@@ -1296,3 +1300,95 @@ class TestAimLearnerHook:
         assert pub.topic_name == 'bb/aim_learner_status'
         assert pub.qos.durability == DurabilityPolicy.TRANSIENT_LOCAL
         assert pub.published[-1].data.startswith('ON g=0.3 cap=40')
+
+
+
+class TestAimLearnerAuditFixes:
+    """Audit follow-up (2026-12-01)."""
+
+    def test_non_identity_pose_learns_in_bb_local_with_the_yaw_at_the_throw(self, lnode):
+        yaw = math.radians(-40.3)
+        bb = (150.0, -80.0, 0.0)
+        lnode._on_bb_calibration(_calibration(x_mm=bb[0], y_mm=bb[1], z_mm=bb[2],
+                                              yaw_offset_rad=yaw))
+        co, si = math.cos(yaw), math.sin(yaw)
+        world = (bb[0] + 1200.0 * co - 400.0 * si, bb[1] + 1200.0 * si + 400.0 * co, 0.0)
+        res = _feed(lnode, point=world)
+        assert res.success, res.message
+        assert res.target_position_bb_local_mm.x == pytest.approx(1200.0)
+        short = (world[0] - 20.0 * co, world[1] - 20.0 * si, 0.0)   # 20 mm short along BB x
+        _tt, e = _fly(lnode, short)
+        lnode._bb_yaw_offset_rad = yaw + math.radians(25.0)   # re-calibrated mid-flight
+        lnode._clock.t_s = e['t_land'] + 0.6
+        lnode._aim_learner_tick()
+        assert lnode._aim_learner.correction('jugglebot') == pytest.approx((6.0, 0.0), abs=1e-6)
+
+    def test_a_track_that_ends_early_is_fit_poor(self, lnode):
+        _feed(lnode)
+        tt = next(iter(lnode._aim_pending))
+        e = lnode._aim_pending[tt]
+        _fly(lnode, (TARGET[0] + 10.0, TARGET[1], 0.0), t0=e['t_land'] - 0.6)  # last at -0.36 s
+        lnode._clock.t_s = e['t_land'] + 0.6
+        lnode._aim_learner_tick()
+        st = lnode._aim_learner.states['jugglebot']
+        assert st.last['verdict'] == 'FIT_POOR' and st.c_mm == (0.0, 0.0)
+        assert st.n_skipped == 1 and st.n_learned == 0
+
+    @pytest.mark.parametrize('kw', [
+        dict(use_point=False),                     # named-body lookup
+        dict(name='Coordinates'),                  # the GUI's coordinate throw
+        dict(name=''),                             # unnamed point
+        dict(name='point')])
+    def test_only_a_named_point_feed_is_corrected_or_learned(self, lnode, kw):
+        from jugglebot.can.throw_ballistics import solve_throw_local
+        _set_c(lnode, (12.0, -5.0))
+        res = _feed(lnode, **kw)
+        assert res.success, res.message
+        assert lnode.sent_goals[-1].yaw_angle_rad == solve_throw_local(*TARGET).yaw_rad
+        assert res.target_position_bb_local_mm.x == TARGET[0]
+        assert lnode._aim_pending == {}
+
+    def test_three_outlier_feeds_reset_c_save_and_warn_once(self, lnode, _runtime_dir):
+        import json
+        warns = []
+        lnode._logger.warning = lambda msg, **kw: warns.append(msg)
+        _set_c(lnode, (20.0, 0.0))
+        for _ in range(3):
+            _feed(lnode)
+            _tt, e = _fly(lnode, (TARGET[0] + 70.0, TARGET[1], 0.0))
+            lnode._clock.t_s = e['t_land'] + 0.6
+            lnode._aim_learner_tick()
+            lnode._clock.t_s = e['t_land'] + 1.0
+        assert lnode._aim_learner.correction('jugglebot') == (0.0, 0.0)
+        assert warns == ['BB aim learner jugglebot: 3 consecutive OUTLIERs (|r| ~70 mm) -- '
+                         'correction reset to zero']
+        p = _runtime_dir / 'bb_aim' / 'bb_aim_state.json'
+        assert json.loads(p.read_text())['keys']['jugglebot']['c_mm'] == [0.0, 0.0]
+
+    def test_a_key_gone_stale_since_startup_is_reset_at_use(self, lnode):
+        infos = []
+        lnode._logger.info = lambda msg, **kw: infos.append(msg)
+        _set_c(lnode, (20.0, 0.0), age_s=13 * 3600.0)
+        res = _feed(lnode)
+        assert res.target_position_bb_local_mm.x == TARGET[0]
+        assert any(m.startswith('BB aim learner jugglebot: state 13.0 h old -- correction '
+                                'reset to zero') for m in infos)
+
+    def test_a_never_learned_key_says_so_at_startup(self, _runtime_dir):
+        import json
+        _write_state(_runtime_dir, json.dumps({'schema': 1, 'keys': {'jugglebot': {
+            'c_mm': [0.0, 0.0], 'n_skipped': 3, 'updated_wall_s': 0.0}}}))
+        n = _make_bb_node()
+        assert 'jugglebot never learned' in n._aim_learner_note
+
+    def test_runtime_set_of_a_learner_param_is_refused_and_others_are_not(self, node):
+        from tests.ros.conftest import _MockParameter
+        r = node.set_parameters([_MockParameter(0.5, name='aim_learner_gain')])
+        assert r[0].successful is False and 'read at startup' in r[0].reason
+        assert node.get_parameter('aim_learner_gain').value == 0.3
+        r = node.set_parameters([_MockParameter(False, name='aim_learner')])
+        assert r[0].successful is False
+        r = node.set_parameters([_MockParameter(3.0, name='throw_delay_s'),
+                                 _MockParameter(0.7, name='calib_settle_time_s')])
+        assert all(x.successful for x in r)
+        assert node.get_parameter('calib_settle_time_s').value == 0.7

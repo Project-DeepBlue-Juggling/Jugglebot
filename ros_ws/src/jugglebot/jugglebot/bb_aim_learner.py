@@ -60,6 +60,9 @@ STATE_RELPATH = os.path.join('bb_aim', 'bb_aim_state.json')
 
 Vec2 = Tuple[float, float]
 
+#: Gravity for carrying a Fit landing between planes, mm/s^2.
+G_MM_S2 = 9810.0
+
 
 def state_path(runtime_base: str) -> str:
     """``<runtime base>/bb_aim/bb_aim_state.json``."""
@@ -94,6 +97,7 @@ class BBAimLearnerConfig:
     max_fit_spread_mm: float = 15.0    # spread of the last 8 converged landings
     max_fit_age_s: float = 0.15        # last converged Fit no older than this before the landing
     stale_after_s: float = 12 * 3600.0  # a key older than this starts at zero
+    outlier_reset_count: int = 3       # this many OUTLIERs in a row reset c to zero
 
     def __post_init__(self):
         for name in ('gain', 'cap_mm', 'reject_mm', 'max_fit_spread_mm',
@@ -122,6 +126,15 @@ class BBAimLearnerConfig:
             raise ValueError('min_fit_samples must be a non-negative integer, got %r'
                              % (self.min_fit_samples,))
         self.min_fit_samples = n
+        try:
+            m = int(self.outlier_reset_count)
+        except (TypeError, ValueError):
+            raise ValueError('outlier_reset_count must be an integer, got %r'
+                             % (self.outlier_reset_count,))
+        if m < 1 or m != self.outlier_reset_count:
+            raise ValueError('outlier_reset_count must be an integer >= 1, got %r'
+                             % (self.outlier_reset_count,))
+        self.outlier_reset_count = m
 
 
 @dataclass
@@ -129,8 +142,9 @@ class KeyState:
     c_mm: Vec2 = (0.0, 0.0)
     n_learned: int = 0
     n_skipped: int = 0
-    updated_wall_s: float = 0.0
+    updated_wall_s: float = 0.0      # 0 = never learned
     last: dict = field(default_factory=dict)
+    outlier_streak: int = 0          # consecutive OUTLIERs (NO_FIT / FIT_POOR do not count)
 
 
 @dataclass
@@ -145,6 +159,7 @@ class Observation:
     capped: bool
     n_learned: int
     n_skipped: int
+    outlier_reset: bool = False   # this OUTLIER completed a streak: c was reset to zero
 
 
 class BBAimLearner(object):
@@ -202,8 +217,19 @@ class BBAimLearner(object):
         st.last = rec
         if verdict != LEARNED:
             st.n_skipped += 1
+            if verdict == OUTLIER:
+                st.outlier_streak += 1
+                if st.outlier_streak >= self.cfg.outlier_reset_count:
+                    # The plant moved past what one gated Feed can tell, or
+                    # c itself is wrong: stop steering on it.
+                    st.c_mm = (0.0, 0.0)
+                    st.outlier_streak = 0
+                    st.updated_wall_s = float(wall_s)
+                    return Observation(key, verdict, r, c0, (0.0, 0.0), 0.0, False,
+                                       st.n_learned, st.n_skipped, outlier_reset=True)
             return Observation(key, verdict, r, c0, c0, math.hypot(*c0), False,
                                st.n_learned, st.n_skipped)
+        st.outlier_streak = 0
         asked = (c0[0] - self.cfg.gain * r[0], c0[1] - self.cfg.gain * r[1])
         asked_n = math.hypot(*asked)
         c1 = clip_to_cap(asked, self.cfg.cap_mm)
@@ -216,10 +242,18 @@ class BBAimLearner(object):
 
     def expire_stale(self, now_wall_s: float) -> List[Tuple[str, float]]:
         """Reset every key whose last update is older than ``stale_after_s``
-        to a fresh zero state. Returns ``[(key, age_s), ...]`` reset."""
+        to a fresh zero state. Returns ``[(key, age_s), ...]`` reset; the
+        age is ``inf`` for a non-zero ``c`` with no update time (a
+        hand-edited file). A never-learned key (``updated_wall_s == 0``)
+        whose ``c`` is zero has nothing to expire and is left alone."""
         out = []
         for key, st in list(self.states.items()):
-            age = float(now_wall_s) - float(st.updated_wall_s)
+            if st.updated_wall_s <= 0.0:
+                if st.c_mm == (0.0, 0.0):
+                    continue
+                age = math.inf
+            else:
+                age = float(now_wall_s) - float(st.updated_wall_s)
             if not (age <= self.cfg.stale_after_s):
                 self.states[key] = KeyState()
                 out.append((key, age))
@@ -233,7 +267,8 @@ class BBAimLearner(object):
         return dict(schema=SCHEMA, keys={
             k: dict(c_mm=[float(s.c_mm[0]), float(s.c_mm[1])],
                     n_learned=int(s.n_learned), n_skipped=int(s.n_skipped),
-                    updated_wall_s=float(s.updated_wall_s), last=dict(s.last))
+                    updated_wall_s=float(s.updated_wall_s), last=dict(s.last),
+                    outlier_streak=int(s.outlier_streak))
             for k, s in sorted(self.states.items())})
 
     @classmethod
@@ -260,7 +295,8 @@ class BBAimLearner(object):
                 st = KeyState(c_mm=(cx, cy), n_learned=int(e.get('n_learned', 0)),
                               n_skipped=int(e.get('n_skipped', 0)),
                               updated_wall_s=float(e.get('updated_wall_s', 0.0)),
-                              last=dict(e.get('last') or {}))
+                              last=dict(e.get('last') or {}),
+                              outlier_streak=int(e.get('outlier_streak', 0)))
             except (KeyError, TypeError, ValueError) as exc:
                 raise ValueError('key %r: %s' % (k, exc))
             if not (math.isfinite(cx) and math.isfinite(cy)
@@ -290,9 +326,10 @@ def save_atomic(path: str, payload: dict) -> None:
     fd, tmp = tempfile.mkstemp(dir=d, prefix='.bb_aim_', suffix='.tmp')
     try:
         with os.fdopen(fd, 'w') as fh:
+            # No fsync: os.replace alone keeps the file whole, and an fsync on
+            # the node's one executor thread (beside the bag recorder) can stall
+            # heartbeats and bb/cancel_throw.
             json.dump(payload, fh, indent=1, sort_keys=True, allow_nan=False)
-            fh.flush()
-            os.fsync(fh.fileno())
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -306,16 +343,29 @@ def residual_bb_local(fit_landing_mm: Sequence[float],
                       fit_velocity_mm_s: Sequence[float],
                       announced_mm: Sequence[float],
                       yaw_offset_rad: float) -> Vec2:
-    """``r`` in Ball Butler's frame: the Fit's landing, brought along its
-    landing velocity to the announced plane ``z``, minus the announced
-    landing, rotated world -> BB-local (``global_to_bb_local``'s rotation).
-    Non-finite inputs give a non-finite result (the gate reads NO_FIT)."""
+    """``r`` in Ball Butler's frame: the Fit's landing, carried ballistically
+    (gravity ``G_MM_S2``) from its own plane to the announced plane ``z``,
+    minus the announced landing, rotated world -> BB-local
+    (``global_to_bb_local``'s rotation). Non-finite inputs give a non-finite
+    result (the gate reads NO_FIT).
+
+    ``za = z + vz t - g t^2 / 2`` has roots ``t = (vz +- sqrt(vz^2 - 2 g (za -
+    z))) / g``; the ``+`` root is the crossing on the DESCENDING leg nearest
+    the Fit's point (t > 0 when the plane is below it, t < 0 when above).
+    A negative discriminant (the plane is above the apex) falls back to the
+    linear form."""
     x, y, z = (float(v) for v in fit_landing_mm[:3])
     vx, vy, vz = (float(v) for v in fit_velocity_mm_s[:3])
     za = float(announced_mm[2])
-    if abs(z - za) > 0.5 and abs(vz) > 1.0:
-        dt = (za - z) / vz
-        x, y = x + vx * dt, y + vy * dt
+    if abs(z - za) > 0.5:
+        disc = vz * vz - 2.0 * G_MM_S2 * (za - z)
+        dt = None
+        if disc >= 0.0:
+            dt = (vz + math.sqrt(disc)) / G_MM_S2
+        elif abs(vz) > 1.0:
+            dt = (za - z) / vz
+        if dt is not None:
+            x, y = x + vx * dt, y + vy * dt
     ex, ey = x - float(announced_mm[0]), y - float(announced_mm[1])
     co, si = math.cos(yaw_offset_rad), math.sin(yaw_offset_rad)
     return (ex * co + ey * si, -ex * si + ey * co)

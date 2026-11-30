@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import re
+import time
 import numpy as np
 
 from geometry_msgs.msg import Point
@@ -349,13 +350,14 @@ def _learner_feed(tmp_path, monkeypatch, c, landing_dx, cap=40.0):
     monkeypatch.setenv('JUGGLEBOT_RUNTIME_DIR', str(tmp_path))
     n = _bb_node()
     n._aim_learner.cfg.cap_mm = cap
-    n._aim_learner.states['jugglebot'] = KeyState(c_mm=c, updated_wall_s=1.0)
+    n._aim_learner.states['jugglebot'] = KeyState(c_mm=c, updated_wall_s=time.time())
     clock = SimpleNamespace(t=0.0)
     n._clock = SimpleNamespace(now=lambda: MockTime(int(round(clock.t * 1e9))))
     log = _calibrated(n)
-    _bodies(n, 'jugglebot', (1200.0, 400.0, 0.0))
     req = BallButlerThrow.Request()
     req.target_name = 'jugglebot'
+    req.use_target_point = True
+    req.target_point_global_mm = Point(x=1200.0, y=400.0, z=0.0)
     assert n._svc_throw_at_target(req, BallButlerThrow.Response()).success
     tt = next(iter(n._aim_pending))
     e = n._aim_pending[tt]
@@ -394,6 +396,25 @@ def test_bb_aim_learner_cap_warns(tmp_path, monkeypatch):
         'BB aim learner jugglebot: correction at the 40 mm cap (asked 44) -- check BB']
     feed = [m for m in log.at('INFO') if m.startswith('BB aim learner')]
     assert feed[0].endswith('· LEARNED · correction (+38, +0) -> (+40, +0) mm · n=1')
+
+
+def test_bb_throw_line_says_when_the_aim_learner_is_off(tmp_path, monkeypatch):
+    monkeypatch.setenv('JUGGLEBOT_RUNTIME_DIR', str(tmp_path))
+    n = _bb_node()
+    n._aim_learner = None
+    log = _calibrated(n)
+    req = BallButlerThrow.Request()
+    req.target_name = 'jugglebot'
+    req.use_target_point = True
+    req.target_point_global_mm = Point(x=1200.0, y=400.0, z=0.0)
+    assert n._svc_throw_at_target(req, BallButlerThrow.Response()).success
+    throw = [m for m in log.at('INFO') if m.startswith('Throw at jugglebot')]
+    assert len(throw) == 1 and throw[0].endswith(' m/s · aim learner OFF')
+    _bodies(n, 'Catching_Cone', (1200.0, 400.0, 0.0))     # not a Feed: no note
+    req = BallButlerThrow.Request()
+    req.target_name = 'Catching_Cone'
+    assert n._svc_throw_at_target(req, BallButlerThrow.Response()).success
+    assert log.at('INFO')[-1].endswith(' m/s')
 
 
 def test_bb_destroy_node_destroys_action_client_once():

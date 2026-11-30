@@ -42,6 +42,7 @@ from rclpy.qos import (
     ReliabilityPolicy,
 )
 from geometry_msgs.msg import Point, Vector3
+from rcl_interfaces.msg import SetParametersResult
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
@@ -164,6 +165,9 @@ _AIM_GIVE_UP_AFTER_S = 5.0
 _AIM_THROW_TIME_TOL_S = 1e-3
 # Bound on Feeds awaiting their Fit (two are in flight at most: Ball 1, Ball 2).
 _AIM_PENDING_MAX = 16
+# use_target_point names that are never a Feed (the GUI's coordinate throw,
+# the unnamed default): the learner neither corrects nor learns from them.
+_AIM_LEARNER_EXCLUDED_NAMES = ('', 'point', 'coordinates')
 
 
 def _stamp_s(t) -> float:
@@ -463,6 +467,9 @@ class BallButlerNode(Node):
             f'Ball Butler node up: {self._aim_learner_note}; {table}')
         self.get_logger().debug(
             f'Aim correction source: {self._aim_correction_source}')
+        # Registered LAST, after every declare_parameter (rclpy runs the
+        # callback on each declare too).
+        self.add_on_set_parameters_callback(self._on_set_parameters)
 
     # ─────────────────────────────────────────────────────────────────
     # Subscription handlers
@@ -656,7 +663,9 @@ class BallButlerNode(Node):
         parts = []
         for k in sorted(ages):
             if k in stale:
-                parts.append(f'{k} starts at zero (state {stale[k] / 3600.0:.1f} h old)')
+                parts.append(f'{k} starts at zero (state {self._age_text(stale[k])})')
+            elif learner.states[k].updated_wall_s <= 0.0:
+                parts.append(f'{k} never learned')
             else:
                 c = learner.correction(k)
                 parts.append(f'{k} c=({c[0]:+.0f}, {c[1]:+.0f}) mm from '
@@ -665,6 +674,30 @@ class BallButlerNode(Node):
             parts.append(f'starts at zero ({why or "no keys"})')
         self._aim_learner_note = (
             f'aim learner ON g={cfg.gain:g} cap {cfg.cap_mm:.0f} mm; ' + '; '.join(parts))
+
+    @staticmethod
+    def _age_text(age_s: float) -> str:
+        return f'{age_s / 3600.0:.1f} h old' if math.isfinite(age_s) else 'age unknown'
+
+    def _expire_stale_aim_keys(self) -> None:
+        """Stale expiry at use (each learner throw): a key not learned for
+        `aim_learner_stale_h` starts again at zero, said once at INFO."""
+        for key, age in self._aim_learner.expire_stale(time.time()):
+            self.get_logger().info(
+                f'BB aim learner {key}: state {self._age_text(age)} -- correction '
+                'reset to zero')
+
+    def _on_set_parameters(self, params):
+        """Refuse a runtime set of any `aim_learner*` parameter: they are read
+        once at startup, so a set would report success and change nothing.
+        Every other parameter is accepted exactly as before this callback."""
+        for prm in params:
+            if str(getattr(prm, 'name', '')).startswith('aim_learner'):
+                return SetParametersResult(
+                    successful=False,
+                    reason=(f'{prm.name} is read at startup; relaunch with '
+                            'bb_aim_learner:=... (or the parameter override)'))
+        return SetParametersResult(successful=True)
 
     def _publish_aim_learner_status(self) -> None:
         """The latched `bb/aim_learner_status`: 'ON g=.. cap=.. key=(cx,cy)/nN ...' or 'OFF'."""
@@ -741,7 +774,8 @@ class BallButlerNode(Node):
             fit_age_s=fit_age_s, wall_s=time.time(),
             last=dict(throw_time_s=float(throw_time_s),
                       c_used_mm=[e['c'][0], e['c'][1]]))
-        if obs.verdict == bal.LEARNED and self._aim_learner_path is not None:
+        if ((obs.verdict == bal.LEARNED or obs.outlier_reset)
+                and self._aim_learner_path is not None):
             try:
                 bal.save_atomic(self._aim_learner_path, self._aim_learner.to_json())
             except (OSError, ValueError) as exc:
@@ -753,6 +787,12 @@ class BallButlerNode(Node):
                 f'BB aim learner {e["key"]}: correction at the '
                 f'{self._aim_learner.cfg.cap_mm:.0f} mm cap (asked '
                 f'{obs.asked_norm_mm:.0f}) -- check BB')
+        if obs.outlier_reset:
+            r = obs.residual_mm
+            self.get_logger().warning(
+                f'BB aim learner {e["key"]}: '
+                f'{self._aim_learner.cfg.outlier_reset_count} consecutive OUTLIERs '
+                f'(|r| ~{math.hypot(r[0], r[1]):.0f} mm) -- correction reset to zero')
         self._publish_aim_learner_status()
 
     @staticmethod
@@ -812,6 +852,7 @@ class BallButlerNode(Node):
         use_learner = aim_learner and self._aim_learner is not None
         c_used = (0.0, 0.0)
         if use_learner:
+            self._expire_stale_aim_keys()
             c_used = self._aim_learner.correction(target_id)
             x_cmd, y_cmd = x_l + c_used[0], y_l + c_used[1]
             source = 'learner'
@@ -1178,6 +1219,14 @@ class BallButlerNode(Node):
             self.get_logger().error(f'Throw refused: {res.message}')
             return res
 
+        # The aim learner corrects and learns ONLY for a Feed: a caller-supplied
+        # point with a real target name (skill_node's request, named after the
+        # robot). Never for the GUI's 'Coordinates' throws (or an unnamed
+        # 'point'), and never for a named-body lookup, which flies uncorrected
+        # so it cannot share (or move) a Feed's key.
+        learner_feed = bool(req.use_target_point) and (
+            target_id.strip().lower() not in _AIM_LEARNER_EXCLUDED_NAMES)
+
         # Stages 3-5: world → BB local, aim correction, IK, send command. aim_only
         # commands speed 0 (track/aim geometry only, no ball leaves) — the Phase-7a
         # frame-convention verification fast-path; it also suppresses the throw
@@ -1187,7 +1236,7 @@ class BallButlerNode(Node):
             target_id=target_id,
             throw_delay_s=req.throw_delay_s,
             throw=not req.aim_only,
-            aim_learner=True,
+            aim_learner=learner_feed,
         )
 
         x_l = y_l = x_cmd = y_cmd = 0.0
@@ -1211,7 +1260,10 @@ class BallButlerNode(Node):
         if ok:
             self.get_logger().info(self._throw_summary(req, x_g, y_g, z_g, target_id,
                                                        x_l, y_l, x_cmd, y_cmd,
-                                                       sol, delay_s, source))
+                                                       sol, delay_s, source,
+                                                       learner_off=(
+                                                           learner_feed
+                                                           and self._aim_learner is None)))
             self.get_logger().debug(msg)
         else:
             if not all(math.isfinite(v) for v in (x_g, y_g, z_g)):
@@ -1221,7 +1273,7 @@ class BallButlerNode(Node):
 
     def _throw_summary(self, req, x_g, y_g, z_g, target_id,
                        x_l, y_l, x_cmd, y_cmd, sol, delay_s,
-                       source: str = '') -> str:
+                       source: str = '', learner_off: bool = False) -> str:
         """The ONE operator line for an accepted throw / aim (log text only)."""
         name = target_id or f'({x_g:.0f}, {y_g:.0f}, {z_g:.0f}) mm'
         dx, dy = x_cmd - x_l, y_cmd - y_l
@@ -1229,6 +1281,8 @@ class BallButlerNode(Node):
         if source and (abs(dx) > 0.5 or abs(dy) > 0.5):
             what = 'aim learner' if source == 'learner' else 'aim correction'
             corr = f' · {what} ({dx:+.0f}, {dy:+.0f}) mm'
+        if learner_off:
+            corr += ' · aim learner OFF'
         if req.aim_only:
             return (f'Aiming at {name}: yaw {math.degrees(sol.yaw_rad):.1f}°, '
                     f'pitch {math.degrees(sol.pitch_rad):.1f}°{corr}')
