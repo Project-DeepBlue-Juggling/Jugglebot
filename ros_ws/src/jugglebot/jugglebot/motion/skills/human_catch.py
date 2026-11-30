@@ -134,6 +134,12 @@ TO_RETURNING = 'RETURNING'
 TO_WAITING = 'WAITING'
 END_ATTEMPT = 'END_ATTEMPT'
 
+#: The executor's ``resend_pos_tol_mm`` default: a revision closer than this
+#: to the held aim is not a re-aim ask (:meth:`HumanCatchPolicy.reaim_declined`
+#: logs only real asks).
+REAIM_ASK_TOL_MM = 10.0
+
+
 # -- cup states (the I-POSS-1 seam's vocabulary) ----------------------------
 
 CUP_EMPTY = 'EMPTY'
@@ -285,6 +291,19 @@ class HumanCatchPolicy:
         966 mm/s), so the default stays 0 until a rehearsal bag decides it.
         Human Throws only: the Ball Butler and robot-Throw Fits never pass
         through this policy.
+    :param reaim_min_lead_s: the shortest lead (landing time less now) at
+        which a re-aim is still ASKED (default 0.49 s; 0 = no lead rule).
+        Below it :meth:`reaim_declined` says LEAD and the node keeps the
+        Catch's committed aim.  Evidence (2026-11-30, IDEA-16): 9 re-aims
+        refused LIMIT_JERK (244k-437k against 200,000 mm/s^3) and 1
+        REPLAN_WINDOW, all asked at lead 0.48-0.51 s; the sim cliff is the
+        lead, not the size (a 5 mm re-aim at 0.45 s: 331k, 85k at 0.55 s;
+        the installed window is lead - 0.05 - 0.225 s).  Declining here asks
+        nothing the install gate would not refuse anyway; no limit changes.
+    :param max_reaims_per_throw: INSTALLED re-aims a Throw may have (default
+        1; the node also caps the executor's ``resend_max_per_catch`` at
+        ``min(resend_max, this)``).  The second re-aim was refused 3 of 3
+        times on 2026-11-30.  A large value restores the earlier behaviour.
     """
 
     #: Rule G: this Pattern writes no Memory row (no Throw, no row).
@@ -307,7 +326,9 @@ class HumanCatchPolicy:
                  catch_plane_z_mm: float = 830.0,
                  workspace_half_mm: float = 150.0,
                  edge_aim_mm: float = 35.0,
-                 landing_drag_k: float = 0.0):
+                 landing_drag_k: float = 0.0,
+                 reaim_min_lead_s: float = 0.49,
+                 max_reaims_per_throw: int = 1):
         self.home_xy_mm = np.asarray(home_xy_mm, dtype=float)[:2].copy()
         self.first_lead_s = float(first_lead_s)
         self.plan_lead_s = float(plan_lead_s)
@@ -331,6 +352,8 @@ class HumanCatchPolicy:
             raise ValueError('workspace_half_mm must be > 0')
         self.edge_aim_mm = float(edge_aim_mm)
         self.landing_drag_k = float(landing_drag_k)
+        self.reaim_min_lead_s = float(reaim_min_lead_s)
+        self.max_reaims_per_throw = int(max_reaims_per_throw)
         if np.any(np.abs(self.home_xy_mm) > self.workspace_half_mm):
             raise ValueError('home_xy_mm %r is outside the +-%.0f mm cup '
                              'workspace' % (tuple(self.home_xy_mm),
@@ -338,13 +361,15 @@ class HumanCatchPolicy:
         for name in ('first_lead_s', 'max_fit_age_s', 'assoc_radius_mm',
                      'reaim_authority_mm', 'wait_radius_mm',
                      'wait_deadband_mm', 'clear_s', 'return_s',
-                     'edge_aim_mm', 'landing_drag_k'):
+                     'edge_aim_mm', 'landing_drag_k', 'reaim_min_lead_s'):
             v = getattr(self, name)
             if not (math.isfinite(v) and v >= 0.0):
                 raise ValueError('%s must be finite and >= 0, got %r'
                                  % (name, v))
         if self.mean_n < 1:
             raise ValueError('mean_n must be >= 1, got %r' % (mean_n,))
+        if self.max_reaims_per_throw < 0:
+            raise ValueError('max_reaims_per_throw must be >= 0')
         if self.resend_max < 0 or self.n_throws < 0:
             raise ValueError('resend_max and n_throws must be >= 0')
         if not self.nominal_apex_m * 1000.0 > self._plane_z_mm:
@@ -365,6 +390,9 @@ class HumanCatchPolicy:
         self._empty_since_s: Optional[float] = None
         #: bounded: an until-Stop Attempt must not grow it without limit
         self.declines: 'collections.deque' = collections.deque(maxlen=256)
+        #: key -> re-asks the rule declined (:meth:`reaim_declined`); bounded
+        self.reaims_declined: 'collections.OrderedDict' = (
+            collections.OrderedDict())
 
     # -- the rules ---------------------------------------------------------
 
@@ -488,6 +516,47 @@ class HumanCatchPolicy:
         vx, vy = (float(v) for v in evt.landing_vel_mm_s[:2])
         f = self.landing_drag_k * lead
         return dataclasses.replace(evt, landing_mm=(x - f * vx, y - f * vy, z))
+
+    def reaim_declined(self, evt: HumanThrowEvt, now_s: float,
+                       installed: int = 0, current: Optional[HumanThrowEvt]
+                       = None) -> Tuple[Optional[str], Optional[str]]:
+        """The re-aim rule (IDEA-16, 2026-12-01): ``(reason, log)`` -- the
+        reason is ``'COUNT'`` (``installed`` re-aims already reach
+        :attr:`max_reaims_per_throw`), ``'LEAD'`` (lead ``evt.landing_time_s
+        - now_s`` below :attr:`reaim_min_lead_s`) or None (ask as before).  A
+        declined ask is declined BEFORE the solve: the caller keeps the
+        Catch's committed aim (it does not call :meth:`reaim_target`), exactly
+        as a refused install leaves it.  The line, once per (key, reason), is
+        returned only when the ask is real: ``current`` (the aim the Catch
+        holds) is None or the revision differs from it by more than
+        :data:`REAIM_ASK_TOL_MM` on an axis, so the revisions that arrive
+        every Mocap frame after the window closes print nothing.  Pure apart
+        from the once-set and the per-key counter."""
+        lead = float(evt.landing_time_s) - float(now_s)
+        if int(installed) >= self.max_reaims_per_throw:
+            reason = 'COUNT'
+        elif lead < self.reaim_min_lead_s:
+            reason = 'LEAD'
+        else:
+            return None, None
+        if current is not None:
+            d = np.abs(np.asarray(evt.landing_mm, dtype=float)[:2]
+                       - np.asarray(current.landing_mm, dtype=float)[:2])
+            if float(np.max(d)) <= REAIM_ASK_TOL_MM:
+                return reason, None
+        if (evt.key, 'REAIM_' + reason) in self._logged:
+            return reason, None
+        self._logged.add((evt.key, 'REAIM_' + reason))
+        self.reaims_declined[evt.key] = self.reaims_declined.get(evt.key, 0) + 1
+        while len(self.reaims_declined) > 64:
+            self.reaims_declined.popitem(last=False)
+        return reason, (
+            'HUMAN-CATCH-REAIM-DECLINED %s id %d seq %d rev %d: lead %.3f s '
+            '(min %.3f s), installed %d of %d; the Catch keeps its committed '
+            'aim (logged once per Throw)'
+            % (reason, evt.key[0], evt.key[1], evt.revision, lead,
+               self.reaim_min_lead_s, int(installed),
+               self.max_reaims_per_throw))
 
     def reaim_target(self, evt: HumanThrowEvt, now_s: float
                      ) -> Tuple[HumanThrowEvt, Optional[str]]:

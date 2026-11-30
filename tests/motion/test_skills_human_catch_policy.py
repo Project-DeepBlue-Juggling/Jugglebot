@@ -749,3 +749,57 @@ def test_drag_k_on_a_reaim_uses_the_lead_left_and_vanishes_at_touch_down():
 def test_a_bad_drag_k_is_refused(k):
     with pytest.raises(ValueError):
         hc.HumanCatchPolicy(landing_drag_k=k)
+
+
+# -- the re-aim rule and the lob summary line (IDEA-16, 2026-12-01) -----------
+
+def test_reaim_rule_defaults_and_validation():
+    p = _waiting()
+    assert p.reaim_min_lead_s == 0.49 and p.max_reaims_per_throw == 1
+    with pytest.raises(ValueError):
+        hc.HumanCatchPolicy(home_xy_mm=HOME, reaim_min_lead_s=-0.1)
+    with pytest.raises(ValueError):
+        hc.HumanCatchPolicy(home_xy_mm=HOME, max_reaims_per_throw=-1)
+
+
+def test_a_reaim_ask_below_the_min_lead_is_declined_once_with_a_line():
+    p = _waiting()
+    cur = _lob(-20.0, 30.0, 0.6)
+    p.on_event(cur, now_s=0.0)
+    ask = _lob(-5.0, 30.0, 0.6, rev=1)                      # 15 mm move
+    reason, line = p.reaim_declined(ask, 0.15)              # lead 0.45 s
+    assert reason == 'LEAD'
+    assert line.startswith('HUMAN-CATCH-REAIM-DECLINED LEAD id 1 seq 0 rev 1: lead 0.450 s')
+    again = p.reaim_declined(_lob(-4.0, 30.0, 0.6, rev=2), 0.16, 0, cur)
+    assert again == ('LEAD', None)                          # once per Throw
+    assert p.reaims_declined[(1, 0)] == 1
+
+
+def test_a_decline_for_a_move_inside_the_ask_tolerance_prints_nothing():
+    p = _waiting()
+    cur = _lob(-20.0, 30.0, 0.6)
+    p.on_event(cur, now_s=0.0)
+    assert p.reaim_declined(_lob(-15.0, 30.0, 0.6, rev=1), 0.2, 0, cur) \
+        == ('LEAD', None)
+    assert (1, 0) not in p.reaims_declined
+
+
+def test_a_reaim_ask_at_or_above_the_min_lead_is_not_declined():
+    p = _waiting()
+    assert p.reaim_declined(_lob(-5.0, 30.0, 0.6, rev=1), 0.06) == (None, None)
+    assert p.reaim_declined(_lob(-5.0, 30.0, 0.6, rev=1), 0.0) == (None, None)
+
+
+def test_a_second_reaim_is_declined_by_count_and_count_wins_over_lead():
+    p = _waiting()
+    reason, line = p.reaim_declined(_lob(-5.0, 30.0, 0.9, rev=1), 0.0, 1)
+    assert reason == 'COUNT' and 'installed 1 of 1' in line
+    assert p.reaim_declined(_lob(-5.0, 30.0, 0.6, rev=1), 0.5, 1)[0] == 'COUNT'
+
+
+def test_the_rule_off_restores_the_old_behaviour():
+    p = _waiting(reaim_min_lead_s=0.0, max_reaims_per_throw=10 ** 6)
+    for installed in (0, 1, 2, 5):
+        for now in (0.0, 0.3, 0.59):
+            assert p.reaim_declined(_lob(-5.0, 30.0, 0.6, rev=1), now,
+                                    installed) == (None, None)

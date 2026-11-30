@@ -210,7 +210,8 @@ def test_parameters_default_from_the_policy_and_a_bad_one_refuses():
                  'assoc_radius_mm', 'reaim_authority_mm', 'resend_max',
                  'mean_n', 'wait_radius_mm', 'wait_deadband_mm', 'clear_s',
                  'return_s', 'nominal_apex_m', 'edge_aim_mm',
-                 'landing_drag_k'):
+                 'landing_drag_k', 'reaim_min_lead_s',
+                 'max_reaims_per_throw'):
         assert getattr(pol, name) == getattr(ref, name), name
         assert ('human_catch_' + name) in node._params
     assert tuple(pol.home_xy_mm) == tuple(ref.home_xy_mm)
@@ -301,6 +302,57 @@ def test_a_refinement_re_aims_and_a_late_one_adds_nothing():
     assert len(_catches(client)) == 2             # frozen: no late re-aim
     assert sum('a later revision of the claimed Throw' in t
                for t in _texts(log)) <= 1
+
+
+# -- the re-aim rule and the lob summary line (IDEA-16, 2026-12-01) ---------
+
+def test_a_reaim_asked_under_the_min_lead_is_declined_before_the_solve():
+    node, client, clock, _cup = _hc_node()
+    _start(node, clock)
+    t_land = clock.t + 0.60
+    _plan_one(node, clock, client, lead=0.60, x=-50.0)
+    log = _lines(node)
+    clock.t += 0.15                                    # lead 0.45 s < 0.49
+    _event(node, clock, lead=t_land - clock.t, x=-25.0, rev=1)
+    _tick(node, clock, clock.t + 0.03)
+    assert len(_catches(client)) == 1                  # no solve, no install
+    assert _ctx(node).latest.revision == 0             # the committed aim stands
+    assert node._human_tracker(0).pos_mm[0] == pytest.approx(-50.0)
+    dec = [t for t in _texts(log) if 'HUMAN-CATCH-REAIM-DECLINED' in t]
+    assert len(dec) == 1 and 'DECLINED LEAD id 7 seq 0 rev 1' in dec[0]
+
+
+def test_the_rule_off_the_same_early_reaim_is_installed_as_before():
+    node, client, clock, _cup = _hc_node()
+    node._params['human_catch_reaim_min_lead_s'] = 0.0
+    node._params['human_catch_max_reaims_per_throw'] = 100
+    _start(node, clock)
+    t_land = clock.t + 0.60
+    _plan_one(node, clock, client, lead=0.60, x=-50.0)
+    log = _lines(node)
+    clock.t += 0.15
+    _event(node, clock, lead=t_land - clock.t, x=-25.0, rev=1)
+    _tick(node, clock, clock.t + 0.03)
+    assert len(_catches(client)) == 2
+    assert not any('REAIM-DECLINED' in t for t in _texts(log))
+
+
+def test_a_second_reaim_is_declined_by_count():
+    node, client, clock, _cup = _hc_node()
+    _start(node, clock)
+    t_land = clock.t + 0.60
+    _plan_one(node, clock, client, lead=0.60, x=-50.0)
+    clock.t += 0.03
+    _event(node, clock, lead=t_land - clock.t, x=-25.0, rev=1)
+    _tick(node, clock, clock.t + 0.03)
+    assert len(_catches(client)) == 2                  # the one re-aim
+    log = _lines(node)
+    _event(node, clock, lead=t_land - clock.t, x=10.0, rev=2)
+    _tick(node, clock, clock.t + 0.03)
+    assert len(_catches(client)) == 2
+    dec = [t for t in _texts(log) if 'HUMAN-CATCH-REAIM-DECLINED' in t]
+    assert len(dec) == 1 and 'DECLINED COUNT' in dec[0]
+    assert 'installed 1 of 1' in dec[0]
 
 
 # -- the edge aim (owner, 2026-11-27, plan P3) -------------------------------

@@ -679,7 +679,8 @@ _HC_PARAM_NAMES = ('first_lead_s', 'plan_lead_s', 'max_fit_age_s',
                    'assoc_radius_mm', 'reaim_authority_mm', 'resend_max',
                    'mean_n', 'wait_radius_mm', 'wait_deadband_mm', 'clear_s',
                    'return_s', 'nominal_apex_m', 'edge_aim_mm',
-                   'landing_drag_k')
+                   'landing_drag_k', 'reaim_min_lead_s',
+                   'max_reaims_per_throw')
 _HC_DEFAULTS = {name: p.default for name, p in
                 inspect.signature(hcp.HumanCatchPolicy).parameters.items()}
 #: The code a `human_catch` Attempt ends with when its RETURNING REST cannot
@@ -6727,6 +6728,7 @@ class SkillNode(Node):
               for name in _HC_PARAM_NAMES}
         kw['resend_max'] = int(kw['resend_max'])
         kw['mean_n'] = int(kw['mean_n'])
+        kw['max_reaims_per_throw'] = int(kw['max_reaims_per_throw'])
         home = (float(self.get_parameter('human_catch_home_x_mm').value),
                 float(self.get_parameter('human_catch_home_y_mm').value))
         return hcp.HumanCatchPolicy(home_xy_mm=home, n_throws=int(n_throws),
@@ -6744,7 +6746,11 @@ class SkillNode(Node):
             catch_aim_source=self._catch_aim_source(),
             planner_mode=self._planner_mode(),
             carry_zvd=self._carry_zvd(),
-            resend_max_per_catch=int(policy.resend_max),
+            # the re-aim count rule (IDEA-16): the executor's own CAP-SPENT
+            # decline is the exact enforcement, the policy's COUNT line the
+            # visible one
+            resend_max_per_catch=min(int(policy.resend_max),
+                                     int(policy.max_reaims_per_throw)),
             learner=None, on_experience=None,
             lateral_authority_m=float(policy.reaim_authority_mm) / 1000.0,
             catch_outward_authority_m=None, catch_inward_authority_m=None,
@@ -6888,8 +6894,16 @@ class SkillNode(Node):
             if (ctx.latest is not None and evt.key == ctx.key
                     and evt.revision > ctx.latest.revision):
                 # the live CATCH re-aims on it, through the SAME edge-aim
-                # rule as its first plan (the policy's `edge_aim`)
-                ctx.latest, edge_line = ctx.policy.reaim_target(evt, now)
+                # rule as its first plan (the policy's `edge_aim`), unless
+                # the re-aim rule declines the ask before the solve (lead
+                # under `reaim_min_lead_s` or the Throw's re-aim spent): the
+                # Catch then keeps the aim it holds, as after a refused
+                # install; the revision still counts as the latest Fit.
+                installed, _solved = self._hc_reaim_counts(ctx.executor)
+                reason, edge_line = ctx.policy.reaim_declined(
+                    evt, now, installed, ctx.latest)
+                if reason is None:
+                    ctx.latest, edge_line = ctx.policy.reaim_target(evt, now)
             d = ctx.policy.on_event(evt, now)
             if d.kind == hcp.PLAN:
                 ctx.plan_due = d
@@ -6897,6 +6911,13 @@ class SkillNode(Node):
             self.get_logger().info(edge_line)
         if d.log:
             self.get_logger().info(d.log)
+
+    @staticmethod
+    def _hc_reaim_counts(executor) -> Tuple[int, int]:
+        """``(installed, solved)`` re-aims of a per-Throw CATCH executor: its
+        install results after the first (the plan), accepted and all."""
+        rs = list(getattr(executor, 'results', None) or [])[1:]
+        return sum(1 for r in rs if bool(r[2].accepted)), len(rs)
 
     def _hc_plan(self, ctx, d, now: float) -> List[str]:
         """Compile and swap in the per-Throw CATCH for PLAN decision ``d``
