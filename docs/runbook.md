@@ -89,4 +89,4 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
 ## Questions a Sitting can answer
 
-- TKT-118 BUG-170: Columns refused NO_ADMISSIBLE_COMMAND at 92 to 96 % of the Leg acceleration limit: MARGIN_FRAC 0.94, a 5800 limit, fly more Attempts first, or price the Mocap frame change? (parent BUG-170)
+- none
