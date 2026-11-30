@@ -3363,7 +3363,8 @@ class SkillNode(Node):
                 self._end_label() or 'attempt', end_code,
                 '' if message == end_code else message, self._goal_reports,
                 fed=self._attempt_fed,
-                missed_catches=int(self._goal_missed_catches))
+                missed_catches=int(self._goal_missed_catches),
+                human_tally=self._human_tally())
             self._log_at(severity, text)
 
     def _check_reload_timeout(self) -> None:
@@ -4246,6 +4247,14 @@ class SkillNode(Node):
             self._goal_reports.append(report)
             self._goal_outcome_lines.append(text)
 
+    def _human_tally(self):
+        """``(claimed, caught)`` human Throws for a ``human_catch`` goal's end
+        line (BUG-169), else ``None``: the Throws are a person's, booked on
+        their own, so the generic Feed tally would read ``0/0``."""
+        if self._end_label() != 'human_catch':
+            return None
+        return (int(self._goal_human_claimed), int(self._goal_human_caught))
+
     def _end_label(self) -> str:
         """The label an END line prints (BUG-77): the bare pattern, so a
         search for `<pattern> ENDED` finds a goal a Feed entered too; the
@@ -4281,7 +4290,8 @@ class SkillNode(Node):
         severity, text = rp.end_line(
             self._end_label() or 'attempt', ended, '', self._goal_reports,
             fed=self._attempt_fed,
-            missed_catches=int(self._goal_missed_catches))
+            missed_catches=int(self._goal_missed_catches),
+            human_tally=self._human_tally())
         self._log_at(severity, text)
 
     def _log_attempt_end(self, executor) -> None:
@@ -4309,7 +4319,8 @@ class SkillNode(Node):
             final_catch_unverifiable=isinstance(
                 getattr(executor, 'final_catch_unverifiable', None), int),
             fed=self._attempt_fed,
-            missed_catches=int(self._goal_missed_catches))
+            missed_catches=int(self._goal_missed_catches),
+            human_tally=self._human_tally())
         self._log_at(severity, text)
 
     def _maybe_signal_goal_done(self) -> None:
@@ -6929,7 +6940,8 @@ class SkillNode(Node):
             self._end_label() or 'attempt', code,
             '' if message == code else message, self._goal_reports,
             fed=self._attempt_fed,
-            missed_catches=int(self._goal_missed_catches))
+            missed_catches=int(self._goal_missed_catches),
+            human_tally=self._human_tally())
         self._log_at(severity, text)
 
     def _hc_on_retire(self, executor) -> None:

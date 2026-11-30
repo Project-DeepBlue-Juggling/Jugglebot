@@ -8082,3 +8082,19 @@ def test_the_missed_ball_evidence_line_is_logged_at_info():
         'tracker last fit: NO FIT')
     assert not sn._tick_line_is_evidence('12.345 DISPATCH skill 7 CATCH')
     assert not sn._tick_line_is_evidence('12.345 END MISSED_CATCH skill 7')
+
+
+def test_human_catch_done_line_carries_the_human_tally_bug_169():
+    """A `human_catch` goal has no Feed ThrowReports: its done line used to
+    read `0/0 caught` ahead of the real `human_catch result:` line. It now
+    carries the goal's own human tally; other Patterns keep the generic one."""
+    node, _client = _node_with_client()
+    infos = []
+    node.get_logger().info = infos.append
+    node._attempt_label = 'human_catch'
+    node._goal_human_claimed, node._goal_human_caught = 15, 5
+    node._log_declined_end('')
+    node._attempt_label = 'columns'
+    node._log_declined_end('')
+    assert infos == ['human_catch done: 5/15 caught',
+                     'columns done: 0/0 caught'], infos
