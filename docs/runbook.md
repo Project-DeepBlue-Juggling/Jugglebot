@@ -11,27 +11,27 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
 | BUG-111 Hand SPINOUT at the Throw peak after a setpoint 12.6 ms late (2026-11-18) | 150 | level, armed, bb-fed | `sitting/emit-lead-1` | - |
-| BUG-122 Hand stays homed after its drive loses the position reference, so the next move rams the top stop | 5 | level | - | - |
-| BUG-160 Ball Butler's Feed of Ball 2 lands 25-29 mm short of its announced landing in Columns | 90 | level, armed, bb-fed | - | - |
-| BUG-163 A Catch re-aim that passes every Leg limit can lift a Leg off the Base: the gate checks along-Leg motion, not the load at the Base joint | 15 | level, armed, bb-fed | - | - |
+| BUG-122 Hand stays homed after its drive loses the position reference, so the next move rams the top stop | 5 | level | - | 2026-11-30-robot |
+| BUG-160 Ball Butler's Feed of Ball 2 lands 25-29 mm short of its announced landing in Columns | 90 | level, armed, bb-fed | - | 2026-11-30-robot |
+| BUG-163 A Catch re-aim that passes every Leg limit can lift a Leg off the Base: the gate checks along-Leg motion, not the load at the Base joint | 15 | level, armed, bb-fed | - | 2026-11-30-robot |
 | BUG-58 Firmware scheduler STOPs a streamed lane while frames arrive on time and the host stream is clean: LANE_REFUSED ends, cause unseen | 40 | armed | - | - |
-| BUG-78 Two-ball Columns runs end on a missed Catch of Ball 2 with no collision: 13 of 23 ends, mean run 22 Throws | 15 | level, armed, bb-fed | - | - |
+| BUG-78 Two-ball Columns runs end on a missed Catch of Ball 2 with no collision: 13 of 23 ends, mean run 22 Throws | 15 | level, armed, bb-fed | - | 2026-11-30-robot |
 | BUG-89 teensy_bridge_node forwards only the newest waiting knot; harmless at emit lead 0, but the cover has 7-14 ms of margin against a stall | 40 | level, armed, bb-fed | - | - |
 | FEAT-31 Solver worker on SCHED_FIFO: take the CATCH solve out of the fair-share queue (wall ~= CPU at any box load) | 30 | level, armed, bb-fed | `night-shift/2026-11-29-FEAT-31` | - |
 | FEAT-32 Pre-release hold rung: release from a moving Platform (hold 0.100 → 0) | 45 | armed, bb-fed, bridge-cycled | - | - |
 | FEAT-39 P4 ramp Sitting: Columns canary at 600 / 8000 and 20 A, then the one-ball oval dwell ladder 0.40 / 0.35 / 0.30 | 50 | level, armed, bb-fed, bridge-cycled | - | - |
-| FEAT-69 can-bridge FW 53: a Leg leaves Closed-loop only at Stow (I-FW-19) | 25 | level, bridge-cycled | - | - |
+| FEAT-69 can-bridge FW 53: a Leg leaves Closed-loop only at Stow (I-FW-19) | 25 | level, bridge-cycled | - | 2026-11-30-robot |
 | FEAT-72 Fly the stream forwarder A/B on FW 53 and name the bridge stall | 45 | level, armed, bb-fed | - | - |
 | BUG-140 Fresh REST rebases outside the band are uncapped (up to 1.0 s logged) and land off the knot grid | 10 | level, armed, bb-fed | `night-shift/2026-11-27-BUG-140` | - |
 | BUG-144 Juggle action feedback and status topics are in the bag record list but have never been recorded | 5 | level, armed, bridge-cycled | `night-shift/2026-11-26-BUG-144` | - |
 | BUG-146 Aimed Throw from a level rest is refused HAND_LIMIT_C2 past about 6.3 deg of release tilt | 15 | level, armed, bb-fed | `night-shift/2026-11-28-BUG-146` | - |
-| BUG-75 Catch re-aim refused INFEASIBLE on 8.4 % of Throws at the P2 Sitting, 15 of 69 on the turned pair | 20 | level, armed, bb-fed | - | - |
+| BUG-75 Catch re-aim refused INFEASIBLE on 8.4 % of Throws at the P2 Sitting, 15 of 69 on the turned pair | 20 | level, armed, bb-fed | - | 2026-11-30-robot |
 | BUG-95 A long REST can be refused SPLICE_TOO_LATE: the fresh decision and the Knot choice use different leads | 35 | level, bb-fed | - | - |
-| FEAT-27 Kinematic calibration acceptance: the flying frame check, and a Fit that assumes gravity along -z | 45 | level, armed, bb-fed | - | - |
+| FEAT-27 Kinematic calibration acceptance: the flying frame check, and a Fit that assumes gravity along -z | 45 | level, armed, bb-fed | - | 2026-11-30-robot |
 | FEAT-49 Arm a power capture with the fault trigger on the robot Hand to catch a BUG-57 fault | 60 | armed | - | - |
 | FEAT-50 Live warning when a marker dwells under the Hand | 10 | armed | - | - |
-| IDEA-12 JP-11 Rotating columns: the pair turns a few degrees every Beat | 60 | level, armed, bb-fed | - | - |
-| IDEA-16 JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them | 20 | level, armed | - | - |
+| IDEA-12 JP-11 Rotating columns: the pair turns a few degrees every Beat | 60 | level, armed, bb-fed | - | 2026-11-30-robot |
+| IDEA-16 JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them | 20 | level, armed | - | 2026-11-30-robot |
 | IDEA-27 Measure the Platform ring at Dwell 0.40 with the IMU | 15 | level, armed, bb-fed | - | - |
 
 ## Bench leg  (1 Item, 30 min)
