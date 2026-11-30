@@ -57,8 +57,8 @@ Two-ball Columns runs of 2026-11-06 mostly end on a smooth missed Catch of Ball 
   - Before arming, once the code change (default 15 mm, a refusal above it, Leg acceleration limit 5200 mm/s^2) is on main and built: do not set `catch_outward_authority_mm`; leave it at the default.
   - Before arming: `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'columns,apex_m=0.95,separation_mm=125,dwell_s=0.27'}"` and read the margins, including the line with the Catch re-aim at its limit.
   - Fly 8 Columns Attempts (Sep. 125, Apex 0.95, Dwell 0.27, Throws 21) at the default authority.
-- pass: no Leg base joint moves and no Attempt ends on a Leg guard latch; the debrief reads the realized Leg acceleration per Catch (bar: no planned Leg acceleration above 5200 mm/s^2 per installed Catch) and the Platform tilt (none above 3.5 deg).
-- record: the nomination margins, caught of thrown and the end code per Attempt, anything heard or seen at the Leg base joints.
+- pass: no Leg base joint moves and no Attempt ends on a Leg guard latch; the debrief reads the realized Leg acceleration per Catch (bar: no planned Leg acceleration above 5200 mm/s^2 per installed Catch) and the Platform tilt (none more than 3.5 deg above the planned receive hold, the angle the launch log prints as `hold tilt N deg`; reworded 2026-11-30, because the bare 3.5 deg bar fails by design under the 10 deg hold).
+- record: the nomination margins, caught of thrown and the end code per Attempt, what was heard or seen at the Leg base joints, written down even when nothing moved (the pass line cannot be judged without it).
 - minutes: 15
 
 ## Sitting result (2026-11-28 12:39)

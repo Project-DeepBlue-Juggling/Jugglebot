@@ -226,7 +226,7 @@ From TKT-113, option 1. A second re-aim with under 0.20 s between its splice and
   - The same at Angle 45, 2 Attempts.
   - Afterwards `ros2 param set /skill_node columns_angle_deg 0`.
   - After the Sitting: `python tools/probes/late_reaim/second_reaim_window.py --since <date>` and `grep -c "RESEND-SKIPPED SECOND-WINDOW" <launch.log>`.
-- pass: at least one `RESEND-SKIPPED SECOND-WINDOW` line, the probe's two "declined by the fence" counts for the day are both 0 (or only asks within 1 ms of 0.200 s, the log's rounding), and no MISSED Catch follows a SECOND-WINDOW line.
+- pass: at least one `RESEND-SKIPPED SECOND-WINDOW` line, the probe's two "declined by the fence" counts for the day are both 0 (or only asks within 1 ms of 0.200 s, the log's rounding), and no Catch is MISSED because its second re-aim was fenced: for every MISSED Catch that follows a SECOND-WINDOW line, the debrief compares the fenced ask with that Throw's landing error, and a Throw that missed by more than the fenced ask plus the Catch authority was not lost to the fence (reworded 2026-11-30; the old clause counted every miss after a fenced ask).
 - record: Catches of Throws per Attempt; the count of SECOND-WINDOW lines; the probe's table for the day; every RESEND-REFUSED line that is a second re-aim, with its code.
 - minutes: 20
 
