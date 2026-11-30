@@ -29,5 +29,7 @@ Gate condition (h) for any mapkit branch reads this suite, so a Night Shift bran
 
 ## Findings (2026-12-01)
 
-Not reproduced by the Night Shift at app HEAD 19fa7c9: the two drawer test files passed 17 of 17 alone and 17 of 17 with eight busy-loop processes beside them (slowest test 1.3 s); the full frontend suite passed 390 with 1 skipped and the typecheck was clean; the same HEAD's app suite log from the FEAT-63 night shows 390 passed. No recent commit touches the drawer code. Likely cause, unconfirmed: the tests chain several async steps of 0.3 to 1.3 s each under testing-library's 1000 ms `waitFor` default, so a heavily loaded box times one out. Candidate fix, not landed: `configure({ asyncUtilTimeout: 5000 })` in `frontend/src/setupTests.ts`. If it fails again, note the load average and which wait timed out.
-
+- Not reproduced by the Night Shift at app HEAD 19fa7c9: the two drawer test files passed 17 of 17 alone, and 17 of 17 beside eight busy-loop processes (slowest test 1.3 s).
+- The full frontend suite passed 390 with 1 skipped and the typecheck was clean; the same HEAD's app suite log from the FEAT-63 night also shows 390 passed. No recent commit touches the drawer code.
+- Likely cause, unconfirmed: the tests chain async steps of 0.3 to 1.3 s each under testing-library's 1000 ms `waitFor` default, so a heavily loaded box can time one out.
+- Candidate fix, not landed: `configure({ asyncUtilTimeout: 5000 })` in `frontend/src/setupTests.ts`. If it fails again, note the load average and which wait timed out.
