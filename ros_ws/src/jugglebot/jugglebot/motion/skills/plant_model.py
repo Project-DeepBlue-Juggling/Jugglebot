@@ -144,9 +144,9 @@ LATERAL_RECOVERY_RUN = 5
 #: lateral gate's own width, ``PlantModelConfig.inlier_lateral_m`` (100 mm), so a candidate agrees
 #: with the run when it would pass the lateral gate of a law centred on the run's mean. Why that
 #: width: rows at one consistent offset scatter about their mean with the 20 mm shot noise per axis
-#: (a candidate's distance to the mean of k earlier rows has sd 20 sqrt(1 + 1/k) <= 28 mm, so a
-#: genuine run breaks with probability < 1e-3 per row, a Gaussian estimate, not measured), while a lone outlier (a tracker glitch,
-#: the 300 mm lateral row of ``test_a_300_mm_lateral_outlier_is_rejected_and_counted``) has no
+#: (a candidate's distance to the mean of k earlier rows has sd 20 sqrt(1 + 1/k) <= 28 mm, so by a
+#: Gaussian estimate, not a measurement, a genuine run breaks with probability < 1e-3 per row),
+#: while a lone outlier (a tracker glitch, the 300 mm lateral row of ``test_a_300_mm_lateral_outlier_is_rejected_and_counted``) has no
 #: four neighbours within 100 mm of it in a row. Kept a module constant (not config) beside the
 #: gate it qualifies; it does not follow a changed ``inlier_lateral_m`` on its own.
 LATERAL_RECOVERY_AGREE_M = 0.100

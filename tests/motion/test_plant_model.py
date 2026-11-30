@@ -787,7 +787,8 @@ CARRIED_SITE = -0.075
 
 
 def _warm_free_cup(seed=31):
-    """A warm free_cup kind (300 Columns rows, K 1.08, offset +5/-5 mm) and a cold carried kind."""
+    """A warm free_cup kind (300 Columns rows, K 1.08, offset +5/-5 mm) and a cold carried kind (n=0 carried rows:
+    the carried kind stays cold)."""
     m, _acc = _cold_carried(0.0, seed, n=0)
     return m
 
@@ -801,7 +802,7 @@ def _carried(m, off_x, apex_ratio=1.08, off_y=0.004, kind='carried', site_x=CARR
 def test_bug153_a_warm_kind_fed_one_wild_row_is_unchanged():
     """A warm kind: one 300 mm wild row is rejected and the normal rows after it give BIT-IDENTICAL
     parameters to the same rows without the wild one (the next accepted row resets the run, so a
-    lone outlier never contributes). Five consecutive wild rows that disagree with each other
+    lone outlier never contributes). Eight consecutive wild rows that disagree with each other
     (alternating +-300 mm) never recover either."""
     rng = np.random.default_rng(2)
     a = _converged(rng)

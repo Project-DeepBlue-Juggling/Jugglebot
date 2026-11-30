@@ -1,5 +1,5 @@
 ---
-title: "Plant model: run-length recovery of the lateral gate, so a cold release kind learns an offset past the 100 mm gate (BUG-153, owner option 1 in TKT-102)"
+title: "Plant model: run-length recovery of the lateral gate, so a cold release kind learns an offset past the 100 mm lateral gate, about 130 mm off its prior in practice (BUG-153, owner option 1 in TKT-102)"
 type: bugfix
 date: 2026-11-29
 status: complete
