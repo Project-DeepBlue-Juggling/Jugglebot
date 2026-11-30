@@ -83,11 +83,26 @@ def test_imu_charts_load_the_span_markers_per_capture_and_every_chart_draws_them
 def test_no_capture_selected_scans_the_whole_recording_so_future_markers_still_draw():
     # BUG-150 (owner answer TKT-108): with no IMU capture selected the span list covers the whole replay range, so an
     # event later than the playhead but inside an ODrive chart's visible window is in the one query both paint and hit-test use.
+    # A source scan, not the harness: the fallback hangs on the capture selection, which needs a page (the DOM select and the
+    # capture list), and the node harness drives only the store and the scanner.
     imu = (JS / "imu-charts.js").read_text()
     body = imu[imu.index("function syncSpanMarkers() {"):imu.index("function resetSelection() {")]
     assert "const wholeRec = !capStem && mode === 'replay' && replayRange ? replayRange : null;" in body
+    # the whole-recording span has its own key, so selecting and then clearing a capture rescans instead of matching a stem
+    assert "const stem = capStem || (wholeRec ? '\\u0000recording:' + wholeRec.t0 + ':' + wholeRec.t1 : null);" in body
     assert "scanBallEvents(src, t0, t1," in body and "wholeRec.t0" in body and "wholeRec.t1" in body
     assert "if (!stem) return;" in body               # live mode (no replayRange) still clears and scans nothing
+
+
+def test_a_scan_with_no_replay_source_yet_retries_at_the_next_replay_state():
+    # BUG-150 audit: a replay state can arrive before the replay source is set; onReplayState returns early on an unchanged
+    # range, so without the retry flag the span markers would stay empty until the selection changed.
+    imu = (JS / "imu-charts.js").read_text()
+    body = imu[imu.index("function syncSpanMarkers() {"):imu.index("function resetSelection() {")]
+    assert "if (!src) { spanStem = null; spanAwaitSource = true; return; }" in body
+    assert body.index("spanAwaitSource = false;") < body.index("if (!src)")   # a scan that starts clears the flag
+    state = imu[imu.index("function onReplayState(s) {"):imu.index("function syncSpanMarkers() {")]
+    assert "if (same) { if (spanAwaitSource) syncSpanMarkers(); return; }" in state
 
 
 def test_whole_recording_span_returns_a_marker_later_than_the_playhead(out):

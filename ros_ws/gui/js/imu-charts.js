@@ -62,6 +62,7 @@ let dataToken = 0;
 let replayModeRef = null;                    // the replay mode singleton (its source() feeds the span-marker scan)
 let spanStem = null;                         // capture stem whose Throw / Catch markers are loaded (or loading)
 let spanToken = 0;
+let spanAwaitSource = false;                 // the last span scan found no replay source yet: retry at the next replay state
 let lastStatus = null;
 let lastStatusAt = 0;
 let pollTimer = null;
@@ -311,7 +312,7 @@ function onReplayState(s) {
     if (!s) return;
     if (s.mode === 'REPLAY' && s.range && Number.isFinite(s.range.t0) && Number.isFinite(s.range.t1)) {
         const same = mode === 'replay' && replayRange && replayRange.t0 === s.range.t0 && replayRange.t1 === s.range.t1;
-        if (same) return;
+        if (same) { if (spanAwaitSource) syncSpanMarkers(); return; }   // BUG-150: the span scan waited on the source
         mode = 'replay';
         replayRange = { t0: s.range.t0, t1: s.range.t1 };
         resetSelection();
@@ -342,12 +343,15 @@ function syncSpanMarkers() {
     const stem = capStem || (wholeRec ? '\u0000recording:' + wholeRec.t0 + ':' + wholeRec.t1 : null);
     if (stem === spanStem) return;
     spanStem = stem;
+    spanAwaitSource = false;
     const my = ++spanToken;
     setSpanEvents([]);
     if (!stem) return;
     let src = null;
     try { src = replayModeRef && typeof replayModeRef.source === 'function' ? replayModeRef.source() : null; } catch { src = null; }
-    if (!src) { spanStem = null; return; }
+    // No source yet (a replay state can arrive before the source is set): retry at the next replay state (onReplayState),
+    // which would otherwise return early on an unchanged range and leave the span markers empty until a selection change.
+    if (!src) { spanStem = null; spanAwaitSource = true; return; }
     const t0 = capStem ? c.t_start : wholeRec.t0;
     const t1 = capStem ? c.t_end : wholeRec.t1;
     scanBallEvents(src, t0, t1, { isCancelled: () => my !== spanToken }).then((evs) => {
