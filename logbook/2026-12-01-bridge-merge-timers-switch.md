@@ -19,7 +19,7 @@ subsystem: [can-bridge, tooling]
 tags: [bug-58, feat-72, gil, bridge-stall, executor]
 ---
 
-**What.** A launch argument and node parameter `bridge_merge_timers` (default false). Off, `_default_group_timer` is `self.create_timer(period, callback)` and the node creates main's 22 timers in main's order (pinned literally, with `gc_probe` off and on).
+**What.** A launch argument and node parameter `bridge_merge_timers` (default false). Off, `_default_group_timer` is `self.create_timer(period, callback)` and the node creates main's 23 timers in main's order (pinned literally, with `gc_probe` off and on).
 
 On, the 19 static default-group timers register with `jugglebot.timer_merge.TimerMerge` (pure Python) and one timer per distinct period is built after `_health_check`: three `RateDispatch` timers (100 Hz x6, 10 Hz x4, 1 Hz x7, members in main's order) and plain timers for the lone periods (Hand fan 0.25 s, BB ODrive 0.5 s). Timers in their own callback groups (IMU, Wave intent, the two version polls) are untouched. One INFO line names the merge.
 
