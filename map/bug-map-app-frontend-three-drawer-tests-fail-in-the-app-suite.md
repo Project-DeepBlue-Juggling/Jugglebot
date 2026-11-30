@@ -26,3 +26,8 @@ Found 2026-12-01 running tools/night_shift_app_suite.sh against ~/night-shift/ju
 - DrawerIds.test.tsx: '?item=IDEA-12 (and idea12, 12) opens the drawer, whose header shows the ID' (no data-testid short-id).
 
 Gate condition (h) for any mapkit branch reads this suite, so a Night Shift branch that touches mapkit would be held on it. Not diagnosed: a real drawer regression, or a test that depends on timing.
+
+## Findings (2026-12-01)
+
+Not reproduced by the Night Shift at app HEAD 19fa7c9: the two drawer test files passed 17 of 17 alone and 17 of 17 with eight busy-loop processes beside them (slowest test 1.3 s); the full frontend suite passed 390 with 1 skipped and the typecheck was clean; the same HEAD's app suite log from the FEAT-63 night shows 390 passed. No recent commit touches the drawer code. Likely cause, unconfirmed: the tests chain several async steps of 0.3 to 1.3 s each under testing-library's 1000 ms `waitFor` default, so a heavily loaded box times one out. Candidate fix, not landed: `configure({ asyncUtilTimeout: 5000 })` in `frontend/src/setupTests.ts`. If it fails again, note the load average and which wait timed out.
+
