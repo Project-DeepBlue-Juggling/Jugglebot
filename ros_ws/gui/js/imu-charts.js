@@ -337,8 +337,6 @@ function onReplayState(s) {
 function syncSpanMarkers() {
     const c = mode === 'replay' ? selectedCapture() : null;
     const capStem = c && c.wall_ok !== false ? c.stem : null;
-    // BUG-150 (owner answer TKT-108): with no capture selected the span is the WHOLE recording, so the ODrive charts still
-    // show every Throw / Catch in their visible window, past or future of the playhead.
     const wholeRec = !capStem && mode === 'replay' && replayRange ? replayRange : null;
     const stem = capStem || (wholeRec ? '\u0000recording:' + wholeRec.t0 + ':' + wholeRec.t1 : null);
     if (stem === spanStem) return;
