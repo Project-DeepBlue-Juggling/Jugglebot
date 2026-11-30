@@ -75,6 +75,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 - FEAT-40 [Robot] Install the host hold within one tick of a firmware scheduler STOP so a guard latch becomes a recoverable LANE_REFUSED: no ## Sitting section
 - FEAT-57 [Robot] Archive the SpaceMouse follower under a tag: no ## Sitting section
 - FEAT-64 [Robot] Can-bridge FW 50 exports the per-axis encoder sample age: no ## Sitting section
+- FEAT-74 [Robot] A Cup solver in the tilted frame, so a human Throw can be Caught with the Platform tilted toward the thrower: no ## Sitting section
 - IDEA-13 [Robot] JP-13 Rising and sinking columns: the whole Pattern rides the Platform in z: no ## Sitting section
 - IDEA-14 [Robot] JP-14 Centre and orbit: Ball 1 in a column, Ball 2 on a circle of radius 100 mm: no ## Sitting section
 - IDEA-15 [Robot] JP-15 Over the top: Ball 1 straight up, Ball 2 arcs over it (needs P4): no ## Sitting section
@@ -84,6 +85,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 - IDEA-26 [Robot] Platform IMU residue: unflown checks and the unmeasured lever arm: no ## Sitting section
 - IDEA-28 [Robot] Measure QTM's true latency with a physical edge seen by QTM and the bridge: no ## Sitting section
 - IDEA-31 [Robot] The oval on the shared Memory: compile the oval on compile_beats, then fly it on plant jugglebot: no ## Sitting section
+- IDEA-32 [Robot] Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate: no ## Sitting section
 
 ## Questions a Sitting can answer
 

@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-11-30T13:33:41Z'
+updated: '2026-11-30T14:15:13Z'
 owners: []
 priority: medium
 effort: xl
@@ -20,6 +20,7 @@ links:
 - logbook/2026-11-20-sitting-debrief.md
 - logbook/2026-11-30-sitting-debrief.md
 - logbook/2026-11-30-human-catch-fit-and-pretilt.md
+- logbook/2026-11-30-human-catch-reaim-rule.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 night_skip: sitting
 night_skip_on: '2026-11-28'
@@ -172,3 +173,5 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-11-30: A larger reach box admits at most 4 to 5 of the 11 refused lobs (owner decision).
 - 2026-12-01: (built 2026-12-01) sim/human_catch_gate.py replays the 27 recorded lobs through the install check and reproduces 10 of 11 live refusals and 15 of 16 installs. Policy parameter landing_drag_k, default 0: the lob lands short of the Fit by k x v_xy x lead (the analysis had the sign reversed); k fitted 0.013, 0.036 and 0.052 to 0.061 on three bags, so no default is chosen.
 - 2026-12-01: (2026-12-01) pre-tilt not built yet: with today's planner an 8 deg pre-tilt plans 0 of 17 lobs with the held-axis Catch (CATCH_AXIS) and 3 with only the touch-down attitude pinned (Leg jerk 204k to 295k mid-move); 4 deg pinned plans 11. It needs a Catch that holds a constant attitude from the wait pose through touch-down, and every goal exit must level the Platform before Stow.
+- 2026-12-01: (built 2026-12-01) re-aim rule: an ask under 0.49 s of lead, or after the Throw's one re-aim, is declined before the solve (0.53 would have declined the installed re-aim of lob 462, which was Caught; four installs in the sample). One HUMAN-CATCH-LOB summary line per lob.
+- 2026-12-01: (built 2026-12-01) constant-attitude Catch in the planner and sim gate only; no pre-tilt reaches the node (FEAT-74 holds the solver that would make a tilt free). The live Leg acceleration limit on 2026-11-30 was 5200 mm/s^2.
