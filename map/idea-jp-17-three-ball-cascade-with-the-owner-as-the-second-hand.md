@@ -143,7 +143,9 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 ## Sitting result (2026-11-30 22:03)
 
 - verdict: fail
-- notes: Started around 20:21. Went quite well! When the Platform starts tilting to receive the balls, this will be really good! (sheet 2026-11-30-robot, step 29) [derived: launch log 2026-11-30-19-47-17 (lines 17779-19147 and the result lines after each done line): goal 1 '5 of 15 human Throws caught, 0 missed, 10 not confirmed', goal 2 '7 of 15 caught, 7 missed, 1 not confirmed'; C is 5 and 7. Goal 1: 10 lobs refused SETTLE_SITE (landing 0.20 to 0.46 m out, outside the 0.150 m box), all 5 aimed lobs Caught. Goal 2: 14 aimed, 7 Caught. No phantom: all 30 claimed lobs are real flights in bag 2026-11-30_19-47-17.]
+- notes (split into bullets):
+  - Started around 20:21. Went quite well! When the Platform starts tilting to receive the balls, this will be really good! (sheet 2026-11-30-robot, step 29) [derived: launch log 2026-11-30-19-47-17 (lines 17779-19147 and the result lines after each done line): goal 1 '5 of 15 human Throws caught, 0 missed, 10 not confirmed', goal 2 '7 of 15 caught, 7 missed, 1 not confirmed'; C is 5 and 7.
+  - Goal 1: 10 lobs refused SETTLE_SITE (landing 0.20 to 0.46 m out, outside the 0.150 m box), all 5 aimed lobs Caught. Goal 2: 14 aimed, 7 Caught. No phantom: all 30 claimed lobs are real flights in bag 2026-11-30_19-47-17.]
 
 ## Progress
 

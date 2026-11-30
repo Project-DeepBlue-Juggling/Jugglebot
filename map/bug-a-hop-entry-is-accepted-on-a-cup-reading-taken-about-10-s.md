@@ -20,6 +20,8 @@ links:
 filed_by: claude
 ---
 
-Sitting of 2026-11-30, launch 2 (~/.ros/log/2026-11-30-19-47-17-083322-jetson-3915016/launch.log, lines 16922-16950 and 17046-17077). Two columns_rotating goals chose the hop entry (Ball 1 held, thrown cross-site at the Feed) and ended REJECTED_NO_BALL at the THROW, 0/0. The Cup read SEATED when the goal was requested (skill_node.py _start_pattern_body, the _accept_cup_decision call), the Ball left the Cup 0.4 to 0.9 s later, and the goal was accepted about 10 s after the read (nomination and the Learner fit run in between). The ladder's refusal was right (Hand sensor held 0 for 12 s before it), but Ball Butler had already been asked for a Feed that could not be cancelled.
+Sitting of 2026-11-30, launch 2 (~/.ros/log/2026-11-30-19-47-17-083322-jetson-3915016/launch.log, lines 16922-16950 and 17046-17077). Two columns_rotating goals chose the hop entry (Ball 1 held, thrown cross-site at the Feed) and ended REJECTED_NO_BALL at the THROW, 0/0.
+
+The Cup read SEATED when the goal was requested (skill_node.py _start_pattern_body, the _accept_cup_decision call), the Ball left the Cup 0.4 to 0.9 s later, and the goal was accepted about 10 s after the read (nomination and the Learner fit run in between). The ladder's refusal was right (Hand sensor held 0 for 12 s before it), but Ball Butler had already been asked for a Feed that could not be cancelled.
 
 Fix direction: read the Cup again just before the first Feed request; if a THROW_FIRST Pattern no longer reads SEATED, refuse REJECTED_NO_BALL with nothing dispatched (or fall back to the two-feed entry). Why the Ball left the Cup is not known.

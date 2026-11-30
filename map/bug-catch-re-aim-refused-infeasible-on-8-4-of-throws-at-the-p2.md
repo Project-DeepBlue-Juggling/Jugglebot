@@ -226,14 +226,16 @@ From TKT-113, option 1. A second re-aim with under 0.20 s between its splice and
   - The same at Angle 45, 2 Attempts.
   - Afterwards `ros2 param set /skill_node columns_angle_deg 0`.
   - After the Sitting: `python tools/probes/late_reaim/second_reaim_window.py --since <date>` and `grep -c "RESEND-SKIPPED SECOND-WINDOW" <launch.log>`.
-- pass: at least one `RESEND-SKIPPED SECOND-WINDOW` line, the probe's two "declined by the fence" counts for the day are both 0 (or only asks within 1 ms of 0.200 s, the log's rounding), and no Catch is MISSED because its second re-aim was fenced: for every MISSED Catch that follows a SECOND-WINDOW line, the debrief compares the fenced ask with that Throw's landing error, and a Throw that missed by more than the fenced ask plus the Catch authority was not lost to the fence (reworded 2026-11-30; the old clause counted every miss after a fenced ask).
+- pass: at least one `RESEND-SKIPPED SECOND-WINDOW` line, the probe's two "declined by the fence" counts for the day are both 0 (or only asks within 1 ms of 0.200 s, the log's rounding), and no Catch is MISSED because its second re-aim was fenced: a MISSED Catch after a SECOND-WINDOW line counts only if its Throw's landing error is within the fenced ask plus the Catch authority (reworded 2026-11-30).
 - record: Catches of Throws per Attempt; the count of SECOND-WINDOW lines; the probe's table for the day; every RESEND-REFUSED line that is a second re-aim, with its code.
 - minutes: 20
 
 ## Sitting result (2026-11-30 22:03)
 
 - verdict: fail
-- notes: 1 - Ball-ball collision and a ball jammed under the hand 2 - Seemed a little wobbly, Ended by a messy (uncatchable) throw 3 - Ball-ball collision (sheet 2026-11-30-robot, step 23) [derived: Clauses 1 and 2 met: 18 SECOND-WINDOW lines on launch 2; tools/probes/late_reaim/second_reaim_window.py --since 2026-11-30 reports declined by the fence 0 installed, 0 refused. Clause 3 fails literally: 3 of the 18 fenced Catches were then missed (launch log 2026-11-30-19-47-17 lines 12442/12459, 13429/13464, 17370/17405). At step 23 Attempt 3 the missed Catch followed a Throw 176 mm off its landing, with a fenced ask of 16.8 mm, so the fence did not cause it.]
+- notes (split into bullets):
+  - 1 - Ball-ball collision and a ball jammed under the hand 2 - Seemed a little wobbly, Ended by a messy (uncatchable) throw 3 - Ball-ball collision (sheet 2026-11-30-robot, step 23) [derived: Clauses 1 and 2 met: 18 SECOND-WINDOW lines on launch 2; tools/probes/late_reaim/second_reaim_window.py --since 2026-11-30 reports declined by the fence 0 installed, 0 refused.
+  - Clause 3 fails literally: 3 of the 18 fenced Catches were then missed (launch log 2026-11-30-19-47-17 lines 12442/12459, 13429/13464, 17370/17405). At step 23 Attempt 3 the missed Catch followed a Throw 176 mm off its landing, with a fenced ask of 16.8 mm, so the fence did not cause it.]
 
 ## Progress
 
@@ -255,4 +257,5 @@ From TKT-113, option 1. A second re-aim with under 0.20 s between its splice and
 - 2026-11-27: Columns re-aims go through the BUMP path, whose declined lines carry no direction (29 SPLICE_TOO_LATE, 20 BUMP-WINDOW, 15 BUMP-LAUNCH declines on 2026-11-27). One missed Catch (14:02:50) was a 60 mm Throw error whose bump was declined at the launch bound (61.4 against 50 mm/s).
 - 2026-11-29: Owner asked on TKT-110 to send no second re-aim if the evidence agrees. It does not: over November's 120 launch logs 1,365 second re-aims were installed by re-solve and 430 refused, and 237 of the refused had under 0.20 s left after the splice (23 installed there). Nothing built; options in TKT-113.
 - 2026-11-29: TKT-113 answered (option 1): a second re-aim with under 0.20 s left after its splice is now declined before the solve (SECOND-WINDOW, I-CATCH-9). Replay on November's logs: 228 of 430 refused solves removed, 18 of 1,365 installed given up. On main; waits on a colcon build and the Sitting section above (detail below).
-- 2026-11-30: Failed at the Sitting of 2026-11-30 on the literal third clause: 18 SECOND-WINDOW lines, the probe's declined-by-the-fence counts 0 and 0, but 3 fenced Catches were then missed, one after a Throw 176 mm off its landing. Refused re-aims (38 in the launch, 3 to 15 mm each) never decided an end. Turned Columns: 0 of 5 Attempts completed at 90 deg, 0 of 3 at 45 deg. The third clause should be reworded to misses the fence caused.
+- 2026-11-30: Failed at the Sitting of 2026-11-30 on the literal third clause: 18 SECOND-WINDOW lines, the probe's declined-by-the-fence counts 0 and 0, but 3 fenced Catches were then missed, one after a Throw 176 mm off its landing. Refused re-aims (38 in the launch, 3 to 15 mm each) never decided an end. Turned Columns: 0 of 5 Attempts completed at 90 deg, 0 of 3 at 45 deg.
+- 2026-11-30: The third clause should be reworded to misses the fence caused.

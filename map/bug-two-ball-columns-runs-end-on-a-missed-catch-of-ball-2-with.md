@@ -118,7 +118,9 @@ Reading: leaning positive, not proven. Owner decision: try a larger value next (
 ## Sitting result (2026-11-30 22:03)
 
 - verdict: inconclusive
-- notes: (sheet 2026-11-30-robot, step 19) [derived: launch log 2026-11-30-19-47-17 lines 1423-5117: no Guard latch in the eight Attempts; 185 installed Catches, planned Leg acceleration at most 4758 mm/s^2 (91.5 % of 5200, line 5088). Two clauses cannot be judged: the Platform tilt reads 10.7 to 10.9 deg in every Attempt because of the planned 10 deg receive hold, so the 3.5 deg bar fails by design, and no Base joint observation was recorded for this step. Flown without BUG-160's refit: 4 of 8 Attempts were lost to Ball 2's Feed.]
+- notes (split into bullets):
+  - (sheet 2026-11-30-robot, step 19) [derived: launch log 2026-11-30-19-47-17 lines 1423-5117: no Guard latch in the eight Attempts; 185 installed Catches, planned Leg acceleration at most 4758 mm/s^2 (91.5 % of 5200, line 5088).
+  - Two clauses cannot be judged: the Platform tilt reads 10.7 to 10.9 deg in every Attempt because of the planned 10 deg receive hold, so the 3.5 deg bar fails by design, and no Base joint observation was recorded for this step. Flown without BUG-160's refit: 4 of 8 Attempts were lost to Ball 2's Feed.]
 
 ## Progress
 
@@ -134,4 +136,5 @@ Reading: leaning positive, not proven. Owner decision: try a larger value next (
 - 2026-11-28: Sitting step E5 of the learner-efficacy plan: the 15 mm outward authority trial flies at the next Sitting, after BUG-158's check; E1 (2026-11-27) shows landing scatter 14-17 mm per axis is a Hand floor, so the Catch must absorb it.
 - 2026-11-28: Trial at 15 mm flown 2026-11-28: 0 of 105 Landing Catches missed (leaning positive, 8 Attempts, Learner confound); clamp still binding; next trial 25 mm after BUG-160's Feed trim (detail below)
 - 2026-11-29: Failed at the Sitting of 2026-11-28 (evening): Leg 1 separated from the Base at 25 mm authority on a 30.8 mm RESEND re-aim that passed every Leg limit. 25 mm is not flown again; next trial 15 mm default, 5200 mm/s^2 Leg limit, BUG-163 (detail below)
-- 2026-11-30: Flown at the Sitting of 2026-11-30, verdict unresolved: no Guard latch and planned Leg acceleration at most 4758 of 5200 mm/s^2 over 8 Attempts, but the 3.5 deg tilt bar cannot hold with the 10 deg receive hold (10.7 to 10.9 deg every Attempt) and no Base joint note was taken. 4 of 8 Attempts were lost to Ball 2's Feed (BUG-160 not refitted). Of 22 missed-Catch ends in launch 2, 19 lost Ball 2 first. The pass line needs the tilt clause reworded by the owner.
+- 2026-11-30: Flown at the Sitting of 2026-11-30, verdict unresolved: no Guard latch and planned Leg acceleration at most 4758 of 5200 mm/s^2 over 8 Attempts, but the 3.5 deg tilt bar cannot hold with the 10 deg receive hold (10.7 to 10.9 deg every Attempt) and no Base joint note was taken. 4 of 8 Attempts were lost to Ball 2's Feed (BUG-160 not refitted).
+- 2026-11-30: Of 22 missed-Catch ends in launch 2, 19 lost Ball 2 first. The pass line needs the tilt clause reworded by the owner.

@@ -59,7 +59,9 @@ Blocked on per-Beat Sites: the executor, admissible box and learner all assume a
 ## Sitting result (2026-11-30 22:03)
 
 - verdict: fail
-- notes: Attempts: 1 - Ball-ball collision ended it pretty quickly 2 - LANE_REFUSED 3 - MAX_DEVIATION then LANE_REFUSED (sheet 2026-11-30-robot, step 26) [derived: launch log 2026-11-30-19-47-17 lines 14210-15657: three Attempts at 10 deg per Beat, 7 of 8 (MISSED_CATCH Ball 2), 9 of 9 and 21 of 21 (both LANE_REFUSED after a Hand cover lapse; the last 2 and 3 counted Catches never flew). Longest run about 18 Catches against 36. Five Catch re-aim installs refused (lines 14432, 14500, 15277, 15429, 15450). At 5 deg per Beat the best was 26 of 27; at 20 deg, 10 of 12.]
+- notes (split into bullets):
+  - Attempts: 1 - Ball-ball collision ended it pretty quickly 2 - LANE_REFUSED 3 - MAX_DEVIATION then LANE_REFUSED (sheet 2026-11-30-robot, step 26) [derived: launch log 2026-11-30-19-47-17 lines 14210-15657: three Attempts at 10 deg per Beat, 7 of 8 (MISSED_CATCH Ball 2), 9 of 9 and 21 of 21 (both LANE_REFUSED after a Hand cover lapse; the last 2 and 3 counted Catches never flew). Longest run about 18 Catches against 36.
+  - Five Catch re-aim installs refused (lines 14432, 14500, 15277, 15429, 15450). At 5 deg per Beat the best was 26 of 27; at 20 deg, 10 of 12.]
 
 ## Progress
 

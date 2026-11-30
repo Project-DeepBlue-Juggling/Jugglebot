@@ -42,7 +42,10 @@ Nothing in FW 53 has run with motor power. Unverified on hardware: a Leg's mid-m
 ## Sitting result (2026-11-30 22:03)
 
 - verdict: pass
-- notes: ODrives rebooted as expected! (sheet 2026-11-30-robot, step 10) [derived: Owner flipped the derived verdict to pass at the confirmation (the owner accepts the 166 ms upper bound for the unmeasurable 190 ms clause). Every clause but the 190 ms one is met: bag 2026-11-30_19-41-31 /link_status legs_held none and rig_bench 0 in every sample; Legs rest at -0.0677 to -0.0996 rev; disarm_reason 0 throughout; launch log line 610 reboot_odrives REFUSED at the Active pose, line 935 OK at Stow. The engage time cannot be measured: no Closed-loop command timestamp in bag or log and heartbeats arrive every 99 ms; the only bound is 166 ms at most from the bridge's activate log line. Same gap as 2026-11-27.]
+- notes (split into bullets):
+  - ODrives rebooted as expected! (sheet 2026-11-30-robot, step 10) [derived: Owner flipped the derived verdict to pass at the confirmation (the owner accepts the 166 ms upper bound for the unmeasurable 190 ms clause).
+  - Every clause but the 190 ms one is met: bag 2026-11-30_19-41-31 /link_status legs_held none and rig_bench 0 in every sample; Legs rest at -0.0677 to -0.0996 rev; disarm_reason 0 throughout; launch log line 610 reboot_odrives REFUSED at the Active pose, line 935 OK at Stow.
+  - The engage time cannot be measured: no Closed-loop command timestamp in bag or log and heartbeats arrive every 99 ms; the only bound is 166 ms at most from the bridge's activate log line. Same gap as 2026-11-27.]
 
 ## Progress
 
