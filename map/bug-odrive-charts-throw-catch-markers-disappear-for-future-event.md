@@ -4,7 +4,7 @@ kind: bug
 title: ODrive Charts' Throw/Catch markers disappear for future events
 status: complete
 created: '2026-11-27'
-updated: '2026-11-28T18:31:41Z'
+updated: '2026-12-01T15:53:24Z'
 owners: []
 priority: medium
 effort: s

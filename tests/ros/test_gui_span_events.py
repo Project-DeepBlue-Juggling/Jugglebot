@@ -72,7 +72,9 @@ def test_span_list_survives_a_backward_seek_trim_and_dies_with_replay(out):
 def test_imu_charts_load_the_span_markers_and_every_chart_draws_them():
     imu = (JS / "imu-charts.js").read_text()
     assert "scanBallEvents(" in imu and "setSpanEvents([])" in imu
-    assert imu.count("syncSpanMarkers();") >= 1       # mode reset (resetSelection); a capture selection restarts nothing
+    reset = imu[imu.index("function resetSelection() {"):]
+    reset = reset[:reset.index("\n}\n")]
+    assert "syncSpanMarkers();" in reset              # the mode reset (resetSelection) starts the scan; a capture selection restarts nothing
     tc = (JS / "telemetry-charts.js").read_text()
     # BUG-150: every chart (ODrive and IMU) merges the span markers, so a future Throw / Catch inside the visible x range draws
     assert "spanMarkerCharts" not in tc
@@ -118,7 +120,8 @@ def test_replay_ending_after_a_no_source_state_clears_the_retry_flag():
 
 
 def test_whole_recording_span_returns_a_marker_later_than_the_playhead(out):
-    # the harness stores the whole-recording scan with the playhead at the first Throw: later ones come back only via span
+    # proves the store merge only: the harness stores a hand-built span list (not the scan's output) with the playhead at the
+    # first Throw, and an entry later than the playhead comes back only via {span: true}, never from the ring
     assert out["futureViaSpan"] is True and out["futureViaRing"] is False
 
 
