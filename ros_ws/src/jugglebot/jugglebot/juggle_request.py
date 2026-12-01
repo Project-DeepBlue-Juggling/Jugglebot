@@ -6,7 +6,8 @@ Pure Python (no ROS2).  One definition, two readers: the orchestrator's relay
 (which also allows :data:`NOMINATE_EXTRA_FIELDS`).
 
 ``<pattern>[,apex_m=<f>][,separation_mm=<f>][,dwell_s=<f>][,num_cycles=<n>]``
-(``skills/nominate`` only: ``[,apex_m_ball2=<f>][,columns_angle_deg=<f>][,step_deg=<f>]``).
+(``skills/nominate`` only: ``[,apex_m_ball2=<f>][,columns_angle_deg=<f>][,step_deg=<f>]``
+``[,tilt_deg=<f>][,tilt_az_deg=<f>][,banking_scale=<f>]``).
 """
 from __future__ import annotations
 
@@ -33,6 +34,13 @@ NOMINATE_EXTRA_FIELDS = {
     'polygon_n': int,     # polygon_walk only (JP-5)
     'orbit_n': int,       # centre_orbit only (JP-14)
     'step_deg': float,    # columns_rotating only (JP-11): the pair's turn per Beat
+    # human_catch only (FEAT-74 P6): the held Tilt (deg), its azimuth (deg,
+    # 0..360: the parser refuses negatives, so -144 is spelled 216) and the
+    # Banking scale. PRESENT overrides the node parameter, so 0 means 0 here
+    # (a level or Banking-off rehearsal), unlike the goal fields above.
+    'tilt_deg': float,
+    'tilt_az_deg': float,
+    'banking_scale': float,
 }
 
 

@@ -553,3 +553,89 @@ def test_the_nomination_refuses_an_outward_authority_above_fifteen_by_name():
     assert node._nominate(cfg).ok
     assert sn.SkillNode._nominate_at_accept(
         node, 'hop', 0.9, 250.0, 0.27) is None
+
+
+# ── FEAT-74 P6: the held Tilt and the Banking scale in a nomination ──────────
+
+def _hc_configs(node):
+    seen = []
+    real = node._nominate
+
+    def spy(config, **kw):
+        seen.append(config)
+        return real(config, **kw)
+    node._nominate = spy
+    return seen
+
+
+def test_nominate_human_catch_takes_tilt_and_banking_keys_for_that_call_only():
+    """``human_catch,tilt_deg=4,tilt_az_deg=36,banking_scale=0`` rehearses a
+    tilted goal without ``ros2 param set``; a PRESENT 0 is 0 (a level or
+    Banking-off rehearsal), and nothing is written."""
+    assert jr.parse_juggle_request(
+        'human_catch,tilt_deg=4,tilt_az_deg=36,banking_scale=0',
+        extra_keys=jr.NOMINATE_EXTRA_FIELDS)[1] == {
+            'tilt_deg': 4.0, 'tilt_az_deg': 36.0, 'banking_scale': 0.0}
+    node, _ = _node_with_client()
+    seen = _hc_configs(node)
+    resp = _nominate_req(node, 'human_catch,tilt_deg=4,tilt_az_deg=36,'
+                               'banking_scale=0')
+    assert resp.success is True, resp.message
+    c = seen[-1]
+    assert (c.hc_tilt_deg, c.hc_tilt_az_deg, c.hc_banking_scale) == (
+        4.0, 36.0, 0.0)
+    assert 'held Tilt 4.0 deg toward az 36 deg' in resp.message
+    assert node._params['human_catch_tilt_deg'] == 0.0      # nothing written
+    node._params['human_catch_tilt_deg'] = 8.0
+    node._params['human_catch_banking_scale'] = 0.5
+    _nominate_req(node, 'human_catch,tilt_deg=0')
+    c = seen[-1]
+    assert (c.hc_tilt_deg, c.hc_banking_scale) == (0.0, 0.5)
+
+
+def test_goal_acceptance_nominates_with_the_nodes_tilt_and_banking():
+    """I-ADMIT-2: the goal's nomination config carries the parameters, so a
+    tilted goal is planned as its whole chain before motion."""
+    node, _ = _node_with_client()
+    node._params['human_catch_tilt_deg'] = 4.0
+    node._params['human_catch_tilt_az_deg'] = 216.0
+    node._params['human_catch_banking_scale'] = 0.0
+    c = node._nomination_config('human_catch', 0.9, 100.0, 0.27)
+    assert (c.hc_tilt_deg, c.hc_tilt_az_deg, c.hc_banking_scale) == (
+        4.0, 216.0, 0.0)
+    pat = nom.build_pattern(c, 1)
+    assert pat.tilted and pat.banking_scale == 0.0
+
+
+def test_the_tilt_parameters_default_to_today():
+    node, _ = _node_with_client()
+    assert node._params['human_catch_tilt_deg'] == 0.0
+    assert node._params['human_catch_tilt_az_deg'] == 36.0
+    assert node._params['human_catch_banking_scale'] == 1.0
+    assert 'human_catch_banking_ladder' not in node._params
+    pol = node._hc_policy(1)
+    assert pol.tilted is False and pol.banking_scale == 1.0
+    assert pol.banking_ladder is False
+
+
+
+@pytest.mark.parametrize('data', ['columns,tilt_deg=10',
+                                  'columns,banking_scale=0',
+                                  'hop,tilt_az_deg=36,tilt_deg=4'])
+def test_the_human_catch_keys_are_refused_for_other_patterns(data):
+    node, _ = _node_with_client()
+    resp = _nominate_req(node, data)
+    assert resp.success is False
+    assert resp.message.startswith('nominate request refused:')
+    assert 'only for human_catch' in resp.message
+
+
+@pytest.mark.parametrize('data', ['human_catch,tilt_deg=13',
+                                  'human_catch,banking_scale=2'])
+def test_an_out_of_range_override_is_a_clean_compile_refusal(data):
+    node, _ = _node_with_client()
+    resp = _nominate_req(node, data)
+    assert resp.success is False
+    first, *rest = resp.message.split('\n')
+    assert first.startswith('nomination REFUSED: human_catch')
+    assert rest and rest[0].startswith('COMPILE:')

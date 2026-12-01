@@ -4,7 +4,7 @@ kind: bug
 title: Ball Butler's Feed of Ball 2 lands 25-29 mm short of its announced landing in Columns
 status: in_progress
 created: '2026-11-28'
-updated: '2026-11-30T13:34:18Z'
+updated: '2026-11-30T21:42:48Z'
 owners: []
 priority: high
 effort: s
@@ -49,21 +49,16 @@ Ball Butler's Feed of Ball 2 in Columns lands about 25 to 29 mm short of the poi
 ## Sitting
 
 - setup: level, armed, bb-fed
-- why: the fixed Feed trim failed because Ball Butler's own static aim correction, not a steady bias, is the shortfall; refit that table against the freshly calibrated Mocap, then check the Feed with the trim at zero.
+- why: Ball Butler's aim learner (on by default since 2026-12-01, the old aim table off) has not flown; the replay of 153 Feeds puts Ball 2's Feed inside 10 mm from about the fourth Feed. This flight checks that on the robot. The refit campaign is no longer the route.
 - do:
-  - Before the refit: with the stack up (`ros2 launch jugglebot jugglebot_launch.py record:=false`), Ball Butler calibrated and the hopper loaded, follow `BallButler/zTesting/throw_testing/accuracy_testing/LOCAL_CALIBRATION.md`.
-  - Plan: `python run_local_calibration.py plan --out local_calibration_plan.json`.
-  - No-motion check: `python run_local_calibration.py run local_calibration_plan.json --schedule-to-mocap DX DY --check-only` (DX DY from the Sitting's Mocap frame check).
-  - Throws: `python run_local_calibration.py run local_calibration_plan.json --schedule-to-mocap DX DY --expect-solver-sha <prefix printed by the check>`; the full plan is about 66 minutes with refill pauses, `--padding 300` is a shorter plan (owner's choice).
-  - Procedure for the refit to be confirmed with the owner: fit with `python analyze_local_calibration.py <session>/session.json`, copy the validated matrix to `ros_ws/src/jugglebot/resources/throw_affine_correction.json` and rebuild.
-  - The 2026-10-09 refit followed that path (Jugglebot logbook 2026-10-09-bb-positive-s-and-refitted-aim-correction); no one script fits and deploys, and no campaign has been run against the new Mocap frame.
+  - Launch with no aim argument (`bb_aim_learner` defaults to true, `apply_aim_correction` to false). Once the launch is up (Ball Butler itself may still be off), `grep -n "aim learner" <launch log>` must show a `Ball Butler node up: aim learner ON g=0.3 cap 40 mm` line and no `aim learner NOT started` line.
   - Before arming: `ros2 param set /skill_node columns_feed_bb_bias_mm "[0.0, 0.0]"` (the default; confirm it reads zero).
   - Before arming: `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'columns,apex_m=0.95,separation_mm=125,dwell_s=0.27'}"` and read the margins.
-  - Fly 6 Columns Attempts (Sep. 125, Apex 0.95, Dwell 0.27, Throws 21) at the default Catch outward authority.
-  - Quick alternative, one launch: `ros2 launch jugglebot jugglebot_launch.py apply_aim_correction:=false` and fly the same 6 Attempts, to see whether Ball Butler's uncorrected aim lands on the Site.
-- pass: median |dx| of Ball 2's Feed at the Catch plane, measured from the bag against the schedule Site (not against the Cup, which follows the ball), is 10 mm or less, and no more than 1 of 6 Attempts is lost to Ball 2's Feed.
-- record: the end code and caught of thrown per Attempt, the Ball 2 Feed dx and dy per Attempt, the new matrix and its fit residual, and the solver sha the campaign used.
-- minutes: 90
+  - Fly 8 Columns Attempts (Sep. 125, Apex 0.95, Dwell 0.27, Throws 21) at the default Catch outward authority. After each Feed the launch log prints a `BB aim learner` line with where the Feed landed and the new correction.
+  - A WARN `correction at the 40 mm cap` or `consecutive OUTLIERs` means the learner hit its cap or reset itself to zero: note the time and fly on; if it comes again in the next Attempt, stop this row and check Ball Butler.
+- pass: from the fourth Feed of the launch on, median |dx| of Ball 2's Feed at the Catch plane, measured from the bag against the schedule Site (not against the Cup, which follows the ball), is 10 mm or less, and no more than 1 of 8 Attempts is lost to Ball 2's Feed.
+- record: the end code and caught of thrown per Attempt, where Ball 2's Feed landed in the Cup by eye, and any cap or OUTLIER WARN with its time. The `BB aim learner` lines are in the launch log.
+- minutes: 20
 
 ## Sitting result (2026-11-28)
 
@@ -106,3 +101,4 @@ Ball Butler's Feed of Ball 2 in Columns lands about 25 to 29 mm short of the poi
 - 2026-11-30: (design) an online aim learner, one offset per target in Ball Butler's frame, c <- c - 0.3 r from the Tracker's Fit after every Feed, gated on Fit quality, capped at 40 mm (largest needed in replay 29.7). Replayed from zero: launch 3 8.8 mm (from 19.1), launch 2 7.7 mm (from 23.2), 6.4 mm pooled, inside 10 mm from about Feed 4.
 - 2026-11-30: The Catch side does not learn from past Feeds, so the two do not interact.
 - 2026-12-01: (built 2026-12-01) Ball Butler aim learner: on by default (launch arg bb_aim_learner), gain 0.3, cap 40 mm, three outliers in a row reset the correction to zero; the old table's launch default is now off and the two never stack. It acts only on Feeds the skill stack requests. An independent audit verified the sign, the frame, the cap and the uncorrected announcement. Not flown.
+- 2026-12-01: Owner confirmed 2026-12-01: the aim learner's 40 mm cap, and the reset of the correction to zero after three outliers in a row. Next: the no-motion rehearsal and a flown pass at the next Sitting.

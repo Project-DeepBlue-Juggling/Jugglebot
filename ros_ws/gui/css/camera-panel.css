@@ -84,3 +84,15 @@
 #camera-panel.blank .camera-rec-elapsed {
     color: var(--text-muted);
 }
+
+/* Record each Attempt (teensy_bridge_node camera_auto_record): the node's truth, amber when it turned itself off. */
+.camera-auto-label {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    white-space: nowrap;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+.camera-auto-label.warn { color: var(--minimap-warn, var(--accent-amber)); }

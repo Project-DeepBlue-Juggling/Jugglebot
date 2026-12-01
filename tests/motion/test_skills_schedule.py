@@ -10,6 +10,7 @@ Plan: ``plans/archived/two-ball-skill-stack.md`` § 2.4.
 from __future__ import annotations
 
 import dataclasses
+import pickle
 
 import numpy as np
 import pytest
@@ -2251,3 +2252,30 @@ def test_assign_leads_reads_the_shared_predicate(monkeypatch, cols):
     schedule = sc.compile_columns(pattern, t0_abs_s=10.0)
     assert all(s.lead_s != sc.HANDOFF_LEAD_S for s in schedule.skills)
     assert all(ns.seed_from is None for ns in sc.nominal_segments(schedule))
+
+
+# ---------------------------------------------------------------------------
+# FEAT-74 P3: the held Tilt on human_catch's opening / RETURN REST.
+
+def test_compile_reload_wait_rest_tilt_none_or_level_is_bit_for_bit(cols):
+    base = sc.compile_reload_wait(cols[0], 1.5, 3.0)
+    for level in (None, (0.0, 0.0)):
+        got = sc.compile_reload_wait(cols[0], 1.5, 3.0, rest_tilt=level)
+        assert pickle.dumps(got.skills) == pickle.dumps(base.skills)
+        assert got.skills[0].rest_tilt is None
+
+
+def test_compile_reload_wait_rest_tilt_ends_the_rest_at_the_tilt(cols):
+    tilt = (0.05, -0.03)
+    got = sc.compile_reload_wait(cols[0], 1.5, 3.0, rest_tilt=tilt)
+    assert got.skills[0].rest_tilt == tilt
+    assert got.skills[0].kind == sc.REST
+
+
+def test_compile_human_catch_fixed_tilt_none_is_the_level_catch():
+    args = ((-50.0, 0.0, 830.0), (0.0, 0.0, -4580.0), 10.6, 10.0, 0.05)
+    a = sc.compile_human_catch(*args)
+    b = sc.compile_human_catch(*args, fixed_tilt=None)
+    c = sc.compile_human_catch(*args, fixed_tilt=(0.0, 0.0))
+    assert (pickle.dumps(a.skills) == pickle.dumps(b.skills)
+            == pickle.dumps(c.skills))

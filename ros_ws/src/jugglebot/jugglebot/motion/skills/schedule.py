@@ -595,6 +595,14 @@ class Skill:
     #: human_catch pre-tilt, IDEA-16); ``None`` changes nothing. Excludes
     #: ``hold_tilt``, ``receive_tilt`` and ``then_throw``.
     fixed_tilt: Optional[Tuple[float, float]] = None
+    #: CATCH only: the fraction of the default Banking this standalone catch
+    #: plans with, in ``[0, 1]`` -- passed to
+    #: ``segments.CatchTerminal.banking_scale`` unchanged (IDEA-32; FEAT-74 P6
+    #: put it on the wire). ``compile_human_catch(banking_scale=...)`` is the
+    #: one caller; ``1.0`` (the default) changes nothing. Excludes
+    #: ``then_throw``; inert under ``fixed_tilt`` (a held attitude has no
+    #: Banking).
+    banking_scale: float = 1.0
     #: REST only: the attitude (rx, ry) rad this REST ENDS at — passed to
     #: ``segments.RestTerminal.tilt`` unchanged.  ``None`` (every pre-R4 REST)
     #: is the level rest.
@@ -705,6 +713,14 @@ class Skill:
             raise ValueError('fixed_tilt is a standalone CATCH\'s whole '
                              'attitude: it excludes hold_tilt, receive_tilt '
                              'and then_throw (kind=%r)' % (self.kind,))
+        scale = float(self.banking_scale)
+        if not (np.isfinite(scale) and 0.0 <= scale <= 1.0):
+            raise ValueError('banking_scale must be in [0, 1], got %r'
+                             % (self.banking_scale,))
+        if scale != 1.0 and (self.kind != CATCH
+                             or self.then_throw is not None):
+            raise ValueError('banking_scale is a standalone CATCH field: it '
+                             'excludes then_throw (kind=%r)' % (self.kind,))
         if self.rest_tilt is not None and self.kind != REST:
             raise ValueError('only a REST may carry rest_tilt (kind=%r)'
                               % (self.kind,))
@@ -2776,7 +2792,9 @@ RELOAD_CATCH_WINDOW_S = 0.5
 
 
 def compile_reload_wait(site: Site, floor_lift_s: float,
-                        t0_abs_s: float, holds_ball: bool = False) -> Schedule:
+                        t0_abs_s: float, holds_ball: bool = False,
+                        rest_tilt=None, level_target: bool = False
+                        ) -> Schedule:
     """The R4 reload's OPENING REST bridge (owner decision D4, brief step
     1a) — installed BEFORE Ball Butler is even asked to reload, because the
     receive tilt :func:`compile_reload` needs is not known until BB's
@@ -2803,14 +2821,33 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
     like self-toss's opening REST) while ball B's feed is still awaited, so
     the bridge must say so, or the executor's own "what does this REST
     carry" bookkeeping would read the cup as empty while a ball sits in it.
+
+    ``rest_tilt`` (FEAT-74 P3, ``human_catch``'s held Tilt): a non-level (rx, ry)
+    rad is the attitude this REST ENDS at (``Skill.rest_tilt``).  ``None`` or
+    ``(0, 0)`` is the level REST above, bit for bit.  The CALLER sizes the
+    period (at least :data:`PRETILT_S` to acquire a Tilt).
+
+    ``level_target`` (FEAT-74 P6 follow-up, I-PLAN-19): the REST ends at an
+    EXPLICIT level attitude ``(0.0, 0.0)`` (``rest_tilt`` must be None or
+    level), so the planner slews to level with the smoothstep (``rest_slew``)
+    as Columns' DECAY REST does, rather than taking the untargeted ramp. The
+    closing level REST of a tilted human_catch Attempt is the one caller.
     """
     t0_rel = 0.0
     period = float(floor_lift_s)
     _check_window('the reload bridge REST (hand return to rest while BB is '
                  'asked to reload)', period)
+    tilt = (None if rest_tilt is None or not np.hypot(
+        float(rest_tilt[0]), float(rest_tilt[1])) > 0.0
+        else (float(rest_tilt[0]), float(rest_tilt[1])))
+    if level_target:
+        if tilt is not None:
+            raise ValueError('level_target excludes a non-level rest_tilt %r'
+                             % (rest_tilt,))
+        tilt = (0.0, 0.0)
     skills = [Skill(kind=REST, ball_id=0, site=site,
                     t_abs_s=t0_rel + period, window_s=period,
-                    holds_ball=bool(holds_ball))]
+                    holds_ball=bool(holds_ball), rest_tilt=tilt)]
     skills = _assign_leads(skills)
     t0 = float(t0_abs_s)
     skills = [_shifted(s, t0) for s in skills]
@@ -2821,7 +2858,8 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
 
 def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
                         t_now_s: float, dispatch_lead_s: float,
-                        fixed_tilt=None) -> Schedule:
+                        fixed_tilt=None, banking_scale: float = 1.0
+                        ) -> Schedule:
     """The per-Throw Schedule of the ``human_catch`` Pattern (PWAY-11 P2,
     ``design-human-catch.md`` section 2.1): ONE level CATCH at a human
     Throw's predicted Landing, planned from the REST the machine is holding at
@@ -2863,6 +2901,11 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
     through its rest terminal (``Skill.fixed_tilt``, instead of the level
     ``receive_tilt`` pin), the cup translating freely; the seed must rest at
     it.  ``None`` or ``(0, 0)`` is the level Catch above, bit for bit.
+
+    ``banking_scale`` (IDEA-32, FEAT-74 P6): the fraction of the default
+    Banking the CATCH plans with, ``Skill.banking_scale`` unchanged; ``1.0``
+    is the Catch above bit for bit, ``0.0`` Banking off. Inert under a
+    non-level ``fixed_tilt`` (the held attitude has no Banking).
 
     **The CATCH's verdict window opens at ``t_now_s``**
     (``Skill.catch_open_abs_s``, schedule clock 0.0 before the shift): this
@@ -2906,6 +2949,7 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
                                                t_land_abs_s=t_land),
                     receive_tilt=None if tilted else (0.0, 0.0),
                     fixed_tilt=fixed if tilted else None,
+                    banking_scale=float(banking_scale),
                     catch_open_abs_s=0.0)]
     skills = _assign_leads(skills)
     skills = [_shifted(s, t_now) for s in skills]

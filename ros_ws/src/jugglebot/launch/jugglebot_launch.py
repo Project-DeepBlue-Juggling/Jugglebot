@@ -380,6 +380,13 @@ def generate_launch_description():
                     'boot-arming had zero preconditions and self-E-STOPd '
                     '(SETPOINT_STALE). The bridge logs an ERROR if true and stays '
                     'disarmed. Arming is runtime-only via /set_setpoint_output.')
+    record_each_attempt = LaunchConfiguration('record_each_attempt')
+    record_each_attempt_arg = DeclareLaunchArgument(
+        'record_each_attempt', default_value='false',
+        description='Record each Attempt on the Wave camera from launch (the GUI '
+                    'checkbox / camera/auto_record_attempts toggles it at run time): '
+                    'start at the Attempt\'s motion start, stop 2 s after its end. '
+                    'wave_camera_can_adapter.md s8.1.')
     auto_arm = LaunchConfiguration('auto_arm')
     auto_arm_arg = DeclareLaunchArgument(
         'auto_arm', default_value='true',
@@ -463,14 +470,16 @@ def generate_launch_description():
                     'node keeps shared memory.')
     shm_actions = OpaqueFunction(function=_shm_actions)
 
-    # BUG-58 opt-in cures for the 40 Hz stream stalls (both DEFAULT OFF; the
-    # probe Sitting decides which, if either, becomes the default).
+    # BUG-58 cures for the 40 Hz stream stalls. gc_freeze is DEFAULT ON since
+    # 2026-12-01 (owner; `gc_freeze:=false` turns it off); cpu_partition stays
+    # opt-in (default off).
     gc_freeze = LaunchConfiguration('gc_freeze')
     gc_freeze_arg = DeclareLaunchArgument(
-        'gc_freeze', default_value='false',
-        description='BUG-58: true -> trajectory_node and teensy_bridge_node '
-                    'gc.collect()+gc.freeze() after init and raise the gc '
-                    'thresholds (no gen2 pause over the 70 ms firmware cover).')
+        'gc_freeze', default_value='true',
+        description='BUG-58: true (default since 2026-12-01) -> trajectory_node '
+                    'and teensy_bridge_node gc.collect()+gc.freeze() after init '
+                    'and raise the gc thresholds (no gen2 pause over the 70 ms '
+                    'firmware cover). gc_freeze:=false turns it off.')
     stream_forwarder = LaunchConfiguration('stream_forwarder')
     stream_forwarder_arg = DeclareLaunchArgument(
         'stream_forwarder', default_value='false',
@@ -488,6 +497,15 @@ def generate_launch_description():
                     'so its setpoint thread waits at most about that long per GIL '
                     'hand-off (Python default 5 ms). Accepted 0.5..5; anything else '
                     'logs an ERROR and keeps the default. 0 (default) = off, unchanged.')
+    bridge_merge_timers = LaunchConfiguration('bridge_merge_timers')
+    bridge_merge_timers_arg = DeclareLaunchArgument(
+        'bridge_merge_timers', default_value='false',
+        description='FEAT-72 arm D (BUG-58): true -> teensy_bridge_node merges its '
+                    'static default-group timers per period into one executor timer '
+                    'each (100 / 10 / 1 Hz), callbacks in their unmerged order, so a 10 Hz '
+                    'or 1 Hz instant wakes the executor once instead of several times. '
+                    'One INFO line names the merge. false (default) = one timer per '
+                    'callback, unchanged.')
     cpu_partition = LaunchConfiguration('cpu_partition')
     cpu_partition_arg = DeclareLaunchArgument(
         'cpu_partition', default_value='false',
@@ -743,6 +761,7 @@ def generate_launch_description():
         parameters=[{
             'teensy_ip': teensy_ip,
             'enable_setpoint_output': enable_setpoint_output,
+            'camera_auto_record_attempts': record_each_attempt,
             # Hand torque-FF operating gain, ADOPTED 2026-09-16 after the R3
             # apex-ladder A/B (tests/hardware/session_skills_r3_apex_ladder.md):
             # K=0.7 closed the hand meas/cmd gap from 1.05-1.22x (K=0) to
@@ -761,6 +780,8 @@ def generate_launch_description():
             'cpu_partition': PythonExpression(["'", cpu_partition, "' == 'true'"]),
             'bridge_gil_switch_interval_ms': PythonExpression(
                 ["float('", bridge_gil_switch_interval_ms, "')"]),   # FEAT-72 arm C
+            'bridge_merge_timers': PythonExpression(
+                ["'", bridge_merge_timers, "' == 'true'"]),   # FEAT-72 arm D
             'hand_capture_dir': PythonExpression([
                 "'", os.path.expanduser('~/Desktop/Jugglebot/temp/hand_capture'),
                 "' if '", hand_capture, "' == 'true' else ''"]),
@@ -934,6 +955,7 @@ def generate_launch_description():
             '/platform_imu/status',
             '/camera/heartbeat',
             '/camera/record_event',
+            '/camera/auto_record',
             '/camera_diag',
             '/bb/odrive_diag',
             '/bb/axis_estimates',
@@ -1076,14 +1098,16 @@ def generate_launch_description():
         pre_release_hold_s_arg,
         teensy_ip_arg,
         enable_setpoint_output_arg,
+        record_each_attempt_arg,
         auto_arm_arg,
         gc_probe_arg,  # BUG-58 diagnostic
         stall_watchdog_arg,  # BUG-129 diagnostic
         stall_watchdog_timeout_arg,
         setpoint_stall_log_arg,
-        gc_freeze_arg,      # BUG-58 opt-in cures (default off)
+        gc_freeze_arg,      # BUG-58 gc_freeze (default ON since 2026-12-01)
         stream_forwarder_arg,  # I-STREAM-3 / U6b (default off)
         bridge_gil_switch_interval_ms_arg,  # FEAT-72 arm C (default 0 = off)
+        bridge_merge_timers_arg,  # FEAT-72 arm D (default false = off)
         cpu_partition_arg,
         hand_capture_arg,  # TEMPORARY (BUG-57 diagnostic capture)
         shm_clean_arg,     # BUG-129 experiment

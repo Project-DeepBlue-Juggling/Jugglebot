@@ -4,7 +4,7 @@ kind: bug
 title: 'Plant model: a release kind with no rows rejects every row more than about 120 mm off its prior, so a cold carried kind cannot learn the oval''s 179 mm offset'
 status: complete
 created: '2026-11-28'
-updated: '2026-11-28T18:29:51Z'
+updated: '2026-12-01T15:54:34Z'
 owners: []
 priority: low
 effort: s
@@ -39,3 +39,4 @@ Any of these moves the model command, which the Learner's 30 mm cap does not bou
 ## Progress
 
 - 2026-11-29: Night Shift 2026-11-29: held on night-shift/2026-11-29-BUG-153: run-length recovery built per TKT-102, live Memory replay unchanged, 0 findings open; gate not finished behind a day Session's test runs; unblocked by the next night's gate
+- 2026-12-01: Night Shift 2026-12-01: held on night-shift/2026-11-29-BUG-153: re-audit after merging main, 1 finding open (no size cap on the recovery run), not gated; unblocked by TKT-114

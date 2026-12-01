@@ -2,13 +2,20 @@
 id: BUG-164
 kind: bug
 title: 'Stream forwarder test test_newest_only_drain_counts_drop fails under load: two frames forwarded where one is expected'
-status: inbox
+status: complete
 created: '2026-11-29'
-updated: '2026-11-29T05:01:21Z'
+updated: '2026-11-30T15:59:14Z'
 owners: []
 priority: low
+effort: xs
+hardware: none
+owner: none
+radius: local
+diagnosis: confirmed
+area: tests-tooling
 blocked_by: []
-links: []
+links:
+- logbook/2026-12-01-stream-forwarder-drop-test-sigstop-race.md
 filed_by: claude
 ---
 

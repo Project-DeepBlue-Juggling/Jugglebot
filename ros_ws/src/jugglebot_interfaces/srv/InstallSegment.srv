@@ -44,6 +44,15 @@ float64 t_dispatch_s           # BUMP only: the executor's dispatch instant (wal
 string planner_mode            # two-ball-oval P3: the planner formulation skill_node selected the box under ('level' | 'pose'); '' = the emitter's SegmentConfig default. Refused by name (code PLANNER_MODE) on any other value.
 bool carry_zvd                # carry-ring-zvd P1c (FEAT-32): the pose planner's ZVD ring rows (skill_node's live carry_zvd parameter, the same value the box cell was selected under); honoured whenever planner_mode is non-empty, inert in level mode
 bool check_only               # P3a (command-time admissibility check): PLAN this segment exactly as an install would (same guards, terminal, seed, lead, planner) but INSTALL NOTHING: no record, no splice, no stream or warm-start change. The reply's `accepted` then means "planned" (not "installed"), `code`/`message` are the planner/gate verdict and `margin` the gate margin. Default false = today's install, bit for bit. Refused by name for KIND_BUMP.
+# FEAT-74 P6 (2026-12-01), human_catch only, appended LAST so every field above keeps
+# its place. Same flag discipline as the tilts above: the rosidl default (false) is
+# "not given", and skill_node leaves all four at their rosidl defaults unless the
+# terminal carries a non-default value, so a level, full-Banking CATCH encodes exactly
+# as before these fields existed. One decode point: trajectory_node._segment_terminal_from_request.
+bool fixed_tilt_set            # CATCH only: fixed_tilt_rad is given
+float64[2] fixed_tilt_rad      # CATCH only: the attitude (rx, ry) a standalone CATCH holds CONSTANT from its seed through its rest terminal (CatchTerminal.fixed_tilt; the human_catch held Tilt); excludes hold/receive tilt and a carried throw
+bool banking_scale_set         # CATCH only: banking_scale is given (false = 1.0, the full Banking of every catch before it)
+float64 banking_scale          # CATCH only: the fraction of the default Banking in [0, 1] (CatchTerminal.banking_scale, IDEA-32); inert under fixed_tilt (a held attitude has no Banking)
 ---
 bool accepted
 string code                    # OK, or the refusal code: the layer's own (SPLICE_TOO_LATE, WINDOW_TOO_SHORT, STALE_STATE, WRONG_MODE, GUARD_LATCHED, SUPERSEDED_BY_HOLD, IN_MOTION, PLANNER_MODE) or the bare CycleInfeasible subcode (LIMIT_JERK, TILT_PIN, HAND_STROKE, ...); `message` carries the full REJECTED_CYCLE_INFEASIBLE(...) text
