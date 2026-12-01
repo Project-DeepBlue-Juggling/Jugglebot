@@ -887,3 +887,48 @@ def test_bug153_the_run_is_per_release_kind():
     assert m.n_recovered == 0
     assert _carried(m, 0.179) is True
     assert m._lat['carried'].n_recovered == 1 and m._lat['free_cup'].n_recovered == 0
+
+
+# --------------------------------------------------------------------------- TKT-114: the 300 mm recovery cap
+def test_tkt114_identical_rows_a_metre_off_are_never_recovered():
+    """Ten identical lateral-only rows 1.0 m off on one axis (apex in band) for a cold carried kind agree with
+    each other perfectly but are past LATERAL_RECOVERY_MAX_M: every one stays rejected, nothing is recovered,
+    the kind's law does not move, and its run never forms."""
+    for axis in ('x', 'y'):
+        m = _warm_free_cup()
+        raw0, th0 = m.raw().copy(), m.theta().copy()
+        n_rej = m.n_rejected
+        for _ in range(10):
+            kw = dict(off_x=1.0) if axis == 'x' else dict(off_x=0.0, off_y=1.0)
+            assert _carried(m, **kw) is False
+            assert m._lat['carried'].run == []
+        assert m.n_recovered == 0 and m._lat['carried'].n_accepted == 0
+        assert m.n_rejected == n_rej + 10
+        assert np.array_equal(m.raw(), raw0) and np.array_equal(m.theta(), th0)
+
+
+def test_tkt114_the_cap_is_exclusive_and_below_it_recovers():
+    """Rows at 0.29 m (under the 0.300 cap) still recover on the fifth; rows at exactly 0.300 m do not."""
+    m = _warm_free_cup()
+    for _ in range(4):
+        assert _carried(m, 0.29, off_y=0.0) is False
+    assert len(m._lat['carried'].run) == 4
+    assert _carried(m, 0.29, off_y=0.0) is True and m.n_recovered == 1
+    m = _warm_free_cup()
+    for _ in range(10):
+        assert _carried(m, 0.300, off_y=0.0) is False
+    assert m.n_recovered == 0 and m._lat['carried'].run == []
+
+
+def test_tkt114_a_row_past_the_cap_resets_an_agreeing_run():
+    """4 agreeing rows at +179 mm, then one lateral-only row at 0.40 m: the run is reset to EMPTY (not a run of
+    one), so the next recovery needs five fresh agreeing rows."""
+    m = _warm_free_cup()
+    for _ in range(4):
+        assert _carried(m, 0.179) is False
+    assert _carried(m, 0.179 + 0.0, off_y=0.400) is False
+    assert m._lat['carried'].run == [] and m.n_recovered == 0
+    for _ in range(4):
+        assert _carried(m, 0.179) is False
+    assert m.n_recovered == 0
+    assert _carried(m, 0.179) is True and m.n_recovered == 1

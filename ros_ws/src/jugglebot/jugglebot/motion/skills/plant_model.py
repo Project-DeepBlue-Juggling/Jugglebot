@@ -78,7 +78,8 @@ Three rules the probe decided:
   its prior (offset 0) and widens with nothing, so a kind whose true offset is past ~130 mm
   rejected every row forever (the oval's measured +179 mm: 0 of 300). A kind therefore keeps a
   run of its consecutive lateral-only rejections and accepts the row that completes
-  :data:`LATERAL_RECOVERY_RUN` agreeing ones; see that constant for the exact rule.
+  :data:`LATERAL_RECOVERY_RUN` agreeing ones, each under :data:`LATERAL_RECOVERY_MAX_M` (300 mm,
+  owner's option 1 in TKT-114, 2026-12-02) on both axes; see those constants for the exact rule.
 
 Errors: every non-finite input raises ``ValueError`` naming the quantity (plan T-U5), and nothing
 else escapes (the executor converts only ``ValueError`` into a refusal): numeric failures of an
@@ -97,6 +98,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 
 __all__ = ['RELEASE_KINDS', 'LATERAL_RECOVERY_RUN', 'LATERAL_RECOVERY_AGREE_M',
+           'LATERAL_RECOVERY_MAX_M',
            'PlantModelConfig', 'PlantModel']
 
 #: The categorical release kinds (the same tuple as ``learner.RELEASE_KINDS``, which re-exports
@@ -121,12 +123,15 @@ RELEASE_KINDS = ('free_cup', 'carried')
 #: The rule, per release kind (a row of another kind neither extends nor resets the run):
 #:
 #: * A row that fails the lateral gate ONLY (its apex ratio is inside the apex band, which this
-#:   rule never touches) is a candidate. It JOINS the run when, on each axis, its innovation is
+#:   rule never touches) AND whose lateral innovation is under :data:`LATERAL_RECOVERY_MAX_M` on
+#:   BOTH axes is a candidate. A lateral-only rejection at or past that cap is NOT a candidate: it
+#:   resets the kind's run to empty like any other non-candidate row, and stays rejected. A
+#:   candidate JOINS the run when, on each axis, its innovation is
 #:   within :data:`LATERAL_RECOVERY_AGREE_M` of the MEAN innovation of the rows already in the run
 #:   (an empty run takes any candidate). A candidate that does not agree (a wild row) RESETS the
 #:   run, and starts a new run of one: a run is never broken by a wild row and then resumed.
-#: * Any other row of the kind resets the run to empty: an accepted row, and a row the apex gate
-#:   rejects (whatever its lateral innovation).
+#: * Any other row of the kind resets the run to empty: an accepted row, a row the apex gate
+#:   rejects (whatever its lateral innovation), and a lateral-only row past the cap.
 #: * The innovations of a run are all against the SAME law: the kind's lateral law changes only
 #:   when a row of that kind is accepted, and that resets the run.
 #: * When a candidate makes the run :data:`LATERAL_RECOVERY_RUN` long, THAT ROW ALONE is accepted
@@ -150,6 +155,18 @@ LATERAL_RECOVERY_RUN = 5
 #: four neighbours within 100 mm of it in a row. Kept a module constant (not config) beside the
 #: gate it qualifies; it does not follow a changed ``inlier_lateral_m`` on its own.
 LATERAL_RECOVERY_AGREE_M = 0.100
+
+#: The cap on a recovery run's rows [m], per axis (TKT-114, owner's option 1, 2026-12-02): a
+#: lateral-only rejection forms or extends a run only when ``|ix| < LATERAL_RECOVERY_MAX_M`` AND
+#: ``|iy| < LATERAL_RECOVERY_MAX_M``; at or past it the row is not a candidate (it resets the run
+#: and stays rejected).
+#:
+#: Why: the audit gap. Without a cap, five IDENTICAL rows a metre off (a stale or stuck tracker
+#: repeating one Fit) agree with each other perfectly, so the fifth would be accepted and the
+#: kind's law pulled most of the way to a lost-track position. Why 300 mm: well past the oval's
+#: measured 179 mm offset, which must still recover, and well short of a lost-track row. A module
+#: constant like its siblings (not config); it does not follow a changed ``inlier_lateral_m``.
+LATERAL_RECOVERY_MAX_M = 0.300
 
 
 @dataclasses.dataclass(frozen=True)
@@ -558,7 +575,8 @@ class PlantModel(object):
                     reason = 'axis 0 innovation %.1f mm >= %.1f mm' % (1e3 * ix, 1e3 * cfg.inlier_lateral_m)
                 elif not abs(iy) < cfg.inlier_lateral_m:
                     reason = 'axis 1 innovation %.1f mm >= %.1f mm' % (1e3 * iy, 1e3 * cfg.inlier_lateral_m)
-                lateral_only = reason is not None
+                lateral_only = (reason is not None and abs(ix) < LATERAL_RECOVERY_MAX_M
+                                and abs(iy) < LATERAL_RECOVERY_MAX_M)
                 if not abs(ratio - K) < band:
                     lateral_only = False
                     if reason is None:
