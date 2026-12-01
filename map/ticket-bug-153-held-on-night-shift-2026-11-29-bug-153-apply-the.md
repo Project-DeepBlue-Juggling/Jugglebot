@@ -2,9 +2,9 @@
 id: TKT-120
 kind: ticket
 title: 'BUG-153 held on night-shift/2026-11-29-BUG-153: apply the audit''s 3 test fixes and merge, merge as is, or drop?'
-status: open
+status: complete
 created: '2026-12-02'
-updated: '2026-12-01T16:03:18Z'
+updated: '2026-12-01T21:24:07Z'
 owners: []
 priority: low
 effort: xs
@@ -37,3 +37,7 @@ BUG-153 now has your TKT-114 cap: a recovery run forms only from rows under 300 
 1 or 2: a merge the next night if the gate says MERGE. 3: the Item reopens without a branch.
 
 Recommendation: 1. All three are test-only changes; the code the cap added is unchanged, and the tests are what keep the wild-row rule honest.
+
+## Answer
+
+I'm happy to go with your recommendation. Go with Option 1
