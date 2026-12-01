@@ -22,8 +22,8 @@ links:
 parent: learner-generalisation
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-11-29'
-night_skip_note: Its Sitting section refits Ball Butler's static aim table against the calibrated Mocap and checks the Feed with the trim at zero.
+night_skip_on: '2026-12-02'
+night_skip_note: Its Sitting section flies Ball Butler's aim learner over 8 Columns Attempts; the aim-table refit is no longer the route.
 ---
 
 Ball Butler's Feed of Ball 2 in Columns lands about 25 to 29 mm short of the point it announced, so it arrives outward of Ball 2's Site, past the 10 mm outward Catch authority. The owner confirmed this matches what he sees and decided to trim it in software.

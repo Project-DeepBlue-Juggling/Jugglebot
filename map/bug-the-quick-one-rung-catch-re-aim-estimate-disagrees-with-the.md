@@ -4,7 +4,7 @@ kind: bug
 title: The quick one-rung Catch re-aim estimate disagrees with the full walk at the 5200 Leg acceleration default for Columns 0.80/100
 status: complete
 created: '2026-11-29'
-updated: '2026-12-01T16:24:36Z'
+updated: '2026-12-01T16:54:26Z'
 owners: []
 priority: medium
 effort: xs
