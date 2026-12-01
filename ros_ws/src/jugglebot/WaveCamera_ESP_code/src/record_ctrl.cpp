@@ -9,19 +9,17 @@
 
 namespace {
 
-// The FSM's view of GPI2, on top of gpi2_drive (which enforces the 500 ms
-// minimum states by stretching).
+// The FSM's view of GPI2, on top of gpi2_drive in EDGE mode (s5.6): a pulse
+// is low GPI2_EDGE_LOW_MS then release, stretched to start no sooner than
+// GPI2_EDGE_MIN_HIGH_MS after the previous rising edge.
 class Gpi2Io : public RecordIo {
 public:
-    bool drive_low() override { return gpi2_drive::request_start(); }
-    ReleaseResult release() override {
-        if (!gpi2_drive::pad_held_low()) {
-            // Never driven: drop a start still waiting out its stretch.
-            if (gpi2_drive::cancel_pending()) console::out("REC", "pending GPI2 start cancelled");
-            return ReleaseResult::NotDriven;
-        }
-        if (gpi2_drive::busy()) return ReleaseResult::Pending;  // a stop is already scheduled
-        return gpi2_drive::request_stop() ? ReleaseResult::Pending : ReleaseResult::Refused;
+    bool pulse() override { return gpi2_drive::request_toggle(); }
+    bool cancel_pulse() override {
+        // Only a pulse still waiting out its stretch; one already low finishes.
+        if (!gpi2_drive::cancel_pending()) return false;
+        console::out("REC", "pending GPI2 pulse cancelled");
+        return true;
     }
 };
 
@@ -45,6 +43,8 @@ uint32_t s_overflow_base = 0;
 bool     s_sim = false;
 uint8_t  s_sim_seq = 200;
 int64_t  s_sim_next_us = 0;
+
+uint32_t s_stop_corrections_seen = 0;
 
 uint32_t s_events_sent = 0;
 uint32_t s_events_queue_full = 0;
@@ -93,7 +93,7 @@ void send_event(const FsmEvent& e, int64_t now) {
 namespace record_ctrl {
 
 void begin() {
-    gpi2_drive::set_mode(RecMode::Level);
+    gpi2_drive::set_mode(RecMode::Edge);  // the camera's GPI boot default (s5.6)
     s_fsm.set_pad_low(pin_io::read_level(PIN_GPI2) == 0);
     clear_extra_faults();
 }
@@ -106,6 +106,13 @@ void poll(int64_t now) {
             s_sim_next_us = now + static_cast<int64_t>(INTENT_PERIOD_MS) * 1000;
     }
     s_fsm.poll(now);
+    if (s_fsm.stop_corrections() != s_stop_corrections_seen) {
+        s_stop_corrections_seen = s_fsm.stop_corrections();
+        console::out("WARN", "stop pulse restarted the camera (a clip line followed it: the take had already been "
+                             "stopped with the camera's REC button); pulsing once more to stop it, a 0.5-1 s stray "
+                             "clip remains. stop_corrections=%lu",
+                     (unsigned long)s_stop_corrections_seen);
+    }
     FsmEvent e;
     while (s_fsm.take_event(e)) send_event(e, now);
     update_extra_faults();
@@ -126,7 +133,15 @@ void on_edge(const EdgeEvent& ev) {
     }
 }
 
-void on_clip_line(int64_t t_first_us) { s_fsm.on_clip_line(t_first_us); }
+void on_clip_line(int64_t t_first_us) {
+    if (s_fsm.on_clip_line(t_first_us)) return;
+    if (s_fsm.console_owns()) return;  // the console's own `rec` / `lat` starts
+    // Not after a pulse of ours: the camera's REC button, or the camera set
+    // to LVL by hand. While IDLE the next CAN start recovers it (s5.6).
+    console::out("WARN", "stray clip line t_first_us=%lld (state %s, stray_total=%lu): the camera started "
+                         "recording without a CAN start (REC button? GPI not EDGE?)",
+                 (long long)t_first_us, wave::state_name(s_fsm.state()), (unsigned long)s_fsm.stray_clips());
+}
 
 void on_cmd(const can_link::RxFrame& f) {
     wave::Cmd c{};
@@ -166,10 +181,10 @@ bool ctl_can() {
         console::out("ERR", "ctl can refused: GPI2 busy or held low; `rec stop` first");
         return false;
     }
-    if (gpi2_drive::mode() != RecMode::Level || !gpi2_drive::mode_confirmed()) gpi2_drive::set_mode(RecMode::Level);
+    if (gpi2_drive::mode() != RecMode::Edge || !gpi2_drive::mode_confirmed()) gpi2_drive::set_mode(RecMode::Edge);
     gpi2_drive::assume(RecState::Idle);
     s_fsm.set_console_owns(false);
-    console::out("INFO", "ctl: CAN owns gpi2 (level mode)");
+    console::out("INFO", "ctl: CAN owns gpi2 (edge mode)");
     return true;
 }
 
@@ -241,6 +256,11 @@ void print_status(int64_t now) {
     console::out("INFO", "can tick period_ns=%lu jitter_pp_us=%lu missed_total=%lu last_tick_to_clip_us=%lld",
                  (unsigned long)s_ticks.period_ns(), (unsigned long)s_ticks.jitter_pp_us(),
                  (unsigned long)s_ticks.missed_total(), (long long)s_fsm.last_tick_to_clip_us());
+    console::out("INFO",
+                 "can edge last_start_pulses=%u start_retries=%lu stop_corrections=%lu stray_clips=%lu "
+                 "button_start_seen=%d",
+                 s_fsm.start_pulses(), (unsigned long)s_fsm.start_retries(), (unsigned long)s_fsm.stop_corrections(),
+                 (unsigned long)s_fsm.stray_clips(), s_fsm.button_start_seen());
 }
 
 }  // namespace record_ctrl

@@ -6,6 +6,8 @@ Usage (from the repo root, the project venv)::
     python sim/human_catch_gate.py                          # level, today
     python sim/human_catch_gate.py --pretilt-deg 8          # held pre-tilt
     python sim/human_catch_gate.py --limits 600,8000,200000,4500
+    python sim/human_catch_gate.py --banking-scale 0      # no Banking
+    python sim/human_catch_gate.py --banking-ladder       # 1.0, 0.5, 0.0
 
 What it does, per recorded lob (``sim/human_catch_lobs_2026-11-30.json``,
 27 lobs of the Sitting of 2026-11-30 with bag-side numbers): the Landing the
@@ -17,6 +19,14 @@ the wait Site -- the same call ``install_segment`` makes, at the Sitting
 limits given.  It scores PLANNING admissibility and the Leg peaks only: there
 is no Cup-rim skid or bounce-out model (unmodelled, so nothing here says a
 tilted Cup Catches more), and no Tracker (the Fit is the recorded one).
+
+``--banking-scale S`` plans the level Catch with ``S`` of the planner's default
+Banking (``HumanCatchPolicy.banking_scale``, ``CatchTerminal.banking_scale``);
+``--banking-ladder`` walks ``HumanCatchPolicy.banking_rungs()`` (1.0, 0.5, 0.0
+of it) on a refusal and takes the first rung that plans (IDEA-32 / TKT-119);
+each lob reports the rung it took and every solve's wall time on this box
+(``time.perf_counter`` around ``check_segment``), summarised as
+``solve_ms`` (one solve) and ``walk_ms`` (the whole walk).
 
 ``--pretilt-deg`` > 0 is the static pre-tilt of report section 3 step 1: the
 seed REST holds the attitude ``tilt_to_receive`` of a nominal arrival
@@ -50,6 +60,7 @@ import json
 import math
 import os
 import sys
+import time
 from typing import List, Optional, Tuple
 
 import numpy as np
@@ -105,6 +116,12 @@ class LobResult:
     residual_deg: float            # Cup axis vs reverse arrival
     #: ``--catch-mode fixed``: the RETURN REST (code, margin, peaks)
     ret: Optional[tuple] = None
+    #: The Banking ladder (IDEA-32): the planning rung's scale (None when no
+    #: rung planned), every rung tried ``(scale, code)`` and each solve's
+    #: wall time (s) on this box, in order.
+    banking_scale: Optional[float] = None
+    tried: tuple = ()
+    solve_s: tuple = ()
 
     @property
     def ok(self) -> bool:
@@ -142,17 +159,10 @@ def load_lobs(path: str = LOBS_PATH, wait_xy=WAIT_XY) -> List[Lob]:
 
 
 def pretilt(angle_deg: float, azimuth_deg: float) -> Tuple[float, float]:
-    """(rx, ry) rad of the static pre-tilt: ``tilt_to_receive`` of a nominal
-    arrival ``angle_deg`` off vertical travelling AWAY from ``azimuth_deg``
-    (so the Cup axis leans toward it), clamped at ``MAX_TILT_DEG``."""
-    a = math.radians(float(angle_deg))
-    if a <= 0.0:
-        return (0.0, 0.0)
-    az = math.radians(float(azimuth_deg) + 180.0)
-    v = np.array([math.sin(a) * math.cos(az), math.sin(a) * math.sin(az),
-                  -math.cos(a)])
-    rx, ry = tg.tilt_to_receive(v, max_tilt_deg=tg.MAX_TILT_DEG)
-    return (float(rx), float(ry))
+    """(rx, ry) rad of the static pre-tilt: ``human_catch.held_tilt_rad`` (the
+    policy's Tilt; the Cup axis leans toward ``azimuth_deg``), clamped at
+    ``MAX_TILT_DEG``."""
+    return hc.held_tilt_rad(angle_deg, azimuth_deg)
 
 
 def residual_deg(tilt, vel) -> float:
@@ -185,7 +195,8 @@ class HumanCatchGate:
     def __init__(self, *, limits=SITTING_LIMITS, wait_xy=WAIT_XY,
                  pretilt_deg: float = 0.0, pretilt_az_deg: float = 36.0,
                  with_return: bool = True,
-                 catch_mode: str = 'receive', drag_k: float = 0.0):
+                 catch_mode: str = 'receive', drag_k: float = 0.0,
+                 banking_scale: float = 1.0, banking_ladder: bool = False):
         if catch_mode not in CATCH_MODES:
             raise ValueError('catch_mode is one of %r, got %r'
                              % (CATCH_MODES, catch_mode))
@@ -195,10 +206,15 @@ class HumanCatchGate:
         self.limits = nom.sitting_limits(*limits)
         self.cfg = sg.SegmentConfig(planner_mode='pose')
         self.wait_xy = np.asarray(wait_xy, dtype=float)
-        self.tilt = pretilt(pretilt_deg, pretilt_az_deg)
-        self.held = bool(np.hypot(*self.tilt) > 0.0)
-        self.policy = hc.HumanCatchPolicy(home_xy_mm=tuple(self.wait_xy),
-                                          landing_drag_k=drag_k)
+        # the Tilt is the policy's (FEAT-74 P3); the gate keeps clamping an
+        # over-limit ``--pretilt-deg`` at MAX_TILT_DEG, as it always has
+        self.policy = hc.HumanCatchPolicy(
+            home_xy_mm=tuple(self.wait_xy), landing_drag_k=drag_k,
+            banking_scale=banking_scale, banking_ladder=banking_ladder,
+            tilt_deg=min(max(float(pretilt_deg), 0.0), float(tg.MAX_TILT_DEG)),
+            tilt_az_deg=pretilt_az_deg)
+        self.tilt = self.policy.held_tilt_rad()
+        self.held = self.policy.tilted
         self._seed = None
 
     def wait_rest_mm(self) -> np.ndarray:
@@ -268,16 +284,36 @@ class HumanCatchGate:
             hold, receive = self.tilt, None
         elif self.held and not fixed:
             receive = self.tilt
-        term = ex.CatchTerminal(
+        base = ex.CatchTerminal(
             landing_mm=lp.pos_mm, landing_vel_mm_s=lp.vel_mm_s,
             t_land_s=float(lp.t_land_abs_s), rest_site_mm=rest,
             then_throw=None, hold_tilt=hold, receive_tilt=receive,
             fixed_tilt=sk.fixed_tilt)
-        with _capture_reports() as box:
-            res = ex.check_segment(None, self.seed(), sc.CATCH, term,
+        # Banking is already off under a held or fixed attitude: one rung.
+        rungs = (self.policy.banking_rungs() if receive is not None
+                 else (1.0,))
+        walls = []
+        terms = {}
+        seed = self.seed()
+
+        def plan(scale):
+            terms[scale] = dataclasses.replace(base, banking_scale=scale)
+            t0 = time.perf_counter()
+            out = ex.check_segment(None, seed, sc.CATCH, terms[scale],
                                    sk.dispatch_s(), cfg=self.cfg,
                                    limits=self.limits, geom=self.geom,
                                    reserve_fresh_lead=True)
+            walls.append(time.perf_counter() - t0)
+            return out
+
+        with _capture_reports() as box:
+            walk = hc.walk_banking_ladder(
+                plan, rungs,
+                accepted=lambda r: bool(r.planned) and float(r.margin) >= 0.0,
+                code=lambda r: (('OK' if float(r.margin) >= 0.0 else 'MARGIN')
+                                if r.planned else str(r.code)))
+        res = walk.result
+        term = terms[walk.tried[-1][0]]
         rep = box[-1] if box else None
         peaks = None if rep is None else _peaks(rep)
         margin = float(res.margin)
@@ -299,7 +335,9 @@ class HumanCatchGate:
         err = (None if lob.truth_xy is None
                else float(np.linalg.norm(aim[:2] - lob.truth_xy)))
         return LobResult(lob.id, code, margin, peaks, aim[:2], bool(edge),
-                         err, residual_deg(self.tilt, lob.vel_mm_s), ret)
+                         err, residual_deg(self.tilt, lob.vel_mm_s), ret,
+                         banking_scale=walk.scale, tried=walk.tried,
+                         solve_s=tuple(walls))
 
     def run(self, lobs) -> List[LobResult]:
         return [self.check(lob) for lob in lobs]
@@ -312,8 +350,23 @@ def summarise(results: List[LobResult]) -> dict:
     codes = {}
     for r in results:
         codes[r.code] = codes.get(r.code, 0) + 1
+    rungs = {}
+    for r in results:
+        if len(r.tried) > 1 or r.banking_scale not in (None, 1.0):
+            k = 'NONE' if r.banking_scale is None else '%g' % r.banking_scale
+            rungs[k] = rungs.get(k, 0) + 1
+    # Wall times over the lobs that reach the planner (a SETTLE_SITE
+    # refusal returns before the solve).
+    solved = [r for r in results
+              if r.solve_s and r.tried[0][1] != 'SETTLE_SITE']
+    one = [1e3 * r.solve_s[0] for r in solved]
+    walks = [1e3 * sum(r.solve_s) for r in solved]
     return dict(
-        n=len(results), codes=codes,
+        n=len(results), codes=codes, rungs=rungs,
+        solve_ms=(dict(median=float(np.median(one)), max=float(max(one)))
+                  if one else None),
+        walk_ms=(dict(median=float(np.median(walks)), max=float(max(walks)))
+                 if walks else None),
         peak_max=tuple(float(v) for v in pk.max(axis=0)) if len(pk) else None,
         peak_median=(tuple(float(v) for v in np.median(pk, axis=0))
                      if len(pk) else None),
@@ -333,20 +386,30 @@ def main(argv=None) -> int:
     ap.add_argument('--drag-k', type=float, default=0.0,
                     help='HumanCatchPolicy landing_drag_k')
     ap.add_argument('--catch-mode', choices=CATCH_MODES, default='receive')
+    ap.add_argument('--banking-scale', type=float, default=1.0,
+                    help='HumanCatchPolicy banking_scale (1 = today)')
+    ap.add_argument('--banking-ladder', action='store_true',
+                    help='HumanCatchPolicy banking_ladder (re-plan a refused '
+                         'Catch at 1.0, 0.5, 0.0 of the Banking)')
     a = ap.parse_args(argv)
     lim = tuple(float(v) for v in a.limits.split(','))
     gate = HumanCatchGate(limits=lim, pretilt_deg=a.pretilt_deg,
                           pretilt_az_deg=a.pretilt_az_deg,
-                          catch_mode=a.catch_mode, drag_k=a.drag_k)
+                          catch_mode=a.catch_mode, drag_k=a.drag_k,
+                          banking_scale=a.banking_scale,
+                          banking_ladder=a.banking_ladder)
     res = gate.run(load_lobs(a.lobs))
     print('id    code           margin  vel   acc     jerk    aim (x, y)  '
-          'edge  aim_err  residual_deg')
+          'edge  aim_err  residual_deg  rung  tried (ms)')
     for r in res:
         pk = ('%5.0f %6.0f %7.0f' % r.peaks) if r.peaks else '-' * 20
-        print('%-5d %-14s %6.2f  %s  (%4.0f, %4.0f) %-5s %6s  %5.1f' % (
-            r.id, r.code, r.margin, pk, r.aim_xy[0], r.aim_xy[1], r.edge,
-            '-' if r.aim_err_mm is None else '%.0f' % r.aim_err_mm,
-            r.residual_deg))
+        print('%-5d %-14s %6.2f  %s  (%4.0f, %4.0f) %-5s %6s  %5.1f  %4s  %s'
+              % (r.id, r.code, r.margin, pk, r.aim_xy[0], r.aim_xy[1],
+                 r.edge, '-' if r.aim_err_mm is None else '%.0f' % r.aim_err_mm,
+                 r.residual_deg,
+                 '-' if r.banking_scale is None else '%g' % r.banking_scale,
+                 ' '.join('%g:%s(%.0f)' % (sc_, c, 1e3 * w) for (sc_, c), w
+                          in zip(r.tried, r.solve_s))))
     if gate.catch_mode == 'fixed' and gate.held:
         rets = [r.ret for r in res if r.ret is not None]
         pks = [r[2] for r in rets if r[2]]

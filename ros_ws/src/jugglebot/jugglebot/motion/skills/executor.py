@@ -4028,7 +4028,8 @@ class SkillExecutor:
                              rest_site_mm=self._catch_rest_mm(skill, landing),
                              then_throw=then, hold_tilt=skill.hold_tilt,
                              receive_tilt=skill.receive_tilt,
-                             fixed_tilt=skill.fixed_tilt)
+                             fixed_tilt=skill.fixed_tilt,
+                             banking_scale=float(skill.banking_scale))
 
     def _forward_model_xy(self, x, y_d_si,
                           ctx: Optional['lrn.ThrowContext'] = None):
@@ -4553,7 +4554,8 @@ class SkillExecutor:
                              rest_site_mm=rest_mm, then_throw=then_throw,
                              hold_tilt=skill.hold_tilt,
                              receive_tilt=skill.receive_tilt,
-                             fixed_tilt=skill.fixed_tilt)
+                             fixed_tilt=skill.fixed_tilt,
+                             banking_scale=float(skill.banking_scale))
 
     def _rest_terminal(self, skill: Skill) -> RestTerminal:
         """A REST's terminal. ``rest_site_mm`` / ``tilt`` / ``holds_ball``
@@ -5488,6 +5490,21 @@ class SkillExecutor:
                 continue
             break
         if cand < 0:
+            if ls.kind == CATCH and not any(
+                    sk.kind == REST and not self._tilted(sk.rest_tilt)
+                    for sk in skills[last + 1:]):
+                # A held-attitude CATCH with no level REST after it in this
+                # Schedule (a human_catch per-Throw Schedule holds one
+                # skill): nothing here can level it. Said once, so the
+                # no-op is visible; the caller owns the level exit
+                # (human_catch: SkillNode._hc_close, I-PLAN-19).
+                self._notice(
+                    'INFO',
+                    'END %s left the platform tilted %.1f deg (skill %d '
+                    'CATCH) and this schedule holds no level REST after it: '
+                    'no closing decay from the executor'
+                    % (self.end_code or 'ATTEMPT_ENDED', math.degrees(
+                        math.hypot(float(tilt[0]), float(tilt[1]))), last))
             return
         catch_idx = -1
         for k in range(cand - 1, -1, -1):

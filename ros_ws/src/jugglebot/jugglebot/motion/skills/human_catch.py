@@ -60,6 +60,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 import jugglebot.hardware_config as hw
+from jugglebot.motion.trajectory import tilt_geometry as tg
 
 # -- phases --------------------------------------------------------------
 
@@ -176,6 +177,92 @@ def arrival_deg_from_vel(vel_mm_s) -> Optional[float]:
         return None
     return math.degrees(math.atan2(math.hypot(vx, vy), abs(vz)))
 
+
+# -- the Banking ladder (IDEA-32 / TKT-119) ---------------------------------
+
+#: The Banking ladder's rungs, as fractions of the policy's ``banking_scale``,
+#: tried IN ORDER on a refused Catch plan (owner ask, TKT-119, 2026-12-01):
+#: the full Banking, half of it, none.  ``segments.CatchTerminal
+#: .banking_scale`` carries a rung into the planner.
+BANKING_LADDER_RUNGS = (1.0, 0.5, 0.0)
+
+#: Refusals no Banking scale can change, so the walk stops at them: the aim's
+#: rest Site outside the box, a window or origin already too late (a later
+#: rung would only be later still), a malformed terminal, the service gone,
+#: a terminal field the wire cannot carry.
+LADDER_FINAL_CODES = frozenset((
+    'SETTLE_SITE', 'WINDOW_TOO_SHORT', 'ORIGIN_TOO_LATE', 'UNREACHABLE',
+    'SERVICE_UNAVAILABLE', 'SERVICE_TIMEOUT', 'SOLVER_UNAVAILABLE',
+    'SKIPPED_LATE', 'FIXED_TILT_NOT_ON_WIRE', 'BANKING_SCALE_NOT_ON_WIRE'))
+
+
+@dataclasses.dataclass(frozen=True)
+class LadderWalk:
+    """One walk of the Banking ladder (:func:`walk_banking_ladder`).
+
+    ``result`` is the planning rung's result, or the LAST rung's refusal when
+    none planned; ``scale`` the planning rung's Banking scale (None when none
+    planned); ``tried`` one ``(scale, code)`` per rung solved, in order."""
+
+    result: object
+    scale: Optional[float]
+    tried: Tuple[Tuple[float, str], ...]
+
+    @property
+    def planned(self) -> bool:
+        return self.scale is not None
+
+    @property
+    def rung(self) -> Optional[int]:
+        """The planning rung's index (0 = the first rung), or None."""
+        return len(self.tried) - 1 if self.planned else None
+
+
+def walk_banking_ladder(plan, rungs, accepted, code=None,
+                        final_codes=LADDER_FINAL_CODES) -> LadderWalk:
+    """Plan at each Banking scale of ``rungs`` in order and stop at the first
+    that ``accepted`` admits (TKT-119).
+
+    ``plan(scale)`` solves the Catch at that Banking scale and returns its
+    result (an ``executor.CheckResult``, an ``InstallResult``, ...);
+    ``accepted(result)`` says whether it plans; ``code(result)`` names it
+    for :attr:`LadderWalk.tried` (default: the result's ``code`` attribute,
+    ``'OK'`` when accepted).  A refusal whose code is in ``final_codes``
+    ends the walk there (:data:`LADDER_FINAL_CODES`: no Banking scale
+    changes it).  A one-rung ``rungs`` is the plain single solve,
+    so a policy with the ladder off calls ``plan`` exactly once.  PURE: no
+    clock; the caller times the solves."""
+    rungs = tuple(float(r) for r in rungs)
+    if not rungs:
+        raise ValueError('the Banking ladder needs at least one rung')
+    tried = []
+    result = None
+    for scale in rungs:
+        result = plan(scale)
+        ok = bool(accepted(result))
+        name = ('OK' if ok and code is None
+                else str(code(result) if code is not None
+                         else getattr(result, 'code', '?')))
+        tried.append((scale, name))
+        if ok:
+            return LadderWalk(result, scale, tuple(tried))
+        if name in final_codes:
+            break
+    return LadderWalk(result, None, tuple(tried))
+
+
+def format_banking_line(key, walk: LadderWalk) -> str:
+    """The one ``HUMAN-CATCH-BANKING`` line of a ladder walk, so a Sitting can
+    count the rungs: ``HUMAN-CATCH-BANKING id=<n> seq=<m> rung=<i>|NONE
+    scale=<s>|NONE tried=<s>:<code>,...``."""
+    tried = ','.join('%g:%s' % (s, c) for s, c in walk.tried)
+    if walk.planned:
+        head = 'rung=%d scale=%g' % (walk.rung, walk.scale)
+    else:
+        head = 'rung=NONE scale=NONE'
+    return 'HUMAN-CATCH-BANKING id=%d seq=%d %s tried=%s' % (
+        key[0], key[1], head, tried)
+
 # -- cup states (the I-POSS-1 seam's vocabulary) ----------------------------
 
 CUP_EMPTY = 'EMPTY'
@@ -239,6 +326,24 @@ class Outcome:
     next: str            # TO_HOLDING | TO_RETURNING | TO_WAITING | END_ATTEMPT
     reason: str
     log: Optional[str] = None
+
+
+def held_tilt_rad(tilt_deg: float, az_deg: float) -> Tuple[float, float]:
+    """(rx, ry) rad of a held Tilt of ``tilt_deg`` off vertical whose Cup axis
+    leans TOWARD the azimuth ``az_deg`` (degrees, schedule frame, measured
+    from +x toward +y): ``tilt_to_receive`` of an arrival that travels AWAY
+    from ``az_deg``.  Clamped at ``tilt_geometry.MAX_TILT_DEG``; a zero or
+    negative angle is exactly ``(0.0, 0.0)``.  The sign convention is
+    tested against ``tilt_geometry.cup_axis``: the axis' xy points along
+    ``(cos az, sin az)``."""
+    a = math.radians(float(tilt_deg))
+    if a <= 0.0:
+        return (0.0, 0.0)
+    az = math.radians(float(az_deg) + 180.0)
+    v = np.array([math.sin(a) * math.cos(az), math.sin(a) * math.sin(az),
+                  -math.cos(a)])
+    rx, ry = tg.tilt_to_receive(v, max_tilt_deg=tg.MAX_TILT_DEG)
+    return (float(rx), float(ry))
 
 
 class HumanCatchPolicy:
@@ -343,6 +448,30 @@ class HumanCatchPolicy:
         1; the node also caps the executor's ``resend_max_per_catch`` at
         ``min(resend_max, this)``).  The second re-aim was refused 3 of 3
         times on 2026-11-30.  A large value restores the earlier behaviour.
+    :param banking_scale: the fraction of the planner's default Banking a
+        Catch plans with, in [0, 1] (IDEA-32, default 1.0 = today's level
+        Catch, bit for bit; 0.0 = no Banking, only the level pins move the
+        attitude).  On the InstallSegment wire since FEAT-74 P6 (node
+        parameter ``human_catch_banking_scale``, one fixed scale per goal,
+        owner decision 4 of 2026-12-01; the ladder below stays sim only).
+        Evidence (``sim/human_catch_gate.py``, 27 lobs of
+        2026-11-30, limits 600/5200/200000/4500): 1.0 plans 15 of the 17
+        reachable lobs, 0.0 plans 16, median peak Leg jerk 99k vs 75k.
+    :param tilt_deg: FEAT-74 P3: the held Tilt of the Attempt, degrees off
+        vertical, in ``[0, tilt_geometry.MAX_TILT_DEG]`` (default 0.0 = level,
+        today's Attempt bit for bit).  Acquired by the opening REST, kept by
+        every RETURN REST, held through every CATCH (``fixed_tilt``); it never
+        changes after a Fit (``plans/active/tilted-frame-cup-solver.md`` section 2).
+        Planner and nomination only: the node declares no parameter for it and
+        the wire carries ``fixed_tilt`` since FEAT-74 P6 (node parameter
+        ``human_catch_tilt_deg``).
+    :param tilt_az_deg: the azimuth (degrees, schedule frame, from +x toward
+        +y) the Cup axis leans TOWARD (default 36.0, the 2026-11-30 mean
+        arrival).  :meth:`held_tilt_rad` is the (rx, ry) the pair yields.
+    :param banking_ladder: on a refused Catch plan, re-plan at the lower
+        rungs of :data:`BANKING_LADDER_RUNGS` (times ``banking_scale``) and
+        take the first that plans (:meth:`banking_rungs`,
+        :func:`walk_banking_ladder`).  Default False = one solve, today.
     """
 
     #: Rule G: this Pattern writes no Memory row (no Throw, no row).
@@ -367,7 +496,11 @@ class HumanCatchPolicy:
                  edge_aim_mm: float = 35.0,
                  landing_drag_k: float = 0.0,
                  reaim_min_lead_s: float = 0.49,
-                 max_reaims_per_throw: int = 1):
+                 max_reaims_per_throw: int = 1,
+                 banking_scale: float = 1.0,
+                 banking_ladder: bool = False,
+                 tilt_deg: float = 0.0,
+                 tilt_az_deg: float = 36.0):
         self.home_xy_mm = np.asarray(home_xy_mm, dtype=float)[:2].copy()
         self.first_lead_s = float(first_lead_s)
         self.plan_lead_s = float(plan_lead_s)
@@ -393,6 +526,22 @@ class HumanCatchPolicy:
         self.landing_drag_k = float(landing_drag_k)
         self.reaim_min_lead_s = float(reaim_min_lead_s)
         self.max_reaims_per_throw = int(max_reaims_per_throw)
+        self.banking_scale = float(banking_scale)
+        if not (math.isfinite(self.banking_scale)
+                and 0.0 <= self.banking_scale <= 1.0):
+            raise ValueError('banking_scale must be in [0, 1], got %r'
+                             % (banking_scale,))
+        self.banking_ladder = bool(banking_ladder)
+        self.tilt_deg = float(tilt_deg)
+        if not (math.isfinite(self.tilt_deg)
+                and 0.0 <= self.tilt_deg <= float(tg.MAX_TILT_DEG)):
+            raise ValueError('tilt_deg must be in [0, %g] (the planner\'s '
+                             'MAX_TILT_DEG), got %r'
+                             % (tg.MAX_TILT_DEG, tilt_deg))
+        self.tilt_az_deg = float(tilt_az_deg)
+        if not math.isfinite(self.tilt_az_deg):
+            raise ValueError('tilt_az_deg must be finite, got %r'
+                             % (tilt_az_deg,))
         if np.any(np.abs(self.home_xy_mm) > self.workspace_half_mm):
             raise ValueError('home_xy_mm %r is outside the +-%.0f mm cup '
                              'workspace' % (tuple(self.home_xy_mm),
@@ -523,6 +672,51 @@ class HumanCatchPolicy:
                  % (evt.key[0], evt.key[1], lead, self.plan_lead_s))
                 if first else None)
         return self._claim(evt, lead, dist)
+
+    def held_tilt_rad(self) -> Tuple[float, float]:
+        """The held Tilt as (rx, ry) rad in the schedule frame
+        (:func:`held_tilt_rad`); exactly ``(0.0, 0.0)`` when ``tilt_deg`` is 0."""
+        return held_tilt_rad(self.tilt_deg, self.tilt_az_deg)
+
+    @property
+    def tilted(self) -> bool:
+        """True when the Attempt holds a non-level Tilt."""
+        return self.tilt_deg > 0.0
+
+    def attitude_text(self) -> str:
+        """The goal-start line's attitude (FEAT-74 P6): the held Tilt, its
+        azimuth and the EFFECTIVE Banking, so a launch log proves what flew.
+        At a Tilt the Banking is off whatever ``banking_scale`` says
+        (``fixed_tilt`` holds the attitude; ``unified_cycle`` plans no
+        Banking under it)."""
+        if self.tilted:
+            rx, ry = self.held_tilt_rad()
+            return ('Tilt %.1f deg toward az %.0f deg (rx %+.4f, ry %+.4f '
+                    'rad), held through every CATCH; Banking off (a held '
+                    'Tilt has none; banking_scale %g not used)'
+                    % (self.tilt_deg, self.tilt_az_deg, rx, ry,
+                       self.banking_scale))
+        if self.banking_scale == 1.0:
+            banking = 'full Banking (scale 1)'
+        elif self.banking_scale == 0.0:
+            banking = 'Banking off (scale 0)'
+        else:
+            banking = 'Banking scale %g' % self.banking_scale
+        return 'Level (Tilt 0); %s' % banking
+
+    def banking_rungs(self) -> Tuple[float, ...]:
+        """The Banking scales a Catch plan tries, in order: just
+        ``(banking_scale,)`` with the ladder off; with it on,
+        :data:`BANKING_LADDER_RUNGS` times ``banking_scale``, duplicates
+        dropped (``banking_scale`` 0 is one rung either way)."""
+        if not self.banking_ladder:
+            return (self.banking_scale,)
+        out = []
+        for r in BANKING_LADDER_RUNGS:
+            v = float(r) * self.banking_scale
+            if v not in out:
+                out.append(v)
+        return tuple(out)
 
     def edge_aim(self, evt: HumanThrowEvt
                  ) -> Tuple[HumanThrowEvt, float, bool]:

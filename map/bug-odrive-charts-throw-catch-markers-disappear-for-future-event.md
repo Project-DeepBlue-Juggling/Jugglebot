@@ -27,3 +27,4 @@ Filed from the Robot tab at 2026-11-27T17:39:52+11:00.
 
 - 2026-11-28: Night Shift 2026-11-28: held on night-shift/2026-11-28-BUG-150: gate suite red on main's own BUG-154 test plus one load flake, not this change; 0 audit findings open
 - 2026-11-29: Night Shift 2026-11-29: held on night-shift/2026-11-28-BUG-150: whole-recording markers with no capture selected, per TKT-108; 2 small audit findings open, not gated; unblocked by TKT-112
+- 2026-12-01: Night Shift 2026-12-01: held on night-shift/2026-11-28-BUG-150: TKT-112 fixes applied, 3 new audit findings open, not gated; unblocked by TKT-115

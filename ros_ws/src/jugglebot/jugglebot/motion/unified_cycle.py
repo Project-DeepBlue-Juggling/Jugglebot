@@ -509,6 +509,12 @@ class CycleGoals:
     #: tracker landing estimate produces).
     catch_t_s: Optional[float] = None
     banking_enabled: bool = True
+    #: The fraction of the banking prescription this window tracks, in
+    #: ``[0, 1]`` (``cup_realize.RealizeConfig.banking_scale``; IDEA-32, the
+    #: human Catch's Banking ladder).  ``1.0`` (the default) is every window
+    #: planned before it, bit for bit.  Read only where banking is on (not
+    #: under ``hold_tilt`` / ``fixed_tilt`` / ``rest_tilt``).
+    banking_scale: float = 1.0
     #: Whether the cup is holding a ball at knot 0 — C-CUP-2's contact window
     #: opens there when it is.  EXPLICIT, never inferred from ``post_release``:
     #: the re-plan/splice paths solve mid-carry tails with ``post_release=False``
@@ -1341,6 +1347,7 @@ def is_release_terminal(meta: CycleMeta) -> bool:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def build_realize_config(limits, *, banking: bool = True,
+                         banking_scale: float = 1.0,
                          z_float: Optional[bool] = None,
                          z_band_mm: Optional[float] = None) -> cr.RealizeConfig:
     """A :class:`cup_realize.RealizeConfig` whose tilt caps follow ``limits``.
@@ -1377,6 +1384,7 @@ def build_realize_config(limits, *, banking: bool = True,
     jerk_cap = (cr.TILT_ACCEL_BUDGET_FRACTION * float(limits.leg_jerk_mmps3)
                 / cr.TILT_ACCEL_LEVER_MM)
     kwargs = dict(banking_enabled=bool(banking),
+                  banking_scale=float(banking_scale),
                   tilt_accel_limit_rad_s2=accel_cap,
                   tilt_jerk_limit_rad_s3=jerk_cap)
     if z_float is not None:
@@ -1540,6 +1548,33 @@ def release_brake_accel_mm_s2(takeoff_vel_mm_s, launch_accel_mm_s2,
     b = min(max(b, b_lo), b_hi)
     s_step = (-b - float(a_l[2])) / float(u[2])
     return a_l + s_step * u
+
+
+def tilted_frame_acc_xy(catch, fixed_tilt, limits, geom, rcfg) -> float:
+    """The per-axis Platform-channel acceleration box (m/s^2) of a tilted-frame
+    Catch (FEAT-74 P2, ``plans/active/tilted-frame-cup-solver.md`` § 6 P2).
+
+    The value is the one that keeps every Leg inside its acceleration limit
+    AT THE CATCH'S PLATFORM POSE: there, under a constant attitude, Leg ``i``
+    accelerates at ``J_i,xy · a_p`` (plus a velocity term of under 1 %), and
+    a box ``|a_px|, |a_py| <= A`` bounds that by ``(|J_ix| + |J_iy|)·A``, so
+    ``A = leg_acc_limit / max_i (|J_ix| + |J_iy|)``.  The Catch's Platform
+    pose is ``catch_xy - lam·(catch_z - C)`` at ``active_z`` and the held
+    attitude: where the far lobs' Leg acceleration peaks (the braking just
+    before touch-down; logbook 2026-12-01-tilted-frame-far-lob-acceleration).
+    It is a shaping row, not the authority: ``validate_cycle`` still gates
+    the realised plan at the Sitting limits.  About 7.1 m/s^2 for a Catch
+    165 mm from the wait Site, 8.8 at the wait Site.
+    """
+    lam = np.asarray(catch.lateral_lever, dtype=float).reshape(2)
+    site_mm = np.asarray(catch.site, dtype=float).reshape(3) * 1000.0
+    c_z = float(tg.CUP_TILT_CENTER_Z_MM)
+    p_xy = site_mm[:2] - lam * (site_mm[2] - c_z)
+    pose = np.array([[p_xy[0], p_xy[1], float(rcfg.active_z_mm),
+                      float(fixed_tilt[0]), float(fixed_tilt[1]), 0.0]])
+    J = fz._batched_jacobian(pose, geom)[0][0]
+    row_l1 = float(np.max(np.abs(J[:, :2]).sum(axis=1)))
+    return float(limits.leg_acc_mmps2) / 1000.0 / row_l1
 
 
 def build_cup_config(**overrides) -> cc.CupCycleConfig:
@@ -1809,7 +1844,14 @@ def _events_for(kind: str, goals: CycleGoals):
             # I-CATCH-6: a held catch that ENDS AT REST (the reload / feed
             # CATCH) may capture onto a refined line inside its window; a held
             # STEADY keeps the off-line-seed refusal.
-            capture=(kind == LANDING and axis is not None)))
+            capture=(kind == LANDING and axis is not None),
+            # FEAT-74 tilted frame: ``fixed_tilt`` ONLY (one constant
+            # attitude from the seed to the rest terminal), never
+            # ``hold_tilt`` / ``receive_tilt``.  A zero tilt gives a zero
+            # lever, which ``CatchEvent`` maps to None: today's program.
+            lateral_lever=(None if goals.fixed_tilt is None
+                           else tg.cup_axis(float(goals.fixed_tilt[0]),
+                                            float(goals.fixed_tilt[1]))[:2])))
     if has_throw:
         _require(goals, kind, 'throw_site_mm', 'throw_target_mm', 'flight_s')
         events.append(cc.ThrowEvent(
@@ -1942,6 +1984,10 @@ def plan_cycle(kind: str, goals: CycleGoals, state: CycleState,
             "receive_tilt is a catch field (%s or %s): only a window with a "
             "touch-down has a receive attitude to pin. Got kind %r."
             % (LANDING, STEADY, kind))
+    if not (np.isfinite(goals.banking_scale)
+            and 0.0 <= float(goals.banking_scale) <= 1.0):
+        raise ValueError("banking_scale must be in [0, 1], got %r"
+                         % (goals.banking_scale,))
     if goals.fixed_tilt is not None:
         if kind != LANDING:
             raise ValueError(
@@ -1965,7 +2011,8 @@ def plan_cycle(kind: str, goals: CycleGoals, state: CycleState,
     rcfg = (build_realize_config(limits, banking=(bool(goals.banking_enabled)
                                                   and goals.hold_tilt is None
                                                   and goals.fixed_tilt is None
-                                                  and goals.rest_tilt is None))
+                                                  and goals.rest_tilt is None),
+                                 banking_scale=goals.banking_scale)
             if realize_cfg is None else realize_cfg)
 
     hold_knots = int(goals.hold_platform_knots)
@@ -2046,6 +2093,17 @@ def plan_cycle(kind: str, goals: CycleGoals, state: CycleState,
         # config, so every other window's cup_cfg is untouched.
         cup_cfg = dataclasses.replace(
             cup_cfg, capture_jerk_mps3=float(limits.leg_jerk_mmps3) / 1000.0)
+    lever_catch = next((e for e in events
+                        if getattr(e, 'lateral_lever', None) is not None), None)
+    if (lever_catch is not None and isinstance(cup_cfg, cc.CupCycleConfig)
+            and cup_cfg.max_acc_xy is None):
+        # FEAT-74 P2: a tilted-frame window gets the lateral acceleration box
+        # on its Platform channel, sized from the Leg acceleration limit at
+        # the Catch's own Platform pose (see `tilted_frame_acc_xy`).  Only a
+        # ``fixed_tilt`` window carries a lever, so every other window's
+        # cup_cfg is untouched.
+        cup_cfg = dataclasses.replace(cup_cfg, max_acc_xy=tilted_frame_acc_xy(
+            lever_catch, goals.fixed_tilt, limits, geom, rcfg))
 
     # Per-stage attribution (2026-09-06). See CycleMeta.stage_wall_s: one
     # `plan_wall_s` cannot say WHERE a blown-out solve went. (Measured on the

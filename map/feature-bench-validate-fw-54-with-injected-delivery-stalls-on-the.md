@@ -17,6 +17,9 @@ links:
 - plans/active/stream-delivery-contract.md
 parent: stream-delivery-no-attempt-lost-to-a-host-delay
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-01'
+night_skip_note: 'Bench Hand only: FW 54 with injected stalls needs the bench rig; its Sitting section is written.'
 ---
 
 Plan `plans/active/stream-delivery-contract.md`, phase PS6. FW 54 / PROTOCOL 15 lets a Setpoint frame carry 7 Knots with 4 committed, so the firmware rides through a late frame, and it reports a STOP at once so the stream forwarder holds the stopped group.

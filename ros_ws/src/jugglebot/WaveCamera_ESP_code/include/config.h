@@ -190,7 +190,7 @@ constexpr size_t NUM_BLOCKED_WORDS = sizeof(BLOCKED_WORDS) / sizeof(BLOCKED_WORD
 // =============================================================================
 
 // --- Identity ------------------------------------------------------------------
-constexpr uint16_t FW_VERSION   = 1;  // WAVE_INFO page 0; bump on every flashed change
+constexpr uint16_t FW_VERSION   = 2;  // WAVE_INFO page 0; bump on every flashed change
 constexpr uint8_t  WIRE_VERSION = 1;  // wave_camera_can_adapter.md s4 frame layout
 
 // --- CAN pins (SN65HVD230). Not camera pins, so is_safe_esp32_gpio() does not
@@ -247,15 +247,21 @@ constexpr uint32_t CLIP_WAIT_MS             = 150;   // "Created new clip." dead
 constexpr uint32_t CLIP_WAIT_AFTER_TICK_MS  = CLIP_WAIT_MS;  // wave_camera_can_adapter.md s5.1 name
 constexpr uint32_t CLIP_LATENCY_MIN_US      = 10000; // start tick -> first clip byte plausibility window
 constexpr uint32_t CLIP_LATENCY_MAX_US      = 25000;
-constexpr uint32_t START_EDGE_TIMEOUT_MS    = 1000;  // 500 ms stretch + margin: no falling edge -> GPI2_FAULT
-constexpr uint32_t STOP_EDGE_TIMEOUT_MS     = 1000;  // no rising edge after release -> FAULT
+constexpr uint32_t START_EDGE_TIMEOUT_MS    = 1000;  // 500 ms min-high stretch + 20 ms pulse + margin: no rising edge -> GPI2_FAULT
+constexpr uint32_t STOP_EDGE_TIMEOUT_MS     = 1000;  // the same for a stop pulse -> FAULT
+// EDGE-mode start (s5.6): pulses per start before START CLIP_MISSING. The
+// second pulse undoes a missed toggle (camera was already recording); after
+// two silent pulses the camera is back where it began, so the third leaves it
+// recording with the UART path presumed deaf. Never more: no retry loop.
+constexpr uint8_t  START_MAX_PULSES         = 3;
 constexpr uint32_t TICK_MIN_GAP_US          = 1000;  // a Pin 4 (GPIO27) edge this long after the previous one is a tick
 constexpr uint32_t TICK_NOMINAL_PERIOD_US   = 33334; // wave_camera_findings.md: 30.000 Hz
 constexpr size_t   TICK_STATS_PERIODS       = 30;    // WAVE_INFO page 1 window
 static_assert(CLIP_WAIT_MS > CLIP_LATENCY_MAX_US / 1000, "clip wait must cover the latency window");
 static_assert(TICK_AFTER_EDGE_MS * 1000 > TICK_NOMINAL_PERIOD_US, "tick wait must exceed one tick period");
-static_assert(START_EDGE_TIMEOUT_MS > GPI2_LEVEL_MIN_STATE_MS, "start timeout must cover the GPI2 stretch");
-static_assert(STOP_EDGE_TIMEOUT_MS > GPI2_LEVEL_MIN_STATE_MS, "stop timeout must cover the GPI2 stretch");
+static_assert(START_EDGE_TIMEOUT_MS > GPI2_EDGE_MIN_HIGH_MS + GPI2_EDGE_LOW_MS, "start timeout must cover the pulse stretch");
+static_assert(STOP_EDGE_TIMEOUT_MS > GPI2_EDGE_MIN_HIGH_MS + GPI2_EDGE_LOW_MS, "stop timeout must cover the pulse stretch");
+static_assert(START_MAX_PULSES >= 2 && START_MAX_PULSES <= 3, "a start is one pulse plus at most two recoveries");
 
 // --- Time slave (wave_camera_can_adapter.md s5.5) --------------------------------------------
 constexpr uint32_t TIME_SYNC_CAN_ID       = 0x7DD;

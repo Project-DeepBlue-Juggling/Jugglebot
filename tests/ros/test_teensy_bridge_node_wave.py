@@ -15,12 +15,16 @@ from __future__ import annotations
 import struct
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from teensy_link import protocol as p
 from teensy_link import MsgType, RpcMethod
 
+from diagnostic_msgs.msg import DiagnosticStatus
+
+from jugglebot.can import camera_auto_record as car
 from jugglebot.can import wave_camera as wc
 
 from tests.ros._bridge_harness import _build_paired_node
@@ -523,3 +527,175 @@ def test_a_stale_auto_stop_does_not_cancel_a_newer_start(bridge):
     _feed(node, wc.REC_EVENT_ID, _event(wc.WaveEventKind.AUTO_STOP,
                                          reason=wc.WaveReason.INTENT_TIMEOUT, seq=1))
     assert node._wave_desired == 1
+
+
+# ── Record each Attempt (camera_auto_record wiring) ───────────
+
+
+def _attempt(name, **fields):
+    return SimpleNamespace(name=name, values=[SimpleNamespace(key=k, value=v)
+                                              for k, v in fields.items()])
+
+
+def _manual_worker(node):
+    """Stop the node's worker thread; the test drives _cam_auto_step itself."""
+    node._cam_auto_stop.set()
+    node._cam_auto_thread.join(timeout=2.0)
+    assert not node._cam_auto_thread.is_alive()
+
+
+def _auto_status(node):
+    msg = node.cam_auto_status_pub.published[-1]
+    return msg, {kv.key: kv.value for kv in msg.values}
+
+
+def test_auto_record_is_off_by_default_and_the_toggle_is_echoed(bridge):
+    node = bridge
+    _manual_worker(node)
+    node._publish_cam_auto_status()
+    _, vals = _auto_status(node)
+    assert vals['enabled'] == '0' and vals['tail_s'] == '2.0'
+    req = SimpleNamespace(data=True)
+    res = node._svc_cam_auto_set(req, _Res())
+    assert res.success is True and 'ON' in res.message
+    _, vals = _auto_status(node)
+    assert vals['enabled'] == '1'
+
+
+def test_auto_record_starts_at_motion_start_and_stops_after_the_tail(bridge):
+    node = bridge
+    _manual_worker(node)
+    _feed(node, wc.HEARTBEAT_ID, _hb())
+    node._svc_cam_auto_set(SimpleNamespace(data=True), _Res())
+    rec = _RpcRecorder(node, reply=lambda seq: _event(
+        wc.WaveEventKind.START if node._wave_desired else wc.WaveEventKind.STOP, seq=seq))
+    node._call_rpc = rec
+    node._cam_auto_on_attempt(_attempt('juggle_start', pattern='columns'))
+    node._cam_auto_step(0.0)
+    assert rec.calls == []                       # acceptance alone records nothing
+    node._cam_auto_on_attempt(_attempt('motion_start', pattern='columns'))
+    node._cam_auto_step(0.0)
+    assert [c[0] for c in rec.calls] == [1]
+    assert node._cam_auto.state == car.ACTIVE
+    _feed(node, wc.HEARTBEAT_ID, _hb(state=wc.WaveState.RECORDING))
+    node._cam_auto.tail_s = 0.0                  # the 2 s wait is the policy's own test
+    node._cam_auto_on_attempt(_attempt('juggle_end', pattern='columns', outcome='COMPLETED'))
+    node._cam_auto_step(0.0)                     # tick: the tail has run out
+    node._cam_auto_step(0.0)                     # run the queued STOP
+    assert [c[0] for c in rec.calls] == [1, 0]
+    assert node._cam_auto.state == car.IDLE
+
+
+def test_auto_record_skips_a_disconnected_camera_without_a_command(bridge):
+    node = bridge
+    _manual_worker(node)
+    node._svc_cam_auto_set(SimpleNamespace(data=True), _Res())
+    rec = _RpcRecorder(node)
+    node._call_rpc = rec
+    node._cam_auto_on_attempt(_attempt('motion_start', pattern='hop'))
+    node._cam_auto_step(0.0)
+    assert rec.calls == [] and node._cam_auto.state == car.IDLE
+
+
+def test_auto_record_clip_missing_turns_itself_off_with_a_warning(bridge):
+    node = bridge
+    _manual_worker(node)
+    _feed(node, wc.HEARTBEAT_ID, _hb())
+    node._svc_cam_auto_set(SimpleNamespace(data=True), _Res())
+    node._call_rpc = _RpcRecorder(node, reply=lambda seq: _event(
+        wc.WaveEventKind.START, reason=wc.WaveReason.CLIP_MISSING, seq=seq)
+        if node._wave_desired else _event(wc.WaveEventKind.STOP, seq=seq))
+    node._cam_auto_on_attempt(_attempt('motion_start', pattern='columns'))
+    node._cam_auto_step(0.0)
+    msg, vals = _auto_status(node)
+    assert msg.level == DiagnosticStatus.WARN and 'CLIP_MISSING' in vals['warning']
+    assert vals['enabled'] == '1'                # the take is not cut ...
+    node._cam_auto.tail_s = 0.0
+    node._cam_auto_on_attempt(_attempt('juggle_end', pattern='columns', outcome='DROP'))
+    node._cam_auto_step(0.0)
+    node._cam_auto_step(0.0)
+    _, vals = _auto_status(node)
+    assert vals['enabled'] == '0' and 'CLIP_MISSING' in vals['warning']   # ... then auto is OFF
+
+
+def test_a_manual_stop_releases_the_auto_take(bridge):
+    node = bridge
+    _manual_worker(node)
+    _feed(node, wc.HEARTBEAT_ID, _hb())
+    node._svc_cam_auto_set(SimpleNamespace(data=True), _Res())
+    node._call_rpc = _RpcRecorder(node, reply=lambda seq: _event(
+        wc.WaveEventKind.START if node._wave_desired else wc.WaveEventKind.STOP, seq=seq))
+    node._cam_auto_on_attempt(_attempt('motion_start', pattern='columns'))
+    node._cam_auto_step(0.0)
+    node._svc_wave_record_stop(_Req(), _Res())
+    assert node._cam_auto.state == car.IDLE
+
+
+def test_auto_record_attempt_event_never_raises(bridge):
+    node = bridge
+    _manual_worker(node)
+    node._cam_auto_on_attempt(None)              # swallowed, logged
+    node._cam_auto_on_attempt(_attempt('juggle_end'))
+
+
+def _auto_take(node):
+    """Auto ON, adapter up, motion start -> auto START (cmd_seq 1) acked and
+    the heartbeat showing that take RECORDING. Returns the RPC recorder."""
+    _manual_worker(node)
+    _feed(node, wc.HEARTBEAT_ID, _hb())
+    node._svc_cam_auto_set(SimpleNamespace(data=True), _Res())
+    rec = _RpcRecorder(node, reply=lambda seq: _event(
+        wc.WaveEventKind.START if node._wave_desired else wc.WaveEventKind.STOP,
+        seq=seq, rec_seq=5))
+    node._call_rpc = rec
+    node._cam_auto_on_attempt(_attempt('motion_start', pattern='columns'))
+    node._cam_auto_step(0.0)
+    assert [c[:2] for c in rec.calls] == [(1, 1)]
+    _feed(node, wc.HEARTBEAT_ID, _hb(state=wc.WaveState.RECORDING, echo=1))
+    node._cam_auto_step(0.0)                     # observe: ownership confirmed
+    assert node._cam_auto.owns_live_take()
+    node._cam_auto.tail_s = 0.0
+    return rec
+
+
+def _end_attempt_and_run_out_the_tail(node):
+    node._cam_auto_on_attempt(_attempt('juggle_end', pattern='columns', outcome='COMPLETED'))
+    for _ in range(3):
+        node._cam_auto_step(0.0)
+
+
+def test_a_gui_stop_mid_attempt_sends_no_stop_at_the_attempts_end(bridge):
+    """Owner, 2026-12-01 (EDGE-only adapter: a stop is a toggle pulse)."""
+    node = bridge
+    rec = _auto_take(node)
+    node._svc_wave_record_stop(_Req(), _Res())   # (a) the GUI STOP
+    n = len(rec.calls)
+    assert rec.calls[-1][0] == 0
+    _feed(node, wc.HEARTBEAT_ID, _hb(state=wc.WaveState.IDLE, echo=2))
+    _end_attempt_and_run_out_the_tail(node)
+    assert len(rec.calls) == n                   # zero record_stop calls at the end
+    assert node._cam_auto.state == car.IDLE
+
+
+def test_an_adapter_auto_stop_mid_attempt_sends_no_stop_at_its_end(bridge):
+    node = bridge
+    rec = _auto_take(node)
+    _feed(node, wc.REC_EVENT_ID, _event(wc.WaveEventKind.AUTO_STOP, seq=1, rec_seq=5))
+    _feed(node, wc.HEARTBEAT_ID, _hb(state=wc.WaveState.IDLE, echo=1))
+    _end_attempt_and_run_out_the_tail(node)
+    assert len(rec.calls) == 1                   # only auto's START
+
+
+def test_a_heartbeat_gone_idle_mid_attempt_sends_no_stop_at_its_end(bridge):
+    node = bridge
+    rec = _auto_take(node)
+    _feed(node, wc.HEARTBEAT_ID, _hb(state=wc.WaveState.IDLE, echo=1))
+    _end_attempt_and_run_out_the_tail(node)
+    assert len(rec.calls) == 1
+
+
+def test_an_owned_take_is_stopped_once_at_the_end(bridge):
+    node = bridge
+    rec = _auto_take(node)
+    _end_attempt_and_run_out_the_tail(node)
+    assert [c[:2] for c in rec.calls] == [(1, 1), (0, 2)]

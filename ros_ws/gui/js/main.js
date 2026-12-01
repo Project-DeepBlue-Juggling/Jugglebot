@@ -74,7 +74,7 @@ import { initCommandHistory } from './command-history.js';
 import { initCameraPresets } from './camera-presets.js';
 import { initTrailSettingsUi } from './trail-settings-ui.js';
 import { initTrails, getTrailFeed } from './trails-scene.js';
-import { initCameraPanel, cameraPanelOnHeartbeat, setCameraPanelDisconnected } from './camera-panel.js';
+import { initCameraPanel, cameraPanelOnHeartbeat, cameraPanelOnAutoStatus, setCameraPanelDisconnected } from './camera-panel.js';
 import { initHandFanPanel, handFanPanelOnStatus, setHandFanPanelDisconnected } from './hand-fan-panel.js';
 import { initImuUploadPanel, imuUploadPanelOnStatus, setImuUploadPanelDisconnected } from './imu-upload-panel.js';
 import { initImuCharts, attachImuChartsReplay, imuChartsOnStatus, imuChartsRelayout } from './imu-charts.js';
@@ -426,6 +426,8 @@ function subscribeAll() {
 
     // Wave camera adapter heartbeat (10Hz, no throttle) - record panel
     ros.subscribe('camera/heartbeat', 'jugglebot_interfaces/msg/WaveCameraHeartbeat', cameraPanelOnHeartbeat, 0);
+    // Record each Attempt: the node's toggle state + EDGE-mode warning (1 Hz)
+    ros.subscribe('camera/auto_record', 'diagnostic_msgs/msg/DiagnosticStatus', cameraPanelOnAutoStatus, 0);
 
     // Hand fan status (1 Hz, no throttle) - SYSTEM indicator and Platform Control toggle
     ros.subscribe('hand_fan/status', 'jugglebot_interfaces/msg/HandFanStatus', handFanPanelOnStatus, 0);
@@ -1279,7 +1281,7 @@ const GUI_SUBSCRIBED_TOPICS = new Set([
     'robot_frame', 'mocap/status', 'hand_fan/status', 'platform_imu/status',
     'leg_setpoint_echo', 'control_mode_topic', 'motion/diagnostics',
     'bb/calibration_result', 'bb/calibration_attempt', 'cone/heartbeat', 'cone/timing_result',
-    'skills/attempt', 'camera/heartbeat', 'rosout',
+    'skills/attempt', 'camera/heartbeat', 'camera/auto_record', 'rosout',
 ]);
 
 /** Active spy subscriptions: Map<topicName, ROSLIB.Topic> */

@@ -51,6 +51,7 @@ repo-root / ``controller`` / ``sim`` imports.
 from __future__ import annotations
 
 import dataclasses
+import math
 
 import numpy as np
 
@@ -329,6 +330,14 @@ class RealizeConfig:
     z_band_mm: float = Z_BAND_DEFAULT_MM
     #: Bank the cup into apparent gravity.  False = the constant/legacy tilts.
     banking_enabled: bool = True
+    #: The fraction of the banking prescription the schedule tracks, in
+    #: ``[0, 1]`` (IDEA-32, 2026-12-01): every SEATED knot's
+    #: ``tilt_to_receive(g - a_cup)`` is multiplied by it before the carry,
+    #: the pins and the accel / jerk widen loop, which run unchanged.  ``1.0``
+    #: (the default) is the full bank, bit for bit; ``0.0`` keeps the banking
+    #: branch (its seam-rate pin, I-PLAN-11) with a zero prescription, so only
+    #: the pins move the attitude.  Read only when :attr:`banking_enabled`.
+    banking_scale: float = 1.0
     #: From-vertical saturation for the banking tilt (deg).
     max_tilt_deg: float = tilt_geometry.MAX_TILT_DEG
     #: Tilt slew ceiling (rad/s), on the tilt VECTOR's 2-norm — never per axis;
@@ -806,10 +815,18 @@ def _banking_raw(acc: np.ndarray, cfg, start=None) -> np.ndarray:
     seated = (g + acc[:, 2]) >= floor
     carry = None if start is None else np.asarray(start, dtype=float)
     first_valid = -1
+    scale = float(getattr(cfg, 'banking_scale', 1.0))
+    if not (math.isfinite(scale) and 0.0 <= scale <= 1.0):
+        raise ValueError('banking_scale must be in [0, 1], got %r' % (scale,))
     for k in range(n):
         if seated[k]:
             raw[k] = tilt_geometry.tilt_to_receive(g_vec - acc[k],
                                                    max_tilt_deg=cfg.max_tilt_deg)
+            if scale != 1.0:
+                # IDEA-32: a partial bank. Scaled HERE, before the carry, so
+                # an unseated knot carries the scaled attitude and the seam
+                # pin ``start`` (never scaled) stays exact.
+                raw[k] = scale * raw[k]
             if first_valid < 0:
                 first_valid = k
             carry = raw[k]

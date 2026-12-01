@@ -343,7 +343,7 @@ an ABORT at every arming edge):
    pacifying command or at an Attempt start. Failure prevented: a bridge-side Armed refusal would make a 50 s upload
    impossible in the one state, Active, where the Platform sits between Attempts, so the data would never leave the
    board before the next Attempt overwrote the ring.
-2. *Toggle (GUI, P3).* With "Upload IMU data after each Attempt" ON (default ON) the Jetson REFUSES the Attempt-starting
+2. *Toggle (GUI, P3).* With "Upload IMU data after each Attempt" ON (default OFF since 2026-12-01, owner) the Jetson REFUSES the Attempt-starting
    command (the Juggle request) and every other command that starts motion while an upload is in progress. Pacifying
    commands (deactivate, stow, Soft E-stop and the like) always pass and abort the upload; that capture is flagged
    `complete = false`. With the toggle OFF the ring is never frozen and nothing is refused; switching it ON applies from
@@ -396,7 +396,7 @@ by the remembered capture id, or, for a capture frozen by a process that is gone
 the id; STATUS carries none) then RESUME, after 3 s or 15 s, at most 3 tries per frozen episode; (c) a span-only upload
 has no payload CRC (it covers the whole capture) and `complete` then means the requested span arrived (an FW 14
 board verifies it by chunks instead); (d) the toggle
-is default ON at every node start (not persisted).
+is default OFF at every node start since 2026-12-01 (owner; not persisted).
 
 Host hole-fill and settle (IDEA-25, 2026-11-21, no wire or firmware change; `teensy_link/platform_imu.py`, `_Region` and
 `UploadConfig`). The node keeps a presence bitmap per region and always READs from the first missing word at or after its

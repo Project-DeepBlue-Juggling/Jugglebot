@@ -3,8 +3,9 @@
 Part of the Wave Camera sub-project of Jugglebot (ADR
 [0014](../../../../docs/adr/0014-wave-camera-on-can3.md), plan
 [wave-camera-can3-integration](../../../../plans/archived/wave-camera-can3-integration.md)).
-This folder is a standalone PlatformIO project; it is built and flashed from
-a PC over USB, never from the Jetson. Bench captures live in `bench_logs/`.
+This folder is a standalone PlatformIO project, built and flashed over USB
+from a PC or from the Jetson (FW 2 was flashed from the Jetson, 2026-12-01).
+Bench captures live in `bench_logs/`.
 
 ESP32 firmware for characterising the Freefly Wave's (fw 1.4.1) 6-pin GPIO
 connector from an ESP32-WROOM-32D DevKitC. It timestamps every edge on the
@@ -44,6 +45,11 @@ pio run -e esp32dev -t upload       # flash (COM5; edit platformio.ini if the po
 pio device monitor -e esp32dev      # 115200 baud
 pio test -e native                  # host unit tests
 ```
+
+On the Jetson the board is the CP2102 at `/dev/ttyUSB0` (10C4:EA60; the Teensy is
+`/dev/ttyACM0`): `pio run -e esp32dev -t upload --upload-port /dev/ttyUSB0`. The
+Jetson's PlatformIO has espressif32 9.0.0 (Arduino-ESP32 3.x); `pin_io.cpp`
+includes `soc/gpio_periph.h` explicitly so both core generations build.
 
 On this machine the Git Bash PATH puts Git's `libwinpthread` ahead of
 MinGW's, which makes `gcc` fail without printing anything. Run the native
@@ -135,7 +141,9 @@ sections 4-5; constants with units are in `include/config.h`.
 | 0x7E4 | WAVE_REC_EVENT 40-bit time, kind/reason, seqs | ESP, per event, up to 3 attempts 5 ms apart |
 | 0x7E5 | WAVE_INFO pages 0-3 | ESP, one page per 250 ms (each page 1 Hz) |
 
-At boot the firmware sets rec mode level, bridges UART RX on GPIO32
+At boot the firmware sets rec mode edge (the camera resets its GPI setting
+to EDGE at every power-on, and CAN mode supports only EDGE: start and stop
+are each one 20 ms pulse; see wave_camera_can_adapter.md s5.6), bridges UART RX on GPIO32
 (Pin 3) and gives GPI2 to CAN. `rec` and `lat` then print `ERR can owns gpi2; use ctl
 console`; `ctl console` (only from IDLE) hands GPI2 to the console and
 `ctl can` hands it back. Frames are sent single-shot: with no other node

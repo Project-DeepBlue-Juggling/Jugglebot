@@ -19,6 +19,10 @@ links:
 - bug-ball-butler-s-feed-of-ball-2-lands-25-29-mm-short-of-its
 - logbook/2026-11-30-admissibility-refusal-names-limit.md
 filed_by: claude
+night_skip: input-decision
+night_skip_on: '2026-12-01'
+night_skip_note: Replays the two launches for the Mocap frame question, or writes the Sitting step for more Attempts, per your answer.
+night_skip_input: 'TKT-118: move MARGIN_FRAC to 0.94, raise the Leg acceleration limit, fly more Attempts first, or price the Mocap frame change.'
 ---
 
 Sitting of 2026-11-30, launch 3 (~/.ros/log/2026-11-30-20-26-48-321931-jetson-3978709/launch.log, lines 938 and 3384; apply_aim_correction:=false). Two Columns Attempts ended NO_ADMISSIBLE_COMMAND at the CATCH: 'ADMISSIBILITY skill 4: candidate (-2.8, 6.3) mm, apex 0.879 m refused MARGIN' and 'skill 2: candidate (1.9, 5.0) mm, apex 0.883 m', margins -0.021 and -0.061. The apex of 0.88 m is the Learner's command for a 0.95 m Throw (K about 1.08), not a low Throw.
@@ -28,6 +32,15 @@ The gate refused correctly; no defect was found in candidate generation or the c
 Launch 3 ran far closer to the limit than launch 2: 67 % of CATCH installs at 89 % or more of the Leg acceleration limit against 6 %, and launch 2 had no such refusal (smallest margin +0.020). A link to the aim correction being off is not proven.
 
 Next: log the limiting quantity with the margin. Any change to MARGIN_FRAC is the owner's decision; two Attempts are thin evidence for one.
+
+## Options (2026-12-01)
+
+1. MARGIN_FRAC 0.90 to 0.94: admits the plain model command in both refused Attempts; installs already flew at up to 92.6 % of the limit.
+2. Raise the Leg acceleration limit to about 5800 mm/s^2: peaks at 82 to 86 %. Against it: 5230 already lifted Leg 1 (BUG-78).
+3. Change nothing and fly more Columns 0.95/125 Attempts with the new binding-quantity log line: two Attempts are thin evidence.
+4. Price the Mocap frame difference between the two launches first (origin moved 65 mm, yaw 2.5 deg).
+
+Recommendation: 3. Two refusals in six Attempts is thin, the log line that names the binding quantity is new, and both changes touch the Leg-limit margin that BUG-78 showed is real.
 
 ## Progress
 

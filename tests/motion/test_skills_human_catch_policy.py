@@ -832,3 +832,40 @@ def test_format_lob_line_full_and_with_fields_left_out():
     assert bare == 'HUMAN-CATCH-LOB id=7 seq=1 outcome=REFUSED_SETTLE_SITE reaims=0/0'
     assert hc.arrival_deg_from_vel((0.0, 0.0, -4000.0)) == 0.0
     assert hc.arrival_deg_from_vel((0.0, 0.0, 0.0)) is None
+
+
+# -- FEAT-74 P3: the held Tilt ------------------------------------------------
+
+def test_tilt_defaults_to_level_and_is_exactly_zero():
+    pol = hc.HumanCatchPolicy()
+    assert pol.tilt_deg == 0.0 and pol.tilt_az_deg == 36.0
+    assert pol.held_tilt_rad() == (0.0, 0.0)
+    assert pol.tilted is False
+
+
+@pytest.mark.parametrize('az', [0.0, 36.0, 90.0, 180.0, 270.0, -45.0])
+@pytest.mark.parametrize('deg', [2.0, 8.0, 12.0])
+def test_held_tilt_leans_the_cup_axis_toward_the_azimuth(deg, az):
+    """Sign convention: a positive Tilt toward ``az`` puts the Cup axis'
+    horizontal part along (cos az, sin az), at ``deg`` off vertical."""
+    from jugglebot.motion.trajectory import tilt_geometry as tg
+    pol = hc.HumanCatchPolicy(tilt_deg=deg, tilt_az_deg=az)
+    axis = tg.cup_axis(*pol.held_tilt_rad())
+    assert pol.tilted is True
+    assert math.degrees(math.acos(axis[2])) == pytest.approx(deg, abs=1e-6)
+    want = np.array([math.cos(math.radians(az)), math.sin(math.radians(az))])
+    assert np.allclose(axis[:2] / np.linalg.norm(axis[:2]), want, atol=1e-9)
+
+
+@pytest.mark.parametrize('bad', [-0.1, 12.0001, float('nan'), float('inf')])
+def test_tilt_deg_is_validated_against_the_planner_cap(bad):
+    from jugglebot.motion.trajectory import tilt_geometry as tg
+    assert tg.MAX_TILT_DEG == 12.0
+    with pytest.raises(ValueError, match='tilt_deg'):
+        hc.HumanCatchPolicy(tilt_deg=bad)
+    hc.HumanCatchPolicy(tilt_deg=tg.MAX_TILT_DEG)      # the cap itself is fine
+
+
+def test_tilt_az_must_be_finite():
+    with pytest.raises(ValueError, match='tilt_az_deg'):
+        hc.HumanCatchPolicy(tilt_deg=4.0, tilt_az_deg=float('nan'))
