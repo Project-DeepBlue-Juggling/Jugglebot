@@ -34,9 +34,10 @@ Expected with the forwarder on, on FW 53: the firmware sequence-gap count climbs
 - do:
   - Before the launch, rebuild: `cd ros_ws && colcon build --packages-select jugglebot_interfaces jugglebot` (the launch file, the node and the watchdog are installed copies).
   - Arm A, forwarder off: add `stall_watchdog_timeout_s:=0.03 gc_freeze:=true` to the usual launch command. Fly fed two-ball Columns Attempts until at least 15 minutes of Attempt time is logged.
-  - Arm B, forwarder on: relaunch with `stall_watchdog_timeout_s:=0.03 gc_freeze:=true stream_forwarder:=true`. Check the launch log shows the forwarder started and names its scheduling class. Fly the same Pattern for at least 15 minutes of Attempt time.
   - Arm D, timers merged: relaunch with `stall_watchdog_timeout_s:=0.03 gc_freeze:=true bridge_merge_timers:=true` and the forwarder off. Check the launch log shows `FEAT-72 bridge_merge_timers ON`. Fly the same Pattern for at least 15 minutes of Attempt time.
-  - In either arm, note the time of any Attempt that ends in a Hand MAX_DEVIATION or LANE_REFUSED, and what else was open on the box.
+  - Arm B, forwarder on: relaunch with `stall_watchdog_timeout_s:=0.03 gc_freeze:=true stream_forwarder:=true`. Check the launch log shows the forwarder started and names its scheduling class. Fly the same Pattern for at least 15 minutes of Attempt time.
+  - Arm C, 1 ms switch interval: relaunch with `stall_watchdog_timeout_s:=0.03 gc_freeze:=true bridge_gil_switch_interval_ms:=1` and the forwarder off. Check the launch log shows `FEAT-72 bridge_gil_switch_interval_ms ON`. Fly the same Pattern for at least 15 minutes of Attempt time. Offline this arm changed nothing; it is flown for completeness.
+  - In every arm, note the time of any Attempt that ends in a Hand MAX_DEVIATION or LANE_REFUSED, and what else was open on the box.
 - pass: in arm B no `forwarder loop stall` line reports a gap above 25 ms, and no firmware STOP inside an Attempt follows a forwarder gap; arm A records at least one `setpoint loop stall` line above 30 ms with a stack dump under temp/logs, or the comparison is inconclusive and arm A is flown longer.
 - record: both launch log paths; per arm the Attempt minutes and the counts of `setpoint loop stall` or `forwarder loop stall` lines (with sizes), drain drops, firmware STOPs and Hand MAX_DEVIATION latches; in arm B the `fwd_lat_min_ms`, `fwd_lat_p50_ms`, `fwd_lat_max_ms` and `fwd_sched` values from /link_status; the stall dump files written.
 - minutes: 45

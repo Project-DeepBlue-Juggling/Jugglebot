@@ -113,7 +113,7 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
   - `ros2 param set /ball_tracker_node detect_human_throws true`
   - Activate.
   - `ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_catch, num_cycles: 15}" --feedback`
-  - From where you stood on 2026-11-27, lob one Ball at the Cup, Apex about 1.8 m or more, one Ball in the air at a time. After a Catch take the Ball out of the Cup by hand; after a miss pick it up. Wait until the Platform is back at rest before the next lob. Count every lob.
+  - From where you stood on 2026-11-30, lob one Ball at the Cup, Apex about 1.8 m or more, one Ball in the air at a time. After a Catch take the Ball out of the Cup by hand; after a miss pick it up. Wait until the Platform is back at rest before the next lob. Count every lob.
   - The goal ends by itself after 15 planned Throws; Ctrl-C on the goal stops it early. If the Platform moves in a way you do not expect, press the E-stop button.
   - `ros2 param set /ball_tracker_node detect_human_throws false`
 - pass: the goal's result line reads "human_catch result: C of 15 human Throws caught" with C at least 10, and the debrief's replay of the bag finds no Catch planned on a phantom.
