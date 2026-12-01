@@ -1550,6 +1550,33 @@ def release_brake_accel_mm_s2(takeoff_vel_mm_s, launch_accel_mm_s2,
     return a_l + s_step * u
 
 
+def tilted_frame_acc_xy(catch, fixed_tilt, limits, geom, rcfg) -> float:
+    """The per-axis Platform-channel acceleration box (m/s^2) of a tilted-frame
+    Catch (FEAT-74 P2, ``plans/active/tilted-frame-cup-solver.md`` § 6 P2).
+
+    The value is the one that keeps every Leg inside its acceleration limit
+    AT THE CATCH'S PLATFORM POSE: there, under a constant attitude, Leg ``i``
+    accelerates at ``J_i,xy · a_p`` (plus a velocity term of under 1 %), and
+    a box ``|a_px|, |a_py| <= A`` bounds that by ``(|J_ix| + |J_iy|)·A``, so
+    ``A = leg_acc_limit / max_i (|J_ix| + |J_iy|)``.  The Catch's Platform
+    pose is ``catch_xy - lam·(catch_z - C)`` at ``active_z`` and the held
+    attitude: where the far lobs' Leg acceleration peaks (the braking just
+    before touch-down; logbook 2026-12-01-tilted-frame-far-lob-acceleration).
+    It is a shaping row, not the authority: ``validate_cycle`` still gates
+    the realised plan at the Sitting limits.  About 7.1 m/s^2 for a Catch
+    165 mm from the wait Site, 8.8 at the wait Site.
+    """
+    lam = np.asarray(catch.lateral_lever, dtype=float).reshape(2)
+    site_mm = np.asarray(catch.site, dtype=float).reshape(3) * 1000.0
+    c_z = float(tg.CUP_TILT_CENTER_Z_MM)
+    p_xy = site_mm[:2] - lam * (site_mm[2] - c_z)
+    pose = np.array([[p_xy[0], p_xy[1], float(rcfg.active_z_mm),
+                      float(fixed_tilt[0]), float(fixed_tilt[1]), 0.0]])
+    J = fz._batched_jacobian(pose, geom)[0][0]
+    row_l1 = float(np.max(np.abs(J[:, :2]).sum(axis=1)))
+    return float(limits.leg_acc_mmps2) / 1000.0 / row_l1
+
+
 def build_cup_config(**overrides) -> cc.CupCycleConfig:
     """A :class:`cup_cycle.CupCycleConfig` boxed to the slider-reachable cup band.
 
@@ -2066,6 +2093,17 @@ def plan_cycle(kind: str, goals: CycleGoals, state: CycleState,
         # config, so every other window's cup_cfg is untouched.
         cup_cfg = dataclasses.replace(
             cup_cfg, capture_jerk_mps3=float(limits.leg_jerk_mmps3) / 1000.0)
+    lever_catch = next((e for e in events
+                        if getattr(e, 'lateral_lever', None) is not None), None)
+    if (lever_catch is not None and isinstance(cup_cfg, cc.CupCycleConfig)
+            and cup_cfg.max_acc_xy is None):
+        # FEAT-74 P2: a tilted-frame window gets the lateral acceleration box
+        # on its Platform channel, sized from the Leg acceleration limit at
+        # the Catch's own Platform pose (see `tilted_frame_acc_xy`).  Only a
+        # ``fixed_tilt`` window carries a lever, so every other window's
+        # cup_cfg is untouched.
+        cup_cfg = dataclasses.replace(cup_cfg, max_acc_xy=tilted_frame_acc_xy(
+            lever_catch, goals.fixed_tilt, limits, geom, rcfg))
 
     # Per-stage attribution (2026-09-06). See CycleMeta.stage_wall_s: one
     # `plan_wall_s` cannot say WHERE a blown-out solve went. (Measured on the

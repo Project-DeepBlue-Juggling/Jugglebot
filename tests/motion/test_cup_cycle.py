@@ -2179,3 +2179,32 @@ def test_a_tilted_plan_realises_its_platform_channel_inside_the_box():
     # A third difference of a piecewise-constant jerk is a convex
     # combination of neighbouring knot jerks, so it is inside the box too.
     assert np.max(np.abs(j_real)) <= box * 1000.0 * (1.0 + 1e-6)
+
+
+def test_a_tilted_frame_acc_box_bounds_the_platform_channel():
+    """FEAT-74 P2: with a lever, the ``max_acc_xy`` box is on the Platform's
+    acceleration ``a_xy - lam·a_z``, not on the cup's.  The case is chosen so
+    that the two disagree: unboxed, the cup's lateral peak (2.90 m/s^2) is
+    already under 3.0 while the Platform's (3.45) is over it, so a cup-frame
+    box would not bind and the Platform-channel box must."""
+    _tilt, lam = _tf_lever()
+    s0, catch, period, settle = _tf_case(lam)
+    box = 3.0
+
+    def plan(max_acc_xy):
+        cfg = dataclasses.replace(_window_cfg(), max_acc_xy=max_acc_xy)
+        return cc.plan_window([catch], s0, cfg, period_s=period,
+                              settle_site=settle)
+
+    def channel(p):
+        return p.acc[:, :2] - np.outer(p.acc[:, 2], lam)
+
+    free = plan(None)
+    assert np.max(np.abs(free.acc[:, :2])) < box
+    assert np.max(np.abs(channel(free))) > box + 0.3
+    boxed = plan(box)
+    assert np.max(np.abs(channel(boxed))) <= box * (1.0 + 1e-6)
+    assert np.max(np.abs(channel(boxed))) >= box * (1.0 - 1e-6)   # it binds
+    # the Catch is still met: same touch-down site
+    k = int(round(float(catch.t_s) / float(boxed.dt)))
+    assert np.allclose(boxed.pos[k], free.pos[k], atol=1e-6)

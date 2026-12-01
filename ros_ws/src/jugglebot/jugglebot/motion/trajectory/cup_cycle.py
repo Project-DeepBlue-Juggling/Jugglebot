@@ -336,6 +336,9 @@ class CupCycleConfig:
     #: Optional ``|acc_x|, |acc_y| <= max_acc_xy`` bound on the cup (m/s²). ``None``
     #: = OFF. The lateral counterpart, whose budget is the LEG acceleration limit
     #: rather than the hand's: lateral cup acceleration is made by the platform.
+    #: In the TILTED FRAME (``CatchEvent.lateral_lever``) the box is on the
+    #: Platform channel ``a_xy - lam·a_z``; ``unified_cycle.plan_cycle`` turns it
+    #: on for such a window only (``unified_cycle.tilted_frame_acc_xy``).
     max_acc_xy: Optional[float] = None
 
     # ---- solver ----------------------------------------------------------
@@ -2289,8 +2292,16 @@ def _assemble(state0: CupState, throw: Optional[ThrowEvent],
                 lim = acc_z if a == 2 else acc_xy
                 if lim is None:
                     continue
-                arows.append(_axis_row(n, a, Aa[k]))
-                aconst.append(ca[k, a])
+                if a < 2 and lam is not None:
+                    # Tilted frame: the lateral box is on the PLATFORM's
+                    # acceleration ``a_xy - lam·a_z`` (the objective's
+                    # channel), not on the cup's.
+                    arows.append(_axis_row(n, a, Aa[k])
+                                 - float(lam[a]) * _axis_row(n, 2, Aa[k]))
+                    aconst.append(ca[k, a] - float(lam[a]) * ca[k, 2])
+                else:
+                    arows.append(_axis_row(n, a, Aa[k]))
+                    aconst.append(ca[k, a])
                 alo.append(-float(lim))
                 ahi.append(float(lim))
         AR = np.array(arows)
