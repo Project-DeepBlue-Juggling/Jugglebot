@@ -69,10 +69,10 @@ def test_span_list_survives_a_backward_seek_trim_and_dies_with_replay(out):
 
 # ---- source scans ----
 
-def test_imu_charts_load_the_span_markers_per_capture_and_every_chart_draws_them():
+def test_imu_charts_load_the_span_markers_and_every_chart_draws_them():
     imu = (JS / "imu-charts.js").read_text()
     assert "scanBallEvents(" in imu and "setSpanEvents([])" in imu
-    assert imu.count("syncSpanMarkers();") >= 2       # selection change (loadSelected) and mode reset (resetSelection)
+    assert imu.count("syncSpanMarkers();") >= 1       # mode reset (resetSelection); a capture selection restarts nothing
     tc = (JS / "telemetry-charts.js").read_text()
     # BUG-150: every chart (ODrive and IMU) merges the span markers, so a future Throw / Catch inside the visible x range draws
     assert "spanMarkerCharts" not in tc
@@ -80,29 +80,41 @@ def test_imu_charts_load_the_span_markers_per_capture_and_every_chart_draws_them
     assert tc.count("getEventsInRange(") == 1          # one query path for hit-testing and painting, no per-chart opt-in
 
 
-def test_no_capture_selected_scans_the_whole_recording_so_future_markers_still_draw():
-    # BUG-150 (owner answer TKT-108): with no IMU capture selected the span list covers the whole replay range, so an
-    # event later than the playhead but inside an ODrive chart's visible window is in the one query both paint and hit-test use.
-    # A source scan, not the harness: the fallback hangs on the capture selection, which needs a page (the DOM select and the
-    # capture list), and the node harness drives only the store and the scanner.
+def test_span_scan_always_covers_the_whole_recording_whatever_capture_is_selected():
+    # BUG-150 (owner answers TKT-108, TKT-115): the span list covers the whole replay range, keyed by the range only, so
+    # selecting an IMU capture neither narrows it nor restarts the scan and the ODrive charts keep every marker.
+    # A source scan, not the harness: the wiring hangs on the DOM select and the capture list, which need a page.
     imu = (JS / "imu-charts.js").read_text()
     body = imu[imu.index("function syncSpanMarkers() {"):imu.index("function resetSelection() {")]
-    assert "const wholeRec = !capStem && mode === 'replay' && replayRange ? replayRange : null;" in body
-    # the whole-recording span has its own key, so selecting and then clearing a capture rescans instead of matching a stem
-    assert "const stem = capStem || (wholeRec ? '\\u0000recording:' + wholeRec.t0 + ':' + wholeRec.t1 : null);" in body
-    assert "scanBallEvents(src, t0, t1," in body and "wholeRec.t0" in body and "wholeRec.t1" in body
+    assert "const rng = mode === 'replay' && replayRange ? replayRange : null;" in body
+    assert "const stem = rng ? '\\u0000recording:' + rng.t0 + ':' + rng.t1 : null;" in body
+    assert "scanBallEvents(src, rng.t0, rng.t1," in body
+    assert "selectedCapture" not in body and "capStem" not in body and "c.t_start" not in body   # no per-capture scan
     assert "if (!stem) return;" in body               # live mode (no replayRange) still clears and scans nothing
+    load = imu[imu.index("async function loadSelected() {"):]
+    load = load[:load.index("\n}\n")]
+    assert "syncSpanMarkers" not in load              # a capture selection change must not restart the scan
 
 
 def test_a_scan_with_no_replay_source_yet_retries_at_the_next_replay_state():
     # BUG-150 audit: a replay state can arrive before the replay source is set; onReplayState returns early on an unchanged
-    # range, so without the retry flag the span markers would stay empty until the selection changed.
+    # range, so without the retry flag the span markers would stay empty until the range changed.
     imu = (JS / "imu-charts.js").read_text()
     body = imu[imu.index("function syncSpanMarkers() {"):imu.index("function resetSelection() {")]
     assert "if (!src) { spanStem = null; spanAwaitSource = true; return; }" in body
     assert body.index("spanAwaitSource = false;") < body.index("if (!src)")   # a scan that starts clears the flag
     state = imu[imu.index("function onReplayState(s) {"):imu.index("function syncSpanMarkers() {")]
     assert "if (same) { if (spanAwaitSource) syncSpanMarkers(); return; }" in state
+
+
+def test_replay_ending_after_a_no_source_state_clears_the_retry_flag():
+    # TKT-115 finding 1: the live branch (replay ended) must drop spanAwaitSource, or a later replay of the same range
+    # would take the early `same` return path with a stale flag. resetSelection's sync returns early on an unchanged null key.
+    imu = (JS / "imu-charts.js").read_text()
+    state = imu[imu.index("function onReplayState(s) {"):imu.index("function syncSpanMarkers() {")]
+    live = state[state.index("} else if (mode === 'replay' && s.mode !== 'REPLAY'"):]
+    assert "spanAwaitSource = false;" in live
+    assert live.index("spanAwaitSource = false;") < live.index("resetSelection();")
 
 
 def test_whole_recording_span_returns_a_marker_later_than_the_playhead(out):

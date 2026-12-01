@@ -60,7 +60,7 @@ const dataCache = new Map();
 let listToken = 0;
 let dataToken = 0;
 let replayModeRef = null;                    // the replay mode singleton (its source() feeds the span-marker scan)
-let spanStem = null;                         // capture stem whose Throw / Catch markers are loaded (or loading)
+let spanStem = null;                         // span key (`\0recording:t0:t1`) whose Throw / Catch markers are loaded (or loading)
 let spanToken = 0;
 let spanAwaitSource = false;                 // the last span scan found no replay source yet: retry at the next replay state
 let lastStatus = null;
@@ -320,6 +320,7 @@ function onReplayState(s) {
     } else if (mode === 'replay' && s.mode !== 'REPLAY' && s.mode !== 'OPENING') {
         mode = 'live';
         replayRange = null;
+        spanAwaitSource = false;   // TKT-115: replay ended after a no-source state; nothing is left to retry
         resetSelection();
         xRange = getSharedXRange();
         if (shown) refreshList('mode');
@@ -327,18 +328,16 @@ function onReplayState(s) {
 }
 
 /**
- * REPLAY: mark every Throw and Catch of the selected capture's span, on both sides of the playhead. The event store only
- * holds events up to the playhead (they arrive as it advances and are trimmed by a backward seek), so the span's /balls
- * are read once straight from the recording (replay/span-events.js) into the store's separate span list that only the
- * IMU charts draw. Keyed by capture stem: a seek inside the capture changes nothing; leaving replay or the capture clears it.
- * With no capture selected it scans the whole recording (`replayRange`, key `\0recording:`), so the ODrive charts still
- * draw every marker in their visible window (BUG-150, owner answer TKT-108).
+ * REPLAY: mark every Throw and Catch of the whole recording (`replayRange`), on both sides of the playhead. The event store
+ * only holds events up to the playhead (they arrive as it advances and are trimmed by a backward seek), so the range's /balls
+ * are read once straight from the recording (replay/span-events.js) into the store's separate span list that every chart
+ * (ODrive and IMU) draws. Keyed by the range only (`\0recording:t0:t1`), whatever capture is selected: a capture lies inside
+ * the recording, so its markers are in the list already, and a seek or a capture selection change restarts nothing; leaving
+ * replay clears it (BUG-150, owner answers TKT-108 and TKT-115).
  */
 function syncSpanMarkers() {
-    const c = mode === 'replay' ? selectedCapture() : null;
-    const capStem = c && c.wall_ok !== false ? c.stem : null;
-    const wholeRec = !capStem && mode === 'replay' && replayRange ? replayRange : null;
-    const stem = capStem || (wholeRec ? '\u0000recording:' + wholeRec.t0 + ':' + wholeRec.t1 : null);
+    const rng = mode === 'replay' && replayRange ? replayRange : null;
+    const stem = rng ? '\u0000recording:' + rng.t0 + ':' + rng.t1 : null;
     if (stem === spanStem) return;
     spanStem = stem;
     spanAwaitSource = false;
@@ -348,14 +347,12 @@ function syncSpanMarkers() {
     let src = null;
     try { src = replayModeRef && typeof replayModeRef.source === 'function' ? replayModeRef.source() : null; } catch { src = null; }
     // No source yet (a replay state can arrive before the source is set): retry at the next replay state (onReplayState),
-    // which would otherwise return early on an unchanged range and leave the span markers empty until a selection change.
+    // which would otherwise return early on an unchanged range and leave the span markers empty until the range changes.
     if (!src) { spanStem = null; spanAwaitSource = true; return; }
-    const t0 = capStem ? c.t_start : wholeRec.t0;
-    const t1 = capStem ? c.t_end : wholeRec.t1;
-    scanBallEvents(src, t0, t1, { isCancelled: () => my !== spanToken }).then((evs) => {
+    scanBallEvents(src, rng.t0, rng.t1, { isCancelled: () => my !== spanToken }).then((evs) => {
         if (my !== spanToken || evs === null) return;
         setSpanEvents(evs);
-    }, () => { if (my === spanToken) spanStem = null; });   // a failed read leaves the playhead-driven markers; retried at the next selection
+    }, () => { if (my === spanToken) spanStem = null; });   // a failed read leaves the playhead-driven markers until the next replay entry (a broken recording is not rescanned on every state)
 }
 
 function resetSelection() {
@@ -539,7 +536,6 @@ function renderJump() {
 async function loadSelected() {
     const c = selectedCapture();
     const token = ++dataToken;
-    syncSpanMarkers();
     if (!c) { capData = null; renderMessage(); scheduleRedraw(); return; }
     if (c.wall_ok === false) { capData = { stem: c.stem, error: 'nowall' }; renderMessage(); scheduleRedraw(); return; }
     const hit = dataCache.get(c.stem);
