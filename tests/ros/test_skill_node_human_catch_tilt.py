@@ -78,6 +78,20 @@ def _calls(client):
             for c in client.calls]
 
 
+def _calls3(client):
+    """(kind, rest_tilt_set, explicit level target): the closing REST is
+    ``_LEVEL_REST``, a REST to the held Tilt ``(_REST, True, False)``."""
+    return [(int(c.kind), bool(getattr(c, 'rest_tilt_set', False)),
+             bool(getattr(c, 'rest_tilt_set', False))
+             and [float(v) for v in c.rest_tilt_rad] == [0.0, 0.0])
+            for c in client.calls]
+
+
+#: I-PLAN-19's closing REST on the wire: an EXPLICIT level target (the flag
+#: set, zeros), the smooth slew the nomination plans (FEAT-74 P6 follow-up).
+_LEVEL_REST = (InstallSegment.Request.KIND_REST, True, True)
+
+
 def _run_exit(name, tilt_deg, hook=None, via_param=False):
     """Drive one exit; return the trace the Tilt-0 parity test compares and
     the handles the tilted test inspects. ``via_param`` (FEAT-74 P6): the
@@ -163,7 +177,7 @@ def _run_exit(name, tilt_deg, hook=None, via_param=False):
                 done_tick = k
                 break
             _tick(node, clock, clock.t + _DT)
-        info['after'] = _calls(client)[n_before:]
+        info['after'] = _calls3(client)[n_before:]
     finally:
         p.stop()
     trace = {
@@ -296,10 +310,10 @@ def _assert_levels_or_names(name, trace, node, client, clock, log, ends, info):
         assert node._reload_ctx is None and node._goal_done_event.is_set()
         return
     code = _LEVELLED[name]
-    assert info['after'] and info['after'][-1] == (_REST, False)
-    assert (_REST, False) not in info['after'][:-1]
+    assert info['after'] and info['after'][-1] == _LEVEL_REST
+    assert _LEVEL_REST not in info['after'][:-1]
     level = info['scheds'][-1].skills[0]
-    assert level.kind == 'REST' and level.rest_tilt is None
+    assert level.kind == 'REST' and level.rest_tilt == (0.0, 0.0)
     xy = (info['catch_xy'] if name in ('cancel_mid_catch',
                                         'return_unschedulable')
           else info['wait_xy'])
@@ -340,8 +354,8 @@ def test_a_refused_level_rest_is_logged_once_and_names_the_tilt():
     node._opening_rest_period = lambda: (None, 'the hand read is stale')
     real = sn.SkillNode._hc_rest_schedule
 
-    def rest_schedule(xy, period_s, now, rest_tilt=None):
-        if rest_tilt is None:
+    def rest_schedule(xy, period_s, now, rest_tilt=None, level_target=False):
+        if level_target:
             raise ValueError('forced by the test')
         return real(xy, period_s, now, rest_tilt=rest_tilt)
     node._hc_rest_schedule = rest_schedule
@@ -372,13 +386,13 @@ def test_a_stop_during_the_level_rest_keeps_it():
     _tick(node, clock, clock.t + 0.001)           # swapped in, not yet due
     level_exec = node._executor
     assert level_exec is not None
-    assert level_exec.schedule.skills[0].rest_tilt is None
+    assert level_exec.schedule.skills[0].rest_tilt == (0.0, 0.0)
     resp = node._stop_attempt()
     assert 'keeps that level REST' in resp.message
     assert level_exec.attempt_ended is False
     for _ in range(4):
         _tick(node, clock, clock.t + _DT)
-    assert _calls(client)[-1] == (_REST, False)
+    assert _calls3(client)[-1] == _LEVEL_REST
     assert node._goal_end_code == 'STOPPED' and node._goal_done_event.is_set()
 
 
@@ -456,7 +470,7 @@ def test_a_rule_e_end_right_after_the_catch_waits_for_the_decay_instant():
     level_exec = node._executor
     level = level_exec.schedule.skills[0]
     floor = land + sk_seg.REST_TAIL_S + REST_FRESH_MARGIN_S - LEAD_S
-    assert level.rest_tilt is None
+    assert level.rest_tilt == (0.0, 0.0)
     assert tuple(level.site.cup_mm[:2]) == pytest.approx((-20.0, 15.0))
     # `_hc_rest_schedule`'s idiom: dispatch one tick + the look-ahead after
     # the floor, so the install tick is at or after the floor itself
@@ -468,7 +482,7 @@ def test_a_rule_e_end_right_after_the_catch_waits_for_the_decay_instant():
         assert not node._goal_done_event.is_set()
     for _ in range(4):
         _tick(node, clock, clock.t + _DT)
-    assert _calls(client)[n0:] == [(_REST, False)]
+    assert _calls3(client)[n0:] == [_LEVEL_REST]
     assert node._goal_end_code == 'TEST_DEFECT'
     assert node._goal_done_event.is_set()
     ends = [t for t in _texts(log) if 'ENDED (TEST_DEFECT)' in t]
@@ -521,7 +535,7 @@ def _fault_the_level_rest(code):
 def test_a_level_rest_that_ends_with_its_own_code_is_not_a_clean_end(code):
     trace, node, _client, _clock, log, ends, info = _run_exit(
         'count', _TILT_DEG, hook=_fault_the_level_rest(code))
-    assert info['after'][-1] == (_REST, False)    # it WAS installed
+    assert info['after'][-1] == _LEVEL_REST    # it WAS installed
     texts = _texts(log)
     errs = [t for t in texts if t.startswith('HC-LEVEL-ON-END ended')]
     assert len(errs) == 1 and code in errs[0]
@@ -559,7 +573,7 @@ def test_no_hold_or_stop_rest_precedes_the_level_rest(name):
                                                       hook=hook)
     assert held == []
     assert node._pending_event_mono == 0.0 and node._force_hold is False
-    assert info['after'][-1] == (_REST, False)
+    assert info['after'][-1] == _LEVEL_REST
 
 
 def test_a_stale_hand_read_at_the_end_levels_over_the_pretilt_fallback():
@@ -586,11 +600,61 @@ def test_a_stale_hand_read_at_the_end_levels_over_the_pretilt_fallback():
     texts = _texts(log)
     warn = [t for t in texts if 'fallback PRETILT_S' in t]
     assert len(warn) == 1 and 'the hand read is stale' in warn[0]
-    after = [(int(c.kind), bool(c.rest_tilt_set)) for c in client.calls[n0:]]
-    assert after == [(_REST, False)]
+    assert _calls3(client)[n0:] == [_LEVEL_REST]
     level = scheds[-1].skills[0]
-    assert level.rest_tilt is None
+    assert level.rest_tilt == (0.0, 0.0)
     assert level.window_s == pytest.approx(sn.PRETILT_S, abs=1e-9)
     assert not [t for t in texts if 'HC-LEVEL-ON-END refused' in t]
     assert node._goal_end_code == 'STOPPED'
     assert node._reload_ctx is None and node._goal_done_event.is_set()
+
+
+@pytest.mark.parametrize('deg', [4.0, 8.0, 12.0])
+def test_the_closing_rest_on_the_wire_is_the_nominated_closing_rest(deg):
+    """I-ADMIT-2 for I-PLAN-19: the closing level REST the node puts on the
+    wire carries the same terminal the nomination's step 3 plans
+    (`nominate.walk_held_tilt_chain`: Tilt to an explicit level (0, 0) over
+    PRETILT_S at the wait Site), decoded field for field by trajectory_node,
+    and the period rule (at least PRETILT_S) is the same."""
+    import numpy as np
+    from jugglebot import trajectory_node as tn
+    from jugglebot.motion.skills import nominate as nm
+    from tests.ros.test_install_segment import _perf_node
+    node, client, clock, _cup = _hc_node()
+    node._params['human_catch_tilt_deg'] = deg
+    scheds = []
+    real_build = node._build_hc_executor
+    node._build_hc_executor = lambda sched, pol: (scheds.append(sched),
+                                                  real_build(sched, pol))[1]
+    assert node._start_pattern(_goal('human_catch', num_cycles=0)).success
+    _rest_to_rest(node, clock)
+    n0 = len(client.calls)
+    node._stop_attempt()
+    for _ in range(160):
+        if node._goal_done_event.is_set():
+            break
+        _tick(node, clock, clock.t + _DT)
+    sent = client.calls[n0:]
+    assert len(sent) == 1 and int(sent[0].kind) == _REST
+    req = sent[0]
+    assert req.rest_tilt_set is True and list(req.rest_tilt_rad) == [0.0, 0.0]
+    # what the nomination's step 3 plans for the same Tilt at the wait Site
+    cfg = nm.NominationConfig('human_catch', 0.9, 100.0, 0.27, hc_tilt_deg=deg)
+    pat = nm.build_pattern(cfg, 1)
+    wait = np.asarray(pat.sites[0].rest_site_mm(), dtype=float)
+    got = _perf_node()._segment_terminal_from_request('REST', req,
+                                                      float(req.t_event_s))
+    assert got.tilt == (0.0, 0.0)              # explicit: the slew path
+    assert np.array_equal(got.rest_site_mm, wait)
+    level = scheds[-1].skills[0]
+    # the period rule: max(PRETILT_S, the Hand-return floor) live; the
+    # nomination plans the PRETILT_S floor itself, the shortest (hardest)
+    # slew the live rule can produce (a longer smoothstep to the same
+    # terminal from the same seed has lower peaks)
+    lift_s, _why = node._opening_rest_period()
+    assert level.window_s == pytest.approx(max(sn.PRETILT_S, lift_s), abs=1e-9)
+    assert level.window_s >= sn.PRETILT_S
+    # the trajectory side takes rest_slew for it (an explicit target), and a
+    # flag-false request decodes as "no target", which it does not
+    assert tn._wire_tilt(req.rest_tilt_rad, req.rest_tilt_set) == (0.0, 0.0)
+    assert tn._wire_tilt([0.0, 0.0], False) is None

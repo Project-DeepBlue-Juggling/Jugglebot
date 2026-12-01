@@ -25,6 +25,8 @@ files_changed:
 
 **Refusals.** `FIXED_TILT_NOT_ON_WIRE` and `BANKING_SCALE_NOT_ON_WIRE` now fire only when the built interface lacks the field (jugglebot rebuilt, jugglebot_interfaces not).
 
+**Closing REST target (follow-up).** P4's closing level REST went out with no target attitude (`rest_tilt_set` false), so trajectory_node ramped to level without a target, while the nomination's step 3 plans an explicit (0, 0) slew. It now sends `rest_tilt=(0, 0)` with the flag set (`_hc_rest_schedule(level_target=True)`), as Columns' DECAY REST does. Margins at 600/8000 (`temp/probes/p6_level_rest_probe.py`): no target 0.468 / 0.474 / 0.458 at 4 / 8 / 12 deg; explicit at the live 1.5 s 0.968 / 0.936 / 0.905; the nominated 1.0 s 0.952 / 0.904 / 0.857. A test pins the request against step 3.
+
 **Decision 8.** At the end of a tilted Attempt a stale Hand reading no longer refuses the level REST: it is sized to `PRETILT_S` 1.0 s with one WARN. The nomination plans that REST from 4, 8 and 12 deg (pinned). If it is still refused, `HC-LEVEL-ON-END refused` and the end line name the Tilt, as before.
 
 **Decisions 7 and 9 (no code).** HOLDING keeps the Tilt. The goal ends when the level REST's executor retires, on its install tick, while the Platform levels. A Stop mid-Catch holds the Tilt until touch-down + 0.125 s (I-PLAN-9's floor) plus the Catch's own verdict, then levels.

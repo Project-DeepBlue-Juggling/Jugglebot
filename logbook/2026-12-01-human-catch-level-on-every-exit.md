@@ -18,7 +18,7 @@ tags: [human-catch, tilt, invariant]
 
 **What.** `SkillNode._hc_close(ctx, code, message)` is now the only code that releases a `human_catch` ctx: the Throw count, `_hc_end_in_lock` (plan error, unschedulable return), both ending branches of `_hc_on_retire`, and the shared `_end_attempt` / `_stop_attempt` (through `_release_reload_ctx`).
 
-**At a Tilt.** When the last accepted terminal is not level, `_hc_close` keeps the ctx and records the exit; `_hc_service` swaps in a level REST at that terminal's xy on the tick, dispatched no earlier than I-PLAN-9's decay instant (a REST terminal: its arrival), and the exit's own end line prints when it retires. A refused level REST logs `HC-LEVEL-ON-END refused` once; `LANE_REFUSED`, `ABORTED_FAULT` and `ABORTED_MODE_CHANGED` command nothing. Both name the Tilt and the remedy on the end line.
+**At a Tilt.** When the last accepted terminal is not level, `_hc_close` keeps the ctx and records the exit; `_hc_service` swaps in a level REST at that terminal's xy on the tick (since the P6 follow-up, with an explicit level target `rest_tilt=(0, 0)`: the smooth slew the nomination plans, see `2026-12-01-human-catch-tilt-on-the-wire`), dispatched no earlier than I-PLAN-9's decay instant (a REST terminal: its arrival), and the exit's own end line prints when it retires. A refused level REST logs `HC-LEVEL-ON-END refused` once; `LANE_REFUSED`, `ABORTED_FAULT` and `ABORTED_MODE_CHANGED` command nothing. Both name the Tilt and the remedy on the end line.
 
 **Why.** No exit may leave the Platform tilted before P6 lets a goal hold a Tilt. `_plan_closing` now says once when a held CATCH has no level REST after it (no behaviour change).
 

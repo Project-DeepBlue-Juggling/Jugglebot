@@ -2793,7 +2793,8 @@ RELOAD_CATCH_WINDOW_S = 0.5
 
 def compile_reload_wait(site: Site, floor_lift_s: float,
                         t0_abs_s: float, holds_ball: bool = False,
-                        rest_tilt=None) -> Schedule:
+                        rest_tilt=None, level_target: bool = False
+                        ) -> Schedule:
     """The R4 reload's OPENING REST bridge (owner decision D4, brief step
     1a) — installed BEFORE Ball Butler is even asked to reload, because the
     receive tilt :func:`compile_reload` needs is not known until BB's
@@ -2825,6 +2826,12 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
     rad is the attitude this REST ENDS at (``Skill.rest_tilt``).  ``None`` or
     ``(0, 0)`` is the level REST above, bit for bit.  The CALLER sizes the
     period (at least :data:`PRETILT_S` to acquire a Tilt).
+
+    ``level_target`` (FEAT-74 P6 follow-up, I-PLAN-19): the REST ends at an
+    EXPLICIT level attitude ``(0.0, 0.0)`` (``rest_tilt`` must be None or
+    level), so the planner slews to level with the smoothstep (``rest_slew``)
+    as Columns' DECAY REST does, rather than taking the untargeted ramp. The
+    closing level REST of a tilted human_catch Attempt is the one caller.
     """
     t0_rel = 0.0
     period = float(floor_lift_s)
@@ -2833,6 +2840,11 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
     tilt = (None if rest_tilt is None or not np.hypot(
         float(rest_tilt[0]), float(rest_tilt[1])) > 0.0
         else (float(rest_tilt[0]), float(rest_tilt[1])))
+    if level_target:
+        if tilt is not None:
+            raise ValueError('level_target excludes a non-level rest_tilt %r'
+                             % (rest_tilt,))
+        tilt = (0.0, 0.0)
     skills = [Skill(kind=REST, ball_id=0, site=site,
                     t_abs_s=t0_rel + period, window_s=period,
                     holds_ball=bool(holds_ball), rest_tilt=tilt)]

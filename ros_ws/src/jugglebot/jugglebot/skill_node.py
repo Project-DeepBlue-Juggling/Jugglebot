@@ -6869,27 +6869,36 @@ class SkillNode(Node):
             catch_time_offset_s=self._catch_time_offset_s)
 
     @staticmethod
-    def _hc_rest_schedule(xy, period_s: float, now: float, rest_tilt=None):
+    def _hc_rest_schedule(xy, period_s: float, now: float, rest_tilt=None,
+                          level_target: bool = False):
         """A one-REST Schedule to the wait Site ``xy`` (level, hand home, no
         Ball) with the reload bridge's t0 idiom (`_start_reload`): its
         dispatch lands one tick after ``now``. ``rest_tilt`` (FEAT-74 P3, the
         policy's held Tilt as (rx, ry) rad, ``None`` = level, today's REST bit
         for bit) is the attitude the REST ENDS at; a non-level one stretches
         the period to at least ``PRETILT_S`` (the Feed's flown pre-tilt).
-        Raises ``ValueError``."""
+        ``level_target`` (I-PLAN-19's closing REST only): the REST ends at an
+        EXPLICIT level attitude (0, 0), over at least ``PRETILT_S``: the
+        smooth slew the nomination's closing level REST is planned with
+        (`nominate.walk_held_tilt_chain` step 3), on the wire as
+        ``rest_tilt_set`` True with zeros. Raises ``ValueError``."""
         site = Site('W', np.array([float(xy[0]), float(xy[1]),
                                    CATCH_CUP_Z_MM]))
         if rest_tilt is not None and float(np.hypot(*rest_tilt)) > 0.0:
             period_s = max(float(period_s), PRETILT_S)
         else:
             rest_tilt = None
+        if level_target:
+            period_s = max(float(period_s), PRETILT_S)
         probe = compile_reload_wait(site, period_s, now, holds_ball=False,
-                                    rest_tilt=rest_tilt)
+                                    rest_tilt=rest_tilt,
+                                    level_target=level_target)
         deficit = now - probe.skills[0].dispatch_s()
         t0 = (now + max(deficit, 0.0) + (1.0 / _TICK_HZ)
               + _DISPATCH_LOOKAHEAD_S)
         return compile_reload_wait(site, period_s, t0, holds_ball=False,
-                                   rest_tilt=rest_tilt)
+                                   rest_tilt=rest_tilt,
+                                   level_target=level_target)
 
     def _run_human_catch(self, n_throws: int, config=None) -> SimpleNamespace:
         """The ``human_catch`` branch of :meth:`_start_pattern`: the policy
@@ -7464,9 +7473,11 @@ class SkillNode(Node):
         executor = None
         why = ''
         try:
+            # An EXPLICIT level target (0, 0): the nominated closing REST's
+            # smooth slew, not the untargeted ramp (I-PLAN-19).
             sched = self._hc_rest_schedule(
                 t.xy, max(PRETILT_S, float(lift_s)),
-                max(float(now), float(t.floor_s)))
+                max(float(now), float(t.floor_s)), level_target=True)
             executor = self._build_hc_executor(sched, ctx.policy)
         except ValueError as exc:
             why = str(exc)
