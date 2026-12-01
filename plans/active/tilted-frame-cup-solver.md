@@ -17,7 +17,7 @@ steps:
   - {id: P3, title: Held Tilt in the policy and the nomination, kind: phase, status: complete, effort: m, hardware: none}
   - {id: P4, title: Level on every exit, kind: phase, status: complete, effort: m, hardware: none}
   - {id: P5, title: Stow from a Tilt, kind: phase, status: complete, effort: s, hardware: none}
-  - {id: P6, title: Wire and dress rehearsal, kind: phase, status: not_started, effort: s, hardware: none}
+  - {id: P6, title: Wire and dress rehearsal, kind: phase, status: complete, effort: s, hardware: none}
   - {id: P7, title: First tilted Catches, kind: rung, status: not_started, effort: s, hardware: robot}
 related_logbook:
   - 2026-11-30-human-catch-fit-and-pretilt.md
@@ -161,6 +161,10 @@ Each step is one agent of under 80 tool calls. Gate tiers per CLAUDE.md: anythin
 - Record: every result line, lobs thrown per goal, the Tilt per goal, start and end clock times, the bag directory.
 
 ## 7. Owner decisions
+
+**Decided by the owner, 2026-12-01.** D1: first Rung 4 deg toward the thrower (az +36), then 8. D4: Stow from a Tilt is allowed, no new refusal and no firmware change (Stow from odd poses has long worked; Legs arriving at different times is not a problem). D5: Banking is a fixed scale chosen up front (`human_catch_banking_scale`), flown as an A/B of full against off; the ladder stays sim only, and a per-move jerk budget waits for that A/B. D6: no adaptive Tilt. D7: the Platform stays tilted while holding a caught Ball.
+
+Also decided: the goal ends when the level REST is installed; a stale Hand reading at the end falls back to a 1 s level REST; a Stop mid-Catch may hold the Tilt about 0.5 s before levelling. D2 and D3 as written below.
 
 - **D1 Tilt and azimuth for the first Rung.** Recommend 4 deg toward az +36 (the 2026-11-30 mean arrival): 13 planned, median Leg jerk 66k, residual 7.6 deg. 8 deg second (13 planned, 63k, residual 4.9). The lean toward the thrower is what loses the two long lobs (§ 3); a lean at 90 deg to the throw line plans more but faces the arrival less, so the azimuth stays the arrival's.
 - **D2 Acceptance rule.** Closed 2026-12-01: P2 landed. With the Platform-channel acceleration box the tilted frame plans 16 of 17 at 2, 4, 8 and 12 deg (level 15) and loses no lob the level Catch plans at 2 to 8 deg (logbook 2026-12-01-tilted-frame-far-lob-acceleration). The box works in a narrow band (6.5 m/s^2 refuses lob 469 at 8 deg, 7.0 passes).
