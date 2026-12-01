@@ -118,7 +118,7 @@ def test_report_cap_still_warns(tmp_path, warns):
     finally:
         wd.stop()
     assert wd.reports == [] and os.listdir(str(tmp_path)) == []
-    assert 'not written: cap of 0 reports' in warns[0]
+    assert 'stack capture skipped: cap of 0 reports' in warns[0]
 
 
 def test_stop_is_idempotent_and_disarms(tmp_path, warns):
@@ -289,3 +289,35 @@ def test_30ms_timeout_dumps_a_40ms_gil_hold(tmp_path, warns):
         assert _wait(lambda: wd.reports, timeout_s=2.0), warns
     finally:
         wd.stop()
+
+
+def test_capped_watchdog_skips_the_capture_and_still_warns(tmp_path, warns):
+    """Once the cap is reached the faulthandler timer is cancelled (no stack capture
+    for a report nobody keeps) and a stall is still counted and warned about, from
+    the tick gap, with the gap and timeout. Fake clock: deterministic, no sleeps."""
+    t = {'now': 100.0}
+    wd = _wd(tmp_path, warns, max_reports=0, clock=lambda: t['now'])
+    wd.tick()                                   # first tick: no gap yet
+    assert warns == []
+    t['now'] += 0.02                            # normal gap, under the 100 ms timeout
+    wd.tick()
+    assert warns == [] and wd.stalls == 0
+    t['now'] += 0.35                            # a 350 ms stall
+    wd.tick()
+    assert wd.stalls == 1 and len(warns) == 1
+    assert 'largest gap 350.0 ms' in warns[0] and 'timeout 100 ms' in warns[0]
+    assert 'stack capture skipped: cap of 0 reports reached' in warns[0]
+    assert wd._capped_cancelled and wd.reports == []
+    assert os.listdir(str(tmp_path)) == []
+
+
+def test_capped_heartbeat_stall_warns_once_per_stall(tmp_path, warns):
+    t = {'now': 0.0}
+    hb = {'age': None}
+    wd = _wd(tmp_path, warns, max_reports=0, clock=lambda: t['now'],
+             heartbeat=lambda: hb['age'])
+    for age in (None, 0.01, 0.5, 0.6, 0.02, 0.7):   # two stuck episodes
+        hb['age'] = age
+        t['now'] += 0.03
+        wd.tick()
+    assert wd.stalls == 2 and len(warns) == 2

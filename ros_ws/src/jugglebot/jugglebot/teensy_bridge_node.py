@@ -139,6 +139,7 @@ from teensy_link.hand_feedback_watch import HandFeedbackWatch
 from jugglebot import platform_imu_gate as _imu_gate
 from jugglebot.reference_loss import ReferenceLossWatch
 from jugglebot.state_machine import leg_idle_blockers
+from jugglebot.leg_reference import shutdown_standing_text
 from teensy_link.platform_imu import (PlatformImuService, UploadConfig as _ImuUploadConfig,
                                       format_upload_end as _imu_format_upload_end,
                                       read_gap_check as _imu_read_gap_check,
@@ -12679,13 +12680,11 @@ class TeensyBridgeNode(Node):
         if fault == int(FaultState.NONE):
             return
         name = _enum_name(FaultState, fault)
-        self.get_logger().error(
-            "SHUTDOWN: ROBOT DISARMED BUT STILL STANDING — a latched Teensy guard "
-            f"(fault_state={name}) made the profiled DEACTIVATE impossible. "
-            "mpc_active is 0 (no setpoint output) so the platform will NOT move, but "
-            "it is NOT stowed. CLEAR_ERRORS is required to release the guard: run "
-            "'ros2 service call /clear_errors std_srvs/srv/Trigger' then re-run "
-            "deactivate, OR lower the legs manually before removing power.")
+        try:
+            leg_states = self._present_leg_states()   # cache read, no I/O
+        except Exception:  # noqa: BLE001 — a message must never raise
+            leg_states = None
+        self.get_logger().error(shutdown_standing_text(name, leg_states))
 
     def on_shutdown(self):
         """Ordered, bounded, best-effort safe-shutdown, THEN transport teardown.

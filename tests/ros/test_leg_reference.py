@@ -12,7 +12,8 @@ import pytest
 
 from jugglebot.leg_reference import (
     KEEPS_REFERENCE, REF_DRIFT_TOL_REV, LegDrop, LegDropWatch,
-    mixed_case_verdict, reference_unproven,
+    MIXED_CASE_REMEDY, is_mixed_leg_states, mixed_case_verdict,
+    reference_unproven, reference_unproven_reasons, shutdown_standing_text,
 )
 
 IDLE, CL = 1, 8
@@ -195,3 +196,50 @@ def test_verdict_refuses_two_or_more_dropped_legs_even_when_each_is_proven(state
     assert refusal is not None
     assert f'{len(dropped)} Legs' in refusal
     assert 'one dropped Leg only' in refusal and 'E-stop button' in refusal
+
+
+def test_every_reason_is_named_not_only_the_first():
+    """2026-12-02: Leg 0 had SPINOUT_DETECTED AND 0.36 rev of drift (limit 0.25);
+    the refusal named only the first. The verdict (None or not) is unchanged: the
+    first reason is still what reference_unproven returns."""
+    drop = GOOD._replace(bits=SPINOUT, max_drift=0.36)
+    why = reference_unproven_reasons(drop, is_homed=True, state=IDLE, fresh=True)
+    assert len(why) == 2
+    assert 'SPINOUT_DETECTED' in why[0] and 'moved 0.36 rev' in why[1]
+    assert reference_unproven(drop, is_homed=True, state=IDLE, fresh=True) == why[0]
+    w = LegDropWatch()
+    _feed(w, [CL] * 6)
+    _feed(w, [IDLE, CL, CL, CL, CL, CL], disarm=[SPINOUT, 0, 0, 0, 0, 0],
+          pos=[2.19 + 0.36] + [2.19] * 5)
+    mixed, dropped, refusal = mixed_case_verdict((IDLE, CL, CL, CL, CL, CL), True, True, w)
+    assert mixed and dropped == [0]
+    assert 'SPINOUT_DETECTED' in refusal
+    assert 'moved 0.36 rev' in refusal and f'limit {REF_DRIFT_TOL_REV:.2f} rev' in refusal
+
+
+def test_proven_leg_has_no_reasons():
+    assert reference_unproven_reasons(GOOD, is_homed=True, state=IDLE, fresh=True) == []
+
+
+def test_is_mixed_leg_states():
+    assert is_mixed_leg_states({0: IDLE, 1: CL, 2: CL})
+    assert is_mixed_leg_states((CL, CL, None, CL))
+    assert not is_mixed_leg_states((CL,) * 6)
+    assert not is_mixed_leg_states((IDLE,) * 6)
+    assert not is_mixed_leg_states({})
+    assert not is_mixed_leg_states(None)
+
+
+def test_shutdown_text_mixed_case_gives_the_a6_remedy():
+    t = shutdown_standing_text('ODRIVE_FATAL', {0: IDLE, 1: CL, 2: CL, 3: CL, 4: CL, 5: CL})
+    assert MIXED_CASE_REMEDY in t and 'Leg(s) 1, 2, 3, 4, 5 are Closed-loop' in t
+    assert 'Leg(s) 0 are not' in t and 'fault_state=ODRIVE_FATAL' in t
+    assert 'then re-run deactivate' not in t
+
+
+@pytest.mark.parametrize('states', [{i: CL for i in range(6)}, {i: IDLE for i in range(6)},
+                                    {0: CL}, None])
+def test_shutdown_text_non_mixed_keeps_the_clear_errors_text(states):
+    t = shutdown_standing_text('ODRIVE_FATAL', states)
+    assert "'ros2 service call /clear_errors std_srvs/srv/Trigger' then re-run deactivate" in t
+    assert MIXED_CASE_REMEDY not in t
