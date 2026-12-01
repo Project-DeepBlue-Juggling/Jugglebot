@@ -4,12 +4,12 @@ kind: bug
 title: Hand stop from the end of the grace window overruns the stroke clip at high Apex
 status: inbox
 created: '2026-11-29'
-updated: '2026-11-29T09:14:36Z'
+updated: '2026-12-01T16:27:37Z'
 owners: []
 priority: medium
 effort: m
-hardware: none
-owner: decision
+hardware: bench-hand
+owner: none
 radius: subsystem
 diagnosis: confirmed
 area: firmware

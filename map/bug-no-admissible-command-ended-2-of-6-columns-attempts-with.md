@@ -4,12 +4,12 @@ kind: bug
 title: 'NO_ADMISSIBLE_COMMAND ended 2 of 6 Columns Attempts with Ball Butler''s aim correction off: learned commands sit at the Leg-limit margin'
 status: in_progress
 created: '2026-11-30'
-updated: '2026-11-30T12:44:47Z'
+updated: '2026-12-01T16:27:31Z'
 owners: []
 priority: medium
 effort: m
 hardware: robot
-owner: decision
+owner: none
 radius: subsystem
 diagnosis: hypothesis
 area: learner
@@ -41,6 +41,18 @@ Next: log the limiting quantity with the margin. Any change to MARGIN_FRAC is th
 4. Price the Mocap frame difference between the two launches first (origin moved 65 mm, yaw 2.5 deg).
 
 Recommendation: 3. Two refusals in six Attempts is thin, the log line that names the binding quantity is new, and both changes touch the Leg-limit margin that BUG-78 showed is real.
+
+## Sitting
+
+- setup: level, armed, bb-fed
+- why: owner decision of 2026-12-01 (TKT-118): change neither MARGIN_FRAC nor the Leg acceleration limit until more Columns 0.95/125/0.27 Attempts have flown with the log line that names the binding Leg quantity.
+- do:
+  - Before arming: `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'columns,apex_m=0.95,separation_mm=125,dwell_s=0.27'}"` and read the margins.
+  - Fly 6 Columns Attempts (Sep. 125, Apex 0.95, Dwell 0.27, Throws 21) at the default Catch outward authority. BUG-160's Columns Attempts at the same values count toward the 6 when they fly in the same Sitting.
+  - After any Attempt that ends NO_ADMISSIBLE_COMMAND, note the clock time and fly on.
+- pass: the 6 Attempts are flown and every NO_ADMISSIBLE_COMMAND end is noted. A data row: the debrief counts the refusals against the Attempts and reads the binding Leg quantity from the launch log before any MARGIN_FRAC or limit change.
+- record: the end code and caught of thrown per Attempt, the clock time of each NO_ADMISSIBLE_COMMAND end, the launch log path.
+- minutes: 5
 
 ## Progress
 
