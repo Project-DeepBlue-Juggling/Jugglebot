@@ -8,4 +8,38 @@ steps:
     comments: ''
     saved_at: '2026-12-02 08:26:29'
     status: done
+  3:
+    comments: ''
+    saved_at: '2026-12-02 08:27:03'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-02 08:27:15'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-02 08:27:55'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-02 08:28:13'
+    status: done
+  7:
+    comments: ''
+    saved_at: '2026-12-02 08:28:14'
+    status: done
+  8:
+    comments: 'Attempts: 8:28 - 8:43 1 - LANE_REFUSED 2 - clean completion 3 - LANE_REFUSED
+      4 - One of the last throws was messy and uncatchable 5 - Ball2 feed was messy
+      6 - Ball2 feed hit Platform 7 - SPINOUT_DETECTED on the Hand 8 - SPINOUT_DETECTED
+      on the Hand 9 - LANE_REFUSED 10 - NO_ADMISSIBLE_COMMAND 11 - LANE_REFUSED 12
+      - clean completion 13 - LANE_REFUSED 14 - mid-air ball-ball collision 15 - SPINOUT_DETECTED
+      16 - LANE_REFUSED on the Ball2 feed catch 17 - Ball2 feed was messy, and a LANE_REFUSED
+      18 - LANE_REFUSED'
+    saved_at: '2026-12-02 08:42:44'
+    status: done
+  9:
+    comments: ''
+    saved_at: '2026-12-02 08:43:00'
+    status: done
 verdicts: {}
