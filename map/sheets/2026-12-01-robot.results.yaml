@@ -42,4 +42,44 @@ steps:
     comments: ''
     saved_at: '2026-12-02 08:43:00'
     status: done
+  10:
+    comments: ''
+    saved_at: '2026-12-02 08:43:48'
+    status: done
+  11:
+    comments: ''
+    saved_at: '2026-12-02 08:44:12'
+    status: done
+  12:
+    comments: ''
+    saved_at: '2026-12-02 08:44:22'
+    status: done
+  13:
+    comments: ''
+    saved_at: '2026-12-02 08:44:23'
+    status: done
+  14:
+    comments: ''
+    saved_at: '2026-12-02 08:44:24'
+    status: done
+  15:
+    comments: 'Attempts: 8:44 - 8:59 1 - clean completion 2 - SPINOUT_DETECTED on
+      the Hand 3 - clean completion 4 - Ball2 feed was a little messy. Immediate ball-ball
+      mid-air collision 5 - Messy catch led to messy throw 6 - messy throws, and NO_ADMISSIBLE_COMMAND
+      7 - Same as 6 8 - MAX_DEVIATION / LANE_REFUSED 9 - ABORTED_FAULT. Leg0 ended
+      IDLE while the rest of the legs were in CLOSED_LOOP_CONTROL. `clear_errors`
+      didn''t work, and I had to CTRL-C the Launch then E-stop to release the other
+      Legs. The second Launch completes this 15 minute run, with the log being `launch_2026-12-01_2-1.log`
+      10 - Messy Ball1 catch led to mid-air ball-ball collision 11 - Very slight mid-air
+      collision led to Ball1 being uncatchable 12 - Generally messy. Ball was dropped
+      13 - Ball2 catch was a little messy, but the pattern completed! 14 - LANE_REFUSED
+      15 - Messy. Seemed like a throw was too low and didn''t give the Platform enough
+      time to get under it for the catch 16 - Messy Ball1 throw 17 - LANE_REFUSED
+      18 - clean completion'
+    saved_at: '2026-12-02 09:00:02'
+    status: done
+  16:
+    comments: ''
+    saved_at: '2026-12-02 09:00:40'
+    status: done
 verdicts: {}
