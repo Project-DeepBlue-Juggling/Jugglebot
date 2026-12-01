@@ -4131,9 +4131,12 @@ class TestJuggleAction:
     # ── skills/attempt: the GUI's view of every goal, whatever sent it ──
 
     @staticmethod
-    def _attempt_events(node):
+    def _attempt_events(node, motion=False):
+        """The goal's skills/attempt events; ATTEMPT_MOTION only with
+        ``motion=True`` (its own tests below, test_motion_start_*)."""
         return [(m.name, m.message, {kv.key: kv.value for kv in m.values})
-                for m in node._attempt_pub.published]
+                for m in node._attempt_pub.published
+                if motion or m.name != sn.ATTEMPT_MOTION]
 
     @pytest.mark.parametrize('num_cycles, expected', [
         (0, str(sn._DEFAULT_N_THROWS)),   # 0 = the node's n_throws param
@@ -8209,3 +8212,68 @@ def test_no_throw_is_announced_once_the_guard_latched_bug_167():
         response=_response(t_event_mono=50.0, t_release_mono=0.0))
     node._installer('THROW', terminal(), 100.0, ball_id=0)
     assert len(node._announce_pub.published) == 1
+
+
+# ── skills/attempt motion_start (Record each Attempt, 2026-12-01) ──────────
+
+def test_motion_start_is_published_once_at_the_prelevel_before_juggle_start(tmp_path):
+    node, _client = _node_with_client()
+    _freshen(node, pos_meas=sn.REST_HAND_REV, pos_cmd=sn.REST_HAND_REV)
+    _prelevel_ready(node)
+    with patch.object(sn, '_REPO_ROOT', str(tmp_path)):
+        assert node._juggle_goal(_self_toss_goal()) == sn.GoalResponse.ACCEPT
+    events = TestJuggleAction._attempt_events(node, motion=True)
+    assert [e[0] for e in events] == [sn.ATTEMPT_MOTION, sn.ATTEMPT_START]
+    assert events[0][2] == {'pattern': 'self_toss', 'via': 'prelevel'}
+    # The goal's later motion commands publish nothing more.
+    node._note_motion_start('REST')
+    assert len(TestJuggleAction._attempt_events(node, motion=True)) == 2
+
+
+def test_motion_start_is_silent_outside_an_attempt():
+    node, _client = _node_with_client()
+    node._note_motion_start('REST')
+    assert TestJuggleAction._attempt_events(node, motion=True) == []
+
+
+def test_a_refusal_after_the_goal_moved_says_moved():
+    node, _client = _node_with_client()
+
+    def body_that_moves_then_refuses(goal, pattern):
+        node._note_motion_start('prelevel')
+        return SimpleNamespace(success=False, message='refused: compile')
+
+    node._start_pattern_body = body_that_moves_then_refuses
+    assert node._juggle_goal(_self_toss_goal()) == sn.GoalResponse.REJECT
+    events = TestJuggleAction._attempt_events(node, motion=True)
+    assert [e[0] for e in events] == [sn.ATTEMPT_MOTION, sn.ATTEMPT_REFUSED]
+    assert events[1][2].get('moved') == '1'
+    assert node._motion_note is None
+
+
+def test_a_refusal_before_motion_does_not_say_moved():
+    node, _client = _node_with_client()
+    node._start_pattern_body = (
+        lambda goal, pattern: SimpleNamespace(success=False, message='refused: x'))
+    assert node._juggle_goal(_self_toss_goal()) == sn.GoalResponse.REJECT
+    [(name, _m, values)] = TestJuggleAction._attempt_events(node, motion=True)
+    assert name == sn.ATTEMPT_REFUSED and 'moved' not in values
+
+
+def test_a_stale_token_never_disarms_a_newer_goals_note():
+    node, _client = _node_with_client()
+    old = node._arm_motion_note('hop')
+    node._arm_motion_note('columns')
+    assert node._disarm_motion_note(old) is False
+    assert node._motion_note['pattern'] == 'columns'
+
+
+def test_attempt_end_clears_the_motion_note():
+    node, _client = _node_with_client()
+    node._arm_motion_note('columns')
+    node._publish_attempt_event(sn.ATTEMPT_END, 'COMPLETED', sn.DiagnosticStatus.OK,
+                                pattern='columns', outcome='COMPLETED')
+    assert node._motion_note is None and node._attempt_end_sent is True
+    node._note_motion_start('REST')
+    assert [e[0] for e in TestJuggleAction._attempt_events(node, motion=True)] == [
+        sn.ATTEMPT_END]

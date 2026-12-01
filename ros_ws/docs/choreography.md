@@ -97,6 +97,12 @@
 - **subscribers:** _none_
 - **type:** `diagnostic_msgs.msg.DiagnosticStatus`
 
+### `camera/auto_record`
+
+- **publishers:** `teensy_bridge_node`
+- **subscribers:** _none_
+- **type:** `diagnostic_msgs.msg.DiagnosticStatus`
+
 ### `camera/heartbeat`
 
 - **publishers:** `teensy_bridge_node`
@@ -418,6 +424,12 @@
 - **clients:** `skill_node`
 - **type:** `jugglebot_interfaces.srv.BallButlerThrow`
 
+### `camera/auto_record_attempts`
+
+- **servers:** `teensy_bridge_node`
+- **clients:** _none_
+- **type:** `std_srvs.srv.SetBool`
+
 ### `camera/clear_faults`
 
 - **servers:** `teensy_bridge_node`
@@ -682,6 +694,8 @@ broken wire cannot hide among them.
 - `bb/reset` — service with no clients
 - `bb/start_accuracy_calibration` — service with no clients
 - `cache_diag` — topic with no subscribers
+- `camera/auto_record` — topic with no subscribers
+- `camera/auto_record_attempts` — service with no clients
 - `camera/clear_faults` — service with no clients
 - `camera/heartbeat` — topic with no subscribers
 - `camera/record_event` — topic with no subscribers

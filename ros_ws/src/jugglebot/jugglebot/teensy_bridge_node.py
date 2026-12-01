@@ -49,7 +49,9 @@ import math
 import os
 import re
 import struct
+import queue
 import threading
+from types import SimpleNamespace
 import time
 from collections import deque, namedtuple
 
@@ -162,6 +164,7 @@ from jugglebot.can import catching_cone
 from jugglebot.can.ball_butler_status import BallButlerStatus
 from jugglebot.can import odrive
 from jugglebot.can import wave_camera
+from jugglebot.can import camera_auto_record
 from jugglebot.can.motor_state import MotorStateTracker
 from jugglebot import mocap_status as mocap_st
 import jugglebot.hardware_config as hw
@@ -2635,6 +2638,7 @@ class TeensyBridgeNode(Node):
                             callback_group=self._wave_cbgroup)
         self.create_timer(1.0 / proto.WAVE_INTENT_RATE_HZ, self._wave_intent_tick,
                           callback_group=self._wave_cbgroup)
+        self._setup_camera_auto_record()
 
         # F4/Q2 — mocap_node's QTM view, the DATA-path half of bb/calibrate's
         # preconditions (see the module note above). Read-only: it feeds
@@ -11753,19 +11757,212 @@ class TeensyBridgeNode(Node):
             self.get_logger().error(f'camera intent tick error: {e}',
                                     throttle_duration_sec=5.0)
 
+    # ── Record each Attempt (camera_auto_record; wave_camera_can_adapter.md s8.1) ──
+    # The policy is node-side so it holds with the GUI closed and for every goal
+    # source. skill_node only PUBLISHES skills/attempt (motion_start / juggle_end /
+    # juggle_refused moved=1) and never waits on this node, so no camera reply can
+    # delay motion; here the subscriber only feeds the policy and queues its
+    # decisions, and one worker thread runs them (record_start blocks up to
+    # _WAVE_ACK_TIMEOUT_S) and ticks the 2 s tail.
+
+    #: The worker's queue wait, i.e. the tail's stop granularity.
+    _CAM_AUTO_TICK_S = 0.05
+
+    def _setup_camera_auto_record(self):
+        # Default OFF at every node start (not persisted); the GUI checkbox shows
+        # what camera/auto_record reports, so a reload shows the truth.
+        self.declare_parameter('camera_auto_record_attempts', False)
+        self.declare_parameter('camera_auto_record_tail_s', camera_auto_record.TAIL_S)
+        tail = float(self.get_parameter('camera_auto_record_tail_s').value)
+        self._cam_auto_lock = threading.Lock()
+        self._cam_auto = camera_auto_record.AutoRecordPolicy(
+            enabled=bool(self.get_parameter('camera_auto_record_attempts').value),
+            tail_s=min(max(tail, 0.0), 30.0))
+        self.cam_auto_status_pub = self.create_publisher(
+            DiagnosticStatus, 'camera/auto_record', 10)
+        self.create_subscription(DiagnosticStatus, 'skills/attempt', self._cam_auto_on_attempt,
+                                 10, callback_group=self._wave_cbgroup)
+        self.create_service(SetBool, 'camera/auto_record_attempts', self._svc_cam_auto_set,
+                            callback_group=self._wave_cbgroup)
+        # camera/auto_record's 1 Hz publish rides the worker loop, not an executor
+        # timer, so the bridge's timer set (FEAT-72 bridge_merge_timers) is unchanged.
+        self._cam_auto_last_status = 0.0
+        self._cam_auto_queue = queue.Queue()
+        # Arrival index of the last WAVE_REC_EVENT fed to the policy; set to the
+        # current index just before an auto START, so only events after it count.
+        self._cam_auto_evt_mark = 0
+        self._cam_auto_stop = threading.Event()
+        self._cam_auto_thread = threading.Thread(
+            target=self._cam_auto_worker, name='camera_auto_record', daemon=True)
+        self._cam_auto_thread.start()
+
+    def _cam_auto_view(self):
+        """The policy's CameraView from the latest heartbeat (STARTING counts as recording)."""
+        connected = self._wave_connected()
+        with self._wave_cv:
+            hb = self._wave_hb
+        return camera_auto_record.CameraView(
+            connected=connected, camera_on=hb.camera_on, console_owns=hb.console_owns,
+            fault_state=hb.state == wave_camera.WaveState.FAULT,
+            recording=hb.state in (wave_camera.WaveState.RECORDING,
+                                   wave_camera.WaveState.STARTING),
+            recording_live=hb.state == wave_camera.WaveState.RECORDING,
+            cmd_seq_echo=int(hb.cmd_seq_echo))
+
+    def _cam_auto_observe(self):
+        """Feed the policy every REC_EVENT since the mark, then the heartbeat:
+        ownership drops (silently) the moment the adapter stops reporting
+        auto's take (camera_auto_record case (b))."""
+        with self._wave_cv:
+            fresh = [(i, e) for i, e in self._wave_recent_events if i > self._cam_auto_evt_mark]
+            self._cam_auto_evt_mark = max([self._cam_auto_evt_mark] + [i for i, _ in fresh])
+        view = self._cam_auto_view()
+        for _, evt in fresh:
+            with self._cam_auto_lock:
+                result = self._cam_auto.on_rec_event(evt.kind_name, evt.cmd_seq_echo,
+                                                     evt.recording_seq)
+            self._cam_auto_apply(result)
+        with self._cam_auto_lock:
+            result = self._cam_auto.observe(view)
+        self._cam_auto_apply(result)
+
+    def _cam_auto_apply(self, result, publish=True):
+        """Log a policy result and queue its decisions for the worker."""
+        decisions, logs = result
+        for level, text in logs:
+            if level == 'warn':
+                self.get_logger().warning(text)
+            else:
+                self.get_logger().info(text)
+        for d in decisions:
+            self._cam_auto_queue.put(d)
+        if publish and (decisions or logs):
+            self._publish_cam_auto_status()
+
+    def _cam_auto_on_attempt(self, msg):
+        """skills/attempt subscriber: feed the policy, never raise."""
+        try:
+            fields = {kv.key: kv.value for kv in (msg.values or [])}
+            view = self._cam_auto_view()
+            with self._cam_auto_lock:
+                result = self._cam_auto.on_attempt_event(
+                    str(msg.name), fields, time.monotonic(), view)
+            self._cam_auto_apply(result)
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().warning(f'camera auto-record: attempt event swallowed: {e}')
+
+    def _cam_auto_run(self, decision):
+        """Run one Decision: the same path as the REC/STOP services."""
+        res = SimpleNamespace(success=False, message='')
+        if decision.kind == camera_auto_record.START:
+            with self._wave_cv:
+                self._cam_auto_evt_mark = self._wave_event_index
+            acks = []
+            self._wave_record(True, res, ack_out=acks)
+            ack = acks[-1] if acks else None
+            clip_missing = ack is not None and wave_camera.is_clip_missing_start(ack)
+            with self._cam_auto_lock:
+                result = self._cam_auto.on_start_result(
+                    bool(res.success), str(res.message), clip_missing,
+                    cmd_seq=ack.cmd_seq_echo if ack is not None else None,
+                    rec_seq=(ack.recording_seq if ack is not None
+                             and ack.kind == wave_camera.WaveEventKind.START else None))
+            self._cam_auto_apply(result)
+        else:
+            # Re-check ownership against the latest events and heartbeat right
+            # before stopping: on the EDGE-only adapter a stop is a toggle
+            # pulse, so a stop for a take that already ended would restart it.
+            self._cam_auto_observe()
+            with self._cam_auto_lock:
+                send, logs = self._cam_auto.begin_stop()
+            self._cam_auto_apply(([], logs))
+            if not send:
+                return
+            self._wave_record(False, res)
+            if not res.success:
+                self.get_logger().warning(
+                    f'camera auto-record: STOP for {decision.label} failed: {res.message}')
+
+    def _cam_auto_step(self, timeout_s):
+        """One worker iteration: run a queued decision (if any), then tick."""
+        try:
+            decision = self._cam_auto_queue.get(timeout=timeout_s)
+        except queue.Empty:
+            decision = None
+        try:
+            if decision is not None:
+                self._cam_auto_run(decision)
+            self._cam_auto_observe()
+            now = time.monotonic()
+            with self._cam_auto_lock:
+                result = self._cam_auto.tick(now)
+            self._cam_auto_apply(result)
+            if now - self._cam_auto_last_status >= 1.0:
+                self._publish_cam_auto_status()
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().error(f'camera auto-record worker error: {e}',
+                                    throttle_duration_sec=5.0)
+        finally:
+            if decision is not None:
+                self._cam_auto_queue.task_done()
+
+    def _cam_auto_worker(self):
+        while not self._cam_auto_stop.is_set():
+            self._cam_auto_step(self._CAM_AUTO_TICK_S)
+
+    def _svc_cam_auto_set(self, req, res):
+        """camera/auto_record_attempts (SetBool): the 'Record each Attempt' toggle.
+        OFF never cuts a take already running; ON clears the CLIP_MISSING warning."""
+        with self._cam_auto_lock:
+            result = self._cam_auto.set_enabled(bool(req.data))
+        self._cam_auto_apply(result)
+        res.success = True
+        res.message = 'record each Attempt: %s' % ('ON' if req.data else 'OFF')
+        return res
+
+    def _publish_cam_auto_status(self):
+        """camera/auto_record (1 Hz and on change): values enabled/state/attempt/
+        tail_s/warning; WARN with the warning as message while one is latched."""
+        try:
+            with self._cam_auto_lock:
+                snap = self._cam_auto.snapshot()
+            msg = DiagnosticStatus()
+            msg.name = 'camera_auto_record'
+            msg.hardware_id = 'wave_camera'
+            msg.level = DiagnosticStatus.WARN if snap['warning'] else DiagnosticStatus.OK
+            msg.message = snap['warning'] or ('ON' if snap['enabled'] == '1' else 'OFF')
+            msg.values = [KeyValue(key=k, value=str(v)) for k, v in snap.items()]
+            self.cam_auto_status_pub.publish(msg)
+            self._cam_auto_last_status = time.monotonic()
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().error(f'camera auto-record status publish error: {e}',
+                                    throttle_duration_sec=5.0)
+
+    def _cam_auto_manual(self, record):
+        try:
+            with self._cam_auto_lock:
+                result = self._cam_auto.on_manual(bool(record))
+            self._cam_auto_apply(result)
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().warning(f'camera auto-record: manual hook swallowed: {e}')
+
     def _svc_wave_record_start(self, req, res):
         """camera/record_start — set desired=1, bump cmd_seq, send one WAVE_CMD
         now and wait for the REC_EVENT echoing that seq. Success on START
         (reason NONE; CLIP_MISSING succeeds with a WARNING in the message) or on
         REFUSED/NO_CHANGE (already recording). On any failure or timeout desired
-        goes back to 0, so the robot is never recording without a confirmation."""
+        goes back to 0, so the robot is never recording without a confirmation.
+        A manual REC releases any auto take (camera_auto_record) to the operator."""
+        self._cam_auto_manual(True)
         return self._log_service_outcome(
             'camera/record_start', self._wave_record(True, res))
 
     def _svc_wave_record_stop(self, req, res):
         """camera/record_stop — set desired=0, bump cmd_seq, send one WAVE_CMD
         now and wait for the matching REC_EVENT. Success on STOP or on
-        REFUSED/NO_CHANGE (already stopped). desired stays 0 either way."""
+        REFUSED/NO_CHANGE (already stopped). desired stays 0 either way.
+        A manual STOP wins over an auto take: the Attempt is not restarted."""
+        self._cam_auto_manual(False)
         return self._log_service_outcome(
             'camera/record_stop', self._wave_record(False, res))
 
@@ -11825,7 +12022,7 @@ class TeensyBridgeNode(Node):
             self._wave_cmd_seq = (self._wave_cmd_seq + 1) & 0xFF
             return self._wave_cmd_seq
 
-    def _wave_record(self, want_record: bool, res):
+    def _wave_record(self, want_record: bool, res, ack_out=None):
         if not self._wave_connected():
             if want_record:
                 with self._wave_cv:
@@ -11860,6 +12057,8 @@ class TeensyBridgeNode(Node):
                            f'{self._WAVE_ACK_TIMEOUT_S:.1f} s'
                            + ('; desired reset to 0' if want_record else ''))
             return res
+        if ack_out is not None:
+            ack_out.append(evt)
         success, text = wave_camera.evaluate_ack(want_record, evt)
         if want_record and not success:
             self._wave_set_intent(0)
@@ -12524,6 +12723,12 @@ class TeensyBridgeNode(Node):
              impossible → loud 'disarmed but standing, CLEAR_ERRORS required'.
           4. Transport teardown (only stops the client if we created it).
         """
+        # Record each Attempt: stop the worker first (no auto start/stop during
+        # teardown; a take still running auto-stops at the adapter after 3 s
+        # without intents).
+        stop = getattr(self, '_cam_auto_stop', None)
+        if stop is not None:
+            stop.set()
         self.get_logger().info("Shutting down TeensyBridgeNode...")
         # BUG-47: tell any in-flight homing callback to stop (see _home_abort_requested).
         # An Event.set() puts nothing on the wire; the disarm below is still first.

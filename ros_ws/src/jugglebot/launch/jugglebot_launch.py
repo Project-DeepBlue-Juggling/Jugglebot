@@ -380,6 +380,13 @@ def generate_launch_description():
                     'boot-arming had zero preconditions and self-E-STOPd '
                     '(SETPOINT_STALE). The bridge logs an ERROR if true and stays '
                     'disarmed. Arming is runtime-only via /set_setpoint_output.')
+    record_each_attempt = LaunchConfiguration('record_each_attempt')
+    record_each_attempt_arg = DeclareLaunchArgument(
+        'record_each_attempt', default_value='false',
+        description='Record each Attempt on the Wave camera from launch (the GUI '
+                    'checkbox / camera/auto_record_attempts toggles it at run time): '
+                    'start at the Attempt\'s motion start, stop 2 s after its end. '
+                    'wave_camera_can_adapter.md s8.1.')
     auto_arm = LaunchConfiguration('auto_arm')
     auto_arm_arg = DeclareLaunchArgument(
         'auto_arm', default_value='true',
@@ -754,6 +761,7 @@ def generate_launch_description():
         parameters=[{
             'teensy_ip': teensy_ip,
             'enable_setpoint_output': enable_setpoint_output,
+            'camera_auto_record_attempts': record_each_attempt,
             # Hand torque-FF operating gain, ADOPTED 2026-09-16 after the R3
             # apex-ladder A/B (tests/hardware/session_skills_r3_apex_ladder.md):
             # K=0.7 closed the hand meas/cmd gap from 1.05-1.22x (K=0) to
@@ -947,6 +955,7 @@ def generate_launch_description():
             '/platform_imu/status',
             '/camera/heartbeat',
             '/camera/record_event',
+            '/camera/auto_record',
             '/camera_diag',
             '/bb/odrive_diag',
             '/bb/axis_estimates',
@@ -1089,6 +1098,7 @@ def generate_launch_description():
         pre_release_hold_s_arg,
         teensy_ip_arg,
         enable_setpoint_output_arg,
+        record_each_attempt_arg,
         auto_arm_arg,
         gc_probe_arg,  # BUG-58 diagnostic
         stall_watchdog_arg,  # BUG-129 diagnostic

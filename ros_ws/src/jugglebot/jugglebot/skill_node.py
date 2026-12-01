@@ -245,6 +245,14 @@ ATTEMPT_TOPIC = 'skills/attempt'
 ATTEMPT_START = 'juggle_start'      # pattern n_throws reload apex_m separation_mm
 ATTEMPT_REFUSED = 'juggle_refused'  # pattern; message = the refusal reason
 ATTEMPT_END = 'juggle_end'          # pattern outcome throws caught record_beaten record_catches
+#: The Attempt's first motion command (once per accepted goal, which may come
+#: BEFORE its juggle_start: the pre-level move runs inside the goal callback):
+#: published just before the first `trajectory/go_to_pose` (`_prelevel`) or
+#: `trajectory/install_segment` (`_installer`) request the goal sends. A refusal
+#: after it carries ``moved='1'``. teensy_bridge_node's Record each Attempt
+#: (camera_auto_record) starts the Wave camera on it; publishing is all this
+#: node does, so the camera can never delay motion.
+ATTEMPT_MOTION = 'motion_start'     # pattern via (prelevel | the segment kind)
 
 #: `_stop_attempt`'s bound on waiting for `_tick_lock` (finding 12, R3 audit,
 #: 2026-09-13): a tick mid-`_dispatch` can itself be blocked inside
@@ -1708,6 +1716,12 @@ class SkillNode(Node):
             ThrowAnnouncement, 'throw_announcements', 10)
         self._attempt_pub = self.create_publisher(
             DiagnosticStatus, ATTEMPT_TOPIC, 10)
+        # ATTEMPT_MOTION bookkeeping: the goal being started (armed in
+        # `_start_pattern`, consumed by `_note_motion_start`, dropped at
+        # ATTEMPT_END or a refusal) and whether this goal's end went out.
+        self._motion_note_lock = threading.Lock()
+        self._motion_note = None   # {'token', 'pattern', 'moved'} or None
+        self._attempt_end_sent = True
 
         # ── every subscription gets its OWN callback group (finding 4, R3
         # audit, 2026-09-13) ────────────────────────────────────────────────
@@ -2830,6 +2844,7 @@ class SkillNode(Node):
             self.get_logger().error('trajectory/install_segment unavailable')
             return InstallResult(False, 'SERVICE_UNAVAILABLE',
                                  'trajectory/install_segment unavailable', 0.0)
+        self._note_motion_start(str(getattr(kind, 'name', kind)))
         resp = self._wait_future(self._install_cli.call_async(req))
         if resp is None:
             return InstallResult(
@@ -4730,8 +4745,11 @@ class SkillNode(Node):
             if refused is not None:
                 return refused
             self._goal_starting = True
+            token = self._arm_motion_note(pattern)
         try:
-            return self._start_pattern_body(goal, pattern)
+            result = self._start_pattern_body(goal, pattern)
+            result.motion_token = token
+            return result
         finally:
             self._goal_starting = False
 
@@ -6089,6 +6107,7 @@ class SkillNode(Node):
                                        z=float(live[2])),
                         orientation=Quaternion())
         req.duration_s = 0.0
+        self._note_motion_start('prelevel')
         resp = self._wait_future(self._go_to_pose_cli.call_async(req))
         if resp is None:
             return ('trajectory/go_to_pose did not answer in %.1f s'
@@ -8548,9 +8567,50 @@ class SkillNode(Node):
 
     # ── the Juggle action (R4 owner decision D3, U5) ────────────────────
 
+    def _arm_motion_note(self, pattern: str):
+        """A goal is starting: its first motion command publishes
+        ATTEMPT_MOTION. Returns the token `_disarm_motion_note` takes."""
+        token = object()
+        with self._motion_note_lock:
+            self._motion_note = {'token': token, 'pattern': pattern, 'moved': False}
+            self._attempt_end_sent = False
+        return token
+
+    def _disarm_motion_note(self, token) -> bool:
+        """The goal armed with ``token`` was refused: drop its note (never a
+        newer goal's) and return whether it had already moved."""
+        with self._motion_note_lock:
+            note = self._motion_note
+            if note is None or note['token'] is not token:
+                return False
+            self._motion_note = None
+            self._attempt_end_sent = True
+            return bool(note['moved'])
+
+    def _note_motion_start(self, via: str) -> None:
+        """Called just before a motion request goes out: publishes
+        ATTEMPT_MOTION once per armed goal; a no-op otherwise (a motion
+        command outside an Attempt, or the goal's second one). Never raises."""
+        try:
+            with self._motion_note_lock:
+                note = self._motion_note
+                if note is None or note['moved']:
+                    return
+                note['moved'] = True
+                pattern = note['pattern']
+            self._publish_attempt_event(ATTEMPT_MOTION, 'moving',
+                                        DiagnosticStatus.OK,
+                                        pattern=pattern, via=str(via))
+        except Exception as exc:  # noqa: BLE001 -- a notice never stops motion
+            self.get_logger().warning('motion_start notice failed: %s' % (exc,))
+
     def _publish_attempt_event(self, event: str, message: str, level,
                                **fields: str) -> None:
         """One skills/attempt message (see `ATTEMPT_TOPIC`)."""
+        if event == ATTEMPT_END:
+            with self._motion_note_lock:
+                self._motion_note = None
+                self._attempt_end_sent = True
         msg = DiagnosticStatus()
         msg.name = event
         msg.hardware_id = 'skill_node'
@@ -8577,9 +8637,12 @@ class SkillNode(Node):
         if not result.success:
             self.get_logger().error('jugglebot/juggle REJECTED: %s'
                                     % (result.message,))
+            token = getattr(result, 'motion_token', None)
+            moved = ({'moved': '1'} if token is not None
+                     and self._disarm_motion_note(token) else {})
             self._publish_attempt_event(
                 ATTEMPT_REFUSED, str(result.message), DiagnosticStatus.WARN,
-                pattern=str(getattr(goal_request, 'pattern', '')))
+                pattern=str(getattr(goal_request, 'pattern', '')), **moved)
             return GoalResponse.REJECT
         attempt = result.attempt
         # `apex_m_ball2` is an extra trailing key on a columns_highlow start
@@ -8739,6 +8802,17 @@ class SkillNode(Node):
                 pass
             try:
                 goal_handle.abort()
+            except Exception:
+                pass
+            try:
+                # Every accepted goal ends with ATTEMPT_END, this path too
+                # (Record each Attempt stops the camera on it).
+                if not self._attempt_end_sent:
+                    self._publish_attempt_event(
+                        ATTEMPT_END, 'ERROR', DiagnosticStatus.ERROR,
+                        pattern=str(getattr(goal_handle.request, 'pattern', '')),
+                        outcome='ERROR', throws='0', caught='0',
+                        record_beaten='0', record_catches='')
             except Exception:
                 pass
             with self._reload_lock:

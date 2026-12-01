@@ -19,8 +19,8 @@ let nextResult = null;     // {resolve: obj} | {reject: Error} | null (stay pend
 let pendingResolve = null;
 globalThis.__fakeRos = {
     state: 'connected',
-    callService(name, type) {
-        calls.push({ name, type });
+    callService(name, type, req) {
+        calls.push(req === undefined ? { name, type } : { name, type, req });
         return new Promise((res, rej) => {
             if (nextResult && nextResult.resolve) res(nextResult.resolve);
             else if (nextResult && nextResult.reject) rej(nextResult.reject);
@@ -31,7 +31,7 @@ globalThis.__fakeRos = {
 
 class El {
     constructor(id) {
-        this.id = id; this.hidden = false; this.disabled = false; this.title = ''; this.textContent = '';
+        this.id = id; this.hidden = false; this.disabled = false; this.title = ''; this.textContent = ''; this.checked = false;
         this._cls = new Set(); this.listeners = {};
         const self = this;
         this.classList = {
@@ -42,8 +42,10 @@ class El {
     }
     addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
     click() { for (const f of this.listeners.click || []) f({ target: this }); }
+    change() { for (const f of this.listeners.change || []) f({ target: this }); }
 }
-const ids = ['camera-panel', 'camera-rec-btn', 'camera-rec-dot', 'camera-rec-elapsed', 'camera-rec-warn', 'camera-rec-status'];
+const ids = ['camera-panel', 'camera-rec-btn', 'camera-rec-dot', 'camera-rec-elapsed', 'camera-rec-warn', 'camera-rec-status',
+    'camera-auto-label', 'camera-auto-toggle'];
 const dom = Object.fromEntries(ids.map((i) => [i, new El(i)]));
 globalThis.document = { getElementById: (i) => dom[i] || null, body: null };
 
@@ -241,5 +243,51 @@ n0 = calls.length; dom['camera-rec-warn'].click(); await tick();
 c.fenced_calls = calls.length - n0;
 setReplayFence(false);
 out.clearGlue = c;
+
+// ---------------- Record each Attempt (camera/auto_record + camera/auto_record_attempts) ----------------
+const autoMsg = (o) => ({ name: 'camera_auto_record', level: 0, message: '', values: Object.entries(Object.assign(
+    { enabled: '0', state: 'IDLE', attempt: '', tail_s: '2.0', warning: '' }, o)).map(([key, value]) => ({ key, value })) });
+const a = {};
+const on = P.reduceAutoStatus(autoMsg({ enabled: '1', state: 'ACTIVE', attempt: 'columns' }), 0);
+a.reduce = on;
+a.view = {
+    on: P.autoToggleView(on, 100, live),
+    off: P.autoToggleView(P.reduceAutoStatus(autoMsg({}), 0), 100, live),
+    stale: P.autoToggleView(on, P.AUTO_STALE_MS + 1, live),
+    none: P.autoToggleView(null, 100, live),
+    ros_down: P.autoToggleView(on, 100, { ...live, rosConnected: false }),
+    fenced: P.autoToggleView(on, 100, { ...live, fenced: true }),
+    pending: P.autoToggleView(on, 100, { ...live, autoPending: true }),
+    warned: P.autoToggleView(P.reduceAutoStatus(autoMsg({ warning: 'check the GPI is EDGE' }), 0), 100, live),
+};
+a.warnings_with_auto = P.warnings(null, 'check the GPI is EDGE');
+const asnap = () => ({ checked: dom['camera-auto-toggle'].checked, disabled: dom['camera-auto-toggle'].disabled,
+    title: dom['camera-auto-label'].title, warnCls: dom['camera-auto-label'].classList.contains('warn'),
+    glyphHidden: dom['camera-rec-warn'].hidden, glyphTitle: dom['camera-rec-warn'].title });
+globalThis.__fakeRos.state = 'connected';
+mono = 20000; P.cameraPanelOnHeartbeat(hb({}));
+P.cameraPanelOnAutoStatus(autoMsg({}));
+a.glue_off = asnap();
+nextResult = { resolve: { success: true, message: 'record each Attempt: ON' } };
+let an = calls.length;
+dom['camera-auto-toggle'].checked = true;
+dom['camera-auto-toggle'].change();
+a.glue_pending = asnap();
+await tick(); await tick();
+a.glue_call = calls.slice(an);
+a.glue_before_echo = asnap();          // the node has not echoed yet: shows its last report (OFF)
+P.cameraPanelOnAutoStatus(autoMsg({ enabled: '1' }));
+a.glue_on = asnap();
+P.cameraPanelOnAutoStatus(autoMsg({ enabled: '0', warning: 'auto-record turned OFF: check the GPI is EDGE' }));
+a.glue_warned = asnap();
+P.setCameraPanelDisconnected();
+a.glue_blank = asnap();
+setReplayFence(true);
+P.cameraPanelOnAutoStatus(autoMsg({ enabled: '1' }));
+an = calls.length; dom['camera-auto-toggle'].change(); await tick();
+a.fenced_calls = calls.length - an;
+a.glue_fenced = asnap();
+setReplayFence(false);
+out.auto = a;
 
 process.stdout.write(JSON.stringify(out) + '\n');

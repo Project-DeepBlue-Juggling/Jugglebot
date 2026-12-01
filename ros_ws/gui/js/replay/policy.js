@@ -57,6 +57,7 @@ export const TOPIC_POLICY = Object.freeze({
     '/bb/heartbeat':          { cls: R, throttleMs: 0 },
     '/cone/heartbeat':        { cls: R, throttleMs: 0 },
     '/camera/heartbeat':      { cls: R, throttleMs: 0 },   // Wave camera adapter (record panel)
+    '/camera/auto_record':    { cls: R, throttleMs: 0 },   // Record each Attempt toggle (1 Hz)
     '/hand_fan/status':       { cls: R, throttleMs: 0 },   // Hand fan pill and toggle (1 Hz)
     '/platform_imu/status':   { cls: R, throttleMs: 0 },   // Platform IMU upload row (2 Hz; read-only in replay)
     '/control_mode_topic':    { cls: R, throttleMs: 0, onChange: true },
