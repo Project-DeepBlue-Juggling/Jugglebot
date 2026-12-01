@@ -463,14 +463,16 @@ def generate_launch_description():
                     'node keeps shared memory.')
     shm_actions = OpaqueFunction(function=_shm_actions)
 
-    # BUG-58 opt-in cures for the 40 Hz stream stalls (both DEFAULT OFF; the
-    # probe Sitting decides which, if either, becomes the default).
+    # BUG-58 cures for the 40 Hz stream stalls. gc_freeze is DEFAULT ON since
+    # 2026-12-01 (owner; `gc_freeze:=false` turns it off); cpu_partition stays
+    # opt-in (default off).
     gc_freeze = LaunchConfiguration('gc_freeze')
     gc_freeze_arg = DeclareLaunchArgument(
-        'gc_freeze', default_value='false',
-        description='BUG-58: true -> trajectory_node and teensy_bridge_node '
-                    'gc.collect()+gc.freeze() after init and raise the gc '
-                    'thresholds (no gen2 pause over the 70 ms firmware cover).')
+        'gc_freeze', default_value='true',
+        description='BUG-58: true (default since 2026-12-01) -> trajectory_node '
+                    'and teensy_bridge_node gc.collect()+gc.freeze() after init '
+                    'and raise the gc thresholds (no gen2 pause over the 70 ms '
+                    'firmware cover). gc_freeze:=false turns it off.')
     stream_forwarder = LaunchConfiguration('stream_forwarder')
     stream_forwarder_arg = DeclareLaunchArgument(
         'stream_forwarder', default_value='false',
@@ -1092,7 +1094,7 @@ def generate_launch_description():
         stall_watchdog_arg,  # BUG-129 diagnostic
         stall_watchdog_timeout_arg,
         setpoint_stall_log_arg,
-        gc_freeze_arg,      # BUG-58 opt-in cures (default off)
+        gc_freeze_arg,      # BUG-58 gc_freeze (default ON since 2026-12-01)
         stream_forwarder_arg,  # I-STREAM-3 / U6b (default off)
         bridge_gil_switch_interval_ms_arg,  # FEAT-72 arm C (default 0 = off)
         bridge_merge_timers_arg,  # FEAT-72 arm D (default false = off)

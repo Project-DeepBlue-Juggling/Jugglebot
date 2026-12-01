@@ -3007,7 +3007,7 @@ class TeensyBridgeNode(Node):
         # banner — the launch says whether the INSTALLED copy is stale, this
         # says which file this process actually got.
         self.get_logger().debug("config identity — " + hardware_config_identity())
-        # BUG-58 gc_freeze (opt-in, default OFF): init is complete; the
+        # BUG-58 gc_freeze (node default OFF, launch default ON since 2026-12-01): init is complete; the
         # forwarder thread starts at arm, after this.
         self.declare_parameter('gc_freeze', False)
         if bool(self.get_parameter('gc_freeze').value):

@@ -1,6 +1,7 @@
-"""BUG-58 opt-in cures for stream-side stalls (pure Python, no ROS).
+"""BUG-58 cures for stream-side stalls (pure Python, no ROS).
 
-Both are launch-flag controlled and DEFAULT OFF.
+Both are launch-flag controlled.  ``gc_freeze`` is ON at launch since 2026-12-01
+(``gc_freeze:=false`` turns it off); ``cpu_partition`` is DEFAULT OFF.
 
 * ``gc_freeze`` -- a gen2 collection walks every tracked object; in a node
   heap of this size it took 130-190 ms on the Jetson, longer than the

@@ -1316,7 +1316,7 @@ class TrajectoryNode(Node):
                 rt_priority=self._solver_rt_priority,
                 **({'cpus': self._solver_cpus} if self._solver_cpus else {})))
 
-        # BUG-58 gc_freeze (opt-in, default OFF): everything built so far is
+        # BUG-58 gc_freeze (node default OFF, launch default ON since 2026-12-01): everything built so far is
         # permanent; the emitter thread starts after.
         self.declare_parameter('gc_freeze', False)
         if bool(self.get_parameter('gc_freeze').value):
