@@ -151,15 +151,16 @@ LATERAL_RECOVERY_RUN = 5
 #: width: rows at one consistent offset scatter about their mean with the 20 mm shot noise per axis
 #: (a candidate's distance to the mean of k earlier rows has sd 20 sqrt(1 + 1/k) <= 28 mm, so by a
 #: Gaussian estimate, not a measurement, a genuine run breaks with probability < 1e-3 per row),
-#: while a lone outlier (a tracker glitch, the 300 mm lateral row of ``test_a_300_mm_lateral_outlier_is_rejected_and_counted``) has no
-#: four neighbours within 100 mm of it in a row. Kept a module constant (not config) beside the
+#: while a lone outlier (a tracker glitch) is either at or past :data:`LATERAL_RECOVERY_MAX_M`, so
+#: not a candidate at all, or inside it and without four neighbours within 100 mm of it in a row. Kept a module constant (not config) beside the
 #: gate it qualifies; it does not follow a changed ``inlier_lateral_m`` on its own.
 LATERAL_RECOVERY_AGREE_M = 0.100
 
 #: The cap on a recovery run's rows [m], per axis (TKT-114, owner's option 1, 2026-12-02): a
 #: lateral-only rejection forms or extends a run only when ``|ix| < LATERAL_RECOVERY_MAX_M`` AND
 #: ``|iy| < LATERAL_RECOVERY_MAX_M``; at or past it the row is not a candidate (it resets the run
-#: and stays rejected).
+#: and stays rejected). The cap is on the innovation against the kind's current law, not on the
+#: absolute offset.
 #:
 #: Why: the audit gap. Without a cap, five IDENTICAL rows a metre off (a stale or stuck tracker
 #: repeating one Fit) agree with each other perfectly, so the fifth would be accepted and the
@@ -549,7 +550,8 @@ class PlantModel(object):
         accepted row updates the shared K and ``release_kind``'s lateral law only; the lateral
         innovations of the inlier rule are against that kind's own lateral law. A row that fails the
         lateral gate only is accepted when it completes ``release_kind``'s run of
-        :data:`LATERAL_RECOVERY_RUN` agreeing such rows (BUG-153); ``n_recovered`` counts those."""
+        :data:`LATERAL_RECOVERY_RUN` agreeing such rows, each under :data:`LATERAL_RECOVERY_MAX_M`
+        on both axes (BUG-153); ``n_recovered`` counts those."""
         u = _finite_vec(u, 3, 'u')
         y = _finite_vec(y, 3, 'y')
         sx = _finite_scalar(site_x, 'site_x')

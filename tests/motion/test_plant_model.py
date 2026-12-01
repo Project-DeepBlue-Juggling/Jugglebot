@@ -926,7 +926,7 @@ def test_tkt114_a_row_past_the_cap_resets_an_agreeing_run():
     m = _warm_free_cup()
     for _ in range(4):
         assert _carried(m, 0.179) is False
-    assert _carried(m, 0.179 + 0.0, off_y=0.400) is False
+    assert _carried(m, 0.179, off_y=0.400) is False
     assert m._lat['carried'].run == [] and m.n_recovered == 0
     for _ in range(4):
         assert _carried(m, 0.179) is False

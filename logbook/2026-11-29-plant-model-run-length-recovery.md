@@ -21,13 +21,13 @@ files_changed:
 ## Verification
 
 - The 179 mm strict xfail is flipped: it now passes for all 5 seeds, the 5th row is the recovered one, and at least 290 of 300 rows are accepted. The 120 mm test still passes.
-- Fail-before (2026-11-29, `plant_model.py` temporarily set to HEAD, `night_shift_nonet.sh pytest -q tests/motion/test_plant_model.py -k "bug153 or bug138_a_cold"`): **5 failed, 1 passed** (the 120 mm test). Mutations of the new code: `LATERAL_RECOVERY_RUN = 1` failed all 4 new tests. A wild row that does not reset failed the warm-kind and reset tests. One run shared across kinds failed the warm-kind and per-kind tests.
+- Fail-before (2026-11-29, `plant_model.py` temporarily set to HEAD, `night_shift_nonet.sh pytest -q tests/motion/test_plant_model.py -k "bug153 or bug138_a_cold"`): **5 failed, 1 passed** (the 120 mm test). Mutations of the new code (measured 2026-11-29, before the cap; two of the tests that killed the wild-row mutation now pass partly because of the cap, see TKT-114's follow-up): `LATERAL_RECOVERY_RUN = 1` failed all 4 new tests. A wild row that does not reset failed the warm-kind and reset tests. One run shared across kinds failed the warm-kind and per-kind tests.
 - Scoped (2026-11-29, `night_shift_nonet.sh pytest -q tests/motion/test_plant_model.py tests/motion/test_memory.py tests/motion/test_learner.py tests/motion/test_learner_replay.py`): **106 passed in 274.47 s**. Other readers (`night_shift_nonet.sh pytest -q tests/firmware/test_hand_copied_constants.py tests/motion/test_skills_executor_learner.py`): **29 passed in 37.48 s**.
 - These scoped runs are not the tier-1 gate: the Night Shift merges only through `tools/night_shift_gate.py`, which runs `./run_tests.sh --full` on the branch tip.
 
 ## 2026-12-02: the 300 mm cap (TKT-114)
 
-What: `LATERAL_RECOVERY_MAX_M = 0.300` m in `plant_model.py` (in `__all__`, documented beside `LATERAL_RECOVERY_RUN` and `LATERAL_RECOVERY_AGREE_M`). A recovery run forms only from lateral-only rejections with |ix| < cap and |iy| < cap; a lateral-only rejection at or past the cap is not a candidate: it resets that kind's run to empty and stays rejected.
+What: `LATERAL_RECOVERY_MAX_M = 0.300` m in `plant_model.py` (in `__all__`, documented beside `LATERAL_RECOVERY_RUN` and `LATERAL_RECOVERY_AGREE_M`). A recovery run forms only from lateral-only rejections with |ix| < cap and |iy| < cap; a lateral-only rejection at or past the cap is not a candidate: it resets that kind's run to empty and stays rejected. The cap is on the innovation against the kind's current law, not on the absolute offset.
 
 Why: owner answer TKT-114, option 1, closing the audit's gap. Without a cap, five identical stale or stuck-tracker rows a metre off agree perfectly and the fifth was learned into the kind's law. 300 mm is well past the oval's measured 179 mm offset (still recovers) and well short of a lost-track row. Module constant like its siblings, not config.
 
