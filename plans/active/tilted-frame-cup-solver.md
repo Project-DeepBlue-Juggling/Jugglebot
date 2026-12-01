@@ -12,11 +12,11 @@ scope: >-
   node behind one level-on-every-exit rule. The planner piece of P6 (Held tilt) of human-partner-juggling.md
   for the Catch. Six build steps (five offline) and one Rung.
 steps:
-  - {id: P1, title: Tilted-frame rows, kind: phase, status: not_started, effort: m, hardware: none}
-  - {id: P2, title: Far-lob Leg acceleration, kind: phase, status: not_started, effort: s, hardware: none}
-  - {id: P3, title: Held Tilt in the policy and the nomination, kind: phase, status: not_started, effort: m, hardware: none}
-  - {id: P4, title: Level on every exit, kind: phase, status: not_started, effort: m, hardware: none}
-  - {id: P5, title: Stow from a Tilt, kind: phase, status: not_started, effort: s, hardware: none}
+  - {id: P1, title: Tilted-frame rows, kind: phase, status: complete, effort: m, hardware: none}
+  - {id: P2, title: Far-lob Leg acceleration, kind: phase, status: complete, effort: s, hardware: none}
+  - {id: P3, title: Held Tilt in the policy and the nomination, kind: phase, status: complete, effort: m, hardware: none}
+  - {id: P4, title: Level on every exit, kind: phase, status: complete, effort: m, hardware: none}
+  - {id: P5, title: Stow from a Tilt, kind: phase, status: complete, effort: s, hardware: none}
   - {id: P6, title: Wire and dress rehearsal, kind: phase, status: not_started, effort: s, hardware: none}
   - {id: P7, title: First tilted Catches, kind: rung, status: not_started, effort: s, hardware: robot}
 related_logbook:
@@ -163,7 +163,7 @@ Each step is one agent of under 80 tool calls. Gate tiers per CLAUDE.md: anythin
 ## 7. Owner decisions
 
 - **D1 Tilt and azimuth for the first Rung.** Recommend 4 deg toward az +36 (the 2026-11-30 mean arrival): 13 planned, median Leg jerk 66k, residual 7.6 deg. 8 deg second (13 planned, 63k, residual 4.9). The lean toward the thrower is what loses the two long lobs (§ 3); a lean at 90 deg to the throw line plans more but faces the arrival less, so the azimuth stays the arrival's.
-- **D2 Acceptance rule.** The tilted frame loses 469 and 532 at every Tilt (2 of 17 that reach the planner). Recommend: one bounded P2 attempt; if it fails, accept the loss at 4-8 deg for the residual (the far lobs are also the worst aimed: edge aims 165 mm out).
+- **D2 Acceptance rule.** Closed 2026-12-01: P2 landed. With the Platform-channel acceleration box the tilted frame plans 16 of 17 at 2, 4, 8 and 12 deg (level 15) and loses no lob the level Catch plans at 2 to 8 deg (logbook 2026-12-01-tilted-frame-far-lob-acceleration). The box works in a narrow band (6.5 m/s^2 refuses lob 469 at 8 deg, 7.0 passes).
 - **D3 Workspace box on the cup or the Platform.** At 8 deg the cup and the centroid differ by `(cup_z - 744.3) x 0.139`, 12 mm at the 830 mm catch plane. Recommend: the cup (unchanged; it is what `SETTLE_SITE` and the edge aim speak to); the Legs' reach is gated by `WORKSPACE` anyway.
 - **D4 Stow from a Tilt.** After P5: allow DEACTIVATE from a Tilt up to the tested angle if the offline descent stays inside the measured envelope, else refuse above 1 deg with the remedy `go_home`. Recommend allow-if-benign: a refusal at shutdown leaves the Platform standing when the launch dies.
 - **D5 IDEA-32.** Fold its Banking-off switch into P3 as `human_catch_banking` (default on), A/B at the P7 Sitting. Recommend fold (one Sitting, one parameter).
@@ -173,7 +173,7 @@ Each step is one agent of under 80 tool calls. Gate tiers per CLAUDE.md: anythin
 ## 8. Risks and open questions
 
 - No skid or bounce-out model: the Catch benefit of a smaller residual is the Rung's to measure.
-- The far-lob acceleration rise is unexplained (P2).
+- The far-lob acceleration rise is explained and fixed (P2, 2026-12-01): the lean carries the rising Cup toward the thrower, so a lob beyond the Cup needs a longer reach and an overshoot. § 3's table predates P2.
 - Stow from a Tilt is unmeasured (P5); until P5 lands, nothing tilted reaches the wire (P6 after P5).
 - The owner may aim differently at a Cup that leans toward them.
 - `executor._plan_closing` no-ops for a held-attitude CATCH whose schedule has no level REST after it; I-PLAN-19 covers human_catch at the node, and P4 adds a test that the executor logs it rather than staying silent.
