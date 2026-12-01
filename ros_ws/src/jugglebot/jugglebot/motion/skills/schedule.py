@@ -2776,7 +2776,8 @@ RELOAD_CATCH_WINDOW_S = 0.5
 
 
 def compile_reload_wait(site: Site, floor_lift_s: float,
-                        t0_abs_s: float, holds_ball: bool = False) -> Schedule:
+                        t0_abs_s: float, holds_ball: bool = False,
+                        rest_tilt=None) -> Schedule:
     """The R4 reload's OPENING REST bridge (owner decision D4, brief step
     1a) — installed BEFORE Ball Butler is even asked to reload, because the
     receive tilt :func:`compile_reload` needs is not known until BB's
@@ -2803,14 +2804,22 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
     like self-toss's opening REST) while ball B's feed is still awaited, so
     the bridge must say so, or the executor's own "what does this REST
     carry" bookkeeping would read the cup as empty while a ball sits in it.
+
+    ``rest_tilt`` (FEAT-74 P3, ``human_catch``'s held Tilt): a non-level (rx, ry)
+    rad is the attitude this REST ENDS at (``Skill.rest_tilt``).  ``None`` or
+    ``(0, 0)`` is the level REST above, bit for bit.  The CALLER sizes the
+    period (at least :data:`PRETILT_S` to acquire a Tilt).
     """
     t0_rel = 0.0
     period = float(floor_lift_s)
     _check_window('the reload bridge REST (hand return to rest while BB is '
                  'asked to reload)', period)
+    tilt = (None if rest_tilt is None or not np.hypot(
+        float(rest_tilt[0]), float(rest_tilt[1])) > 0.0
+        else (float(rest_tilt[0]), float(rest_tilt[1])))
     skills = [Skill(kind=REST, ball_id=0, site=site,
                     t_abs_s=t0_rel + period, window_s=period,
-                    holds_ball=bool(holds_ball))]
+                    holds_ball=bool(holds_ball), rest_tilt=tilt)]
     skills = _assign_leads(skills)
     t0 = float(t0_abs_s)
     skills = [_shifted(s, t0) for s in skills]

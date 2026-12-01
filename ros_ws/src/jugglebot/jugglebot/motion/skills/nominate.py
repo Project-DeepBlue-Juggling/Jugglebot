@@ -270,6 +270,13 @@ class NominationConfig:
     #: ``(0, 20]`` (:func:`sites.check_rotating_step`; 0 is REFUSED here, not
     #: read as plain Columns).  Last field: every positional use is unchanged.
     step_deg: float = 0.0
+    #: ``human_catch`` only (FEAT-74 P3): the held Tilt, degrees off vertical,
+    #: and the azimuth the Cup axis leans toward (schedule frame): the
+    #: policy's ``tilt_deg`` / ``tilt_az_deg``.  0 = the level Attempt, whose
+    #: nomination is unchanged.  Appended last: every positional use is
+    #: unchanged.  Nothing on the node sets these (P6 declares the parameters).
+    hc_tilt_deg: float = 0.0
+    hc_tilt_az_deg: float = 36.0
 
     def key(self) -> tuple:
         return dataclasses.astuple(self)
@@ -358,6 +365,14 @@ class HumanCatchPattern:
     n_throws: int = 1
     dwell_s: float = 0.0
     roles: str = 'human'
+    #: the held Tilt (rx, ry) rad in the schedule frame, (0, 0) = level, and
+    #: the RETURN REST's period (the policy's ``return_s``)
+    tilt: Tuple[float, float] = (0.0, 0.0)
+    return_s: float = 1.0
+
+    @property
+    def tilted(self) -> bool:
+        return bool(np.hypot(*self.tilt) > 0.0)
 
 
 def _human_catch_pattern(config: NominationConfig, n: int) -> HumanCatchPattern:
@@ -365,7 +380,9 @@ def _human_catch_pattern(config: NominationConfig, n: int) -> HumanCatchPattern:
                                first_lead_s=config.hc_first_lead_s,
                                plan_lead_s=max(config.hc_first_lead_s,
                                                _HC_DEFAULTS['plan_lead_s']),
-                               nominal_apex_m=config.hc_nominal_apex_m)
+                               nominal_apex_m=config.hc_nominal_apex_m,
+                               tilt_deg=config.hc_tilt_deg,
+                               tilt_az_deg=config.hc_tilt_az_deg)
     vel = pol.nominal_arrival_vel_mm_s()
     w = pol.wait_xy_mm
     return HumanCatchPattern(
@@ -373,7 +390,8 @@ def _human_catch_pattern(config: NominationConfig, n: int) -> HumanCatchPattern:
                                       st.CATCH_CUP_Z_MM])),),
         apex_m=float(config.hc_nominal_apex_m),
         first_lead_s=float(config.hc_first_lead_s),
-        arrival_vel_mm_s=(float(vel[0]), float(vel[1]), float(vel[2])), n_throws=n)
+        arrival_vel_mm_s=(float(vel[0]), float(vel[1]), float(vel[2])), n_throws=n,
+        tilt=pol.held_tilt_rad(), return_s=float(pol.return_s))
 
 
 def build_pattern(config: NominationConfig, n_throws: Optional[int] = None):
@@ -498,7 +516,8 @@ def compile_schedule(config: NominationConfig, t0: float = DUMMY_T0_S):
         w = pat.sites[0].catch_site_mm()
         return sc.compile_human_catch(
             w, np.array(pat.arrival_vel_mm_s), float(t0) + pat.first_lead_s,
-            float(t0), HUMAN_CATCH_DISPATCH_LEAD_S)
+            float(t0), HUMAN_CATCH_DISPATCH_LEAD_S,
+            fixed_tilt=pat.tilt if pat.tilted else None)
     if isinstance(pat, sc.Pattern):
         if config.entry == 'hop' and config.pattern != 'columns_1ball':
             feed_site = pat.sites[1]
@@ -1096,7 +1115,11 @@ class NominationReport:
                     'planned %.2f s before touch-down, %s'
                     % (c.hc_home_xy_mm[0], c.hc_home_xy_mm[1],
                        c.hc_nominal_apex_m, c.hc_first_lead_s, c.planner_mode)
-                    + (', carry_zvd' if c.carry_zvd else ''))
+                    + (', carry_zvd' if c.carry_zvd else '')
+                    + (', held Tilt %.1f deg toward az %.0f deg (opening REST, '
+                       'CATCH, RETURN REST, closing level REST)'
+                       % (c.hc_tilt_deg, c.hc_tilt_az_deg)
+                       if c.hc_tilt_deg > 0.0 else ''))
         s = '%s apex %.2f' % (c.pattern, c.apex_m)
         if c.pattern == 'columns_highlow' and c.apex_m_ball2 is not None:
             s += '/%.2f' % c.apex_m_ball2
@@ -1326,8 +1349,13 @@ def _nominate_once(config, limits, geom, rungs) -> NominationReport:
                                 time.perf_counter() - t0, 0)
     cfg = segment_config(config)
     counter = [0]
-    verdicts = walk_schedule(schedule, limits, geom, cfg, rungs,
-                             counter=counter)
+    pat = build_pattern(config)
+    if isinstance(pat, HumanCatchPattern) and pat.tilted:
+        verdicts = walk_held_tilt_chain(pat, schedule, limits, geom, cfg,
+                                        counter=counter)
+    else:
+        verdicts = walk_schedule(schedule, limits, geom, cfg, rungs,
+                                 counter=counter)
     refusals = _collapse([v for v in verdicts if not v.ok])
     if not any(v.kind != REST for v in verdicts):
         # Nothing was walked (empty rungs, or a Schedule with no non-REST
@@ -1337,6 +1365,112 @@ def _nominate_once(config, limits, geom, rungs) -> NominationReport:
     rep = NominationReport(config, not refusals, verdicts, refusals, [],
                            t1 - t0, counter[0])
     return rep
+
+
+def _chain_seed(seg) -> uc.CycleState:
+    """The rest state a rest-terminal Segment leaves the machine in (the
+    executor's ``_rest_seed``)."""
+    return uc.CycleState.at_rest(
+        np.asarray(seg.plan.pose[-1], dtype=float),
+        float(seg.plan.hand_rev[-1]),
+        levelling_correction=getattr(seg.meta, 'levelling_correction', None))
+
+
+def walk_held_tilt_chain(pat: HumanCatchPattern, schedule, limits, geom, cfg,
+                         counter=None) -> List[SegmentVerdict]:
+    """FEAT-74 P3: the whole chain of a tilted ``human_catch`` goal, planned
+    before motion (I-ADMIT-2), one verdict per Segment, EVERY refusal reported:
+
+    0. the opening REST, level to the Tilt at the wait Site over ``PRETILT_S``;
+    1. the nominal CATCH (``schedule``'s one Skill: a vertical arrival at the
+       wait Site, ``fixed_tilt``), seeded by the opening REST's terminal;
+    2. the RETURN REST (Tilt held, over ``max(return_s, PRETILT_S)``);
+    3. the closing level REST (Tilt to level, over ``PRETILT_S``: the exit
+       P4's ``_hc_close`` installs).
+
+    A Segment that planned but sits under the margin (``MARGIN``) seeds the
+    next from its own terminal.  One the planner refused outright has no
+    terminal: the next is walked from a PROXY, the same Segment planned at
+    4x the Sitting limits (``SegmentVerdict.seed`` names it), so a later
+    refusal still shows; if that refuses too the next is ``NOT_PLANNED``.
+    Rungs are not walked (no Throw: no commanded-flight rung)."""
+    skill = schedule.skills[0]
+    wait_rest = np.asarray(pat.sites[0].rest_site_mm(), dtype=float)
+    tilt = (float(pat.tilt[0]), float(pat.tilt[1]))
+    relaxed = limits.with_sitting_limits(
+        leg_vel_mmps=4.0 * float(limits.leg_vel_mmps),
+        leg_acc_mmps2=4.0 * float(limits.leg_acc_mmps2),
+        leg_jerk_mmps3=4.0 * float(limits.leg_jerk_mmps3))
+    t_cat = float(skill.t_abs_s) - float(skill.window_s)
+    lp = skill.landing_prior
+    ret_s = max(float(pat.return_s), sc.PRETILT_S)
+    steps = [
+        ('opening REST to the Tilt', REST, 'W',
+         sg.RestTerminal(rest_site_mm=wait_rest, t_rest_s=sc.PRETILT_S,
+                         tilt=tilt, holds_ball=False)),
+        ('nominal CATCH at the Tilt', CATCH, skill.site.name, None),
+        ('RETURN REST at the Tilt', REST, 'W',
+         sg.RestTerminal(rest_site_mm=wait_rest, t_rest_s=ret_s, tilt=tilt,
+                         holds_ball=False)),
+        ('closing level REST', REST, 'W',
+         sg.RestTerminal(rest_site_mm=wait_rest, t_rest_s=sc.PRETILT_S,
+                         tilt=(0.0, 0.0), holds_ball=False)),
+    ]
+    verdicts: List[SegmentVerdict] = []
+    seed, seed_note = rest_state(wait_rest), 'rest'
+    for idx, (what, kind, site, term) in enumerate(steps):
+        v = SegmentVerdict(idx=idx, kind=kind, ball='Ball 1' if kind == CATCH
+                           else sc.ball_label(0), site=site, target=None,
+                           flight_frac=0.0, ok=True, code='OK',
+                           margin=float('nan'), binding=None, leg=None,
+                           t_s=None, message=what, seed=seed_note)
+        if seed is None:
+            v.ok, v.code = False, 'NOT_PLANNED'
+            v.message = '%s: its seed was refused at skill %d' % (what, idx - 1)
+            verdicts.append(v)
+            continue
+        if kind == CATCH:
+            term = _terminal_on_segment_clock(CATCH, sg.CatchTerminal(
+                landing_mm=np.asarray(lp.pos_mm, dtype=float),
+                landing_vel_mm_s=np.asarray(lp.vel_mm_s, dtype=float),
+                t_land_s=float(lp.t_land_abs_s),
+                rest_site_mm=skill.site.rest_site_mm(), then_throw=None,
+                hold_tilt=None, receive_tilt=None,
+                fixed_tilt=skill.fixed_tilt), t_cat)
+        v.solved = True
+        if counter is not None:
+            counter[0] += 1
+        seg = None
+        try:
+            seg = sg.plan_segment(kind, seed, term, cfg, limits, geom)
+        except uc.CycleInfeasible as exc:
+            rep = exc.report
+            v.ok, v.code = False, exc.code
+            v.margin = adm.margin(rep, limits)
+            v.binding, v.peaks = _binding(rep, limits)
+            if rep is not None and getattr(rep, 'peak_leg_index', None) is not None:
+                v.leg, v.t_s = int(rep.peak_leg_index), float(rep.peak_leg_t_s)
+            v.message = '%s: %s' % (what, '; '.join(exc.reasons))
+            verdicts.append(v)
+            try:     # the PROXY terminal for the next Segment's seed
+                if counter is not None:
+                    counter[0] += 1
+                px = sg.plan_segment(kind, seed, term, cfg, relaxed, geom)
+                seed, seed_note = (_chain_seed(px),
+                                   'PROXY: %s planned at 4x limits (skill %d '
+                                   'refused %s)' % (what, idx, v.code))
+            except uc.CycleInfeasible:
+                seed, seed_note = None, ''
+            continue
+        rep = seg.meta.report
+        v.margin = adm.margin(rep, limits)
+        v.binding, v.peaks = _binding(rep, limits)
+        if not v.margin >= 0.0:
+            v.ok, v.code = False, 'MARGIN'
+            v.seed = seed_note
+        seed, seed_note = _chain_seed(seg), 'release of skill %d' % idx
+        verdicts.append(v)
+    return verdicts
 
 
 def _first_refusal(rep) -> Optional[SegmentVerdict]:

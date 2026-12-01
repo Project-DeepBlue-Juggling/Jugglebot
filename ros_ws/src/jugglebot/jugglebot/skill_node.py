@@ -6779,17 +6779,27 @@ class SkillNode(Node):
             catch_time_offset_s=self._catch_time_offset_s)
 
     @staticmethod
-    def _hc_rest_schedule(xy, period_s: float, now: float):
+    def _hc_rest_schedule(xy, period_s: float, now: float, rest_tilt=None):
         """A one-REST Schedule to the wait Site ``xy`` (level, hand home, no
         Ball) with the reload bridge's t0 idiom (`_start_reload`): its
-        dispatch lands one tick after ``now``. Raises ``ValueError``."""
+        dispatch lands one tick after ``now``. ``rest_tilt`` (FEAT-74 P3, the
+        policy's held Tilt as (rx, ry) rad, ``None`` = level, today's REST bit
+        for bit) is the attitude the REST ENDS at; a non-level one stretches
+        the period to at least ``PRETILT_S`` (the Feed's flown pre-tilt).
+        Raises ``ValueError``."""
         site = Site('W', np.array([float(xy[0]), float(xy[1]),
                                    CATCH_CUP_Z_MM]))
-        probe = compile_reload_wait(site, period_s, now, holds_ball=False)
+        if rest_tilt is not None and float(np.hypot(*rest_tilt)) > 0.0:
+            period_s = max(float(period_s), PRETILT_S)
+        else:
+            rest_tilt = None
+        probe = compile_reload_wait(site, period_s, now, holds_ball=False,
+                                    rest_tilt=rest_tilt)
         deficit = now - probe.skills[0].dispatch_s()
         t0 = (now + max(deficit, 0.0) + (1.0 / _TICK_HZ)
               + _DISPATCH_LOOKAHEAD_S)
-        return compile_reload_wait(site, period_s, t0, holds_ball=False)
+        return compile_reload_wait(site, period_s, t0, holds_ball=False,
+                                   rest_tilt=rest_tilt)
 
     def _run_human_catch(self, n_throws: int, config=None) -> SimpleNamespace:
         """The ``human_catch`` branch of :meth:`_start_pattern`: the policy
@@ -6831,7 +6841,9 @@ class SkillNode(Node):
                             'nomination %s differs from the policy\'s %s'
                             % (tuple(pat.sites[0].cup_mm[:2]), tuple(xy)))
         try:
-            sched = self._hc_rest_schedule(xy, float(lift_s), now)
+            sched = self._hc_rest_schedule(
+                xy, float(lift_s), now,
+                rest_tilt=policy.held_tilt_rad() if policy.tilted else None)
         except ValueError as exc:
             return SimpleNamespace(
                 success=False,
@@ -6979,7 +6991,10 @@ class SkillNode(Node):
         try:
             sched = compile_human_catch(evt.landing_mm, evt.landing_vel_mm_s,
                                         evt.landing_time_s, now,
-                                        _DISPATCH_LOOKAHEAD_S)
+                                        _DISPATCH_LOOKAHEAD_S,
+                                        fixed_tilt=(
+                                            ctx.policy.held_tilt_rad()
+                                            if ctx.policy.tilted else None))
             executor = self._build_hc_executor(sched, ctx.policy)
         except ValueError as exc:
             ctx.policy.on_executor_done(ex.WINDOW_TOO_SHORT, moved=False)
@@ -7086,7 +7101,9 @@ class SkillNode(Node):
                 if not why:
                     try:
                         sched = self._hc_rest_schedule(
-                            xy, max(float(pol.return_s), float(lift_s)), now)
+                            xy, max(float(pol.return_s), float(lift_s)), now,
+                            rest_tilt=(pol.held_tilt_rad() if pol.tilted
+                                       else None))
                     except ValueError as exc:
                         why = 'the return REST is refused: %s' % (exc,)
                 if why:

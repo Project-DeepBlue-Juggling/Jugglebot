@@ -159,17 +159,10 @@ def load_lobs(path: str = LOBS_PATH, wait_xy=WAIT_XY) -> List[Lob]:
 
 
 def pretilt(angle_deg: float, azimuth_deg: float) -> Tuple[float, float]:
-    """(rx, ry) rad of the static pre-tilt: ``tilt_to_receive`` of a nominal
-    arrival ``angle_deg`` off vertical travelling AWAY from ``azimuth_deg``
-    (so the Cup axis leans toward it), clamped at ``MAX_TILT_DEG``."""
-    a = math.radians(float(angle_deg))
-    if a <= 0.0:
-        return (0.0, 0.0)
-    az = math.radians(float(azimuth_deg) + 180.0)
-    v = np.array([math.sin(a) * math.cos(az), math.sin(a) * math.sin(az),
-                  -math.cos(a)])
-    rx, ry = tg.tilt_to_receive(v, max_tilt_deg=tg.MAX_TILT_DEG)
-    return (float(rx), float(ry))
+    """(rx, ry) rad of the static pre-tilt: ``human_catch.held_tilt_rad`` (the
+    policy's Tilt; the Cup axis leans toward ``azimuth_deg``), clamped at
+    ``MAX_TILT_DEG``."""
+    return hc.held_tilt_rad(angle_deg, azimuth_deg)
 
 
 def residual_deg(tilt, vel) -> float:
@@ -213,12 +206,15 @@ class HumanCatchGate:
         self.limits = nom.sitting_limits(*limits)
         self.cfg = sg.SegmentConfig(planner_mode='pose')
         self.wait_xy = np.asarray(wait_xy, dtype=float)
-        self.tilt = pretilt(pretilt_deg, pretilt_az_deg)
-        self.held = bool(np.hypot(*self.tilt) > 0.0)
-        self.policy = hc.HumanCatchPolicy(home_xy_mm=tuple(self.wait_xy),
-                                          landing_drag_k=drag_k,
-                                          banking_scale=banking_scale,
-                                          banking_ladder=banking_ladder)
+        # the Tilt is the policy's (FEAT-74 P3); the gate keeps clamping an
+        # over-limit ``--pretilt-deg`` at MAX_TILT_DEG, as it always has
+        self.policy = hc.HumanCatchPolicy(
+            home_xy_mm=tuple(self.wait_xy), landing_drag_k=drag_k,
+            banking_scale=banking_scale, banking_ladder=banking_ladder,
+            tilt_deg=min(max(float(pretilt_deg), 0.0), float(tg.MAX_TILT_DEG)),
+            tilt_az_deg=pretilt_az_deg)
+        self.tilt = self.policy.held_tilt_rad()
+        self.held = self.policy.tilted
         self._seed = None
 
     def wait_rest_mm(self) -> np.ndarray:

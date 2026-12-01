@@ -60,6 +60,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 import jugglebot.hardware_config as hw
+from jugglebot.motion.trajectory import tilt_geometry as tg
 
 # -- phases --------------------------------------------------------------
 
@@ -327,6 +328,24 @@ class Outcome:
     log: Optional[str] = None
 
 
+def held_tilt_rad(tilt_deg: float, az_deg: float) -> Tuple[float, float]:
+    """(rx, ry) rad of a held Tilt of ``tilt_deg`` off vertical whose Cup axis
+    leans TOWARD the azimuth ``az_deg`` (degrees, schedule frame, measured
+    from +x toward +y): ``tilt_to_receive`` of an arrival that travels AWAY
+    from ``az_deg``.  Clamped at ``tilt_geometry.MAX_TILT_DEG``; a zero or
+    negative angle is exactly ``(0.0, 0.0)``.  The sign convention is
+    tested against ``tilt_geometry.cup_axis``: the axis' xy points along
+    ``(cos az, sin az)``."""
+    a = math.radians(float(tilt_deg))
+    if a <= 0.0:
+        return (0.0, 0.0)
+    az = math.radians(float(az_deg) + 180.0)
+    v = np.array([math.sin(a) * math.cos(az), math.sin(a) * math.sin(az),
+                  -math.cos(a)])
+    rx, ry = tg.tilt_to_receive(v, max_tilt_deg=tg.MAX_TILT_DEG)
+    return (float(rx), float(ry))
+
+
 class HumanCatchPolicy:
     """The ``human_catch`` Pattern's decisions, one instance per Attempt.
 
@@ -437,6 +456,16 @@ class HumanCatchPolicy:
         other value.  Evidence (``sim/human_catch_gate.py``, 27 lobs of
         2026-11-30, limits 600/5200/200000/4500): 1.0 plans 15 of the 17
         reachable lobs, 0.0 plans 16, median peak Leg jerk 99k vs 75k.
+    :param tilt_deg: FEAT-74 P3: the held Tilt of the Attempt, degrees off
+        vertical, in ``[0, tilt_geometry.MAX_TILT_DEG]`` (default 0.0 = level,
+        today's Attempt bit for bit).  Acquired by the opening REST, kept by
+        every RETURN REST, held through every CATCH (``fixed_tilt``); it never
+        changes after a Fit (``plans/active/tilted-frame-cup-solver.md`` section 2).
+        Planner and nomination only: the node declares no parameter for it and
+        the wire refuses ``fixed_tilt`` until FEAT-74 P6.
+    :param tilt_az_deg: the azimuth (degrees, schedule frame, from +x toward
+        +y) the Cup axis leans TOWARD (default 36.0, the 2026-11-30 mean
+        arrival).  :meth:`held_tilt_rad` is the (rx, ry) the pair yields.
     :param banking_ladder: on a refused Catch plan, re-plan at the lower
         rungs of :data:`BANKING_LADDER_RUNGS` (times ``banking_scale``) and
         take the first that plans (:meth:`banking_rungs`,
@@ -467,7 +496,9 @@ class HumanCatchPolicy:
                  reaim_min_lead_s: float = 0.49,
                  max_reaims_per_throw: int = 1,
                  banking_scale: float = 1.0,
-                 banking_ladder: bool = False):
+                 banking_ladder: bool = False,
+                 tilt_deg: float = 0.0,
+                 tilt_az_deg: float = 36.0):
         self.home_xy_mm = np.asarray(home_xy_mm, dtype=float)[:2].copy()
         self.first_lead_s = float(first_lead_s)
         self.plan_lead_s = float(plan_lead_s)
@@ -499,6 +530,16 @@ class HumanCatchPolicy:
             raise ValueError('banking_scale must be in [0, 1], got %r'
                              % (banking_scale,))
         self.banking_ladder = bool(banking_ladder)
+        self.tilt_deg = float(tilt_deg)
+        if not (math.isfinite(self.tilt_deg)
+                and 0.0 <= self.tilt_deg <= float(tg.MAX_TILT_DEG)):
+            raise ValueError('tilt_deg must be in [0, %g] (the planner\'s '
+                             'MAX_TILT_DEG), got %r'
+                             % (tg.MAX_TILT_DEG, tilt_deg))
+        self.tilt_az_deg = float(tilt_az_deg)
+        if not math.isfinite(self.tilt_az_deg):
+            raise ValueError('tilt_az_deg must be finite, got %r'
+                             % (tilt_az_deg,))
         if np.any(np.abs(self.home_xy_mm) > self.workspace_half_mm):
             raise ValueError('home_xy_mm %r is outside the +-%.0f mm cup '
                              'workspace' % (tuple(self.home_xy_mm),
@@ -629,6 +670,16 @@ class HumanCatchPolicy:
                  % (evt.key[0], evt.key[1], lead, self.plan_lead_s))
                 if first else None)
         return self._claim(evt, lead, dist)
+
+    def held_tilt_rad(self) -> Tuple[float, float]:
+        """The held Tilt as (rx, ry) rad in the schedule frame
+        (:func:`held_tilt_rad`); exactly ``(0.0, 0.0)`` when ``tilt_deg`` is 0."""
+        return held_tilt_rad(self.tilt_deg, self.tilt_az_deg)
+
+    @property
+    def tilted(self) -> bool:
+        """True when the Attempt holds a non-level Tilt."""
+        return self.tilt_deg > 0.0
 
     def banking_rungs(self) -> Tuple[float, ...]:
         """The Banking scales a Catch plan tries, in order: just

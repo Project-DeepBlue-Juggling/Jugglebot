@@ -18,6 +18,7 @@ history (``_fill_cup``), as on the robot.
 from __future__ import annotations
 
 import math
+import pickle
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -681,3 +682,56 @@ def test_no_learner_and_no_memory_row_across_an_attempt():
         _tick(node, clock, clock.t + 0.025)
     make_learner.assert_not_called()
     open_memory.assert_not_called()
+
+
+# -- FEAT-74 P3: the held Tilt stays off the node ------------------------------
+
+def test_the_node_declares_no_tilt_parameter_and_runs_level():
+    """No ``human_catch_tilt*`` parameter exists, so no goal can set a Tilt
+    (the wire is FEAT-74 P6): the policy is level and its REST is level."""
+    node, _client, _clock, _cup = _hc_node()
+    assert not [k for k in node._params if 'tilt' in k and 'human_catch' in k]
+    pol = node._hc_policy(1)
+    assert pol.tilt_deg == 0.0 and pol.tilted is False
+    sched = sn.SkillNode._hc_rest_schedule((-50.0, 0.0), 1.0, _T0)
+    assert sched.skills[0].rest_tilt is None
+    assert sched.skills[0].window_s == pytest.approx(1.0)
+
+
+def test_a_live_goal_opens_on_a_level_rest():
+    node, _client, clock, _cup = _hc_node()
+    resp = node._start_pattern(_goal('human_catch', num_cycles=0))
+    assert resp.success is True, resp.message
+    assert node._executor.schedule.skills[0].rest_tilt is None
+    assert _ctx(node).policy.tilted is False
+
+
+def test_hc_rest_schedule_with_a_tilt_ends_at_it_over_at_least_pretilt():
+    tilt = hcp.held_tilt_rad(4.0, 36.0)
+    sched = sn.SkillNode._hc_rest_schedule((-50.0, 0.0), 0.5, _T0,
+                                           rest_tilt=tilt)
+    sk = sched.skills[0]
+    assert sk.rest_tilt == tilt
+    assert sk.window_s >= sn.PRETILT_S
+    # a level rest_tilt is today's REST, bit for bit
+    base = sn.SkillNode._hc_rest_schedule((-50.0, 0.0), 0.5, _T0)
+    lvl = sn.SkillNode._hc_rest_schedule((-50.0, 0.0), 0.5, _T0,
+                                         rest_tilt=(0.0, 0.0))
+    assert pickle.dumps(lvl.skills) == pickle.dumps(base.skills)
+
+
+def test_hc_plan_passes_the_policys_tilt_to_the_catch_and_the_wire_refuses():
+    """With a tilted policy (unreachable from the node today) the CATCH is
+    compiled at ``fixed_tilt`` and nothing is put on the wire."""
+    node, client, clock, _cup = _hc_node()
+    _start(node, clock)
+    pol = _ctx(node).policy
+    pol.tilt_deg, pol.tilt_az_deg = 4.0, 36.0
+    seen = []
+    real = node._build_hc_executor
+    node._build_hc_executor = lambda sched, policy: (seen.append(sched),
+                                                     real(sched, policy))[1]
+    _event(node, clock, lead=0.6)
+    _tick(node, clock, clock.t + 0.01)
+    assert seen and seen[-1].skills[0].fixed_tilt == pol.held_tilt_rad()
+    assert _catches(client) == []

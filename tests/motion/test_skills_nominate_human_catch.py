@@ -129,3 +129,51 @@ def test_a_wait_site_outside_the_policys_box_is_a_compile_refusal():
     rep = nm.nominate(_cfg(hc_home_xy_mm=(400.0, 0.0)), P4)
     assert not rep.ok and rep.solves == 0
     assert rep.lines()[0].startswith('COMPILE:')
+
+
+# -- FEAT-74 P3: a held Tilt is nominated as the whole chain -------------------
+
+def test_level_goal_is_unchanged_by_the_tilt_fields():
+    """Tilt 0 walks the one-CATCH Schedule at the three rungs, as before."""
+    a = nm.nominate(_cfg(), P4)
+    b = nm.nominate(_cfg(hc_tilt_deg=0.0, hc_tilt_az_deg=90.0), P4)
+    assert a.ok and b.ok
+    assert [(v.kind, v.code, v.margin) for v in a.verdicts] == \
+        [(v.kind, v.code, v.margin) for v in b.verdicts]
+    assert [v.kind for v in a.verdicts] == ['CATCH'] * 3
+    assert 'Tilt' not in a.config_text()
+
+
+def test_level_pattern_and_schedule_carry_no_tilt():
+    pat = nm.build_pattern(_cfg(), 1)
+    assert pat.tilt == (0.0, 0.0) and pat.tilted is False
+    assert nm.compile_schedule(_cfg()).skills[0].fixed_tilt is None
+
+
+@pytest.mark.parametrize('deg', [4.0, 8.0])
+def test_tilted_goal_plans_the_whole_chain(deg):
+    rep = nm.nominate(_cfg(hc_tilt_deg=deg), P4)
+    assert rep.ok, rep.refusals
+    assert [v.kind for v in rep.verdicts] == ['REST', 'CATCH', 'REST', 'REST']
+    assert all(v.ok and v.margin >= 0.0 for v in rep.verdicts)
+    assert rep.worst() is not None
+    assert 'held Tilt %.1f deg' % deg in rep.config_text()
+    sk = nm.compile_schedule(_cfg(hc_tilt_deg=deg)).skills[0]
+    assert sk.fixed_tilt is not None and sk.receive_tilt is None
+
+
+def test_tilted_goal_is_refused_before_motion_with_every_refusal_at_once():
+    tight = nm.sitting_limits(40.0, 300.0, 5000.0, 4500.0)
+    rep = nm.nominate(_cfg(hc_tilt_deg=8.0), tight)
+    assert not rep.ok
+    codes = {v.idx: v.code for v in rep.verdicts}
+    assert codes[0] == 'TILT_PIN'                       # the opening REST
+    assert codes[1] not in ('OK',)                      # the CATCH, too
+    assert len(rep.refusals) >= 3                       # not stopped at the first
+    assert any('NOT_PLANNED' in r or 'MARGIN' in r or 'LIMIT' in r
+               for r in rep.refusals[1:])
+
+
+def test_tilted_goal_over_the_cap_is_a_compile_refusal():
+    rep = nm.nominate(_cfg(hc_tilt_deg=13.0), P4)
+    assert not rep.ok and rep.refusals[0].startswith('COMPILE')
