@@ -98,6 +98,7 @@ from jugglebot.motion.skills.schedule import (COLUMNS_HIGHLOW,
                                               FRESH_THROW_LEAD_S, LEAD_S,
                                               LandingPrior, OneBallPattern,
                                               Pattern, PRETILT_S,
+                                              REST_FRESH_MARGIN_S,
                                               ball_label,
                                               columns_ball_timing,
                                               compile_columns,
@@ -3411,6 +3412,7 @@ class SkillNode(Node):
                 'END %s: could not acquire the tick lock within %.1f s -- '
                 'proceeding without it' % (end_code, _STOP_LOCK_WAIT_S))
         executor_reports = False
+        closing, note = False, ''
         try:
             if self._executor is not None and not self._executor.attempt_ended:
                 self._executor.attempt_ended = True
@@ -3441,7 +3443,15 @@ class SkillNode(Node):
                 # twice.
                 self._hold_forced_code = end_code
             with self._reload_lock:
-                self._reload_ctx = None
+                ctx = self._reload_ctx
+                if ctx is not None:
+                    # I-PLAN-19: a human_catch ctx goes through `_hc_close`
+                    # (at a Tilt it may be KEPT for its level REST, which
+                    # then prints this end's line).
+                    closing, note = self._release_reload_ctx(
+                        ctx, end_code, message,
+                        report=('line', end_code, message),
+                        live=self._executor is not None)
                 self._reload_throw_inflight = False
                 self._bb_throw_dispatched = False
                 self._bb_throw_release_window = None
@@ -3450,14 +3460,27 @@ class SkillNode(Node):
                 self._tick_lock.release()
         self._maybe_hold_pending_event(end_code)
         self._maybe_cancel_bb_throw(end_code)
-        if not executor_reports:
+        if not executor_reports and not closing:
             severity, text = rp.end_line(
                 self._end_label() or 'attempt', end_code,
                 '' if message == end_code else message, self._goal_reports,
                 fed=self._attempt_fed,
                 missed_catches=int(self._goal_missed_catches),
                 human_tally=self._human_tally())
-            self._log_at(severity, text)
+            self._log_at(severity, text + note)
+
+    def _release_reload_ctx(self, ctx, code: str, message: str, *,
+                            report=None, live: bool = False):
+        """Release ``ctx`` (`_reload_ctx`; caller holds `_reload_lock`) on
+        the shared end paths (`_end_attempt`, `_stop_attempt`): a human_catch
+        ctx goes to `_hc_close` (I-PLAN-19, the only code that releases one),
+        any other is released here. Returns `_hc_close`'s ``(closing,
+        note)``; ``(False, '')`` for any other ctx."""
+        if getattr(ctx, 'kind', '') == 'human_catch':
+            return self._hc_close(ctx, code, message, report=report,
+                                  live=live)
+        self._reload_ctx = None
+        return False, ''
 
     def _check_reload_timeout(self) -> None:
         """R4 reload fail-closed (C1, 2026-09-28): once `_reload_ctx.
@@ -4041,8 +4064,13 @@ class SkillNode(Node):
                     # ending code clears the ctx so the line below reports
                     # it, a continuing one keeps the Attempt (and the goal)
                     # running.
-                    self._hc_on_retire(self._executor)
-                    self._log_attempt_end(self._executor)
+                    # I-PLAN-19: a closing ctx's level REST retiring hands
+                    # back the exit's own end line (printed after the lock).
+                    hc_report = self._hc_on_retire(self._executor)
+                    if hc_report is None:
+                        self._log_attempt_end(self._executor)
+                    else:
+                        hc_end = hc_report
                     self._executor = None
                     with self._reload_lock:
                         self._reload_throw_inflight = False
@@ -4377,17 +4405,18 @@ class SkillNode(Node):
         self._bb_throw_release_window = None
         return True
 
-    def _log_declined_end(self, ended: str) -> None:
+    def _log_declined_end(self, ended: str, note: str = '') -> None:
         """The attempt's end line for `_release_declined_claim` (the
-        executor-less form `_end_attempt` prints)."""
+        executor-less form `_end_attempt` prints). ``note`` (I-PLAN-19: a
+        Tilt left behind) is appended; '' leaves the line as before."""
         severity, text = rp.end_line(
             self._end_label() or 'attempt', ended, '', self._goal_reports,
             fed=self._attempt_fed,
             missed_catches=int(self._goal_missed_catches),
             human_tally=self._human_tally())
-        self._log_at(severity, text)
+        self._log_at(severity, text + note)
 
-    def _log_attempt_end(self, executor) -> None:
+    def _log_attempt_end(self, executor, note: str = '') -> None:
         """The attempt's last line (`report.end_line`), as its executor
         retires -- unless this is the reload's opening REST retiring while
         the announcement is still awaited: that attempt is not over.
@@ -4414,7 +4443,7 @@ class SkillNode(Node):
             fed=self._attempt_fed,
             missed_catches=int(self._goal_missed_catches),
             human_tally=self._human_tally())
-        self._log_at(severity, text)
+        self._log_at(severity, text + note)
 
     def _maybe_signal_goal_done(self) -> None:
         """Set `_goal_done_event` the instant nothing is left running for the
@@ -6713,9 +6742,11 @@ class SkillNode(Node):
     # swapped in ONLY by `_hc_service` on the tick, under `_tick_lock` then
     # `_reload_lock`; `_on_human_throw` only feeds the policy. Every policy
     # call and ctx field is read and written under `_reload_lock`. The ctx is
-    # released by: Stop (`_stop_attempt`), `_end_attempt` (lane refusal, an
-    # unschedulable return), an ending per-Throw / REST code at retire
-    # (`_hc_on_retire`), or the goal's Throw count (`_hc_service`).
+    # released ONLY by `_hc_close` (I-PLAN-19), reached from: Stop
+    # (`_stop_attempt`), `_end_attempt` (lane refusal), an unschedulable
+    # return or a plan error (`_hc_end_in_lock`), an ending per-Throw / REST
+    # code at retire (`_hc_on_retire`), or the goal's Throw count
+    # (`_hc_service`). At a Tilt it may keep the ctx for a level REST.
 
     def _hc_accept_refusal(self) -> Optional[str]:
         """The accept refusal of a ``human_catch`` goal, or None: a FRESH
@@ -6855,7 +6886,11 @@ class SkillNode(Node):
             rest_until_s=float(sched.skills[0].t_abs_s), key=None,
             latest=None, plan_due=None, return_due=False,
             bb_ignored_logged=False, hold_since_s=None, hold_log_s=None,
-            plan_error=None)
+            plan_error=None,
+            # I-PLAN-19 (FEAT-74 P4): the last accepted install's terminal
+            # (`_hc_note_terminal`) and the pending level-on-exit
+            # (`_hc_close`); both stay None while the policy's Tilt is 0.
+            terminal=None, closing=None)
         with self._correlation_lock:
             self._correlation.pop(0, None)
             self._correlation.pop(1, None)
@@ -6919,7 +6954,8 @@ class SkillNode(Node):
         now = self.get_clock().now().nanoseconds / 1e9
         edge_line = None
         with self._reload_lock:
-            if self._reload_ctx is not ctx or self._ended_code_for_swap():
+            if (self._reload_ctx is not ctx or self._ended_code_for_swap()
+                    or getattr(ctx, 'closing', None) is not None):
                 return
             if evt.key == ctx.key:
                 ctx.last_fit = evt      # the lob summary line's final Fit
@@ -7045,9 +7081,19 @@ class SkillNode(Node):
         end = None
         with self._reload_lock:
             ctx = self._reload_ctx
-            if (ctx is None or getattr(ctx, 'kind', '') != 'human_catch'
-                    or self._executor is not None
-                    or self._ended_code_for_swap()):
+            if ctx is None or getattr(ctx, 'kind', '') != 'human_catch':
+                return None
+            cl = getattr(ctx, 'closing', None)
+            if cl is not None:
+                # I-PLAN-19: an ended Attempt left at a Tilt. Its level REST
+                # is swapped in HERE (this tick's one writer of the
+                # Attempt's executors), once no executor is live and the
+                # exit's own retire has decided (`deferred`).
+                if (self._executor is not None or cl.deferred
+                        or cl.executor is not None):
+                    return None
+                return self._hc_install_closing(ctx, now)
+            if self._executor is not None or self._ended_code_for_swap():
                 return None
             pol = ctx.policy
             # An event the subscription already claimed (the policy moved to
@@ -7056,7 +7102,8 @@ class SkillNode(Node):
             if d is not None and pol.phase == hcp.CATCHING:
                 lines.extend(self._hc_plan(ctx, d, now))
                 if ctx.plan_error:
-                    return self._hc_end_in_lock(ctx, lines, HC_PLAN_ERROR)
+                    return self._hc_end_in_lock(ctx, lines, HC_PLAN_ERROR,
+                                                now=now)
             if (pol.phase in (hcp.OPENING, hcp.RETURNING)
                     and not ctx.return_due):
                 if now < ctx.rest_until_s:
@@ -7069,8 +7116,10 @@ class SkillNode(Node):
                              % (pol.wait_xy_mm[0], pol.wait_xy_mm[1]))
             if pol.phase == hcp.WAITING:
                 if pol.finished(self._goal_human_claimed):
-                    self._reload_ctx = None
-                    end = ('done',)
+                    closing, _note = self._hc_close(ctx, '', '',
+                                                    report=('done',))
+                    end = (self._hc_install_closing(ctx, now) if closing
+                           else ('done',))
                 else:
                     d = pol.poll(now)
                     if d is not None and d.log:
@@ -7079,7 +7128,8 @@ class SkillNode(Node):
                         lines.extend(self._hc_plan(ctx, d, now))
                         if ctx.plan_error:
                             return self._hc_end_in_lock(ctx, lines,
-                                                        HC_PLAN_ERROR)
+                                                        HC_PLAN_ERROR,
+                                                        now=now)
             elif pol.phase == hcp.HOLDING:
                 cup = self._cup_state()[0]
                 if pol.observe_cup(cup, now):
@@ -7114,7 +7164,7 @@ class SkillNode(Node):
                         ctx, lines, HC_RETURN_UNSCHEDULABLE,
                         'human_catch: %s -- nothing more is sent; the '
                         'platform rests where the last Segment left it'
-                        % (why,))
+                        % (why,), now=now)
                 else:
                     executor = self._build_hc_executor(sched, pol)
                     ctx.executor = executor
@@ -7127,16 +7177,20 @@ class SkillNode(Node):
             self.get_logger().info(line)
         return end
 
-    def _hc_end_in_lock(self, ctx, lines, code: str, message: str = ''):
+    def _hc_end_in_lock(self, ctx, lines, code: str, message: str = '',
+                        now: Optional[float] = None):
         """Decide an Attempt-ending end INSIDE `_hc_service`'s locks (no
-        executor is live): release the ctx and set the goal's end code the way
-        `_end_attempt`'s no-executor branch does, so no other tick acts on a
-        stale phase. Logs ``lines`` and returns the ('ended', ...) tuple
-        `_hc_finish` prints the end line for, outside the tick lock."""
+        executor is live): close the ctx (`_hc_close`) and set the goal's end
+        code the way `_end_attempt`'s no-executor branch does, so no other
+        tick acts on a stale phase. Logs ``lines`` and returns the
+        ('ended', ...) tuple `_hc_finish` prints the end line for, outside
+        the tick lock -- or, at a Tilt (I-PLAN-19), None once the level REST
+        is swapped in (its retire prints the line)."""
         if not message:
             message = ('human_catch: a per-Throw plan failed (%s) -- nothing '
                        'more is sent' % (ctx.plan_error,))
-        self._reload_ctx = None
+        closing, note = self._hc_close(ctx, code, message,
+                                       report=('ended', code, message))
         self._reload_throw_inflight = False
         self._bb_throw_dispatched = False
         self._bb_throw_release_window = None
@@ -7144,27 +7198,230 @@ class SkillNode(Node):
             self._goal_end_code = code
         for line in lines:
             self.get_logger().info(line)
-        return ('ended', code, message)
+        if closing:
+            return self._hc_install_closing(ctx, now)
+        return ('ended', code, message, note) if note else (
+            'ended', code, message)
 
     def _hc_finish(self, end) -> None:
         """Run `_hc_service`'s end outside the tick lock: the Throw count's
-        COMPLETED line (the ctx is already released), or the end line of an
-        end decided in the lock (`_hc_end_in_lock`)."""
-        if end[0] == 'done':
-            self._log_declined_end('')
+        COMPLETED line (the ctx is already released), the end line of an end
+        decided in the lock (`_hc_end_in_lock`), or (I-PLAN-19) the deferred
+        line of an exit whose level REST has retired or was refused: kinds
+        ``done`` / ``ended`` as before, ``declined`` (a Stop between
+        executors), ``report`` (a retired executor's own line) and ``line``
+        (an `_end_attempt` end); a trailing note names a Tilt left behind."""
+        kind = end[0]
+        if kind == 'done':
+            self._log_declined_end('', note=end[1] if len(end) > 1 else '')
+            return
+        if kind == 'declined':
+            self._log_declined_end(end[1], note=end[2])
+            return
+        if kind == 'report':
+            self._log_attempt_end(end[1], note=end[2])
             return
         code, message = end[1], end[2]
-        self._maybe_hold_pending_event(code)
-        self._maybe_cancel_bb_throw(code)
+        note = end[3] if len(end) > 3 else ''
+        if kind == 'ended':
+            self._maybe_hold_pending_event(code)
+            self._maybe_cancel_bb_throw(code)
         severity, text = rp.end_line(
             self._end_label() or 'attempt', code,
             '' if message == code else message, self._goal_reports,
             fed=self._attempt_fed,
             missed_catches=int(self._goal_missed_catches),
             human_tally=self._human_tally())
-        self._log_at(severity, text)
+        self._log_at(severity, text + note)
 
-    def _hc_on_retire(self, executor) -> None:
+    # ── I-PLAN-19 (FEAT-74 P4): a human_catch Attempt at a Tilt ends Level ──
+    #
+    # `_hc_close` is the ONLY code that releases a human_catch ctx (the
+    # shared end paths reach it through `_release_reload_ctx`; pinned by
+    # tests/ros/test_skill_node_human_catch_tilt.py::
+    # test_only_hc_close_releases_a_human_catch_ctx). It never touches
+    # `_executor` and takes no lock: its callers hold `_reload_lock`, and the
+    # level REST it asks for is swapped in only by `_hc_service` on the tick
+    # (under `_tick_lock` then `_reload_lock`, the Attempt's one executor
+    # writer), so a Stop or an `_end_attempt` that proceeded without the tick
+    # lock can neither race a dispatch nor deadlock against the tick.
+
+    def _hc_close(self, ctx, code: str, message: str, *, report=None,
+                  live: bool = False, level: Optional[str] = None):
+        """Close the human_catch ``ctx`` on the exit ``code`` (caller holds
+        `_reload_lock`; ``ctx`` is `_reload_ctx`). Returns ``(closing,
+        note)``:
+
+        * ``closing`` False: the ctx is RELEASED now; the caller prints its
+          end line as it always has, with ``note`` appended ('' unless a
+          Tilt is left behind: an excluded code, or the level REST's own
+          outcome ``level``).
+        * ``closing`` True: the ctx is KEPT (the goal stays running, the end
+          line waits) and ``ctx.closing`` records the exit; `_hc_service`
+          swaps the level REST in on the tick. ``live`` (an executor is
+          still running, e.g. a Stop mid-CATCH): the decision waits for its
+          retire (`_hc_on_retire`), where the terminal is known.
+
+        Tilt 0 (``policy.tilted`` False): released at once, note '', exactly
+        the pre-P4 behaviour at every site. ``level`` (the level REST's own
+        outcome, from `_hc_level_done`): released, with ``level`` as the
+        note."""
+        closing, note = self._hc_close_decide(ctx, code, live, level)
+        if closing:
+            if getattr(ctx, 'closing', None) is None:
+                ctx.closing = SimpleNamespace(
+                    code=code, message=message, report=report, deferred=live,
+                    executor=None, goal_code=None)
+            return True, ''
+        ctx.closing = None
+        self._reload_ctx = None
+        return False, note
+
+    def _hc_close_decide(self, ctx, code: str, live: bool,
+                         level: Optional[str]):
+        """``(keep, note)`` for `_hc_close`; no side effects."""
+        if level is not None:
+            return False, level
+        cl = getattr(ctx, 'closing', None)
+        if cl is not None:
+            # Already closing. An excluded code before the level REST is
+            # swapped in cancels it (never command after a lane / Guard
+            # fault or a mode change); once installed, its executor's own
+            # observations own the fault.
+            if (code in ex.CLOSING_EXCLUDED_END_CODES and cl.executor is None
+                    and not cl.deferred):
+                return False, self._hc_tilt_note(ctx.terminal, code)
+            return True, ''
+        if not ctx.policy.tilted:
+            return False, ''
+        if live:
+            return True, ''
+        t = ctx.terminal
+        if t is None or not ex.SkillExecutor._tilted(t.tilt):
+            return False, ''
+        if code in ex.CLOSING_EXCLUDED_END_CODES:
+            return False, self._hc_tilt_note(t, code)
+        return True, ''
+
+    @staticmethod
+    def _hc_tilt_note(t, code: str, refused: str = '') -> str:
+        """The end line's tail naming the Tilt left behind and the remedy."""
+        deg = math.degrees(math.hypot(float(t.tilt[0]), float(t.tilt[1])))
+        where = (' · the Platform is left at its Tilt (%.1f deg at (%.0f, '
+                 '%.0f) mm)' % (deg, t.xy[0], t.xy[1]))
+        if refused:
+            return where + ': the level REST was refused (%s) -- go_home' % (
+                refused,)
+        if code == ex.ABORTED_MODE_CHANGED:
+            return where + (': nothing commanded (%s, the operator has the '
+                            'Platform) -- go_home once back in TRAJECTORY'
+                            % (code,))
+        return where + (': nothing commanded (%s) -- /recover, then go_home'
+                        % (code,))
+
+    def _hc_note_terminal(self, ctx, executor, fits=()) -> None:
+        """Record ``executor``'s last ACCEPTED install as the Attempt's
+        terminal (caller holds `_reload_lock`): its xy (the Skill's Site: a
+        CATCH rests at its first Landing's xy whatever the re-aims,
+        `compile_human_catch`), its attitude, and the earliest instant a
+        level REST may be dispatched from it (``floor_s``): a REST's arrival;
+        a CATCH's I-PLAN-9 decay instant, touch-down + REST_TAIL_S +
+        REST_FRESH_MARGIN_S - LEAD_S, from the latest of its planned Landing
+        and every later Fit in ``fits`` (never un-tilt under a falling
+        Ball). No accepted install leaves the terminal unchanged."""
+        last = None
+        for _i, sk, res in executor.results:
+            if res.accepted:
+                last = sk
+        if last is None:
+            return
+        if last.kind == REST:
+            tilt = last.rest_tilt
+            floor = float(last.t_abs_s)
+        elif last.kind == CATCH:
+            tilt = (last.fixed_tilt if last.fixed_tilt is not None
+                    else last.hold_tilt)
+            land = (float(last.landing_prior.t_land_abs_s)
+                    if last.landing_prior is not None
+                    else float(last.t_abs_s))
+            for evt in fits:
+                if evt is not None:
+                    land = max(land, float(evt.landing_time_s))
+            floor = land + sk_seg.REST_TAIL_S + REST_FRESH_MARGIN_S - LEAD_S
+        else:
+            return
+        ctx.terminal = SimpleNamespace(
+            xy=(float(last.site.cup_mm[0]), float(last.site.cup_mm[1])),
+            tilt=tilt, floor_s=floor, kind=last.kind)
+
+    def _hc_install_closing(self, ctx, now: float):
+        """Swap in the level REST of a closing ctx (`_hc_service`, under
+        `_tick_lock` then `_reload_lock`, no executor live): in place at the
+        terminal's xy, over at least ``PRETILT_S`` (the hand's return
+        ``lift_s`` if longer), dispatched one tick after ``max(now,
+        floor_s)``. Returns None once installed, else (refused) the end
+        tuple `_hc_finish` prints, the ctx released."""
+        t = ctx.terminal
+        lift_s, why = self._opening_rest_period()
+        executor = None
+        if not why:
+            try:
+                sched = self._hc_rest_schedule(
+                    t.xy, max(PRETILT_S, float(lift_s)),
+                    max(float(now), float(t.floor_s)))
+                executor = self._build_hc_executor(sched, ctx.policy)
+            except ValueError as exc:
+                why = str(exc)
+        if executor is None:
+            return self._hc_level_done(ctx, why or 'not compiled', '')
+        cl = ctx.closing
+        cl.executor = executor
+        cl.goal_code = self._goal_end_code
+        ctx.executor = executor
+        self._executor = executor
+        rest = sched.skills[0]
+        self.get_logger().info(
+            'HC-LEVEL-ON-END: END %s left the Platform at its Tilt (%.1f deg '
+            'at (%.0f, %.0f) mm) -- a level REST in place, dispatched at %.3f '
+            '(no earlier than %.3f), level at %.3f; the goal ends after it'
+            % (cl.code or 'COMPLETED',
+               math.degrees(math.hypot(*[float(v) for v in t.tilt])),
+               t.xy[0], t.xy[1], rest.dispatch_s(), t.floor_s,
+               rest.t_abs_s))
+        return None
+
+    def _hc_level_done(self, ctx, refused: str, end_code: str):
+        """The level REST's outcome (caller holds `_reload_lock`):
+        ``refused`` '' = levelled. Restores the exit's goal end code (the
+        level REST's retire overwrote it), logs a refusal ONCE, releases the
+        ctx through `_hc_close` and returns the exit's deferred end tuple
+        with the note."""
+        cl = ctx.closing
+        if cl.goal_code is not None:
+            self._goal_end_code = cl.goal_code
+        note = ''
+        if refused:
+            if end_code in ex.CLOSING_EXCLUDED_END_CODES:
+                note = self._hc_tilt_note(ctx.terminal, end_code)
+            else:
+                note = self._hc_tilt_note(ctx.terminal, cl.code,
+                                          refused=refused)
+            self.get_logger().error('HC-LEVEL-ON-END refused (END %s)%s'
+                                    % (cl.code or 'COMPLETED', note))
+        self._hc_close(ctx, cl.code, cl.message, level=note)
+        return self._hc_with_note(cl.report, note)
+
+    @staticmethod
+    def _hc_with_note(report, note: str):
+        """``report`` (an `_hc_finish` tuple) carrying ``note``."""
+        kind = report[0]
+        if kind == 'done':
+            return ('done', note)
+        if kind in ('declined', 'report'):
+            return (kind, report[1], note)
+        return (kind, report[1], report[2], note)
+
+    def _hc_on_retire(self, executor) -> Optional[tuple]:
         """A ``human_catch`` executor retired (`_on_tick`'s ``done`` block,
         under `_tick_lock`, BEFORE `_log_attempt_end`). A per-Throw CATCH's
         code goes to the policy (``code or 'COMPLETED'``: a caught CATCH ends
@@ -7172,17 +7429,54 @@ class SkillNode(Node):
         every continuing code clears the captured `_goal_end_code` (or
         `_ended_code_for_swap` would block every later swap) and HOLDING /
         RETURNING / WAITING follow. A REST that ended with a code ends the
-        Attempt. No-op for any other executor."""
+        Attempt. No-op for any other executor.
+
+        I-PLAN-19: every ending code goes through `_hc_close`; the retire of
+        a closing ctx's level REST releases it. Returns None (the caller
+        prints `_log_attempt_end` for ``executor`` as before; silent while the
+        ctx is kept) or an end tuple for `_hc_finish` (the caller then skips
+        `_log_attempt_end`)."""
         lines = []
+        end = None
         with self._reload_lock:
             ctx = self._reload_ctx
             if (ctx is None or getattr(ctx, 'kind', '') != 'human_catch'
                     or ctx.executor is not executor):
-                return
+                return None
             ctx.executor = None
             pol = ctx.policy
             code = str(executor.end_code or '')
-            if pol.phase == hcp.CATCHING:
+            cl = getattr(ctx, 'closing', None)
+            if cl is not None and cl.executor is executor:
+                # the level REST retired: accepted = levelled, else refused
+                # (or ended before its dispatch)
+                if any(bool(r.accepted) for _i, _s, r in executor.results):
+                    refused = ''
+                else:
+                    refused = (code or 'NOT_DISPATCHED') + (
+                        ': %s' % (executor.end_message,)
+                        if getattr(executor, 'end_message', '') else '')
+                end = self._hc_level_done(ctx, refused, code)
+                cl = None
+                pol = None
+            else:
+                self._hc_note_terminal(ctx, executor,
+                                       fits=(ctx.latest,
+                                             getattr(ctx, 'last_fit', None)))
+            if cl is not None and cl.deferred:
+                # An end (Stop, `_end_attempt`) landed while this executor
+                # was live: decide now that its terminal is known. The
+                # executor's own fault re-label (BUG-68 settle) wins over the
+                # Stop's code when it is an excluded one.
+                ctx.closing = None
+                eff = code if code in ex.CLOSING_EXCLUDED_END_CODES else cl.code
+                closing, note = self._hc_close(ctx, eff, cl.message,
+                                               report=('report', executor))
+                if not closing and note:
+                    end = ('report', executor, note)
+            elif cl is not None or pol is None:
+                pass        # closing: nothing but its own level REST runs
+            elif pol.phase == hcp.CATCHING:
                 final_aim = ctx.latest
                 ctx.latest = None
                 moved = any(bool(r.accepted) for _i, _s, r in executor.results)
@@ -7198,7 +7492,11 @@ class SkillNode(Node):
                 if lob_line:
                     lines.append(lob_line)
                 if out.next == hcp.END_ATTEMPT:
-                    self._reload_ctx = None
+                    closing, note = self._hc_close(
+                        ctx, code, getattr(executor, 'end_message', ''),
+                        report=('report', executor))
+                    if not closing and note:
+                        end = ('report', executor, note)
                 else:
                     self._goal_end_code = ''
                     if out.next == hcp.TO_RETURNING:
@@ -7215,9 +7513,14 @@ class SkillNode(Node):
                 if out.log:
                     lines.append(out.log)
             elif code:
-                self._reload_ctx = None
+                closing, note = self._hc_close(
+                    ctx, code, getattr(executor, 'end_message', ''),
+                    report=('report', executor))
+                if not closing and note:
+                    end = ('report', executor, note)
         for line in lines:
             self.get_logger().info(line)
+        return end
 
     def _on_announcement(self, msg: ThrowAnnouncement) -> None:
         """Ball Butler's `ThrowAnnouncement` for a reload throw (R4, brief
@@ -7947,9 +8250,24 @@ class SkillNode(Node):
         ended_now = False
         message = ''
         hc_phase = ''
+        hc_closing = False
         try:
             if self._executor is not None:
-                if not self._executor.attempt_ended:
+                with self._reload_lock:
+                    ctx = self._reload_ctx
+                    levelling = (ctx is not None
+                                 and getattr(ctx, 'kind', '') == 'human_catch'
+                                 and getattr(ctx, 'closing', None) is not None
+                                 and ctx.closing.executor is self._executor)
+                if levelling:
+                    # I-PLAN-19: the live executor IS the level REST of an
+                    # Attempt that already ended at a Tilt; like I-PLAN-9's
+                    # decay, a Stop keeps it (ending it would leave the
+                    # Platform tilted).
+                    message = ('human_catch is levelling the Platform from its '
+                               'Tilt (HC-LEVEL-ON-END) -- a Stop keeps that '
+                               'level REST; the goal ends after it')
+                elif not self._executor.attempt_ended:
                     self._executor.attempt_ended = True
                     self._executor.end_code = 'STOPPED'
                     ended_now = True
@@ -7979,9 +8297,16 @@ class SkillNode(Node):
                 # (the wait's own deadline, e.g. 4.6 s for a reload). Clear it here, under the same lock the
                 # readers take, exactly as the no-executor branch does.
                 with self._reload_lock:
-                    if self._reload_ctx is not None:
-                        self._reload_ctx = None
-                        message += ' (the feed/reload wait is cancelled too)'
+                    ctx = self._reload_ctx
+                    if ctx is not None:
+                        closing, _note = self._release_reload_ctx(
+                            ctx, 'STOPPED', message, live=True)
+                        if not closing:
+                            message += (' (the feed/reload wait is cancelled '
+                                        'too)')
+                        elif not levelling:
+                            message += (' (human_catch levels the Platform '
+                                        'from its Tilt before the goal ends)')
             else:
                 # R4 reload (brief step 1): a reload wait leaves `_executor`
                 # `None` (the bridge REST's own executor is `done` well
@@ -8004,8 +8329,18 @@ class SkillNode(Node):
                                 else '')
                     if hc_phase and not self._goal_end_code:
                         self._goal_end_code = 'STOPPED'
-                    self._reload_ctx = None
-                if hc_phase:
+                    if ctx is not None:
+                        hc_closing, _note = self._release_reload_ctx(
+                            ctx, 'STOPPED', '',
+                            report=('declined', self._goal_end_code))
+                if hc_phase and hc_closing:
+                    # I-PLAN-19: at a Tilt the level REST is swapped in on
+                    # the next tick; its retire prints the end line.
+                    message = ('human_catch stopped while %s -- levelling the '
+                               'Platform from its Tilt first '
+                               '(HC-LEVEL-ON-END); the goal ends after that '
+                               'level REST' % hc_phase)
+                elif hc_phase:
                     message = ('human_catch stopped while %s -- no new move '
                                'is sent; the last REST (if any) completes '
                                'to rest'
@@ -8020,7 +8355,7 @@ class SkillNode(Node):
         finally:
             if got_lock:
                 self._tick_lock.release()
-        if hc_phase:
+        if hc_phase and not hc_closing:
             self._log_declined_end(self._goal_end_code)
         if ended_now:
             # An operator stop is a stop of the MACHINE, not only of

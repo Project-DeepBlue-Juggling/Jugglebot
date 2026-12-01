@@ -1,0 +1,420 @@
+"""I-PLAN-19: a ``human_catch`` Attempt held at a Tilt ends Level (FEAT-74 P4).
+
+``SkillNode._hc_close`` is the one code that releases a ``human_catch`` ctx.
+With the policy's Tilt at 0 (the only Tilt a live goal can have: the node
+declares no Tilt parameter and the wire refuses ``FIXED_TILT_NOT_ON_WIRE``)
+every exit behaves exactly as before P4 (`test_tilt_zero_exits_match_the_pre_p4_trace`,
+whose goldens were recorded from the pre-P4 tree on 2026-12-01). With a
+Tilt forced into the policy by the test, every exit either installs a level
+REST at the last terminal (no earlier than I-PLAN-9's decay instant) and
+reports the goal's end only after it, or, on an excluded code, commands
+nothing and names the Tilt and the remedy on the end line.
+
+The tilted CATCH is put on the fake wire with its ``fixed_tilt`` dropped
+(`_accept_tilted_catches`): the node's real installer refuses it before the
+wire until P6, and this file tests the node's exits, not the wire.
+"""
+from __future__ import annotations
+
+import ast
+import dataclasses
+import inspect
+import math
+import textwrap
+from unittest.mock import patch
+
+import pytest
+
+from jugglebot import skill_node as sn
+from jugglebot.motion.skills import executor as ex
+from jugglebot.motion.skills import human_catch as hcp
+from jugglebot.motion.skills import segments as sk_seg
+from jugglebot.motion.skills.schedule import LEAD_S, REST_FRESH_MARGIN_S
+from jugglebot_interfaces.srv import InstallSegment
+from tests.ros.test_skill_node_human_catch import (_EMPTY, _catch_land,
+                                                   _ctx, _event, _fill_cup,
+                                                   _goal, _hc_node, _phase,
+                                                   _retire, _rest_to_rest,
+                                                   _texts, _lines, _tick)
+
+_REST = InstallSegment.Request.KIND_REST
+_CATCH = InstallSegment.Request.KIND_CATCH
+_DT = 0.025
+_TILT_DEG = 4.0
+_EXITS = ('count', 'cancel_waiting', 'cancel_mid_catch',
+          'return_unschedulable', 'plan_error', 'lane_refused', 'shutdown')
+
+
+def _accept_tilted_catches(node):
+    """Send a ``fixed_tilt`` CATCH to the fake wire without the field."""
+    real = node._installer
+
+    def installer(kind, terminal, t_abs_s, *, ball_id):
+        if getattr(terminal, 'fixed_tilt', None) is not None:
+            terminal = dataclasses.replace(terminal, fixed_tilt=None)
+        return real(kind, terminal, t_abs_s, ball_id=ball_id)
+    node._installer = installer
+
+
+def _tilt_policy(node, tilt_deg):
+    real = node._hc_policy
+
+    def policy(n):
+        pol = real(n)
+        pol.tilt_deg, pol.tilt_az_deg = float(tilt_deg), 36.0
+        return pol
+    node._hc_policy = policy
+
+
+def _calls(client):
+    return [(int(c.kind), bool(getattr(c, 'rest_tilt_set', False)))
+            for c in client.calls]
+
+
+def _run_exit(name, tilt_deg):
+    """Drive one exit; return the trace the Tilt-0 parity test compares and
+    the handles the tilted test inspects."""
+    node, client, clock, cup = _hc_node()
+    _accept_tilted_catches(node)
+    _tilt_policy(node, tilt_deg)
+    log = _lines(node)
+    scheds = []
+    real_build = node._build_hc_executor
+    node._build_hc_executor = lambda sched, pol: (scheds.append(sched),
+                                                  real_build(sched, pol))[1]
+    ends = []
+    real_end_line = sn.rp.end_line
+
+    def end_line(*a, **kw):
+        out = real_end_line(*a, **kw)
+        ends.append((a[1], out[1], round(clock.t - 1000.0, 3)))
+        return out
+    p = patch.object(sn.rp, 'end_line', side_effect=end_line)
+    p.start()
+    info = {'scheds': scheds}
+    try:
+        resp = node._start_pattern(_goal('human_catch',
+                                         num_cycles=1 if name == 'count' else 0))
+        assert resp.success is True, resp.message
+        _rest_to_rest(node, clock)
+        assert _phase(node) == hcp.WAITING
+        info['wait_xy'] = tuple(float(v) for v in _ctx(node).policy.wait_xy_mm)
+        if name == 'plan_error':
+            p2 = patch.object(sn, 'compile_human_catch',
+                              side_effect=RuntimeError('boom'))
+            p2.start()
+            try:
+                _event(node, clock, lead=0.6)
+                _tick(node, clock, clock.t + 0.005)
+            finally:
+                p2.stop()
+        elif name in ('count', 'cancel_mid_catch', 'return_unschedulable'):
+            t_plan = clock.t
+            _event(node, clock, lead=0.6, x=-20.0)
+            _tick(node, clock, clock.t + 0.005)
+            assert _phase(node) == hcp.CATCHING
+            info['catch_xy'] = (-20.0, 0.0)
+            info['land'] = _catch_land(node)
+            if name == 'cancel_mid_catch':
+                L = info['land']
+                _fill_cup(node, t_plan - 0.05, L + 3.0)          # never SEATED
+                while clock.t < L - 0.2:
+                    _tick(node, clock, clock.t + _DT)
+                info['t_stop'] = clock.t
+                node._stop_attempt()
+            elif name == 'return_unschedulable':
+                real = sn.SkillNode._hc_rest_schedule
+                n = [0]
+
+                def rest_schedule(*a, **kw):
+                    n[0] += 1
+                    if n[0] == 1:
+                        raise ValueError('forced by the test')
+                    return real(*a, **kw)
+                node._hc_rest_schedule = rest_schedule
+                _retire(node, clock, ex.MISSED_CATCH)
+            else:
+                _retire(node, clock, ex.MISSED_CATCH)
+                _rest_to_rest(node, clock)
+        elif name == 'cancel_waiting':
+            node._stop_attempt()
+        elif name == 'lane_refused':
+            node._sched_refused_at_start = 3
+            node._sched_refused = 4
+            node._sched_refused_mono = sn.time.perf_counter()
+        n_before = len(client.calls)
+        done_tick = None
+        for k in range(160):                      # 4 s of ticks
+            if node._goal_done_event.is_set():
+                done_tick = k
+                break
+            _tick(node, clock, clock.t + _DT)
+        info['after'] = _calls(client)[n_before:]
+    finally:
+        p.stop()
+    trace = {
+        'calls': _calls(client),
+        'ends': list(ends),
+        'goal_end_code': node._goal_end_code,
+        'done_tick': done_tick,
+        'ctx_released': node._reload_ctx is None,
+    }
+    return trace, node, client, clock, log, ends, info
+
+
+# Recorded from the pre-P4 tree (2026-12-01, base 6a1aafac + this runner):
+# `_run_exit(name, 0.0)[0]` for each exit.
+_PRE_P4 = {
+    'count': {
+        'calls': [(_REST, False), (_CATCH, False), (_REST, False)],
+        'ends': [('', 'human_catch done: 0/1 caught', 3.632)],
+        'goal_end_code': '', 'done_tick': 0, 'ctx_released': True},
+    'cancel_waiting': {
+        'calls': [(_REST, False)],
+        'ends': [('STOPPED', 'human_catch stopped by the operator: 0/0 caught',
+                  1.801)],
+        'goal_end_code': 'STOPPED', 'done_tick': 1, 'ctx_released': True},
+    'cancel_mid_catch': {
+        'calls': [(_REST, False), (_CATCH, False)],
+        'ends': [('STOPPED', 'human_catch stopped by the operator: 0/1 caught',
+                  2.931)],
+        'goal_end_code': 'STOPPED', 'done_tick': 29, 'ctx_released': True},
+    'return_unschedulable': {
+        'calls': [(_REST, False), (_CATCH, False)],
+        'ends': [(sn.HC_RETURN_UNSCHEDULABLE,
+                  'human_catch ENDED (REJECTED_HUMAN_CATCH_UNSCHEDULABLE): '
+                  'human_catch: the return REST is refused: forced by the '
+                  'test -- nothing more is sent; the\u2026 \u00b7 0/1 caught',
+                  1.831)],
+        'goal_end_code': sn.HC_RETURN_UNSCHEDULABLE, 'done_tick': 0,
+        'ctx_released': True},
+    'plan_error': {
+        'calls': [(_REST, False)],
+        'ends': [(sn.HC_PLAN_ERROR,
+                  'human_catch ENDED (HUMAN_CATCH_PLAN_ERROR): human_catch: a '
+                  'per-Throw plan failed (RuntimeError: boom) -- nothing more '
+                  'is sent \u00b7 0/0 caught', 1.806)],
+        'goal_end_code': sn.HC_PLAN_ERROR, 'done_tick': 0,
+        'ctx_released': True},
+    'lane_refused': {
+        'calls': [(_REST, False)],
+        'ends': [(ex.LANE_REFUSED,
+                  'human_catch ENDED (LANE_REFUSED): the firmware refused a '
+                  'streamed lane (legs or hand; sched_refused moved) during a '
+                  'reload\u2026 \u00b7 0/0 caught', 1.826)],
+        'goal_end_code': ex.LANE_REFUSED, 'done_tick': 1,
+        'ctx_released': True},
+    'shutdown': {
+        'calls': [(_REST, False)], 'ends': [], 'goal_end_code': '',
+        'done_tick': None, 'ctx_released': False},
+}
+
+
+@pytest.mark.parametrize('name', _EXITS)
+def test_tilt_zero_exits_match_the_pre_p4_trace(name):
+    trace = _run_exit(name, 0.0)[0]
+    assert trace == _PRE_P4[name]
+
+
+# -- I-PLAN-19 at a Tilt -------------------------------------------------------
+
+_LEVELLED = {'count': '', 'cancel_waiting': 'STOPPED',
+             'cancel_mid_catch': 'STOPPED',
+             'return_unschedulable': sn.HC_RETURN_UNSCHEDULABLE,
+             'plan_error': sn.HC_PLAN_ERROR}
+
+
+@pytest.mark.parametrize('name', _EXITS)
+def test_every_exit_levels_or_names_the_tilt(name):
+    """The six exits (exit 2 twice: between executors and mid-CATCH) with a
+    4 deg Tilt forced into the policy. Levelled exits: exactly one more
+    install, a level REST at the last terminal's xy, dispatched no earlier
+    than I-PLAN-9's decay instant, and ONE end line with the exit's own code,
+    printed only after it. Excluded (lane refusal): nothing commanded, the
+    end line names the Tilt and the remedy. Shutdown: nothing from the node."""
+    trace, node, client, clock, log, ends, info = _run_exit(name, _TILT_DEG)
+    texts = _texts(log)
+    if name == 'shutdown':
+        # Exit 6: the node has no shutdown hook that could command (the
+        # bridge's DISARM + profiled DEACTIVATE own the shutdown).
+        assert 'destroy_node' not in vars(sn.SkillNode)
+        assert info['after'] == [] and ends == []
+        assert node._reload_ctx is not None
+        return
+    if name == 'lane_refused':
+        assert info['after'] == []
+        assert [c for c, _x, _t in ends] == [ex.LANE_REFUSED]
+        line = [t for t in texts if 'ENDED (LANE_REFUSED)' in t]
+        assert len(line) == 1
+        assert 'Tilt (4.0 deg' in line[0] and '/recover, then go_home' in line[0]
+        assert node._goal_end_code == ex.LANE_REFUSED
+        assert node._reload_ctx is None and node._goal_done_event.is_set()
+        return
+    code = _LEVELLED[name]
+    assert info['after'] and info['after'][-1] == (_REST, False)
+    assert (_REST, False) not in info['after'][:-1]
+    level = info['scheds'][-1].skills[0]
+    assert level.kind == 'REST' and level.rest_tilt is None
+    xy = (info['catch_xy'] if name in ('cancel_mid_catch',
+                                        'return_unschedulable')
+          else info['wait_xy'])
+    assert tuple(level.site.cup_mm[:2]) == pytest.approx(xy, abs=1e-9)
+    assert level.window_s >= sn.PRETILT_S
+    if name == 'cancel_mid_catch':
+        floor = (info['land'] + sk_seg.REST_TAIL_S + REST_FRESH_MARGIN_S
+                 - LEAD_S)
+        assert level.dispatch_s() >= floor
+        # later only by the stopped CATCH's own verdict and BUG-68 settle:
+        # its executor retires after them, and the level REST is swapped in
+        # on that tick
+        assert level.dispatch_s() - floor <= 1.0
+    assert [c for c, _x, _t in ends] == [code]
+    t_end = ends[0][2] + 1000.0
+    assert t_end + 1e-9 >= level.dispatch_s() - sn._DISPATCH_LOOKAHEAD_S
+    assert node._goal_end_code == code
+    assert node._reload_ctx is None and node._goal_done_event.is_set()
+    assert len([t for t in texts if t.startswith('HC-LEVEL-ON-END:')]) == 1
+    assert not [t for t in texts if 'HC-LEVEL-ON-END refused' in t]
+
+
+def test_a_refused_level_rest_is_logged_once_and_names_the_tilt():
+    """Exit 3 with the level REST refused too (the hand's read is stale by
+    then): logged ONCE, nothing more installed, the end line carries the
+    exit's code, the Tilt and the remedy."""
+    node, client, clock, _cup = _hc_node()
+    _accept_tilted_catches(node)
+    _tilt_policy(node, _TILT_DEG)
+    log = _lines(node)
+    node._start_pattern(_goal('human_catch', num_cycles=0))
+    _rest_to_rest(node, clock)
+    _event(node, clock, lead=0.6, x=-20.0)
+    _tick(node, clock, clock.t + 0.005)
+    n0 = len(client.calls)
+    node._opening_rest_period = lambda: (None, 'the hand read is stale')
+    _retire(node, clock, ex.MISSED_CATCH)
+    for _ in range(4):
+        _tick(node, clock, clock.t + _DT)
+    texts = _texts(log)
+    assert len(client.calls) == n0
+    refused = [t for t in texts if 'HC-LEVEL-ON-END refused' in t]
+    assert len(refused) == 1 and 'go_home' in refused[0]
+    line = [t for t in texts if 'ENDED (%s)' % sn.HC_RETURN_UNSCHEDULABLE in t]
+    assert len(line) == 1
+    assert 'Tilt (4.0 deg at (-20, 0) mm)' in line[0]
+    assert 'the level REST was refused' in line[0] and 'go_home' in line[0]
+    assert node._goal_end_code == sn.HC_RETURN_UNSCHEDULABLE
+    assert node._reload_ctx is None and node._goal_done_event.is_set()
+
+
+def test_a_stop_during_the_level_rest_keeps_it():
+    """Like I-PLAN-9's decay: a Stop (the goal's cancel) while the level
+    REST waits for its dispatch does not end it."""
+    node, client, clock, _cup = _hc_node()
+    _tilt_policy(node, _TILT_DEG)
+    node._start_pattern(_goal('human_catch', num_cycles=0))
+    _rest_to_rest(node, clock)
+    node._stop_attempt()                          # WAITING: closing marked
+    _tick(node, clock, clock.t + 0.001)           # swapped in, not yet due
+    level_exec = node._executor
+    assert level_exec is not None
+    assert level_exec.schedule.skills[0].rest_tilt is None
+    resp = node._stop_attempt()
+    assert 'keeps that level REST' in resp.message
+    assert level_exec.attempt_ended is False
+    for _ in range(4):
+        _tick(node, clock, clock.t + _DT)
+    assert _calls(client)[-1] == (_REST, False)
+    assert node._goal_end_code == 'STOPPED' and node._goal_done_event.is_set()
+
+
+def test_only_hc_close_releases_a_human_catch_ctx():
+    """Structural (I-PLAN-19's enforcement point): every write
+    ``self._reload_ctx = None`` in SkillNode sits in a known function. The
+    human_catch paths (`_hc_*`, the shared end paths `_end_attempt` /
+    `_stop_attempt`, the tick) hold none: they release through `_hc_close`
+    (the shared paths via `_release_reload_ctx`, which hands a human_catch
+    ctx to `_hc_close`). The rest are Feed / reload / chain writers that
+    only ever act on a ctx of their own kind or claim (a human_catch ctx is
+    announced at creation, never a chain, its deadline infinite). A new
+    release site fails this test until it is routed or added here with its
+    reason."""
+    src = textwrap.dedent(inspect.getsource(sn.SkillNode))
+    tree = ast.parse(src)
+    cls = tree.body[0]
+    writers = {}
+    for fn in cls.body:
+        if not isinstance(fn, ast.FunctionDef):
+            continue
+        for node in ast.walk(fn):
+            if not isinstance(node, ast.Assign):
+                continue
+            for tg in node.targets:
+                if (isinstance(tg, ast.Attribute) and tg.attr == '_reload_ctx'
+                        and isinstance(node.value, ast.Constant)
+                        and node.value.value is None):
+                    writers.setdefault(fn.name, 0)
+                    writers[fn.name] += 1
+    assert writers == {
+        '__init__': 1,
+        '_hc_close': 1,                   # THE human_catch release
+        '_release_reload_ctx': 1,         # any other kind (guarded)
+        '_check_reload_timeout': 1,       # not announced / chain gate only
+        '_resolve_chain_on_retire': 1,    # columns_chain ctx only
+        '_release_declined_claim': 1,     # an announcement-claimed ctx
+        '_install_announced_reload': 2,   # its own claimed reload ctx
+        '_install_columns_schedule': 1,   # its own chain ctx
+    }
+    rel = inspect.getsource(sn.SkillNode._release_reload_ctx)
+    assert "== 'human_catch'" in rel and 'self._hc_close(' in rel
+    # A human_catch ctx is never one those reload writers can see.
+    node, _client, clock, _cup = _hc_node()
+    node._start_pattern(_goal('human_catch', num_cycles=0))
+    ctx = _ctx(node)
+    assert ctx.announced is True and math.isinf(ctx.deadline_mono)
+    assert ctx.phase == 'human_catch' and ctx.kind == 'human_catch'
+
+
+def test_tilt_zero_never_installs_a_level_rest_and_never_keeps_the_ctx():
+    for name in _EXITS:
+        trace, node, _c, _clk, log, _e, info = _run_exit(name, 0.0)
+        assert not [t for t in _texts(log) if 'HC-LEVEL-ON-END' in t]
+        assert all(sk.skills[0].rest_tilt is None for sk in info['scheds'])
+
+
+def test_a_rule_e_end_right_after_the_catch_waits_for_the_decay_instant():
+    """Exit 4 with the CATCH accepted (it moved): an ending code outside the
+    allowlist retires the CATCH long before touch-down; the level REST is
+    swapped in at once but dispatched only at the I-PLAN-9 instant, never
+    under the falling Ball, and the goal's end line follows it."""
+    node, client, clock, _cup = _hc_node()
+    _accept_tilted_catches(node)
+    _tilt_policy(node, _TILT_DEG)
+    log = _lines(node)
+    node._start_pattern(_goal('human_catch', num_cycles=0))
+    _rest_to_rest(node, clock)
+    _event(node, clock, lead=0.6, x=-20.0, y=15.0)
+    _tick(node, clock, clock.t + 0.005)
+    land = _catch_land(node)
+    assert _calls(client)[-1] == (_CATCH, False)
+    n0 = len(client.calls)
+    _retire(node, clock, 'TEST_DEFECT')               # rule E: not allowlisted
+    level_exec = node._executor
+    level = level_exec.schedule.skills[0]
+    floor = land + sk_seg.REST_TAIL_S + REST_FRESH_MARGIN_S - LEAD_S
+    assert level.rest_tilt is None
+    assert tuple(level.site.cup_mm[:2]) == pytest.approx((-20.0, 15.0))
+    # `_hc_rest_schedule`'s idiom: dispatch one tick + the look-ahead after
+    # the floor, so the install tick is at or after the floor itself
+    assert clock.t < land < floor < level.dispatch_s() <= (
+        floor + 1.0 / sn._TICK_HZ + sn._DISPATCH_LOOKAHEAD_S + 1e-9)
+    while clock.t < floor - _DT:
+        _tick(node, clock, clock.t + _DT)
+        assert len(client.calls) == n0                # nothing before it
+        assert not node._goal_done_event.is_set()
+    for _ in range(4):
+        _tick(node, clock, clock.t + _DT)
+    assert _calls(client)[n0:] == [(_REST, False)]
+    assert node._goal_end_code == 'TEST_DEFECT'
+    assert node._goal_done_event.is_set()
+    ends = [t for t in _texts(log) if 'ENDED (TEST_DEFECT)' in t]
+    assert len(ends) == 1 and 'Tilt' not in ends[0]
