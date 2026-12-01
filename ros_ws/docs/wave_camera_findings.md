@@ -206,7 +206,9 @@ CAN-owned simulated intent, camera in level mode.
 6. GPI left in LVL mode at the end of the session. Choose the mode for the
    adapter: level mode gives a deterministic falling-edge start and a
    release stop with no toggle-state ambiguity, which suits a CAN-driven
-   controller better than edge mode.
+   controller better than edge mode. **Superseded 2026-12-01:** the camera
+   does not keep LVL (see "GPI2 edge / level behaviour"), so the adapter is
+   EDGE-only from FW 2 (wave_camera_can_adapter.md s5.6).
 7. Clip-message latency depends on camera condition (see the CAN-phase
    bench section). Before relying on the tick stamp as frame 0: run a
    controlled series (HDMI in/out; 2 s vs 8 s clips; 2 s vs 6 s gaps; 10
@@ -231,6 +233,14 @@ with the old mapping (GPI2 on GPIO25, Pin 3 on GPIO26, Pin 5 on GPIO32);
 GPIO numbers in the sections below and in `bench_logs/` refer to that mapping.
 
 ## GPI2 edge / level behaviour
+
+GPI setting resets at boot, 2026-12-01 (Sitting, bag
+`~/Desktop/rosbags/2026-12-01_20-38-26/`): the Wave comes up in its factory
+default GPI:EDGE after every power-on, whatever was set before, and the
+owner confirmed the setting cannot be made to persist. With FW 1 (LVL
+assumed) the pull-low REC did nothing (every start CLIP_MISSING) and the
+release STOP toggled the camera, so 4 takes gave 2 clips spanning the gaps.
+FW 2 is EDGE-only (wave_camera_can_adapter.md s5.6).
 
 Edge mode, 2026-10-19, log `bench_logs/03_gpi2_two_cycles.log`. Two full
 start/stop cycles driven by the ESP32: 20 ms low pulse, released, 4 s apart.

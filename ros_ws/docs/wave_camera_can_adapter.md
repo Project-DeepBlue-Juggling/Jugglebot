@@ -29,22 +29,24 @@ document makes where the owner had not ruled.
 
 Let the robot start and stop recording on the Freefly Wave from ROS2, and
 report each start and stop as a robot wall-clock instant good to 1 ms. The
-ESP32 drives GPI2 low to record (camera in LVL mode) and stamps the first
-30 Hz camera tick after the falling edge, which [wave_camera_findings.md](wave_camera_findings.md) shows is the tick
+ESP32 pulses GPI2 to toggle recording (camera in its boot-default EDGE mode,
+s5.6; FW 1 assumed LVL) and stamps the first
+30 Hz camera tick after the rising edge, which [wave_camera_findings.md](wave_camera_findings.md) shows is the tick
 that starts the clip. Its clock is slaved to the 0x7DD beacon. It talks to the
 can-bridge Teensy on the cone-role bus (the bridge's CAN3 peripheral). On the
 Jetson side this adds a decoder, two Trigger services, two topics and a GUI
 panel.
 
 Non-goals: working out which recorded frame matches the start tick, i.e. the
-optical calibration with a clapboard flash (findings doc, open item 1); edge-mode
-GPI; the camera's UART input (it is output-only, findings doc "QX10001");
+optical calibration with a clapboard flash (findings doc, open item 1); LVL-mode
+GPI in CAN mode (dropped 2026-12-01, s5.6); the camera's UART input (it is output-only, findings doc "QX10001");
 recording started automatically by the skill stack; running the cone or
 clapboard on the same segment at the same time.
 
-Owner-approved behaviours (2026-10-19): the ESP releases GPI2 if the camera
-30 Hz tick disappears mid-recording (TICK_LOST, s5.2), and it auto-stops with
-GPI2 released if no WAVE_CMD intent arrives for 3 s (INTENT_TIMEOUT, s5.3).
+Owner-approved behaviours (2026-10-19): the ESP ends the take if the camera
+30 Hz tick disappears mid-recording (TICK_LOST, s5.2; FW 1 released GPI2, FW 2
+sends no pulse, s5.6), and it auto-stops (FW 2: one pulse)
+if no WAVE_CMD intent arrives for 3 s (INTENT_TIMEOUT, s5.3).
 
 ## 2. System diagram
 
@@ -69,7 +71,7 @@ GPI2 released if no WAVE_CMD intent arrives for 3 s (INTENT_TIMEOUT, s5.3).
  ESP32-WROOM-32D DevKitC (WaveCamera_ESP_code: explorer console + CAN modules)
    | GPIO26 open-drain -> GPI2 (pin 6)    GPIO27 <- 30 Hz tick (pin 4)
    | GPIO32 <- UART "Created new clip." (pin 3)  3V3 -> VIN (pin 2)
- Freefly Wave (GPI = LVL)
+ Freefly Wave (GPI = EDGE, its boot default; s5.6)
 ```
 
 ## 3. Hardware
@@ -238,7 +240,8 @@ calls to `record_ctrl::on_edge`, `record_ctrl::on_clip_line` and
 `record_ctrl::poll` and `heartbeat::poll`.
 
 Boot behaviour changes from the explorer's (src/main.cpp:46, "rec mode not
-set; uart not bridged"): CAN mode calls `gpi2_drive::set_mode(Level)` and
+set; uart not bridged"): CAN mode calls `gpi2_drive::set_mode(Edge)` (FW 2,
+2026-12-01; FW 1 set Level, see s5.6) and
 `uart_link::set_rx(PIN_CAM_P3)` at boot. `include/config.h` gains
 `FW_VERSION`, `CAN_TX_PIN 13`, `CAN_RX_PIN 34`,
 `INTENT_TIMEOUT_MS 3000`, `TICK_LOST_MS 200` and
@@ -251,22 +254,35 @@ core 0 (EC/src/can.cpp:386) while `loop()` runs on core 1.
 | State | Entry / action | Exit |
 |---|---|---|
 | BOOT | TWAI up, heartbeat starts immediately | first `loop()` pass -> IDLE |
-| IDLE | GPI2 released | intent desired=1 (new seq or rising edge of desired) with CAMERA_ON and CAN owner -> `request_start()` -> STARTING. Otherwise REFUSED (CAMERA_OFF / CONSOLE_OWNS) |
-| STARTING | wait for the GPIO26 (GPI2) falling-edge ISR stamp, then the first GPIO27 tick after it, then a `Created new clip.` line | clip line within 150 ms of that tick -> START, RECORDING. No line -> START with reason CLIP_MISSING, fault bit, RECORDING. `request_start()` false or no falling edge within 1 s (500 ms stretch plus margin) -> REFUSED GPI2_FAULT, IDLE |
-| RECORDING | elapsed counts from the start tick | desired=0 -> STOPPING. Intent silent 3 s -> STOPPING (AUTO_STOP INTENT_TIMEOUT). No tick for 200 ms -> STOPPING (AUTO_STOP TICK_LOST) |
-| STOPPING | `request_stop()`; gpi2_drive stretches to 500 ms minimum low | rising-edge ISR stamp -> emit STOP / AUTO_STOP stamped at the first tick after the rising edge (or the edge itself, TICK_STAMPED clear, if the camera is off) -> IDLE |
-| FAULT | only for a refused drive whose pad level disagrees with the command | CLEAR_FAULTS or console `rec assume idle` -> IDLE |
+The table is the EDGE-mode machine of FW 2 (2026-12-01, s5.6). A "pulse" is
+gpi2_drive's edge-mode toggle: GPI2 low for 20 ms, then released, starting no
+sooner than 500 ms after the previous rising edge. The camera acts on the
+rising edge.
 
-Choice: CLIP_MISSING keeps GPI2 low and reports START with a reason, rather
-than aborting. Aborting could kill a good take when the problem is only a lost
-UART line. The service reports failure and the operator decides.
+| State | Entry / action | Exit |
+|---|---|---|
+| BOOT | TWAI up, heartbeat starts immediately | first `loop()` pass -> IDLE |
+| IDLE | GPI2 released | intent desired=1 (new seq or rising edge of desired) with CAMERA_ON and CAN owner -> one pulse -> STARTING. Otherwise REFUSED (CAMERA_OFF / CONSOLE_OWNS). desired=0 never pulses here (it would start the camera). A clip line here (camera-button start) is noted, s5.6 |
+| STARTING | wait for the pulse's GPIO26 (GPI2) falling then rising ISR stamps, then the first GPIO27 tick after the RISING edge, then a `Created new clip.` line | clip line within 150 ms of that tick -> START, RECORDING. No line, and a tick followed the edge -> another pulse (recovery, see s5.6), at most 3 pulses per start. No line after the last pulse, or no tick after the edge -> START with reason CLIP_MISSING, fault bit, RECORDING. Pulse refused, or no rising edge within 1 s of the request (500 ms stretch plus margin) -> REFUSED GPI2_FAULT, IDLE. Intent silent 3 s while the pulse is still waiting out its stretch -> pulse dropped, AUTO_STOP INTENT_TIMEOUT, IDLE |
+| RECORDING | elapsed counts from the start tick | desired=0 -> one pulse -> STOPPING. Intent silent 3 s -> one pulse -> STOPPING (AUTO_STOP INTENT_TIMEOUT). No tick for 200 ms -> AUTO_STOP TICK_LOST stamped at detection (TICK_STAMPED clear) -> IDLE, no pulse |
+| STOPPING | the stop pulse | rising-edge ISR stamp, then the first tick after it (or the edge itself, TICK_STAMPED clear, if the camera is off), then the 150 ms clip window -> emit STOP / AUTO_STOP stamped at that tick -> IDLE. A clip line in the window (the camera had been stopped by its button and this pulse restarted it, s5.6) -> one more pulse, then the STOP with the first stamp. No rising edge within 1 s -> STOP GPI2_FAULT, FAULT |
+| FAULT | a stop pulse refused or not followed by the pad | CLEAR_FAULTS or console `rec assume idle` -> IDLE |
 
-Choice: TICK_LOST releases GPI2. Otherwise a camera power-cycle with the pad
-still held low would start recording on its own at power-up, because LVL
-mode samples the level.
+Choice: CLIP_MISSING reports START with a reason and leaves the camera
+recording (in FW 1: GPI2 held low), rather than aborting. Aborting could kill
+a good take when the problem is only a lost UART line. The service reports
+failure and the operator decides. In EDGE mode this is why a start can take a
+third pulse: see s5.6.
+
+Choice: TICK_LOST does not pulse. No tick means the camera is off or
+rebooting, and a rebooted camera comes back idle in EDGE mode, so there is
+nothing to stop; a pulse into a booting camera could only start it. (FW 1
+released GPI2 here, because a LVL camera would self-start at power-up with
+the pad held low.)
 
 Start stamp: `t_start_local` is the first GPIO27 rising edge with
-`t > t_fall(GPIO26)`, both stamped by ISR (src/edge_capture.h). The clip
+`t > t_rise(GPIO26)` of the pulse that started the clip, both stamped by ISR
+(src/edge_capture.h). (FW 1, in LVL mode, used the falling edge.) The clip
 line cross-checks it: `t_first_byte - t_start_local` must lie in
 [10, 25] ms (measured 15.5-16.3 ms, findings doc "latency"). If it does not, the
 tick one period earlier or later that satisfies the window is used, and
@@ -337,6 +353,81 @@ The beacon goes silent when the bridge anchor is more than 90 s stale
 (JB/.../time_sync_master.cpp:38, time_base.h:122). The ESP then coasts,
 drops TIME_SYNCED after 5 s, and keeps recording. Choice: recording is
 allowed unsynced, and events carry an age (s4.3), flagged.
+
+### 5.6 Camera GPI mode: EDGE only (FW 2, 2026-12-01)
+
+The design above was first built (FW 1) for the camera's GPI setting LVL:
+hold GPI2 low to record, release to stop. The Wave resets that setting to its
+factory default EDGE at every power-on, and the owner confirmed it cannot be
+made to persist. In EDGE mode the camera toggles recording on each RISING
+edge of GPI2 (sampled at its next 30 Hz tick) and ignores the falling edge.
+At the 2026-12-01 Sitting (bag `2026-12-01_20-38-26`) FW 1 therefore did
+nothing on REC (every start CLIP_MISSING) and toggled the camera on STOP, so
+four takes produced two clips covering the gaps between them.
+
+Owner decision 2026-12-01: CAN mode supports EDGE only. FW 2 sets gpi2_drive
+to edge mode at boot and on `ctl can`; a start and a stop are each one pulse
+(20 ms low, at least 500 ms high between pulses, Ember's published floor of
+10 ms / 500 ms). A camera set to LVL by hand is not supported in CAN mode (a
+20 ms pulse would at best record a stub clip); the console's `rec mode level`,
+`rec start|stop` and `lat` still work after `ctl console`, and `ctl can`
+puts gpi2_drive back in edge mode.
+
+Starts are verifiable, stops are not. The camera prints `Created new clip.`
+at every record start and nothing at a stop, and there is no other
+recording-state signal and no path to query it (Pin 5 is inert). So:
+
+- **Start.** A missing clip line means one of: the camera was already
+  recording, so the pulse stopped it (a missed or extra toggle earlier: a
+  button press, an adapter reboot mid-take, a stop that did not land); the
+  line was lost; or the UART path is deaf. The adapter pulses again, once:
+  if the camera was recording, this pulse restarts it and its line confirms
+  the START. If the second pulse is silent too, the camera has toggled twice
+  and is back where it began, which with a deaf UART is idle. A third and
+  last pulse then leaves it recording, and START reports CLIP_MISSING, as
+  FW 1 did, so a lost line never costs the take (s5.2). `START_MAX_PULSES`
+  = 3 bounds this; there is no retry loop. A recovery pulse is sent only if
+  a camera tick followed the previous pulse's rising edge and the camera is
+  still ticking: a pulse into a dead camera means nothing.
+- **Stop.** One pulse, stamped at the first tick after its rising edge. A
+  stop is silent, so it cannot be verified directly; the STOP is held for
+  the clip window (150 ms after that tick) to catch the one case that does
+  speak. A stop that did not land leaves the camera recording unseen, and
+  the next start's recovery pulse repairs it.
+- **Stop after a camera-button stop** (owner, 2026-12-01). The operator may
+  end a take with the Wave's own REC button. The adapter cannot see that
+  (no line on stop; the 30 Hz tick runs whether or not the camera records),
+  so the node's stop pulse then restarts the camera, which prints a clip
+  line. A clip line inside the stop's clip window therefore triggers one
+  more pulse, at least 500 ms after the first, which stops the camera, and
+  only then the STOP event (console `WARN stop pulse restarted the camera`,
+  counter `stop_corrections`). The STOP keeps the first pulse's stamp: the
+  button press itself is invisible, so that stamp is an upper bound on the
+  take's true end. Worst case is about 1.1 s from request to STOP, inside
+  the node's 2.5 s ack timeout. **Known limitation:** the camera keeps a
+  stray clip, about 0.5 to 1 s long, between the two stop pulses.
+- **Start after a camera-button start.** A clip line while IDLE is noted
+  (`button_start_seen`, console WARN) and not adopted as a START. It has no
+  host seq, and a second silent button press could already have stopped the
+  camera, so adopting it could report a take that is not recording. The next
+  CAN start relies on the missed-toggle recovery instead: its first pulse
+  stops the button take (silent), and the second restarts it, verified, with
+  START stamped on that pulse. This was chosen as the simpler of the two
+  options.
+- **Intent timeout.** A pulse, like a stop. A start pulse still waiting out
+  its 500 ms spacing is dropped instead, which leaves the camera untouched.
+- **TICK_LOST.** No pulse (s5.2): the camera is off or rebooting, and comes
+  back idle in EDGE.
+- **Stray clip lines.** A clip line that follows no pulse of ours (a button
+  start, or a LVL camera) is counted and logged on the console
+  (`WARN stray clip line`, `can` status line `stray_clips`), and is never
+  acted on beyond the IDLE note above.
+
+No wire or host change: the heartbeat, events, reasons and ack rules of s4
+are unchanged, and `FW_VERSION` (INFO page 0) reads 2. The 3-bit reason field
+is full (codes 0-7 all used), so a corrected stop is not flagged on the wire.
+It shows only on the console (`stop_corrections`), as a recovered start does
+(`last_start_pulses`, `start_retries`).
 
 ## 6. Bridge firmware changes (JB/ros_ws/src/jugglebot/Teensy_code_canbridge/)
 

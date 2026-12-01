@@ -3,6 +3,7 @@
 
 #include <soc/gpio_sig_map.h>
 #include <soc/io_mux_reg.h>
+#include <soc/gpio_periph.h>  // GPIO_PIN_MUX_REG (no longer pulled in by io_mux_reg.h on Arduino-ESP32 3.x)
 
 static_assert(PIN_DRIVE_MODES == 2, "PinDrive must not grow a push-pull mode");
 
