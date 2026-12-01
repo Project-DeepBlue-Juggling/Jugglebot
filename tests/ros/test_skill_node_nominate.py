@@ -616,3 +616,26 @@ def test_the_tilt_parameters_default_to_today():
     pol = node._hc_policy(1)
     assert pol.tilted is False and pol.banking_scale == 1.0
     assert pol.banking_ladder is False
+
+
+
+@pytest.mark.parametrize('data', ['columns,tilt_deg=10',
+                                  'columns,banking_scale=0',
+                                  'hop,tilt_az_deg=36,tilt_deg=4'])
+def test_the_human_catch_keys_are_refused_for_other_patterns(data):
+    node, _ = _node_with_client()
+    resp = _nominate_req(node, data)
+    assert resp.success is False
+    assert resp.message.startswith('nominate request refused:')
+    assert 'only for human_catch' in resp.message
+
+
+@pytest.mark.parametrize('data', ['human_catch,tilt_deg=13',
+                                  'human_catch,banking_scale=2'])
+def test_an_out_of_range_override_is_a_clean_compile_refusal(data):
+    node, _ = _node_with_client()
+    resp = _nominate_req(node, data)
+    assert resp.success is False
+    first, *rest = resp.message.split('\n')
+    assert first.startswith('nomination REFUSED: human_catch')
+    assert rest and rest[0].startswith('COMPILE:')

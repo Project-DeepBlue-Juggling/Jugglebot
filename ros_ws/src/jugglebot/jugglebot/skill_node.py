@@ -37,6 +37,7 @@ from __future__ import annotations
 import collections
 import csv
 import dataclasses
+import functools
 import inspect
 import math
 import re
@@ -527,6 +528,39 @@ _BB_HEARTBEAT_FRESH_S = 0.5
 _RELOAD_TOF_CEILING_S = 1.5
 
 
+@functools.lru_cache(maxsize=4)
+def _request_fields(request_cls) -> frozenset:
+    """The FEAT-74 P6 field names an ``InstallSegment.Request`` class carries,
+    computed ONCE per class (keyed on the class object, so a test that swaps
+    ``InstallSegment.Request`` for a type without the fields gets its own
+    entry): only a CATCH that carries a Tilt or a partial Banking asks."""
+    probe = request_cls()
+    return frozenset(n for n in ('fixed_tilt_set', 'banking_scale_set')
+                     if hasattr(probe, n))
+
+
+def _honour_error(req, resp, terminal) -> Optional[str]:
+    """FEAT-74 P6 version-skew guard (the ``CHECK_NOT_HONOURED`` shape): when
+    ``req`` set ``fixed_tilt_set`` or ``banking_scale_set`` and ``resp`` is
+    ACCEPTED, the reply must end with the values the emitter decoded
+    (``segments.honoured_suffix``); ``None`` when it does or when neither flag
+    was set, else the error text."""
+    if not (bool(getattr(req, 'fixed_tilt_set', False))
+            or bool(getattr(req, 'banking_scale_set', False))):
+        return None
+    if not bool(resp.accepted):
+        return None
+    want = sk_seg.honoured_suffix(getattr(terminal, 'fixed_tilt', None),
+                                  getattr(terminal, 'banking_scale', 1.0))
+    if str(resp.message).endswith(want):
+        return None
+    return ('the emitter accepted a CATCH carrying a Tilt / Banking scale but '
+            'did not confirm it (expected%s): a trajectory_node older than '
+            'jugglebot_interfaces may have planned it WITHOUT them -- rebuild '
+            'jugglebot_interfaces and jugglebot and relaunch the whole stack'
+            % (want,))
+
+
 def _wire_tilt_out(tilt):
     """``segments.CatchTerminal.hold_tilt`` / ``CatchTerminal.receive_tilt``
     / ``RestTerminal.tilt`` -> ``(is_set, [rx, ry])`` for
@@ -694,6 +728,9 @@ _HC_DEFAULTS = {name: p.default for name, p in
 #: be compiled or sized mid-Attempt (nothing new is sent; the platform rests
 #: where the last Segment left it).
 HC_RETURN_UNSCHEDULABLE = 'REJECTED_HUMAN_CATCH_UNSCHEDULABLE'
+#: FEAT-74 P6: an accepted CATCH reply that does not confirm the Tilt / Banking
+#: scale the request carried (a trajectory_node older than the interface).
+TILT_NOT_HONOURED = 'TILT_NOT_HONOURED'
 #: a per-Throw plan that raised (not a refusal): ends the Attempt (rule E).
 HC_PLAN_ERROR = 'HUMAN_CATCH_PLAN_ERROR'
 
@@ -2799,6 +2836,15 @@ class SkillNode(Node):
                 False, 'SERVICE_TIMEOUT',
                 'trajectory/install_segment did not answer in %.1f s'
                 % (_SERVICE_WAIT_S,), 0.0)
+        skew = _honour_error(req, resp, terminal)
+        if skew is not None:
+            # The segment may already be streaming as the old emitter planned
+            # it; reporting it refused ends the Attempt on a named code (the
+            # executor's next REST splices from the live state).
+            self.get_logger().error('install_segment %s: %s'
+                                    % (TILT_NOT_HONOURED, skew))
+            return InstallResult(False, TILT_NOT_HONOURED, skew,
+                                 float(resp.plan_wall_ms) / 1e3)
         if (resp.accepted and int(req.kind) == InstallSegment.Request.KIND_CATCH
                 and float(req.t_release_s) > 0.0
                 and str(resp.planner_mode) == 'pose'
@@ -2863,17 +2909,19 @@ class SkillNode(Node):
         fields and is never refused here."""
         if kind != CATCH:
             return None
-        probe = InstallSegment.Request()
-        if (getattr(terminal, 'fixed_tilt', None) is not None
-                and not hasattr(probe, 'fixed_tilt_set')):
+        tilted = getattr(terminal, 'fixed_tilt', None) is not None
+        scaled = float(getattr(terminal, 'banking_scale', 1.0)) != 1.0
+        if not (tilted or scaled):
+            return None          # the default path: no type probe at all
+        has = _request_fields(InstallSegment.Request)
+        if tilted and 'fixed_tilt_set' not in has:
             return InstallResult(
                 False, 'FIXED_TILT_NOT_ON_WIRE',
                 'a CATCH with a fixed_tilt cannot be installed: the built '
                 'InstallSegment type has no fixed_tilt field (rebuild '
                 'jugglebot_interfaces and jugglebot, relaunch; nothing was '
                 'sent)', 0.0)
-        if (float(getattr(terminal, 'banking_scale', 1.0)) != 1.0
-                and not hasattr(probe, 'banking_scale_set')):
+        if scaled and 'banking_scale_set' not in has:
             return InstallResult(
                 False, 'BANKING_SCALE_NOT_ON_WIRE',
                 'a CATCH with banking_scale %r cannot be installed: the built '
@@ -2956,6 +3004,12 @@ class SkillNode(Node):
         if resp is None:
             return adm.CommandVerdict(ok=False, margin=nan,
                                       code='SERVICE_TIMEOUT', evaluated=False)
+        skew = _honour_error(req, resp, terminal)
+        if skew is not None:
+            self.get_logger().error('install_segment check %s: %s'
+                                    % (TILT_NOT_HONOURED, skew))
+            return adm.CommandVerdict(ok=False, margin=nan,
+                                      code=TILT_NOT_HONOURED, evaluated=False)
         code = str(resp.code)
         margin = float(resp.margin)
         if code in _CHECK_NOT_EVALUATED_CODES:
@@ -8881,6 +8935,17 @@ class SkillNode(Node):
             response.success = False
             response.message = ('refused: pattern %r is not one of %s'
                                 % (pattern, self._PATTERNS))
+            return response
+        hc_keys = sorted(k for k in ('tilt_deg', 'tilt_az_deg',
+                                     'banking_scale') if k in vals)
+        if hc_keys and pattern != 'human_catch':
+            # FEAT-74 P6: accepted and ignored would read as if a Tilt applied
+            response.success = False
+            response.message = ('nominate request refused: %s %s only for '
+                                'human_catch, not %s, in %r'
+                                % (', '.join(hc_keys),
+                                   'applies' if len(hc_keys) == 1 else 'apply',
+                                   pattern, request.data))
             return response
         if pattern in nom.NOT_NOMINATED_PATTERNS:
             response.success = True

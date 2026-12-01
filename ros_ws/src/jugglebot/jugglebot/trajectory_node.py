@@ -4827,14 +4827,35 @@ class TrajectoryNode(Node):
         guard ladder's own refusals included. Any other request is passed
         straight through."""
         if not bool(getattr(request, 'check_only', False)):
-            return self._svc_install_segment_impl(request, response)
+            return self._honoured(request,
+                                  self._svc_install_segment_impl(request,
+                                                                 response))
         plan_wall_ms = self._cycle_plan_wall_ms
         last_rejection = self._last_rejection
         try:
-            return self._svc_install_segment_impl(request, response)
+            return self._honoured(request,
+                                  self._svc_install_segment_impl(request,
+                                                                 response))
         finally:
             self._cycle_plan_wall_ms = plan_wall_ms
             self._last_rejection = last_rejection
+
+    @staticmethod
+    def _honoured(request, response):
+        """FEAT-74 P6 version-skew guard: an ACCEPTED reply to a CATCH request
+        that set ``fixed_tilt_set`` or ``banking_scale_set`` names the values
+        this node decoded (``segments.honoured_suffix``), so skill_node can
+        tell a current emitter from one that ignored the fields
+        (``TILT_NOT_HONOURED``). Runs after the install returned (never on
+        the solve or wire-deadline path); every other reply is untouched."""
+        if (int(request.kind) == InstallSegment.Request.KIND_CATCH
+                and bool(response.accepted)
+                and (bool(getattr(request, 'fixed_tilt_set', False))
+                     or bool(getattr(request, 'banking_scale_set', False)))):
+            response.message = str(response.message) + sk_seg.honoured_suffix(
+                _wire_tilt(request.fixed_tilt_rad, request.fixed_tilt_set),
+                _wire_banking_scale(request))
+        return response
 
     def _svc_install_segment_impl(self, request, response):
         """The body of ``trajectory/install_segment``: install ONE rest-terminal skill

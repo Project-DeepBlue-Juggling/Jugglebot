@@ -3020,3 +3020,35 @@ def test_a_malformed_p6_request_is_refused_by_name_nothing_solved(bad):
         resp = node._svc_install_segment(req, InstallSegment.Response())
     assert resp.accepted is False
     assert resp.code == feas.UNREACHABLE and 'malformed CATCH' in resp.message
+
+
+
+def test_the_reply_names_the_decoded_tilt_only_for_a_flagged_accepted_catch():
+    """FEAT-74 P6 version-skew guard, trajectory side: an accepted CATCH
+    whose request set a flag gets ``segments.honoured_suffix`` of the decoded
+    values; a default request, a refusal and a REST are byte-identical."""
+    from jugglebot.motion.skills import human_catch as hcp
+    tilt = hcp.held_tilt_rad(4.0, 36.0)
+
+    def reply(accepted, msg='installed'):
+        return SimpleNamespace(accepted=accepted, message=msg)
+    plain = _catch_req(10.0)
+    assert tn.TrajectoryNode._honoured(plain, reply(True)).message == 'installed'
+    flagged = _p6_skill_side_request(_p6_terminal(tilt, 1.0))
+    out = tn.TrajectoryNode._honoured(flagged, reply(True)).message
+    assert out == 'installed' + sk_seg.honoured_suffix(tilt, 1.0)
+    assert tn.TrajectoryNode._honoured(flagged, reply(False)).message == \
+        'installed'
+    scaled = _p6_skill_side_request(_p6_terminal(None, 0.5))
+    assert tn.TrajectoryNode._honoured(scaled, reply(True)).message.endswith(
+        sk_seg.honoured_suffix(None, 0.5))
+    rest = _catch_req(10.0)
+    rest.kind = InstallSegment.Request.KIND_REST
+    rest.fixed_tilt_set = True
+    assert tn.TrajectoryNode._honoured(rest, reply(True)).message == 'installed'
+
+
+def test_the_registered_callback_goes_through_the_honoured_wrapper():
+    import inspect
+    src = inspect.getsource(tn.TrajectoryNode._svc_install_segment)
+    assert src.count('self._honoured(request,') == 2

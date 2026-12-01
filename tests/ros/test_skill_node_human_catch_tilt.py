@@ -658,3 +658,40 @@ def test_the_closing_rest_on_the_wire_is_the_nominated_closing_rest(deg):
     # flag-false request decodes as "no target", which it does not
     assert tn._wire_tilt(req.rest_tilt_rad, req.rest_tilt_set) == (0.0, 0.0)
     assert tn._wire_tilt([0.0, 0.0], False) is None
+
+
+
+@pytest.mark.parametrize('how', ['lane_refused', 'fault_mid_catch'])
+def test_the_stale_hand_fallback_never_runs_after_an_excluded_end(how):
+    """Decision 8's PRETILT_S fallback is reachable only through a level REST
+    `_hc_close` decides to install; on an excluded code (a lane refusal, a
+    fault that may leave the Hand mid-stroke) it commands nothing, so a
+    stale Hand reading there is never sized or sent."""
+    node, client, clock, _cup = _hc_node()
+    node._params['human_catch_tilt_deg'] = _TILT_DEG
+    log = _lines(node)
+    assert node._start_pattern(_goal('human_catch', num_cycles=0)).success
+    _rest_to_rest(node, clock)
+    asked = []
+    node._opening_rest_period = lambda: (asked.append(1),
+                                         (0.0, 'the hand read is stale'))[1]
+    if how == 'fault_mid_catch':
+        _event(node, clock, lead=0.6, x=-20.0)
+        _tick(node, clock, clock.t + 0.005)
+        n0 = len(client.calls)
+        _retire(node, clock, ex.ABORTED_FAULT)
+    else:
+        n0 = len(client.calls)
+        node._sched_refused_at_start = 3
+        node._sched_refused = 4
+        node._sched_refused_mono = sn.time.perf_counter()
+    for _ in range(40):
+        if node._goal_done_event.is_set():
+            break
+        _tick(node, clock, clock.t + _DT)
+    texts = _texts(log)
+    assert node._goal_done_event.is_set()
+    assert client.calls[n0:] == []
+    assert asked == []
+    assert not [t for t in texts if 'fallback PRETILT_S' in t]
+    assert [t for t in texts if 'Tilt (4.0 deg' in t]

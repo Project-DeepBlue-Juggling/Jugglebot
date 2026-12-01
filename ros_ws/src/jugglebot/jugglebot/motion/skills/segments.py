@@ -140,6 +140,20 @@ class ThrowAfterCatch:
             raise ValueError('flight_s must be > 0, got %r' % (self.flight_s,))
 
 
+def honoured_suffix(fixed_tilt, banking_scale) -> str:
+    """FEAT-74 P6: the fixed text trajectory_node appends to the ``message``
+    of an ACCEPTED install or check reply whose CATCH request set
+    ``fixed_tilt_set`` or ``banking_scale_set``, naming the values it DECODED;
+    skill_node compares it with what it sent (``TILT_NOT_HONOURED``). A
+    request that sets neither flag gets no suffix (its reply is unchanged).
+    ``repr`` of float64s: a value that crossed the wire unchanged prints
+    identically on both sides."""
+    tilt = (None if fixed_tilt is None
+            else (float(fixed_tilt[0]), float(fixed_tilt[1])))
+    return ' [P6 honoured: fixed_tilt %r, banking_scale %r]' % (
+        tilt, float(banking_scale))
+
+
 @dataclasses.dataclass(frozen=True)
 class CatchTerminal:
     """A CATCH's touch-down: the ball's observed arrival, and the site the

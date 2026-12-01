@@ -145,6 +145,11 @@ class _RecordingClient:
         self.calls = []
         self._response = response
         self._ready = ready
+        #: FEAT-74 P6: answer like a CURRENT trajectory_node -- an accepted
+        #: reply to a CATCH that set ``fixed_tilt_set`` / ``banking_scale_set``
+        #: names the decoded values (``segments.honoured_suffix``). False
+        #: emulates an emitter older than the interface.
+        self.honour_p6 = True
 
     def wait_for_service(self, timeout_sec=None):
         return self._ready
@@ -153,7 +158,14 @@ class _RecordingClient:
         self.calls.append(request)
         future = MockFuture()
         if self._response is not None:
-            future.set_result(self._response)
+            resp = self._response
+            if (self.honour_p6 and bool(getattr(resp, 'accepted', False))
+                    and (getattr(request, 'fixed_tilt_set', False)
+                         or getattr(request, 'banking_scale_set', False))):
+                import copy
+                from jugglebot import trajectory_node as _tn
+                resp = _tn.TrajectoryNode._honoured(request, copy.copy(resp))
+            future.set_result(resp)
         return future
 
 
