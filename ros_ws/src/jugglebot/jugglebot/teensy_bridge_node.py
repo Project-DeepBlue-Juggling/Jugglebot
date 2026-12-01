@@ -3326,10 +3326,10 @@ class TeensyBridgeNode(Node):
 
     def _setup_platform_imu(self):
         import json as _json  # noqa: F401  (used by the upload service)
-        # Default ON at every node start by the owner's ask (the GUI toggle is NOT persisted): a restart
-        # re-enables the post-Attempt upload and with it the gate's refusal of motion-starting commands
-        # while an upload runs. Documented in ros_ws/docs/platform_imu_protocol.md section 6.
-        self.declare_parameter('imu_upload_after_attempt', True)
+        # Default OFF at every node start (owner, 2026-12-01; it was ON until then). The GUI toggle is NOT
+        # persisted: a restart turns the post-Attempt upload off again, and with it the gate's refusal of
+        # motion-starting commands while an upload runs. Documented in ros_ws/docs/platform_imu_protocol.md section 6.
+        self.declare_parameter('imu_upload_after_attempt', False)
         # A Fault / Soft E-stop freezes the ring at once but starts the READ stream this many seconds later
         # (and, while Armed, up to fault_hold_max_s) so it never competes with the deactivate response.
         # Clamped to 0..60 s so the gate's 180 s busy ceiling still covers delay + a typical 20-50 s upload.
