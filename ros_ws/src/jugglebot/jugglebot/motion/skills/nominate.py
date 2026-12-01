@@ -697,7 +697,10 @@ AIM_ACROSS_SIGNS = (1, -1)
 #: -0.2354 / -0.2354 (all within 0.01, i.e. identical).  Cost: 12 solves and
 #: ~0.39 s instead of 36 and ~1.2 s on an idle box.  The assumption (the rung
 #: that is worst nominally is worst re-aimed) is a probe result, not a proof:
-#: set True to walk every rung again.
+#: set True to walk every rung again.  At the 5200 launch default
+#: (2026-11-29) the 0.80 / 100 case reads -0.288 one-rung against -0.302
+#: full; the owner kept the one-rung walk (TKT-116, 2026-12-01) and the test
+#: is pinned at the launch default with a 0.02 tolerance.
 AIM_FULL_WALK = False
 
 #: What the second (re-aim) figure reads in the operator's line, and the
