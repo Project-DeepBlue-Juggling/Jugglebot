@@ -451,9 +451,10 @@ class HumanCatchPolicy:
     :param banking_scale: the fraction of the planner's default Banking a
         Catch plans with, in [0, 1] (IDEA-32, default 1.0 = today's level
         Catch, bit for bit; 0.0 = no Banking, only the level pins move the
-        attitude).  Sim only: ``segments.CatchTerminal.banking_scale`` is not
-        on the InstallSegment wire and ``skill_node._installer`` refuses any
-        other value.  Evidence (``sim/human_catch_gate.py``, 27 lobs of
+        attitude).  On the InstallSegment wire since FEAT-74 P6 (node
+        parameter ``human_catch_banking_scale``, one fixed scale per goal,
+        owner decision 4 of 2026-12-01; the ladder below stays sim only).
+        Evidence (``sim/human_catch_gate.py``, 27 lobs of
         2026-11-30, limits 600/5200/200000/4500): 1.0 plans 15 of the 17
         reachable lobs, 0.0 plans 16, median peak Leg jerk 99k vs 75k.
     :param tilt_deg: FEAT-74 P3: the held Tilt of the Attempt, degrees off
@@ -462,7 +463,8 @@ class HumanCatchPolicy:
         every RETURN REST, held through every CATCH (``fixed_tilt``); it never
         changes after a Fit (``plans/active/tilted-frame-cup-solver.md`` section 2).
         Planner and nomination only: the node declares no parameter for it and
-        the wire refuses ``fixed_tilt`` until FEAT-74 P6.
+        the wire carries ``fixed_tilt`` since FEAT-74 P6 (node parameter
+        ``human_catch_tilt_deg``).
     :param tilt_az_deg: the azimuth (degrees, schedule frame, from +x toward
         +y) the Cup axis leans TOWARD (default 36.0, the 2026-11-30 mean
         arrival).  :meth:`held_tilt_rad` is the (rx, ry) the pair yields.
@@ -680,6 +682,27 @@ class HumanCatchPolicy:
     def tilted(self) -> bool:
         """True when the Attempt holds a non-level Tilt."""
         return self.tilt_deg > 0.0
+
+    def attitude_text(self) -> str:
+        """The goal-start line's attitude (FEAT-74 P6): the held Tilt, its
+        azimuth and the EFFECTIVE Banking, so a launch log proves what flew.
+        At a Tilt the Banking is off whatever ``banking_scale`` says
+        (``fixed_tilt`` holds the attitude; ``unified_cycle`` plans no
+        Banking under it)."""
+        if self.tilted:
+            rx, ry = self.held_tilt_rad()
+            return ('Tilt %.1f deg toward az %.0f deg (rx %+.4f, ry %+.4f '
+                    'rad), held through every CATCH; Banking off (a held '
+                    'Tilt has none; banking_scale %g not used)'
+                    % (self.tilt_deg, self.tilt_az_deg, rx, ry,
+                       self.banking_scale))
+        if self.banking_scale == 1.0:
+            banking = 'full Banking (scale 1)'
+        elif self.banking_scale == 0.0:
+            banking = 'Banking off (scale 0)'
+        else:
+            banking = 'Banking scale %g' % self.banking_scale
+        return 'Level (Tilt 0); %s' % banking
 
     def banking_rungs(self) -> Tuple[float, ...]:
         """The Banking scales a Catch plan tries, in order: just

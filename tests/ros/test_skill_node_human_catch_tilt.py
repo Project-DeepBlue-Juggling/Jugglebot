@@ -1,18 +1,21 @@
 """I-PLAN-19: a ``human_catch`` Attempt held at a Tilt ends Level (FEAT-74 P4).
 
 ``SkillNode._hc_close`` is the one code that releases a ``human_catch`` ctx.
-With the policy's Tilt at 0 (the only Tilt a live goal can have: the node
-declares no Tilt parameter and the wire refuses ``FIXED_TILT_NOT_ON_WIRE``)
-every exit behaves exactly as before P4 (`test_tilt_zero_exits_match_the_pre_p4_trace`,
+With the policy's Tilt at 0 (the ``human_catch_tilt_deg`` default) every exit
+behaves exactly as before P4 (`test_tilt_zero_exits_match_the_pre_p4_trace`,
 whose goldens were recorded from the pre-P4 tree on 2026-12-01). With a
 Tilt forced into the policy by the test, every exit either installs a level
 REST at the last terminal (no earlier than I-PLAN-9's decay instant) and
 reports the goal's end only after it, or, on an excluded code, commands
 nothing and names the Tilt and the remedy on the end line.
 
-The tilted CATCH is put on the fake wire with its ``fixed_tilt`` dropped
-(`_accept_tilted_catches`): the node's real installer refuses it before the
-wire until P6, and this file tests the node's exits, not the wire.
+The P4 tests force the Tilt into the policy and put the tilted CATCH on the
+fake wire with its ``fixed_tilt`` dropped (`_accept_tilted_catches`), as they
+were written before the wire carried it. Since FEAT-74 P6 the Tilt is a real
+node parameter and the wire carries ``fixed_tilt``:
+`test_every_exit_levels_or_names_the_tilt_set_through_the_parameter` runs the
+same six exits through ``human_catch_tilt_deg`` and the real installer, so
+I-PLAN-19 guards a reachable path.
 """
 from __future__ import annotations
 
@@ -58,6 +61,9 @@ def _accept_tilted_catches(node):
 
 
 def _tilt_policy(node, tilt_deg):
+    # FEAT-74 P6: the parameter too, so the goal's nomination agrees with the
+    # forced policy (`_run_human_catch` refuses a mismatch)
+    node._params['human_catch_tilt_deg'] = float(tilt_deg)
     real = node._hc_policy
 
     def policy(n):
@@ -72,12 +78,17 @@ def _calls(client):
             for c in client.calls]
 
 
-def _run_exit(name, tilt_deg, hook=None):
+def _run_exit(name, tilt_deg, hook=None, via_param=False):
     """Drive one exit; return the trace the Tilt-0 parity test compares and
-    the handles the tilted test inspects."""
+    the handles the tilted test inspects. ``via_param`` (FEAT-74 P6): the
+    Tilt is set through the real ``human_catch_tilt_deg`` parameter and the
+    real installer encodes ``fixed_tilt`` on the wire (no forcing)."""
     node, client, clock, cup = _hc_node()
-    _accept_tilted_catches(node)
-    _tilt_policy(node, tilt_deg)
+    if via_param:
+        node._params['human_catch_tilt_deg'] = float(tilt_deg)
+    else:
+        _accept_tilted_catches(node)
+        _tilt_policy(node, tilt_deg)
     if hook is not None:
         hook(node)
     log = _lines(node)
@@ -235,7 +246,38 @@ def test_every_exit_levels_or_names_the_tilt(name):
     than I-PLAN-9's decay instant, and ONE end line with the exit's own code,
     printed only after it. Excluded (lane refusal): nothing commanded, the
     end line names the Tilt and the remedy. Shutdown: nothing from the node."""
-    trace, node, client, clock, log, ends, info = _run_exit(name, _TILT_DEG)
+    _assert_levels_or_names(name, *_run_exit(name, _TILT_DEG))
+
+
+@pytest.mark.parametrize('name', _EXITS)
+def test_every_exit_levels_or_names_the_tilt_set_through_the_parameter(name):
+    """FEAT-74 P6: the same six exits with ``human_catch_tilt_deg`` = 4 set
+    through the real parameter, nothing forced: the opening REST ends at the
+    policy's Tilt, every CATCH on the wire carries ``fixed_tilt`` (the
+    policy's (rx, ry), Banking inert), and I-PLAN-19 holds as above."""
+    out = _run_exit(name, _TILT_DEG, via_param=True)
+    node, client = out[1], out[2]
+    rx, ry = hcp.held_tilt_rad(_TILT_DEG, 36.0)
+    rests = [c for c in client.calls if int(c.kind) == _REST]
+    assert rests[0].rest_tilt_set is True
+    assert tuple(rests[0].rest_tilt_rad) == pytest.approx((rx, ry), abs=1e-12)
+    for c in client.calls:
+        if int(c.kind) == _CATCH:
+            assert c.fixed_tilt_set is True
+            assert tuple(c.fixed_tilt_rad) == pytest.approx((rx, ry),
+                                                            abs=1e-12)
+            assert c.receive_tilt_set is False and c.hold_tilt_set is False
+            assert c.banking_scale_set is False
+    if name in ('count', 'cancel_mid_catch', 'return_unschedulable'):
+        assert any(int(c.kind) == _CATCH for c in client.calls)
+    texts = _texts(out[4])
+    att = [t for t in texts if t.startswith('HC-ATTITUDE')]
+    assert len(att) == 1
+    assert 'Tilt 4.0 deg toward az 36 deg' in att[0] and 'Banking off' in att[0]
+    _assert_levels_or_names(name, *out)
+
+
+def _assert_levels_or_names(name, trace, node, client, clock, log, ends, info):
     texts = _texts(log)
     if name == 'shutdown':
         # Exit 6: the node has no shutdown hook that could command (the
@@ -281,9 +323,11 @@ def test_every_exit_levels_or_names_the_tilt(name):
 
 
 def test_a_refused_level_rest_is_logged_once_and_names_the_tilt():
-    """Exit 3 with the level REST refused too (the hand's read is stale by
-    then): logged ONCE, nothing more installed, the end line carries the
-    exit's code, the Tilt and the remedy."""
+    """Exit 3 with the level REST refused too: the RETURN REST is refused
+    because the hand's read is stale, and the level REST (which falls back to
+    ``PRETILT_S`` on that, owner decision 8) is refused by its compile:
+    logged ONCE, nothing more installed, the end line carries the exit's code,
+    the Tilt and the remedy."""
     node, client, clock, _cup = _hc_node()
     _accept_tilted_catches(node)
     _tilt_policy(node, _TILT_DEG)
@@ -294,11 +338,19 @@ def test_a_refused_level_rest_is_logged_once_and_names_the_tilt():
     _tick(node, clock, clock.t + 0.005)
     n0 = len(client.calls)
     node._opening_rest_period = lambda: (None, 'the hand read is stale')
+    real = sn.SkillNode._hc_rest_schedule
+
+    def rest_schedule(xy, period_s, now, rest_tilt=None):
+        if rest_tilt is None:
+            raise ValueError('forced by the test')
+        return real(xy, period_s, now, rest_tilt=rest_tilt)
+    node._hc_rest_schedule = rest_schedule
     _retire(node, clock, ex.MISSED_CATCH)
     for _ in range(4):
         _tick(node, clock, clock.t + _DT)
     texts = _texts(log)
     assert len(client.calls) == n0
+    assert len([t for t in texts if 'fallback PRETILT_S' in t]) == 1
     refused = [t for t in texts if 'HC-LEVEL-ON-END refused' in t]
     assert len(refused) == 1 and 'go_home' in refused[0]
     line = [t for t in texts if 'ENDED (%s)' % sn.HC_RETURN_UNSCHEDULABLE in t]
@@ -508,3 +560,37 @@ def test_no_hold_or_stop_rest_precedes_the_level_rest(name):
     assert held == []
     assert node._pending_event_mono == 0.0 and node._force_hold is False
     assert info['after'][-1] == (_REST, False)
+
+
+def test_a_stale_hand_read_at_the_end_levels_over_the_pretilt_fallback():
+    """Owner decision 8 (2026-12-01): at the end of a tilted Attempt a stale
+    Hand reading does NOT refuse the level REST: it is sized to
+    ``PRETILT_S`` (the period the nomination plans the closing level REST
+    at) with ONE warning naming the fallback, and the goal ends Level."""
+    node, client, clock, _cup = _hc_node()
+    node._params['human_catch_tilt_deg'] = _TILT_DEG
+    log = _lines(node)
+    scheds = []
+    real_build = node._build_hc_executor
+    node._build_hc_executor = lambda sched, pol: (scheds.append(sched),
+                                                  real_build(sched, pol))[1]
+    assert node._start_pattern(_goal('human_catch', num_cycles=0)).success
+    _rest_to_rest(node, clock)
+    node._opening_rest_period = lambda: (0.0, 'the hand read is stale')
+    n0 = len(client.calls)
+    node._stop_attempt()
+    for _ in range(160):
+        if node._goal_done_event.is_set():
+            break
+        _tick(node, clock, clock.t + _DT)
+    texts = _texts(log)
+    warn = [t for t in texts if 'fallback PRETILT_S' in t]
+    assert len(warn) == 1 and 'the hand read is stale' in warn[0]
+    after = [(int(c.kind), bool(c.rest_tilt_set)) for c in client.calls[n0:]]
+    assert after == [(_REST, False)]
+    level = scheds[-1].skills[0]
+    assert level.rest_tilt is None
+    assert level.window_s == pytest.approx(sn.PRETILT_S, abs=1e-9)
+    assert not [t for t in texts if 'HC-LEVEL-ON-END refused' in t]
+    assert node._goal_end_code == 'STOPPED'
+    assert node._reload_ctx is None and node._goal_done_event.is_set()

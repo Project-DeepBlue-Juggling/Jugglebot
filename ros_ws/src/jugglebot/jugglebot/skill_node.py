@@ -681,7 +681,13 @@ _HC_PARAM_NAMES = ('first_lead_s', 'plan_lead_s', 'max_fit_age_s',
                    'mean_n', 'wait_radius_mm', 'wait_deadband_mm', 'clear_s',
                    'return_s', 'nominal_apex_m', 'edge_aim_mm',
                    'landing_drag_k', 'reaim_min_lead_s',
-                   'max_reaims_per_throw')
+                   'max_reaims_per_throw',
+                   # FEAT-74 P6 (owner D1, decision 4, 2026-12-01): the held
+                   # Tilt and the fixed Banking scale, read when a goal
+                   # starts; the policy validates them. The Banking LADDER
+                   # (`banking_ladder`) is deliberately NOT a parameter: it
+                   # stays sim only.
+                   'tilt_deg', 'tilt_az_deg', 'banking_scale')
 _HC_DEFAULTS = {name: p.default for name, p in
                 inspect.signature(hcp.HumanCatchPolicy).parameters.items()}
 #: The code a `human_catch` Attempt ends with when its RETURNING REST cannot
@@ -2778,24 +2784,9 @@ class SkillNode(Node):
                 'DEBUG %s: this CATCH was refused on purpose (nothing was '
                 'sent to trajectory/install_segment)'
                 % _DEBUG_FORCE_CATCH_REFUSAL_PARAM, 0.0)
-        if kind == CATCH and getattr(terminal, 'fixed_tilt', None) is not None:
-            # IDEA-16 (2026-12-01): the constant-attitude Catch is not on the
-            # InstallSegment wire; dropping it would plan an auto-banked
-            # catch from a tilted seed. Refused before the wire.
-            return InstallResult(
-                False, 'FIXED_TILT_NOT_ON_WIRE',
-                'a CATCH with a fixed_tilt cannot be installed: the field is '
-                'not on the InstallSegment wire (nothing was sent)', 0.0)
-        if (kind == CATCH
-                and float(getattr(terminal, 'banking_scale', 1.0)) != 1.0):
-            # IDEA-32 (2026-12-01): a partial-Banking Catch is sim only; the
-            # field is not on the wire, and dropping it would plan the full
-            # Banking the caller asked to avoid. Refused before the wire.
-            return InstallResult(
-                False, 'BANKING_SCALE_NOT_ON_WIRE',
-                'a CATCH with banking_scale %r cannot be installed: the field '
-                'is not on the InstallSegment wire (nothing was sent)'
-                % (float(terminal.banking_scale),), 0.0)
+        stale = self._wire_lacks_field(kind, terminal)
+        if stale is not None:
+            return stale
         req = self._segment_request(kind, terminal, ball_id=ball_id)
 
         if not self._install_cli.wait_for_service(timeout_sec=_SERVICE_WAIT_S):
@@ -2858,6 +2849,39 @@ class SkillNode(Node):
                              ball_id=ball_id)
         return result
 
+    @staticmethod
+    def _wire_lacks_field(kind, terminal) -> Optional[InstallResult]:
+        """A refusal (nothing sent) when ``terminal`` carries a CATCH field
+        the BUILT ``InstallSegment`` type cannot carry, else ``None``.
+
+        FEAT-74 P6 put ``fixed_tilt`` and ``banking_scale`` on the wire; these
+        two codes now fire only on a ``jugglebot`` package rebuilt against a
+        ``jugglebot_interfaces`` that was not (the generated Request has no
+        such slot): dropping the field would plan an auto-banked catch from
+        a tilted seed, or the full Banking the caller asked to avoid. A
+        default-valued terminal (no Tilt, scale 1.0) never touches the new
+        fields and is never refused here."""
+        if kind != CATCH:
+            return None
+        probe = InstallSegment.Request()
+        if (getattr(terminal, 'fixed_tilt', None) is not None
+                and not hasattr(probe, 'fixed_tilt_set')):
+            return InstallResult(
+                False, 'FIXED_TILT_NOT_ON_WIRE',
+                'a CATCH with a fixed_tilt cannot be installed: the built '
+                'InstallSegment type has no fixed_tilt field (rebuild '
+                'jugglebot_interfaces and jugglebot, relaunch; nothing was '
+                'sent)', 0.0)
+        if (float(getattr(terminal, 'banking_scale', 1.0)) != 1.0
+                and not hasattr(probe, 'banking_scale_set')):
+            return InstallResult(
+                False, 'BANKING_SCALE_NOT_ON_WIRE',
+                'a CATCH with banking_scale %r cannot be installed: the built '
+                'InstallSegment type has no banking_scale field (rebuild '
+                'jugglebot_interfaces and jugglebot, relaunch; nothing was '
+                'sent)' % (float(terminal.banking_scale),), 0.0)
+        return None
+
     def _segment_request(self, kind, terminal, *, ball_id):
         """The ONE builder of an `InstallSegment.Request` for a segment kind:
         shared by `_installer` (an install) and `_checker` (a P3a check)."""
@@ -2887,6 +2911,16 @@ class SkillNode(Node):
             req.hold_tilt_set, req.hold_tilt_rad = _wire_tilt_out(terminal.hold_tilt)
             req.receive_tilt_set, req.receive_tilt_rad = _wire_tilt_out(
                 terminal.receive_tilt)
+            # FEAT-74 P6: written ONLY when not the default, so a level,
+            # full-Banking CATCH leaves all four fields at their rosidl
+            # defaults -- the request every catch sent before they existed.
+            if getattr(terminal, 'fixed_tilt', None) is not None:
+                req.fixed_tilt_set, req.fixed_tilt_rad = _wire_tilt_out(
+                    terminal.fixed_tilt)
+            scale = float(getattr(terminal, 'banking_scale', 1.0))
+            if scale != 1.0:
+                req.banking_scale_set = True
+                req.banking_scale = scale
             tt = terminal.then_throw
             if tt is not None:
                 req.t_release_s = float(tt.t_release_s)
@@ -2906,6 +2940,10 @@ class SkillNode(Node):
         Handed to every executor as `checker=` (`_online_kwargs`).
         The debug forced-catch-refusal hook of `_installer` deliberately does
         not apply here (it fakes an install refusal, not a planner verdict)."""
+        stale = self._wire_lacks_field(kind, terminal)
+        if stale is not None:
+            return adm.CommandVerdict(ok=False, margin=math.nan,
+                                      code=stale.code, evaluated=False)
         req = self._segment_request(kind, terminal, ball_id=ball_id)
         req.check_only = True
         nan = math.nan
@@ -4892,7 +4930,7 @@ class SkillNode(Node):
     def _nomination_config(self, pattern, apex_m, separation_mm, dwell_s, *,
                            apex_m_ball2=None, angle_deg=0.0, feed_site=None,
                            polygon_n=None, orbit_n=None, step_deg=None,
-                           n_throws=None):
+                           n_throws=None, hc_overrides=None):
         """The :class:`nominate.NominationConfig` for one goal: the goal /
         resolved fields plus the node parameters that shape the plan
         (``planner_mode``, ``carry_zvd``, ``columns_feed_site``,
@@ -4929,7 +4967,28 @@ class SkillNode(Node):
             hc_first_lead_s=float(
                 self.get_parameter('human_catch_first_lead_s').value),
             hc_nominal_apex_m=float(
-                self.get_parameter('human_catch_nominal_apex_m').value))
+                self.get_parameter('human_catch_nominal_apex_m').value),
+            # FEAT-74 P6: the held Tilt and the Banking scale (I-ADMIT-2: a
+            # tilted goal is nominated as its whole chain before motion);
+            # `skills/nominate` may override them for one nomination.
+            **self._hc_nomination_fields(hc_overrides))
+
+    def _hc_nomination_fields(self, overrides=None) -> dict:
+        """``NominationConfig`` ``hc_tilt_deg`` / ``hc_tilt_az_deg`` /
+        ``hc_banking_scale``: the ``human_catch_*`` parameters, each replaced
+        by ``overrides[tilt_deg|tilt_az_deg|banking_scale]`` when that key is
+        present (``skills/nominate``; present, so 0 means 0 there: a level or
+        Banking-off rehearsal, never "the default")."""
+        out = {}
+        for key, name in (('hc_tilt_deg', 'tilt_deg'),
+                          ('hc_tilt_az_deg', 'tilt_az_deg'),
+                          ('hc_banking_scale', 'banking_scale')):
+            if overrides and name in overrides:
+                out[key] = float(overrides[name])
+            else:
+                out[key] = float(
+                    self.get_parameter('human_catch_' + name).value)
+        return out
 
     def _turned_feed_site_name(self, separation_mm, angle_deg):
         """``(name, error)``: the fed Site's name for a turned pair (the one
@@ -6871,6 +6930,19 @@ class SkillNode(Node):
                     message='human_catch refused: the wait Site of the '
                             'nomination %s differs from the policy\'s %s'
                             % (tuple(pat.sites[0].cup_mm[:2]), tuple(xy)))
+            if (tuple(pat.tilt) != tuple(policy.held_tilt_rad())
+                    or float(pat.banking_scale) != policy.banking_scale):
+                # a parameter changed between the nomination and here
+                return SimpleNamespace(
+                    success=False,
+                    message='human_catch refused: the nominated Tilt / '
+                            'Banking scale %s / %g differs from the '
+                            'policy\'s %s / %g (a human_catch_* parameter '
+                            'changed while the goal was accepted); send the '
+                            'goal again'
+                            % (tuple(pat.tilt), pat.banking_scale,
+                               tuple(policy.held_tilt_rad()),
+                               policy.banking_scale))
         try:
             sched = self._hc_rest_schedule(
                 xy, float(lift_s), now,
@@ -6905,6 +6977,8 @@ class SkillNode(Node):
             self._bb_throw_dispatched = False
             self._bb_throw_release_window = None
             self._reload_ctx = ctx
+        self.get_logger().info('HC-ATTITUDE human_catch goal: %s'
+                               % (policy.attitude_text(),))
         return SimpleNamespace(
             success=True,
             message=('human_catch started: waiting at (%.0f, %.0f) mm for a '
@@ -7030,7 +7104,9 @@ class SkillNode(Node):
                                         _DISPATCH_LOOKAHEAD_S,
                                         fixed_tilt=(
                                             ctx.policy.held_tilt_rad()
-                                            if ctx.policy.tilted else None))
+                                            if ctx.policy.tilted else None),
+                                        banking_scale=(
+                                            ctx.policy.banking_scale))
             executor = self._build_hc_executor(sched, ctx.policy)
         except ValueError as exc:
             ctx.policy.on_executor_done(ex.WINDOW_TOO_SHORT, moved=False)
@@ -7372,16 +7448,28 @@ class SkillNode(Node):
         floor_s)``. Returns None once installed, else (refused) the end
         tuple `_hc_finish` prints, the ctx released."""
         t = ctx.terminal
-        lift_s, why = self._opening_rest_period()
+        lift_s, stale = self._opening_rest_period()
+        if stale:
+            # Owner decision 8 (2026-12-01): ending Level matters more than
+            # the exact period. Every Segment of the Attempt was rest-terminal
+            # at the Hand's rest, so the reading only sizes a return that is
+            # normally zero; the nominated chain already plans this very REST
+            # (Tilt to level over PRETILT_S, `nominate.walk_held_tilt_chain`
+            # step 3). One WARN names the fallback.
+            lift_s = PRETILT_S
+            self.get_logger().warning(
+                'HC-LEVEL-ON-END: the Hand reading is unavailable (%s) -- the '
+                'level REST is sized to the fallback PRETILT_S %.1f s instead'
+                % (stale, PRETILT_S))
         executor = None
-        if not why:
-            try:
-                sched = self._hc_rest_schedule(
-                    t.xy, max(PRETILT_S, float(lift_s)),
-                    max(float(now), float(t.floor_s)))
-                executor = self._build_hc_executor(sched, ctx.policy)
-            except ValueError as exc:
-                why = str(exc)
+        why = ''
+        try:
+            sched = self._hc_rest_schedule(
+                t.xy, max(PRETILT_S, float(lift_s)),
+                max(float(now), float(t.floor_s)))
+            executor = self._build_hc_executor(sched, ctx.policy)
+        except ValueError as exc:
+            why = str(exc)
         if executor is None:
             return self._hc_level_done(ctx, why or 'not compiled', '')
         cl = ctx.closing
@@ -8747,8 +8835,10 @@ class SkillNode(Node):
     def _svc_nominate(self, request, response):
         """``skills/nominate`` (P3b): a dry-run nomination of a Juggle
         request, in the ``jugglebot/juggle_request`` grammar plus the two
-        optional keys ``apex_m_ball2=``, ``columns_angle_deg=`` and (JP-11
-        ``columns_rotating``) ``step_deg=`` (each
+        optional keys ``apex_m_ball2=``, ``columns_angle_deg=``, (JP-11
+        ``columns_rotating``) ``step_deg=`` and (``human_catch``, FEAT-74 P6)
+        ``tilt_deg=`` / ``tilt_az_deg=`` / ``banking_scale=``, where a
+        present 0 is 0, not the default (each
         overrides the node parameter of the same name for THIS nomination
         only; nothing is written). Blank / 0 fields fall back to the node
         parameters (a zero ``dwell_s`` the Pattern's default dwell) exactly as a
@@ -8843,7 +8933,10 @@ class SkillNode(Node):
             pattern, apex_m, separation_mm, dwell_s,
             apex_m_ball2=apex_m_ball2, angle_deg=angle_deg,
             feed_site=feed_site, polygon_n=polygon_n, orbit_n=orbit_n,
-            step_deg=step_deg, n_throws=n_nom),
+            step_deg=step_deg, n_throws=n_nom,
+            hc_overrides={k: vals[k] for k in ('tilt_deg', 'tilt_az_deg',
+                                               'banking_scale')
+                          if k in vals}),
             with_aim=True)
         response.success = res.ok
         response.message = '\n'.join([res.summary] + (

@@ -595,6 +595,14 @@ class Skill:
     #: human_catch pre-tilt, IDEA-16); ``None`` changes nothing. Excludes
     #: ``hold_tilt``, ``receive_tilt`` and ``then_throw``.
     fixed_tilt: Optional[Tuple[float, float]] = None
+    #: CATCH only: the fraction of the default Banking this standalone catch
+    #: plans with, in ``[0, 1]`` -- passed to
+    #: ``segments.CatchTerminal.banking_scale`` unchanged (IDEA-32; FEAT-74 P6
+    #: put it on the wire). ``compile_human_catch(banking_scale=...)`` is the
+    #: one caller; ``1.0`` (the default) changes nothing. Excludes
+    #: ``then_throw``; inert under ``fixed_tilt`` (a held attitude has no
+    #: Banking).
+    banking_scale: float = 1.0
     #: REST only: the attitude (rx, ry) rad this REST ENDS at — passed to
     #: ``segments.RestTerminal.tilt`` unchanged.  ``None`` (every pre-R4 REST)
     #: is the level rest.
@@ -705,6 +713,14 @@ class Skill:
             raise ValueError('fixed_tilt is a standalone CATCH\'s whole '
                              'attitude: it excludes hold_tilt, receive_tilt '
                              'and then_throw (kind=%r)' % (self.kind,))
+        scale = float(self.banking_scale)
+        if not (np.isfinite(scale) and 0.0 <= scale <= 1.0):
+            raise ValueError('banking_scale must be in [0, 1], got %r'
+                             % (self.banking_scale,))
+        if scale != 1.0 and (self.kind != CATCH
+                             or self.then_throw is not None):
+            raise ValueError('banking_scale is a standalone CATCH field: it '
+                             'excludes then_throw (kind=%r)' % (self.kind,))
         if self.rest_tilt is not None and self.kind != REST:
             raise ValueError('only a REST may carry rest_tilt (kind=%r)'
                               % (self.kind,))
@@ -2830,7 +2846,8 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
 
 def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
                         t_now_s: float, dispatch_lead_s: float,
-                        fixed_tilt=None) -> Schedule:
+                        fixed_tilt=None, banking_scale: float = 1.0
+                        ) -> Schedule:
     """The per-Throw Schedule of the ``human_catch`` Pattern (PWAY-11 P2,
     ``design-human-catch.md`` section 2.1): ONE level CATCH at a human
     Throw's predicted Landing, planned from the REST the machine is holding at
@@ -2872,6 +2889,11 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
     through its rest terminal (``Skill.fixed_tilt``, instead of the level
     ``receive_tilt`` pin), the cup translating freely; the seed must rest at
     it.  ``None`` or ``(0, 0)`` is the level Catch above, bit for bit.
+
+    ``banking_scale`` (IDEA-32, FEAT-74 P6): the fraction of the default
+    Banking the CATCH plans with, ``Skill.banking_scale`` unchanged; ``1.0``
+    is the Catch above bit for bit, ``0.0`` Banking off. Inert under a
+    non-level ``fixed_tilt`` (the held attitude has no Banking).
 
     **The CATCH's verdict window opens at ``t_now_s``**
     (``Skill.catch_open_abs_s``, schedule clock 0.0 before the shift): this
@@ -2915,6 +2937,7 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
                                                t_land_abs_s=t_land),
                     receive_tilt=None if tilted else (0.0, 0.0),
                     fixed_tilt=fixed if tilted else None,
+                    banking_scale=float(banking_scale),
                     catch_open_abs_s=0.0)]
     skills = _assign_leads(skills)
     skills = [_shifted(s, t_now) for s in skills]

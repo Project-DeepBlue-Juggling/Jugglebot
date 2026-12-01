@@ -177,3 +177,38 @@ def test_tilted_goal_is_refused_before_motion_with_every_refusal_at_once():
 def test_tilted_goal_over_the_cap_is_a_compile_refusal():
     rep = nm.nominate(_cfg(hc_tilt_deg=13.0), P4)
     assert not rep.ok and rep.refusals[0].startswith('COMPILE')
+
+
+# -- FEAT-74 P6: the Banking scale reaches the nominated CATCH -----------------
+
+def test_banking_scale_one_is_the_level_goal_bit_for_bit():
+    a = nm.nominate(_cfg(), P4)
+    b = nm.nominate(_cfg(hc_banking_scale=1.0), P4)
+    assert [(v.kind, v.code, v.margin) for v in a.verdicts] == \
+        [(v.kind, v.code, v.margin) for v in b.verdicts]
+    assert nm.compile_schedule(_cfg()).skills[0].banking_scale == 1.0
+
+
+def test_banking_scale_zero_is_nominated_with_banking_off():
+    sk = nm.compile_schedule(_cfg(hc_banking_scale=0.0)).skills[0]
+    assert sk.banking_scale == 0.0
+    rep = nm.nominate(_cfg(hc_banking_scale=0.0), P4)
+    assert rep.ok, rep.refusals
+    assert 'Banking scale 0' in rep.config_text()
+
+
+def test_banking_scale_out_of_range_is_a_compile_refusal():
+    rep = nm.nominate(_cfg(hc_banking_scale=1.5), P4)
+    assert not rep.ok and rep.refusals[0].startswith('COMPILE')
+
+
+@pytest.mark.parametrize('deg', [4.0, 8.0, 12.0])
+def test_the_closing_level_rest_over_pretilt_passes_from_every_tilt(deg):
+    """Owner decision 8: the PRETILT_S fallback level REST is the chain's own
+    step 3 (Tilt to level over PRETILT_S); it passes from 4, 8 and 12 deg at
+    the P4 limits."""
+    rep = nm.nominate(_cfg(hc_tilt_deg=deg), P4)
+    closing = rep.verdicts[3]
+    assert closing.kind == 'REST' and closing.ok, (closing.code,
+                                                    closing.message)
+    assert closing.margin >= 0.0

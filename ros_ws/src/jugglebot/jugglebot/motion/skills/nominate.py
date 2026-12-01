@@ -274,9 +274,14 @@ class NominationConfig:
     #: and the azimuth the Cup axis leans toward (schedule frame): the
     #: policy's ``tilt_deg`` / ``tilt_az_deg``.  0 = the level Attempt, whose
     #: nomination is unchanged.  Appended last: every positional use is
-    #: unchanged.  Nothing on the node sets these (P6 declares the parameters).
+    #: unchanged.  The node fills them from ``human_catch_tilt_deg`` /
+    #: ``human_catch_tilt_az_deg`` (FEAT-74 P6).
     hc_tilt_deg: float = 0.0
     hc_tilt_az_deg: float = 36.0
+    #: ``human_catch`` only (FEAT-74 P6, IDEA-32): the CATCH's Banking scale,
+    #: the node's ``human_catch_banking_scale``; 1.0 = today.  Inert at a
+    #: Tilt.  Appended last.
+    hc_banking_scale: float = 1.0
 
     def key(self) -> tuple:
         return dataclasses.astuple(self)
@@ -369,6 +374,9 @@ class HumanCatchPattern:
     #: the RETURN REST's period (the policy's ``return_s``)
     tilt: Tuple[float, float] = (0.0, 0.0)
     return_s: float = 1.0
+    #: the CATCH's Banking scale (IDEA-32, the policy's ``banking_scale``;
+    #: 1.0 = full Banking, inert at a Tilt)
+    banking_scale: float = 1.0
 
     @property
     def tilted(self) -> bool:
@@ -382,7 +390,8 @@ def _human_catch_pattern(config: NominationConfig, n: int) -> HumanCatchPattern:
                                                _HC_DEFAULTS['plan_lead_s']),
                                nominal_apex_m=config.hc_nominal_apex_m,
                                tilt_deg=config.hc_tilt_deg,
-                               tilt_az_deg=config.hc_tilt_az_deg)
+                               tilt_az_deg=config.hc_tilt_az_deg,
+                               banking_scale=config.hc_banking_scale)
     vel = pol.nominal_arrival_vel_mm_s()
     w = pol.wait_xy_mm
     return HumanCatchPattern(
@@ -391,7 +400,8 @@ def _human_catch_pattern(config: NominationConfig, n: int) -> HumanCatchPattern:
         apex_m=float(config.hc_nominal_apex_m),
         first_lead_s=float(config.hc_first_lead_s),
         arrival_vel_mm_s=(float(vel[0]), float(vel[1]), float(vel[2])), n_throws=n,
-        tilt=pol.held_tilt_rad(), return_s=float(pol.return_s))
+        tilt=pol.held_tilt_rad(), return_s=float(pol.return_s),
+        banking_scale=float(pol.banking_scale))
 
 
 def build_pattern(config: NominationConfig, n_throws: Optional[int] = None):
@@ -517,7 +527,8 @@ def compile_schedule(config: NominationConfig, t0: float = DUMMY_T0_S):
         return sc.compile_human_catch(
             w, np.array(pat.arrival_vel_mm_s), float(t0) + pat.first_lead_s,
             float(t0), HUMAN_CATCH_DISPATCH_LEAD_S,
-            fixed_tilt=pat.tilt if pat.tilted else None)
+            fixed_tilt=pat.tilt if pat.tilted else None,
+            banking_scale=pat.banking_scale)
     if isinstance(pat, sc.Pattern):
         if config.entry == 'hop' and config.pattern != 'columns_1ball':
             feed_site = pat.sites[1]
@@ -900,7 +911,8 @@ def plan_nominal(schedule, limits, geom, cfg, flight_frac: float = 0.0, *,
                 term = sg.CatchTerminal(landing_mm=pos_mm, landing_vel_mm_s=vel_mm_s,
                                         t_land_s=float(t_land), rest_site_mm=rest_mm,
                                         then_throw=then, hold_tilt=sk.hold_tilt,
-                                        receive_tilt=sk.receive_tilt)
+                                        receive_tilt=sk.receive_tilt,
+                                        banking_scale=float(sk.banking_scale))
             term = _terminal_on_segment_clock(sk.kind, term, t_origin)
         except ValueError as exc:
             v.ok, v.code, v.message = False, 'UNREACHABLE', str(exc)
@@ -1119,7 +1131,10 @@ class NominationReport:
                     + (', held Tilt %.1f deg toward az %.0f deg (opening REST, '
                        'CATCH, RETURN REST, closing level REST)'
                        % (c.hc_tilt_deg, c.hc_tilt_az_deg)
-                       if c.hc_tilt_deg > 0.0 else ''))
+                       if c.hc_tilt_deg > 0.0 else '')
+                    + (', Banking scale %g' % c.hc_banking_scale
+                       if c.hc_banking_scale != 1.0 and c.hc_tilt_deg <= 0.0
+                       else ''))
         s = '%s apex %.2f' % (c.pattern, c.apex_m)
         if c.pattern == 'columns_highlow' and c.apex_m_ball2 is not None:
             s += '/%.2f' % c.apex_m_ball2
@@ -1436,7 +1451,8 @@ def walk_held_tilt_chain(pat: HumanCatchPattern, schedule, limits, geom, cfg,
                 t_land_s=float(lp.t_land_abs_s),
                 rest_site_mm=skill.site.rest_site_mm(), then_throw=None,
                 hold_tilt=None, receive_tilt=None,
-                fixed_tilt=skill.fixed_tilt), t_cat)
+                fixed_tilt=skill.fixed_tilt,
+                banking_scale=float(skill.banking_scale)), t_cat)
         v.solved = True
         if counter is not None:
             counter[0] += 1

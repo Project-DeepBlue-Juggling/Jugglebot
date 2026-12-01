@@ -76,6 +76,12 @@ _SKIPPED = {('Schedule', 'source')}
 _OMITTED_WHEN_NONE = {('Skill', 'catch_open_abs_s'),
                       ('Skill', 'fixed_tilt')}   # IDEA-16, 2026-12-01: human_catch's constant-attitude Catch
 
+#: The same rule for a field whose "unset" is a value, not ``None``: omitted
+#: only while it equals that default, so any Columns Skill that started
+#: carrying another value fails the golden. ``Skill.banking_scale`` (FEAT-74
+#: P6, 2026-12-01) is human_catch's Banking scale; 1.0 is every Skill before it.
+_OMITTED_AT_DEFAULT = {('Skill', 'banking_scale'): 1.0}
+
 
 def ser(v):
     """The exact serialisation (module docstring)."""
@@ -99,6 +105,9 @@ def ser(v):
                 continue
             value = getattr(v, f.name)
             if value is None and (name, f.name) in _OMITTED_WHEN_NONE:
+                continue
+            if ((name, f.name) in _OMITTED_AT_DEFAULT
+                    and value == _OMITTED_AT_DEFAULT[(name, f.name)]):
                 continue
             out[f.name] = ser(value)
         return out

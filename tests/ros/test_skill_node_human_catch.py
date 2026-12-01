@@ -686,11 +686,15 @@ def test_no_learner_and_no_memory_row_across_an_attempt():
 
 # -- FEAT-74 P3: the held Tilt stays off the node ------------------------------
 
-def test_the_node_declares_no_tilt_parameter_and_runs_level():
-    """No ``human_catch_tilt*`` parameter exists, so no goal can set a Tilt
-    (the wire is FEAT-74 P6): the policy is level and its REST is level."""
+def test_the_tilt_parameter_defaults_to_level_and_runs_level():
+    """FEAT-74 P6 declares ``human_catch_tilt_deg`` (default 0.0) and
+    ``human_catch_tilt_az_deg`` (36.0): at the defaults the policy is level
+    and its REST is level, as before the parameters existed."""
     node, _client, _clock, _cup = _hc_node()
-    assert not [k for k in node._params if 'tilt' in k and 'human_catch' in k]
+    assert sorted(k for k in node._params
+                  if 'tilt' in k and 'human_catch' in k) == [
+        'human_catch_tilt_az_deg', 'human_catch_tilt_deg']
+    assert node._params['human_catch_tilt_deg'] == 0.0
     pol = node._hc_policy(1)
     assert pol.tilt_deg == 0.0 and pol.tilted is False
     sched = sn.SkillNode._hc_rest_schedule((-50.0, 0.0), 1.0, _T0)
@@ -720,9 +724,9 @@ def test_hc_rest_schedule_with_a_tilt_ends_at_it_over_at_least_pretilt():
     assert pickle.dumps(lvl.skills) == pickle.dumps(base.skills)
 
 
-def test_hc_plan_passes_the_policys_tilt_to_the_catch_and_the_wire_refuses():
-    """With a tilted policy (unreachable from the node today) the CATCH is
-    compiled at ``fixed_tilt`` and nothing is put on the wire."""
+def test_hc_plan_passes_the_policys_tilt_to_the_catch_and_onto_the_wire():
+    """With a tilted policy the CATCH is compiled at ``fixed_tilt`` and, since
+    FEAT-74 P6, put on the wire with it (``fixed_tilt_set``)."""
     node, client, clock, _cup = _hc_node()
     _start(node, clock)
     pol = _ctx(node).policy
@@ -734,4 +738,6 @@ def test_hc_plan_passes_the_policys_tilt_to_the_catch_and_the_wire_refuses():
     _event(node, clock, lead=0.6)
     _tick(node, clock, clock.t + 0.01)
     assert seen and seen[-1].skills[0].fixed_tilt == pol.held_tilt_rad()
-    assert _catches(client) == []
+    cat = _catches(client)
+    assert cat and cat[-1].fixed_tilt_set is True
+    assert tuple(cat[-1].fixed_tilt_rad) == pol.held_tilt_rad()

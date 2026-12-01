@@ -4028,7 +4028,8 @@ class SkillExecutor:
                              rest_site_mm=self._catch_rest_mm(skill, landing),
                              then_throw=then, hold_tilt=skill.hold_tilt,
                              receive_tilt=skill.receive_tilt,
-                             fixed_tilt=skill.fixed_tilt)
+                             fixed_tilt=skill.fixed_tilt,
+                             banking_scale=float(skill.banking_scale))
 
     def _forward_model_xy(self, x, y_d_si,
                           ctx: Optional['lrn.ThrowContext'] = None):
@@ -4553,7 +4554,8 @@ class SkillExecutor:
                              rest_site_mm=rest_mm, then_throw=then_throw,
                              hold_tilt=skill.hold_tilt,
                              receive_tilt=skill.receive_tilt,
-                             fixed_tilt=skill.fixed_tilt)
+                             fixed_tilt=skill.fixed_tilt,
+                             banking_scale=float(skill.banking_scale))
 
     def _rest_terminal(self, skill: Skill) -> RestTerminal:
         """A REST's terminal. ``rest_site_mm`` / ``tilt`` / ``holds_ball``

@@ -188,8 +188,9 @@ class CatchTerminal:
     #: in ``[0, 1]`` -- ``unified_cycle.CycleGoals.banking_scale`` unchanged
     #: (IDEA-32: the human Catch's Banking ladder re-plans a refused Catch at
     #: a lower rung, ``human_catch.walk_banking_ladder``).  ``1.0`` (the
-    #: default) is every catch planned before it, bit for bit.  Not on the
-    #: InstallSegment wire: ``skill_node._installer`` refuses any other value.
+    #: default) is every catch planned before it, bit for bit.  On the
+    #: InstallSegment wire since FEAT-74 P6 (``banking_scale_set`` /
+    #: ``banking_scale``; the flag false decodes as 1.0).
     #: Excludes ``then_throw`` (the folded STEADY + SETTLE tail is not scaled).
     banking_scale: float = 1.0
 

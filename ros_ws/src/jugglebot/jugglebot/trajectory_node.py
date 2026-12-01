@@ -474,6 +474,23 @@ def _wire_tilt(tilt_rad, is_set: bool) -> Optional[Tuple[float, float]]:
     return (rx, ry)
 
 
+def _wire_banking_scale(request) -> float:
+    """``InstallSegment.Request.banking_scale`` + its ``banking_scale_set``
+    flag (FEAT-74 P6, 2026-12-01) -> ``segments.CatchTerminal.banking_scale``.
+
+    The flag, not the number, says whether a scale was given: rosidl
+    initialises an unset ``float64`` to 0.0, which as a scale would mean
+    "Banking off", so a request built by a caller that never learned about the
+    field (a hand-issued ``ros2 service call``, a stale skill_node) must decode
+    as 1.0, the full Banking every catch planned with before the field
+    existed. ``getattr`` keeps a request type built before the field decoding
+    the same way. A set value outside ``[0, 1]`` is passed through so
+    ``CatchTerminal`` refuses it by name rather than being silently clamped."""
+    if not bool(getattr(request, 'banking_scale_set', False)):
+        return 1.0
+    return float(getattr(request, 'banking_scale', 1.0))
+
+
 # C-LEVEL-2 — how far a loaded map's capture height may sit from the standard
 # active plane (hw.JB_OP_DEFAULT_ACTIVE_Z_MM) before the load WARNs. Deliberately
 # a few mm and not zero: the acquisition tool's `--z` is a float the operator
@@ -4791,7 +4808,11 @@ class TrajectoryNode(Node):
                 hold_tilt=_wire_tilt(request.hold_tilt_rad,
                                      request.hold_tilt_set),
                 receive_tilt=_wire_tilt(request.receive_tilt_rad,
-                                        request.receive_tilt_set))
+                                        request.receive_tilt_set),
+                fixed_tilt=_wire_tilt(
+                    getattr(request, 'fixed_tilt_rad', (0.0, 0.0)),
+                    getattr(request, 'fixed_tilt_set', False)),
+                banking_scale=_wire_banking_scale(request))
         return sk_seg.RestTerminal(
             rest_site_mm=np.asarray(request.rest_site_mm, dtype=float),
             t_rest_s=float(t_event_perf),
@@ -4932,8 +4953,16 @@ class TrajectoryNode(Node):
         # the crossing is applied only when the request actually carries one.
         t_release_perf = (float(request.t_release_s) + self._ros_to_perf_offset
                           if float(request.t_release_s) > 0.0 else 0.0)
-        terminal = self._segment_terminal_from_request(
-            kind, request, t_event_perf, t_release_perf)
+        try:
+            terminal = self._segment_terminal_from_request(
+                kind, request, t_event_perf, t_release_perf)
+        except ValueError as exc:
+            # A malformed request (FEAT-74 P6: a banking_scale outside [0, 1],
+            # a fixed_tilt beside a hold / receive tilt or a carried throw)
+            # is refused by the terminal's own validation, nothing solved.
+            return self._reject_segment(
+                response, feas.UNREACHABLE,
+                'malformed %s request: %s' % (kind, exc), t_wall)
 
         with self._plan_lock:
             cycle = self._cycle

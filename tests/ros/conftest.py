@@ -700,6 +700,12 @@ class InstallSegment:
             self.carry_zvd = False
             # P3a: plan only, install nothing (rosidl default false).
             self.check_only = False
+            # FEAT-74 P6 (2026-12-01): the held Tilt and the Banking scale,
+            # flag-gated, rosidl defaults (false / zeros / 0.0).
+            self.fixed_tilt_set = False
+            self.fixed_tilt_rad = [0.0, 0.0]
+            self.banking_scale_set = False
+            self.banking_scale = 0.0
 
     Response = _make_service(
         resp_fields={'accepted': False, 'code': '', 'message': '',
