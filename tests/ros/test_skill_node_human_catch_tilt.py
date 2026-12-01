@@ -21,6 +21,7 @@ import dataclasses
 import inspect
 import math
 import textwrap
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -71,12 +72,14 @@ def _calls(client):
             for c in client.calls]
 
 
-def _run_exit(name, tilt_deg):
+def _run_exit(name, tilt_deg, hook=None):
     """Drive one exit; return the trace the Tilt-0 parity test compares and
     the handles the tilted test inspects."""
     node, client, clock, cup = _hc_node()
     _accept_tilted_catches(node)
     _tilt_policy(node, tilt_deg)
+    if hook is not None:
+        hook(node)
     log = _lines(node)
     scheds = []
     real_build = node._build_hc_executor
@@ -418,3 +421,90 @@ def test_a_rule_e_end_right_after_the_catch_waits_for_the_decay_instant():
     assert node._goal_done_event.is_set()
     ends = [t for t in _texts(log) if 'ENDED (TEST_DEFECT)' in t]
     assert len(ends) == 1 and 'Tilt' not in ends[0]
+
+
+
+# -- review follow-up (2026-12-01) ---------------------------------------------
+
+class _NoResults:
+    """An executor whose ``results`` raises on access."""
+    @property
+    def results(self):
+        raise AssertionError('Tilt 0 must not read the executor')
+
+
+def test_tilt_zero_records_no_terminal_and_reads_no_executor():
+    node, client, clock, _cup = _hc_node()
+    node._start_pattern(_goal('human_catch', num_cycles=0))
+    _rest_to_rest(node, clock)                    # the opening REST retired
+    ctx = _ctx(node)
+    assert ctx.policy.tilted is False and ctx.terminal is None
+    node._hc_note_terminal(ctx, _NoResults())     # reads nothing, no raise
+    assert ctx.terminal is None
+    _event(node, clock, lead=0.6, x=-20.0)
+    _tick(node, clock, clock.t + 0.005)
+    _retire(node, clock, ex.MISSED_CATCH)         # a CATCH retired
+    assert _ctx(node) is ctx and ctx.terminal is None and ctx.closing is None
+
+
+def _fault_the_level_rest(code):
+    """Hook: the level REST is accepted, then its executor ends ``code`` on
+    the same tick (a fault seen on the install tick)."""
+    def hook(node):
+        real = node._installer
+
+        def installer(kind, terminal, t_abs_s, *, ball_id):
+            res = real(kind, terminal, t_abs_s, ball_id=ball_id)
+            ctx = node._reload_ctx
+            cl = getattr(ctx, 'closing', None)
+            if cl is not None and cl.executor is node._executor:
+                node._executor.attempt_ended = True
+                node._executor.end_code = code
+            return res
+        node._installer = installer
+    return hook
+
+
+@pytest.mark.parametrize('code', [ex.ABORTED_FAULT, ex.LANE_REFUSED])
+def test_a_level_rest_that_ends_with_its_own_code_is_not_a_clean_end(code):
+    trace, node, _client, _clock, log, ends, info = _run_exit(
+        'count', _TILT_DEG, hook=_fault_the_level_rest(code))
+    assert info['after'][-1] == (_REST, False)    # it WAS installed
+    texts = _texts(log)
+    errs = [t for t in texts if t.startswith('HC-LEVEL-ON-END ended')]
+    assert len(errs) == 1 and code in errs[0]
+    assert '/recover, then go_home' in errs[0]
+    assert len(ends) == 1
+    assert not [t for t in texts if t.startswith('human_catch done')]
+    line = [t for t in texts if 'ENDED (%s)' % code in t]
+    assert len(line) == 1
+    assert 'Tilt (4.0 deg' in line[0] and 'ended %s' % code in line[0]
+    assert node._goal_end_code == code            # not a clean end
+    assert node._reload_ctx is None and node._goal_done_event.is_set()
+
+
+@pytest.mark.parametrize('name', ['count', 'cancel_waiting',
+                                  'cancel_mid_catch', 'return_unschedulable',
+                                  'plan_error'])
+def test_no_hold_or_stop_rest_precedes_the_level_rest(name):
+    """`_end_attempt` / `_stop_attempt` / the tick call
+    `_maybe_hold_pending_event` on an END. It acts only on a pending release
+    (`_pending_event_mono`, which every accepted human_catch install clears:
+    a plain CATCH or REST answers ``t_release_mono`` 0.0) or a forced hold
+    (`_force_hold`, armed only by `LANE_REFUSED`, an excluded code). So at
+    every levelled exit nothing is installed between the exit and the level
+    REST: no `trajectory/hold`, no stop REST, and a stale pending event from
+    an earlier goal is cleared by the opening REST."""
+    held = []
+
+    def hook(node):
+        node._pending_event_mono = sn.time.perf_counter() + 100.0  # stale
+        node._hold_cli = SimpleNamespace(
+            wait_for_service=lambda timeout_sec=None: True,
+            call_async=lambda req: held.append(req))
+        node._stop_with_rest = lambda code, executor: held.append(code)
+    trace, node, _c, _clk, _log, _e, info = _run_exit(name, _TILT_DEG,
+                                                      hook=hook)
+    assert held == []
+    assert node._pending_event_mono == 0.0 and node._force_hold is False
+    assert info['after'][-1] == (_REST, False)

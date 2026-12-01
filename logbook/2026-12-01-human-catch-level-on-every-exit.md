@@ -24,4 +24,8 @@ tags: [human-catch, tilt, invariant]
 
 **Tilt 0.** `_hc_close` releases at once, so every exit matches the pre-P4 tree: same calls, end lines, codes and done tick (goldens recorded on the base tree).
 
-**Verification** (2026-12-01): `pytest tests/ros/test_skill_node_human_catch*.py tests/ros/test_skill_node.py tests/motion/test_skills_executor*.py tests/sim/test_night_shift_gate.py tests/sim/test_no_legacy_item_ids.py tests/sim/test_docs_links.py tests/sim/test_logbook_front_matter.py -q -n 4 --dist loadfile`: 1198 passed in 788.7 s. Not run: `./run_tests.sh` (the main session's gate).
+**Review follow-up.** Tilt 0 now returns at the top of `_hc_note_terminal`, so no terminal is recorded and no executor read on the tick path. A level REST installed and then ended with its own code (a fault on the install tick) is no longer a clean end: the code becomes the goal's if the exit's was empty, one `HC-LEVEL-ON-END ended` ERROR is logged and the end line names the Tilt.
+
+**Hold order.** `_end_attempt`, `_stop_attempt` and the tick call `_maybe_hold_pending_event` after an END. It acts only on a pending release or on a forced hold. Every accepted human_catch install clears the pending release (`t_release_mono` 0.0), and only `LANE_REFUSED`, an excluded code, forces a hold. So no hold or stop REST precedes a level REST, and the resume tolerance never applies to it. A test pins this for each levelled exit.
+
+**Verification** (2026-12-01): `pytest tests/ros/test_skill_node_human_catch*.py tests/ros/test_skill_node.py tests/motion/test_skills_executor*.py tests/sim/test_night_shift_gate.py tests/sim/test_no_legacy_item_ids.py tests/sim/test_docs_links.py tests/sim/test_logbook_front_matter.py -q -n 4 --dist loadfile`: 1198 passed in 788.7 s. Same command after the review follow-up (2026-12-01): 1206 passed in 803.1 s. Not run: `./run_tests.sh` (the main session's gate).

@@ -7304,11 +7304,17 @@ class SkillNode(Node):
         return True, ''
 
     @staticmethod
-    def _hc_tilt_note(t, code: str, refused: str = '') -> str:
+    def _hc_tilt_note(t, code: str, refused: str = '', ended: str = '') -> str:
         """The end line's tail naming the Tilt left behind and the remedy."""
         deg = math.degrees(math.hypot(float(t.tilt[0]), float(t.tilt[1])))
         where = (' · the Platform is left at its Tilt (%.1f deg at (%.0f, '
                  '%.0f) mm)' % (deg, t.xy[0], t.xy[1]))
+        if ended:
+            return where + (': the level REST ended %s after its install and '
+                            'may not have levelled it -- %s'
+                            % (ended, '/recover, then go_home'
+                               if ended in ex.CLOSING_EXCLUDED_END_CODES
+                               else 'go_home'))
         if refused:
             return where + ': the level REST was refused (%s) -- go_home' % (
                 refused,)
@@ -7328,7 +7334,11 @@ class SkillNode(Node):
         a CATCH's I-PLAN-9 decay instant, touch-down + REST_TAIL_S +
         REST_FRESH_MARGIN_S - LEAD_S, from the latest of its planned Landing
         and every later Fit in ``fits`` (never un-tilt under a falling
-        Ball). No accepted install leaves the terminal unchanged."""
+        Ball). No accepted install leaves the terminal unchanged. Tilt 0:
+        returns at once, reading nothing from ``executor`` (the terminal
+        stays None; `_hc_close_decide` releases before it would read it)."""
+        if not ctx.policy.tilted:
+            return
         last = None
         for _i, sk, res in executor.results:
             if res.accepted:
@@ -7400,14 +7410,29 @@ class SkillNode(Node):
         if cl.goal_code is not None:
             self._goal_end_code = cl.goal_code
         note = ''
+        what = 'refused'
         if refused:
             if end_code in ex.CLOSING_EXCLUDED_END_CODES:
                 note = self._hc_tilt_note(ctx.terminal, end_code)
             else:
                 note = self._hc_tilt_note(ctx.terminal, cl.code,
                                           refused=refused)
-            self.get_logger().error('HC-LEVEL-ON-END refused (END %s)%s'
-                                    % (cl.code or 'COMPLETED', note))
+        elif end_code:
+            # Installed, then ended with its own code (a fault seen on the
+            # install tick): the Platform may still be at the Tilt. The code
+            # must not vanish behind a clean exit -- it becomes the goal's
+            # when the exit's was empty (first END wins otherwise) -- and the
+            # line names the Tilt and the remedy like a refusal.
+            what = 'ended %s after its install' % (end_code,)
+            if not self._goal_end_code:
+                self._goal_end_code = end_code
+                if cl.report[0] == 'done':
+                    # the end line says ENDED (code), not "done"
+                    cl.report = ('declined', end_code)
+            note = self._hc_tilt_note(ctx.terminal, end_code, ended=end_code)
+        if note:
+            self.get_logger().error('HC-LEVEL-ON-END %s (END %s)%s'
+                                    % (what, cl.code or 'COMPLETED', note))
         self._hc_close(ctx, cl.code, cl.message, level=note)
         return self._hc_with_note(cl.report, note)
 
