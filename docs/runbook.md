@@ -6,7 +6,7 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (20 Items, 770 min)
+## Robot  (22 Items, 810 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
@@ -27,9 +27,11 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | BUG-95 A long REST can be refused SPLICE_TOO_LATE: the fresh decision and the Knot choice use different leads | 35 | level, bb-fed | - | - |
 | FEAT-49 Arm a power capture with the fault trigger on the robot Hand to catch a BUG-57 fault | 60 | armed | - | - |
 | FEAT-50 Live warning when a marker dwells under the Hand | 10 | armed | - | - |
+| FEAT-74 A Cup solver in the tilted frame, so a human Throw can be Caught with the Platform tilted toward the thrower | 30 | level, armed | - | - |
 | IDEA-12 JP-11 Rotating columns: the pair turns a few degrees every Beat | 60 | level, armed, bb-fed | - | - |
 | IDEA-16 JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them | 20 | level, armed | - | - |
 | IDEA-27 Measure the Platform ring at Dwell 0.40 with the IMU | 15 | level, armed, bb-fed | - | - |
+| IDEA-32 Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate | 10 | level, armed | - | - |
 
 ## Bench leg  (1 Item, 30 min)
 
@@ -75,7 +77,6 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 - FEAT-40 [Robot] Install the host hold within one tick of a firmware scheduler STOP so a guard latch becomes a recoverable LANE_REFUSED: no ## Sitting section
 - FEAT-57 [Robot] Archive the SpaceMouse follower under a tag: no ## Sitting section
 - FEAT-64 [Robot] Can-bridge FW 50 exports the per-axis encoder sample age: no ## Sitting section
-- FEAT-74 [Robot] A Cup solver in the tilted frame, so a human Throw can be Caught with the Platform tilted toward the thrower: no ## Sitting section
 - IDEA-13 [Robot] JP-13 Rising and sinking columns: the whole Pattern rides the Platform in z: no ## Sitting section
 - IDEA-14 [Robot] JP-14 Centre and orbit: Ball 1 in a column, Ball 2 on a circle of radius 100 mm: no ## Sitting section
 - IDEA-15 [Robot] JP-15 Over the top: Ball 1 straight up, Ball 2 arcs over it (needs P4): no ## Sitting section
@@ -85,7 +86,6 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 - IDEA-26 [Robot] Platform IMU residue: unflown checks and the unmeasured lever arm: no ## Sitting section
 - IDEA-28 [Robot] Measure QTM's true latency with a physical edge seen by QTM and the bridge: no ## Sitting section
 - IDEA-31 [Robot] The oval on the shared Memory: compile the oval on compile_beats, then fly it on plant jugglebot: no ## Sitting section
-- IDEA-32 [Robot] Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate: no ## Sitting section
 
 ## Questions a Sitting can answer
 
