@@ -693,8 +693,8 @@ AIM_ACROSS_SIGNS = (1, -1)
 #: the full 3-rung walk vs the worst-rung walk (both across signs), launch
 #: Sitting limits: Columns Apex 1.00 Sep. 170 0.0161 / 0.0161; Columns Apex
 #: 1.00 Sep. 120 0.1777 / 0.1777; columns_turned 90 deg Apex 1.00 Sep. 120
-#: 0.1487 / 0.1487; Columns Apex 0.80 Sep. 100 (launch default limits)
-#: -0.2354 / -0.2354 (all within 0.01, i.e. identical).  Cost: 12 solves and
+#: 0.1487 / 0.1487; Columns Apex 0.80 Sep. 100 (the then-default limits,
+#: Leg acceleration 8000) -0.2354 / -0.2354 (all within 0.01 at 8000).  Cost: 12 solves and
 #: ~0.39 s instead of 36 and ~1.2 s on an idle box.  The assumption (the rung
 #: that is worst nominally is worst re-aimed) is a probe result, not a proof:
 #: set True to walk every rung again.  At the 5200 launch default

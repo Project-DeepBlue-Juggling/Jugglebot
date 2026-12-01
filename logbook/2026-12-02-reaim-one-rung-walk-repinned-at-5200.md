@@ -1,15 +1,17 @@
 ---
 title: "The one-rung re-aim walk test is re-pinned at the 5200 launch default with a 0.02 tolerance (BUG-165, TKT-116 option 1)"
-type: test
+type: bugfix
 date: 2026-12-02
 status: complete
 phase: "Night Shift 2026-12-02"
 related_issues: [BUG-165]
-subsystem: skills
+subsystem: [skill-stack]
 files_changed:
   - tests/motion/test_skills_nominate.py
   - ros_ws/src/jugglebot/jugglebot/motion/skills/nominate.py
   - logbook/INDEX.md
+  - map/bug-the-quick-one-rung-catch-re-aim-estimate-disagrees-with-the.md
+  - docs/project-map.md
 ---
 
 # One-rung re-aim walk, re-pinned at the 5200 default

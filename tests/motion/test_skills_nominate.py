@@ -628,8 +628,8 @@ def test_worst_rung_walk_equals_the_full_walk_on_the_probe_cases():
     since 2026-11-29), with a 0.02 tolerance.  At that default the Columns
     Apex 0.80 / Sep. 100 case reads -0.288 one-rung against -0.302 full; both
     are below zero and the figure is display-only, so the 0.014 gap changes
-    no verdict.  The older P4 (600 / 8000) rows stay as a second loop: the
-    cases were first probed there and they still agree within 0.01."""
+    no verdict.  The older P4 (600 / 8000) rows stay as a second loop, the
+    8000 baseline, where the two walks still agree within 0.01."""
     assert nm.AIM_FULL_WALK is False
     live = nm.default_limits()
     # pin which default was judged: a launch-limit change must show up here
