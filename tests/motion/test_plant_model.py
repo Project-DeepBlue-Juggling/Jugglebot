@@ -22,7 +22,7 @@ import sys
 import numpy as np
 import pytest
 
-from jugglebot.motion.skills.plant_model import PlantModel, PlantModelConfig
+from jugglebot.motion.skills.plant_model import LATERAL_RECOVERY_MAX_M, PlantModel, PlantModelConfig
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 CORPUS = os.path.join(REPO, 'temp', 'learn', 'jugglebot', 'memory.csv')
@@ -803,7 +803,8 @@ def test_bug153_a_warm_kind_fed_one_wild_row_is_unchanged():
     """A warm kind: one 300 mm wild row is rejected and the normal rows after it give BIT-IDENTICAL
     parameters to the same rows without the wild one (the next accepted row resets the run, so a
     lone outlier never contributes). Eight consecutive wild rows that disagree with each other
-    (alternating +-300 mm) never recover either."""
+    (alternating +-200 mm: inside the 300 mm recovery cap, so each is a candidate and the rows'
+    disagreement, not the cap, is what keeps each run at one) never recover either."""
     rng = np.random.default_rng(2)
     a = _converged(rng)
     b = copy.deepcopy(a)
@@ -818,20 +819,24 @@ def test_bug153_a_warm_kind_fed_one_wild_row_is_unchanged():
     assert a.n_recovered == 0 and a._lat['free_cup'].run == []
     th = a.raw().copy()
     for i in range(8):
-        assert _carried(a, 0.0, off_y=(0.300, -0.300)[i % 2], kind='free_cup', site_x=0.075) is False
+        assert _carried(a, 0.0, off_y=(0.200, -0.200)[i % 2], kind='free_cup', site_x=0.075) is False
+        assert len(a._lat['free_cup'].run) == 1     # a candidate that restarted the run, not past the cap
     assert a.n_recovered == 0 and np.array_equal(a.raw(), th)
 
 
 def test_bug153_four_agreeing_rejections_then_a_wild_one_reset_the_run():
-    """4 rows at the oval's +179 mm (rejected, agreeing), then a wild row (+450 mm, > 100 mm from
-    the run's mean): no recovery; the run restarts, so it takes 5 MORE agreeing rows, and the 5th
-    of them is the one accepted. An apex-rejected row resets the run the same way."""
-    for wild in (dict(off_x=0.450), dict(off_x=0.179, apex_ratio=1.40)):
+    """4 rows at the oval's +179 mm (rejected, agreeing), then a wild row (-150 mm: inside the
+    300 mm recovery cap and past the lateral gate, so a candidate, but 329 mm from the run's mean):
+    no recovery; the wild row restarts the run as a run of one, so it takes 5 MORE agreeing rows,
+    and the 5th of them is the one accepted. An apex-rejected row resets the run to empty and
+    costs the same 5."""
+    for wild, run_after in ((dict(off_x=-0.150), 1), (dict(off_x=0.179, apex_ratio=1.40), 0)):
         m = _warm_free_cup()
         for _ in range(4):
             assert _carried(m, 0.179) is False
         assert len(m._lat['carried'].run) == 4
         assert _carried(m, **wild) is False
+        assert len(m._lat['carried'].run) == run_after
         assert m.n_recovered == 0
         for _ in range(4):
             assert _carried(m, 0.179) is False
@@ -908,16 +913,24 @@ def test_tkt114_identical_rows_a_metre_off_are_never_recovered():
 
 
 def test_tkt114_the_cap_is_exclusive_and_below_it_recovers():
-    """Rows at 0.29 m (under the 0.300 cap) still recover on the fifth; rows at exactly 0.300 m do not."""
+    """Rows at 0.29 m (under the 0.300 cap) still recover on the fifth; rows whose axis-0 innovation is
+    EXACTLY ``LATERAL_RECOVERY_MAX_M`` do not. The at-the-cap row is built from the innovation itself
+    (command 0 laterally, landing = the kind's own prediction + the cap) and the innovation is checked
+    bit-exact before each row, so the boundary does not rest on how ``0.01 + 0.300 - 0.01`` rounds."""
     m = _warm_free_cup()
     for _ in range(4):
         assert _carried(m, 0.29, off_y=0.0) is False
     assert len(m._lat['carried'].run) == 4
     assert _carried(m, 0.29, off_y=0.0) is True and m.n_recovered == 1
     m = _warm_free_cup()
+    lat = m._lat['carried']
+    px, py = m._phis(CARRIED_SITE, 0)
+    u = np.array([0.0, 0.0, 1.0])
     for _ in range(10):
-        assert _carried(m, 0.300, off_y=0.0) is False
-    assert m.n_recovered == 0 and m._lat['carried'].run == []
+        y = np.array([float(px @ lat.fx.th) + LATERAL_RECOVERY_MAX_M, float(py @ lat.fy.th), 1.08])
+        assert lat.fx.innov(px, y[0] - u[0]) == LATERAL_RECOVERY_MAX_M
+        assert m.observe(u, y, CARRIED_SITE, 0, 'carried') is False
+    assert m.n_recovered == 0 and lat.run == []
 
 
 def test_tkt114_a_row_past_the_cap_resets_an_agreeing_run():
