@@ -41,10 +41,51 @@ steps:
       the Platform briefly shook, leading to a drop 23 - Mid-air collision 24 - Robot
       seemed to freeze for a split-second. Then couldn''t make it to the ball for
       the catch 25 - clean finish'
-    saved_at: '2026-12-02 22:16:38'
-    status: null
+    saved_at: '2026-12-02 22:35:33'
+    status: done
   9:
     comments: ''
     saved_at: '2026-12-02 22:17:24'
     status: done
-verdicts: {}
+  10:
+    comments: ''
+    saved_at: '2026-12-02 22:17:48'
+    status: done
+  11:
+    comments: ''
+    saved_at: '2026-12-02 22:18:00'
+    status: done
+  12:
+    comments: ''
+    saved_at: '2026-12-02 22:18:01'
+    status: done
+  13:
+    comments: ''
+    saved_at: '2026-12-02 22:18:02'
+    status: done
+  14:
+    comments: ''
+    saved_at: '2026-12-02 22:18:03'
+    status: done
+  16:
+    comments: ''
+    saved_at: '2026-12-02 22:36:44'
+    status: done
+  18:
+    comments: ''
+    saved_at: '2026-12-02 22:36:37'
+    status: done
+verdicts:
+  15:
+    FEAT-72:
+      notes: 'Attempts: (20:19 - 20:34) 1 - clean finish 2 - Mid-air collision right
+        near the end 3 - clean finish 4 - clean finish 5 - Ball2 throw was too -ve
+        x 6 - Leg 1 lifted off of base, but restored itself (only after the pattern
+        had ended) 7 - Finished. Was pretty messy, but the pattern survived till the
+        end 8 - Very early mid-air collision 9 - mid-air collision 10 - clean finish
+        11 - clean finish 12 - clean finish 13 - Messy catch 14 - Mid-air collision
+        15 - Mid-air collision 16 - Clean finish 17 - Mid-air collision 18 - Very
+        slight mid-air collision led to Ball2 being uncatchable 19 - Messy catch 20
+        - Messy catch led to crazy throw 21 - Messy catch 22 - clean finish 23 - Mid-air
+        collision 24 - clean finish 25 - Messy catch'
+      saved_at: '2026-12-02 22:35:20'
