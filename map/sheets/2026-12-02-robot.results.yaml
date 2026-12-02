@@ -8,4 +8,43 @@ steps:
     comments: ''
     saved_at: '2026-12-02 21:57:54'
     status: done
+  3:
+    comments: ''
+    saved_at: '2026-12-02 21:58:18'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-02 21:58:33'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-02 21:59:01'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-02 21:59:14'
+    status: done
+  7:
+    comments: ''
+    saved_at: '2026-12-02 21:59:18'
+    status: done
+  8:
+    comments: 'Attempts: 20:00 - 20:15 1 - Mid-air collision 2 - MAX_DEVIATION 3 -
+      Messy catch. Ball jammed under hand. 4 - LANE_REFUSED 5 - clean finish 6 - Looked
+      like a throw was too low and the Platform couldn''t make it underneath in time.
+      Or the throw was too far to +ve x and out of reach 7 - Mid-air collision. Ball
+      jammed under hand 8 - Mid-air collision. Ball jammed under hand (I think?) 9
+      - Messy catch 10 - Unreachable Ball2 throw 11 - Messy catch 12 - Sorry, wasn''t
+      paying enough attention 13 - Bad Ball2 feed 14 - Bad Ball2 feed 15 - Messy catch
+      16 - clean finish 17 - clean finish 18 - clean finish 19 - clean finish 20 -
+      clean finish 21 - Ball2 throw was too far -ve x 22 - Hand jerked out a bit and
+      the Platform briefly shook, leading to a drop 23 - Mid-air collision 24 - Robot
+      seemed to freeze for a split-second. Then couldn''t make it to the ball for
+      the catch 25 - clean finish'
+    saved_at: '2026-12-02 22:16:38'
+    status: null
+  9:
+    comments: ''
+    saved_at: '2026-12-02 22:17:24'
+    status: done
 verdicts: {}
