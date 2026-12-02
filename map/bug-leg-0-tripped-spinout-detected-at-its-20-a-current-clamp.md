@@ -28,14 +28,16 @@ The cause is not determined. Candidates: an external load on the Leg; the Leg-li
 
 What followed worked as designed: the firmware froze Legs 1 to 5 and held the Platform for 33 s, and the orchestrator refused the mixed-case recovery (SPINOUT_DETECTED is not known to keep the position reference, and Leg 0 sagged 0.36 rev against 0.25 rev). Diagnosis and timeline: `logbook/2026-12-01-sitting-debrief.md`.
 
+A comparison of Leg 0's ODrive configuration with its backup JSON is also worth doing (a config reset cured the 2026-08-10 case). It is not a Sitting step yet: it needs USB access to the drive and a command a Session has checked first.
+
 ## Sitting
 
-- setup: none
-- why: Leg 0 dropped out alone at more than twice its normal peak current and the cause is unknown; a mechanical or drive-side cause has to be ruled out before more Columns at this working point.
+- setup: level, armed, bb-fed
+- why: Leg 0 dropped out alone at more than twice its normal peak current and the cause is unknown; a mechanical cause has to be ruled out, and the next Columns flights show whether it comes back.
 - do:
   - Before powering: inspect Leg 0's Base joint and Platform joint by hand for seating, wear and play, and its string and spool for slip or fraying. Check the encoder or magnet mount and turn the motor by hand.
-  - After power-up and Homing, before any rise: compare Leg 0's ODrive configuration with its backup JSON (the per-drive config that `tools/odrive_fleet_reflash.py` records) and note any difference.
+  - Fly the Sitting's fed two-ball Columns Attempts (Sep. 125, Apex 0.95, Dwell 0.27, Throws 21); BUG-160's and FEAT-72's Attempts at these values count. Watch Leg 0.
   - If Leg 0 trips SPINOUT_DETECTED again in flight: support the Platform, press the E-stop button without Ctrl-C, and note the time and what the Leg was doing.
 - pass: the inspection finds a cause that is then fixed, or finds nothing and Leg 0 flies the next Sitting's Columns steps with no SPINOUT_DETECTED and a peak current under 15 A.
-- record: what was found at each joint, the string and the spool; any configuration difference; Leg 0's peak current over the Sitting (the debrief reads it from the bag).
+- record: what was found at each joint, the string and the spool; Leg 0's peak current over the Sitting (the debrief reads it from the bag).
 - minutes: 10
