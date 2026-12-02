@@ -12,7 +12,7 @@ files_changed:
 
 # Sitting sheet: a launch step's tee must append (IDEA-33)
 
-**What.** `mapkit sheet check` (`_check_shell` in `mapkit/sheet.py`) now refuses a tee in a launch step (a step whose text holds the launch command) unless it appends: `-a` in a short-flag cluster (`-ia`, `-ai`, `-i -a`) or `--append`. The tee regex now captures the flags, including long ones; before, `tee --append <path>` would have read `--append` as a relative path. The app's live re-check (`live=True`) skips it, like the other authoring rules, so flown sheets are not bannered.
+**What.** `mapkit sheet check` (`_check_shell` in `mapkit/sheet.py`) now refuses a tee in a launch step (a step whose text holds the launch command) unless it appends: `-a` in a short-flag cluster (`-ia`, `-ai`, `-i -a`) or `--append`. The tee regex now captures the flags, including long ones; before, `tee --append <path>` would have read `--append` as a relative path. The app's live re-check (`live=True`) skips it, like the other authoring rules, so flown sheets are not bannered. The flown sheets under `map/sheets/` keep their `tee -i`, so a by-hand `python -m mapkit sheet check` of one now fails by design; no test or other caller runs that check on them.
 
 **Why.** On 2026-12-02 a fault ended launch 2 of sheet 2026-12-01-robot inside step 15. Repeating the step's `tee -i` command would have overwritten the first launch's log, so the operator invented a name. With `-a` the operator repeats the command as written. `tools/sitting_times.py` and the debrief read each launch's own `launch.log` under the ROS log directory, so no reader changes. The matching sentence in `.claude/commands/sitting-sheet.md` is left for a day Session: the Night Shift cannot edit `.claude/`.
 
