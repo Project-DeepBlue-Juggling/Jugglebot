@@ -310,7 +310,20 @@ def check_sheet(sheet: Dict[str, Any], repo_root: str, live: bool = False) -> Li
 _SOURCE_BASH = re.compile(r"\b(?:source|\.)\s+\S*setup\.bash\b")
 #: ``tee [-flags] <path>``; a relative path breaks when the shell is not where the author assumed
 #: (2026-11-13: ``tee -i ../temp/logs/...`` from the repo root, launches 3 and 4 lost their logs).
-_TEE_PATH = re.compile(r"\btee\b(?:\s+-\w+)*\s+(\S+)")
+#: Group 1 is the flags (short clusters such as ``-ia`` and long ones such as ``--append``), group 2 the path.
+_TEE_PATH = re.compile(r"\btee\b((?:\s+-[-\w]+)*)\s+(\S+)")
+#: A step that launches the stack. Its tee must append (IDEA-33, 2026-12-02: a fault ended launch 2 of sheet
+#: 2026-12-01-robot inside step 15; repeating the step's command would have overwritten the first launch's
+#: log, so the operator invented a name). With ``-a`` a relaunch within the step repeats the command as written.
+_LAUNCH = "ros2 launch"
+
+
+def _tee_appends(flags: str) -> bool:
+    """Whether a tee's flags include append: ``--append`` or ``a`` in a short-flag cluster."""
+    for f in flags.split():
+        if f == "--append" or (not f.startswith("--") and "a" in f[1:]):
+            return True
+    return False
 
 
 def _check_shell(steps: List[Dict[str, Any]]) -> List[str]:
@@ -321,10 +334,13 @@ def _check_shell(steps: List[Dict[str, Any]]) -> List[str]:
             errs.append("step %s: '%s' is bash-only and fails in the operator's zsh; source "
                         "setup.zsh instead" % (st.get("n"), m.group(0)))
         for m in _TEE_PATH.finditer(text):
-            target = m.group(1).strip("\"'")
+            target = m.group(2).strip("\"'")
             if not target.startswith(("/", "~", "$")):
                 errs.append("step %s: tee to the relative path %s depends on the working directory; "
                             "use an absolute path (~/Desktop/Jugglebot/temp/logs/...)" % (st.get("n"), target))
+            if _LAUNCH in text and not _tee_appends(m.group(1)):
+                errs.append("step %s: the launch step's tee to %s overwrites the log on a relaunch within the "
+                            "step; append with tee -ia" % (st.get("n"), target))
     return errs
 
 
