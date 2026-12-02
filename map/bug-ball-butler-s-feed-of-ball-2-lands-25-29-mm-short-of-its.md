@@ -4,7 +4,7 @@ kind: bug
 title: Ball Butler's Feed of Ball 2 lands 25-29 mm short of its announced landing in Columns
 status: in_progress
 created: '2026-11-28'
-updated: '2026-12-01T23:26:28Z'
+updated: '2026-12-02T21:30:56Z'
 owners: []
 priority: high
 effort: s
@@ -20,6 +20,7 @@ links:
 - logbook/2026-11-30-sitting-debrief.md
 - logbook/2026-11-30-bb-aim-learner.md
 - logbook/2026-12-01-sitting-debrief.md
+- logbook/2026-12-02-sitting-debrief.md
 parent: learner-generalisation
 filed_by: claude
 night_skip: sitting
@@ -100,6 +101,13 @@ Ball Butler's Feed of Ball 2 in Columns lands about 25 to 29 mm short of the poi
   - (sheet 2026-12-01-robot, step 8) [derived: Launch 1 (~/.ros/log/2026-12-02-08-26-37-618471-jetson-2010444/launch.log): Ball 2 Feed from the 4th Feed on, n=17, median |dx| 7.0 mm (radial median 13.5 mm, max 28) by the aim learner lines (Tracker Fit against the announced Site: a proxy, the bag sample at the Catch plane was not taken); no cap or OUTLIER WARN in 60 Feeds over the three launches;
   - correction moved (-14,+15) to (+2,+10) mm. Loss clause undecided: by the log 0 of the first 8 Attempts ended at Ball 2 Feed; the operator notes call Attempt 5 messy and Attempt 6 a Feed that hit the Platform (both Feeds landed 12 mm from the announcement), which would be 2 of 8.]
 
+## Sitting result (2026-12-02)
+
+- verdict: inconclusive
+- notes (split into bullets):
+  - (sheet 2026-12-02-robot, step 8) [derived: ~/.ros/log/2026-12-02-21-58-04-828329-jetson-2867322/launch.log: median |dx| from Feed 4 on is 8.1 mm from the executor Fit against the schedule Site (log), 11.3 mm from the raw bag fit against Ball Butler announced aim, 10.5 mm on the Ball Butler learner line; no bag-against-Site measure exists.
+  - 2 or 3 of 25 Attempts lost to Ball 2 Feed (Attempts 12-14 in a row). Launch 2: 6.3 mm, 0 lost.]
+
 ## Progress
 
 - 2026-11-28: The BUG-161 re-aim fix is on main, so at the default 10 mm authority the Cup now moves to the clamp edge on a short Feed. Judge the trim on the Feed's dx against the Site, which the fix does not change; read the lost-Feed count with that in mind.
@@ -112,3 +120,4 @@ Ball Butler's Feed of Ball 2 in Columns lands about 25 to 29 mm short of the poi
 - 2026-12-01: Owner confirmed 2026-12-01: the aim learner's 40 mm cap, and the reset of the correction to zero after three outliers in a row. Next: the no-motion rehearsal and a flown pass at the next Sitting.
 - 2026-12-02: Sitting 2026-12-01 (flown 12-02), aim learner's first flight, inconclusive: Ball 2's Feed from the fourth Feed on landed a median 7.0 mm in |dx| from the announced Site (radial 13.5 mm, n=17; 19.5 to 38 mm on 11-30), no cap or OUTLIER WARN in 60 Feeds. The figure is the learner's own Fit, not a bag sample at the Catch plane.
 - 2026-12-02: Loss clause undecided (same Sitting): the notes call Attempt 5's Feed messy and say Attempt 6's hit the Platform, yet both landed 12 mm from the announcement, so Ball Butler's aim is not shown as their cause. Still needs the bag measurement at the Catch plane, and why a Feed 12 mm from its Site is lost at the Catch.
+- 2026-12-03: Flown at the Sitting of 2026-12-02, verdict unresolved: median Feed offset from Feed 4 on is 8.1 mm by the executor Fit against the Site (log) and 11.3 mm by the raw bag against Ball Butler's aim; a bag-against-Site measure does not exist. 2 or 3 of 25 Attempts lost to Ball 2's Feed, Attempts 12 to 14 in a row; launch 2: 6.3 mm, none lost.

@@ -4,7 +4,7 @@ kind: bug
 title: Hand stalls at the 70 A clamp mid-dive, probably on a Ball under the Cup, and the next launch comes up slow
 status: inbox
 created: '2026-11-07'
-updated: '2026-12-01T23:24:29Z'
+updated: '2026-12-02T21:31:21Z'
 owners: []
 priority: medium
 effort: m
@@ -19,6 +19,7 @@ links:
 - logbook/2026-11-18-sitting-debrief.md
 - logbook/2026-11-20-sitting-debrief.md
 - logbook/2026-11-30-sitting-debrief.md
+- logbook/2026-12-02-sitting-debrief.md
 filed_by: jugglebot-b1
 night_skip: sitting
 night_skip_on: '2026-12-03'
@@ -60,3 +61,4 @@ Sources: `~/.ros/log/2026-11-07-16-15-21-645789-jetson-2503132/launch.log`, `tem
 - 2026-11-29: 2026-11-28 evening: second trapped-Ball Hand stall of the day, 19:49:56.776-.873, Hand at 1.64 rev against a command of 0.07, peak 69.8 A, trapped marker coincides at (-33, 40, -2) mm, Ball 107 (step 9 Attempt 6; first was 12:35:40, 67.2 A)
 - 2026-11-30: Sitting of 2026-11-30: two Hand stalls coincide with a trapped marker (tools/trapped_ball_finder.py): 20:09:24 at 71.5 A (Ball 283, turned Columns 45 deg) and 20:20:44 at 68.3 A (Ball 453, rotating Columns 20 deg). Both followed an inward miss of Ball 2 and cleared by themselves.
 - 2026-12-02: Sitting of 2026-12-01 (flown 2026-12-02): trapped-Ball scan of the three bags found no marker under the Hand; at the four Hand SPINOUT events it reads cannot see, and the Hand's telemetry shows no stall during the dive. No evidence either way for this Item.
+- 2026-12-03: Sitting of 2026-12-02: the trapped-Ball scan confirms a marker under the Hand at three 70 A Hand stalls in Columns (launch 1 Attempts 3 and 7, launch 2 Attempt 6) and the human_catch unit finds the same at both Hand jams of launch 3 (Catches with a Fit error of 77 and 62 mm).

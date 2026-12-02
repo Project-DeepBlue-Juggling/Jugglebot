@@ -2,9 +2,9 @@
 id: BUG-174
 kind: bug
 title: Leg 0 tripped SPINOUT_DETECTED at its 20 A current clamp during a Columns Catch
-status: inbox
+status: in_progress
 created: '2026-12-02'
-updated: '2026-12-01T23:31:27Z'
+updated: '2026-12-02T21:32:04Z'
 owners: []
 priority: high
 effort: s
@@ -17,6 +17,7 @@ blocked_by: []
 links:
 - logbook/2026-12-01-sitting-debrief.md
 - bug-a-catch-re-aim-that-passes-every-leg-limit-can-lift-a-leg
+- logbook/2026-12-02-sitting-debrief.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-12-03'
@@ -36,11 +37,26 @@ A comparison of Leg 0's ODrive configuration with its backup JSON is also worth 
 ## Sitting
 
 - setup: level, armed, bb-fed
-- why: Leg 0 dropped out alone at more than twice its normal peak current and the cause is unknown; a mechanical cause has to be ruled out, and the next Columns flights show whether it comes back.
+- why: Leg 0 dropped out twice on 2026-12-02 with its position reading frozen mid-move before the current rose, so its encoder is the leading suspect (slipping on the shaft, or its cable or connector dropping out). Flying before the cause is found risks the machine.
 - do:
-  - Before powering: inspect Leg 0's Base joint and Platform joint by hand for seating, wear and play, and its string and spool for slip or fraying. Check the encoder or magnet mount and turn the motor by hand.
-  - Fly the Sitting's fed two-ball Columns Attempts (Sep. 125, Apex 0.95, Dwell 0.27, Throws 21); BUG-160's and FEAT-72's Attempts at these values count. Watch Leg 0.
-  - If Leg 0 trips SPINOUT_DETECTED again in flight: support the Platform, press the E-stop button without Ctrl-C, and note the time and what the Leg was doing.
-- pass: the inspection finds a cause that is then fixed, or finds nothing and Leg 0 flies the next Sitting's Columns steps with no SPINOUT_DETECTED and a peak current under 15 A.
-- record: what was found at each joint, the string and the spool; Leg 0's peak current over the Sitting (the debrief reads it from the bag).
-- minutes: 10
+  - Before powering: check that Leg 0's motor encoder is screwed tight and cannot rotate on its mount, and that its sleeve or coupling to the motor shaft is seated. Put a paint line across the coupling and the shaft so a later slip shows.
+  - Before powering: check the encoder cable and its connectors at the encoder and at the ODrive for seating, damaged pins and pinching, and that the cable runs away from the motor phase leads.
+  - With the drive logic powered and the axis Idle, turn Leg 0's motor by hand with its position estimate on screen in the ODrive GUI, and wiggle the encoder cable at both ends. Do the same on Leg 1 to compare.
+  - Write down Leg 0's commutation index offset as the ODrive GUI shows it now, after the recalibration of 2026-12-02.
+  - Only if a cause was found and fixed, or all four checks found nothing: fly the Sitting's fed two-ball Columns Attempts (Sep. 125, Apex 0.95, Dwell 0.27, Throws 21) and watch Leg 0.
+  - If Leg 0 drops out again: support the Platform, press the E-stop button without Ctrl-C, do not use clear_errors on it, and note the time and what the Leg was doing. Re-home after the power cycle.
+- pass: a cause is found at the encoder, its coupling or its cable and is fixed, and Leg 0 then flies the Sitting's Columns Attempts with no drive fault.
+- record: what was found at the encoder mount, the coupling and each connector; whether the estimate froze or jumped when turned by hand or when the cable was wiggled; the index offset; the paint line's state after the flights.
+- minutes: 20
+
+## Sitting result (2026-12-02)
+
+- verdict: fail
+- notes (split into bullets):
+  - (sheet 2026-12-02-robot, step 8) [derived: bag ~/Desktop/rosbags/2026-12-02_21-58-05: Leg 0 peak 10.1 A measured in launch 1 Columns (other Legs 14.1, 14.2, 9.5, 8.7, 8.8 A), no SPINOUT_DETECTED; step 2 inspection marked done with no comment.
+  - Pass on the wording only: Leg 0 faulted again in launch 3 (~/.ros/log/2026-12-02-22-36-49-593560-jetson-3313562/launch.log line 5176, CURRENT_LIMIT_VIOLATION then SPINOUT_DETECTED) with the same estimate-freeze signature. The owner flipped pass to fail at the debrief: the Item stays open on the encoder diagnosis.]
+
+## Progress
+
+- 2026-12-03: Failed at the Sitting of 2026-12-02: Columns flew clean (Leg 0 peak 10.1 A) but Leg 0 faulted again in launch 3, CURRENT_LIMIT_VIOLATION then SPINOUT_DETECTED. In both events of the day its position estimate froze mid-move at 3.2 to 3.7 rev/s before the current rose.
+- 2026-12-03: Launch 3 numbers: 34.1 A measured against a 20 A setpoint, bus steady at 45.3 V, Leg 0 the least-loaded Leg at that Tilt. External-load hypothesis withdrawn; leading cause the encoder losing track (slip or cable). Sitting section rewritten to encoder checks before powering; FEAT-76 covers the Stow after such a fault.

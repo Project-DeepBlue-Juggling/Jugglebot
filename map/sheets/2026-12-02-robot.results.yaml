@@ -1,3 +1,140 @@
+closed:
+  at: 2026-12-03 08:29
+  items:
+  - BUG-160
+  - BUG-163
+  - BUG-170
+  - BUG-174
+  - BUG-78
+  - FEAT-72
+  - FEAT-74
+  - IDEA-16
+  - IDEA-32
+confirmed:
+  at: 2026-12-03 08:29
+  changed:
+  - BUG-163
+  - BUG-170
+  - BUG-174
+derived:
+  8:
+    BUG-160:
+      by: sitting-debrief 2026-12-02
+      criterion: from the fourth Feed of the launch on, median |dx| of Ball 2's Feed
+        at the Catch plane, measured from the bag against the schedule Site (not against
+        the Cup, which follows the ball), is 10 mm or less, and no more than 1 of
+        8 Attempts is lost to Ball 2's Feed.
+      evidence: '~/.ros/log/2026-12-02-21-58-04-828329-jetson-2867322/launch.log:
+        median |dx| from Feed 4 on is 8.1 mm from the executor Fit against the schedule
+        Site (log), 11.3 mm from the raw bag fit against Ball Butler announced aim,
+        10.5 mm on the Ball Butler learner line; no bag-against-Site measure exists.
+        2 or 3 of 25 Attempts lost to Ball 2 Feed (Attempts 12-14 in a row). Launch
+        2: 6.3 mm, 0 lost.'
+      verdict: inconclusive
+    BUG-163:
+      by: sitting-debrief 2026-12-02
+      criterion: no planned Leg acceleration above 5200 mm/s^2 at any installed Catch
+        (read from the launch log) and no Leg base joint moves.
+      evidence: '~/.ros/log/2026-12-02-21-58-04-828329-jetson-2867322/launch.log:
+        no installed Catch planned above 5200 mm/s^2 (max 5023, 96.6 %); the owner
+        notes say nothing about Leg Base joints for launch 1. Context ~/.ros/log/2026-12-02-22-17-40-741582-jetson-2923430/launch.log:
+        Leg 1 lifted off its Base in Attempt 6 (owner note), where a re-aim install
+        reached 5034 mm/s^2 (96.8 %). The owner confirmed no Base joint moved in launch
+        1 and flipped inconclusive to fail on the launch 2 lift: a re-aim under the
+        limit lifted a Leg.'
+      verdict: fail
+    BUG-170:
+      by: sitting-debrief 2026-12-02
+      criterion: the 6 Attempts are flown, none ends NO_ADMISSIBLE_COMMAND with leg
+        acceleration named as the binding quantity, and no install in them is refused
+        LIMIT_ACC (both read from the launch log at the debrief).
+      evidence: '~/.ros/log/2026-12-02-21-58-04-828329-jetson-2867322/launch.log:
+        25 Attempts, 0 NO_ADMISSIBLE_COMMAND ends, 0 check refusals, but 15 installs
+        refused LIMIT_ACC (16 in launch 2), all 31 Catch re-aims or bumps and none
+        a first install of an admitted command. Fail on the wording only: the criterion
+        says no install refused LIMIT_ACC. Highest admitted planned Leg acceleration
+        about 4760 mm/s^2; at least 3 commands admitted in the 4680-4888 band. The
+        owner flipped fail to pass at the debrief: the re-aim refusals are the older
+        class the margin does not touch.'
+      verdict: pass
+    BUG-174:
+      by: sitting-debrief 2026-12-02
+      criterion: the inspection finds a cause that is then fixed, or finds nothing
+        and Leg 0 flies the next Sitting's Columns steps with no SPINOUT_DETECTED
+        and a peak current under 15 A.
+      evidence: 'bag ~/Desktop/rosbags/2026-12-02_21-58-05: Leg 0 peak 10.1 A measured
+        in launch 1 Columns (other Legs 14.1, 14.2, 9.5, 8.7, 8.8 A), no SPINOUT_DETECTED;
+        step 2 inspection marked done with no comment. Pass on the wording only: Leg
+        0 faulted again in launch 3 (~/.ros/log/2026-12-02-22-36-49-593560-jetson-3313562/launch.log
+        line 5176, CURRENT_LIMIT_VIOLATION then SPINOUT_DETECTED) with the same estimate-freeze
+        signature. The owner flipped pass to fail at the debrief: the Item stays open
+        on the encoder diagnosis.'
+      verdict: fail
+    BUG-78:
+      by: sitting-debrief 2026-12-02
+      criterion: 'no Leg base joint moves and no Attempt ends on a Leg guard latch;
+        the debrief reads the realized Leg acceleration per Catch (bar: no planned
+        Leg acceleration above 5200 mm/s^2 per installed Catch) and the Platform tilt
+        (none more than 3.5 deg above the planned receive hold, the angle the launch
+        log prints as `hold tilt N deg`; reworded 2026-11-30, because the bare 3.5
+        deg bar fails by design under the 10 deg hold).'
+      evidence: '~/.ros/log/2026-12-02-21-58-04-828329-jetson-2867322/launch.log:
+        no installed Catch planned above 5200 mm/s^2 (max 5023); Platform tilt against
+        the receive hold not read (no bag tool); the owner confirmed at the debrief
+        that no Leg Base joint moved in launch 1; 2 Attempts ended LANE_REFUSED on
+        a guard latch with the Hand first to cross (lines 1645, 2375), no Leg latch.'
+      verdict: inconclusive
+  15:
+    FEAT-72:
+      by: sitting-debrief 2026-12-02
+      criterion: in arm B no `forwarder loop stall` line reports a gap above 25 ms,
+        and no firmware STOP inside an Attempt follows a forwarder gap; arm A records
+        at least one `setpoint loop stall` line above 30 ms with a stack dump under
+        temp/logs, or the comparison is inconclusive and arm A is flown longer.
+      evidence: '~/.ros/log/2026-12-02-22-17-40-741582-jetson-2923430/launch.log:
+        one forwarder loop stall line, 21.7 ms, no firmware STOP after it; ~/.ros/log/2026-12-02-21-58-04-828329-jetson-2867322/launch.log:
+        39 setpoint loop stalls above 30 ms with stack dumps under temp/logs. Arm
+        A 2 LANE_REFUSED in 26 Attempts, arm B 0 in 25 (not significant). fwd latency
+        last armed sample min 3.1, p50 3.6, max 5.9 ms; run max 31.8 ms.'
+      verdict: pass
+  21:
+    IDEA-16:
+      by: sitting-debrief 2026-12-02
+      criterion: 'the goal''s result line reads "human_catch result: C of 15 human
+        Throws caught" with C at least 10, and the debrief''s replay of the bag finds
+        no Catch planned on a phantom.'
+      evidence: '~/.ros/log/2026-12-02-22-36-49-593560-jetson-3313562/launch.log line
+        1467: 5 of 15 human Throws caught, 6 missed, 4 not confirmed; the criterion
+        needs 10. The 4 unplanned Throws were out of reach (outside the 150 mm box);
+        the 6 misses were aimed within 10 mm of the last Fit. Phantom replay of the
+        bag not run; the log shows no Catch planned on a phantom.'
+      verdict: fail
+  22:
+    IDEA-32:
+      by: sitting-debrief 2026-12-02
+      criterion: 'both goals end by themselves and both result lines are recorded.
+        A data row: the debrief compares Catches, bounce-outs and peak Leg jerk between
+        the two arms.'
+      evidence: '~/.ros/log/2026-12-02-22-36-49-593560-jetson-3313562/launch.log:
+        the Banking-off arm was three goals (lines 1785, 2431, 2828); two ended ABORTED_FAULT
+        on Hand jams (2493, 3028), so they did not end by themselves. Banking full
+        5 of 15 Throws caught (5 of 11 flown Catches); Banking off 3 of 21 (3 of 10
+        flown). One LIMIT_JERK re-aim refusal (234910) in the full goal, none in the
+        off goals.'
+      verdict: data
+  25:
+    FEAT-74:
+      by: sitting-debrief 2026-12-02
+      criterion: every tilted goal ends with the Platform Level (Mocap Platform tilt
+        under 0.5 deg within 2 s of the end line, and the level REST's install in
+        the log), no TILT_NOT_HONOURED line, and the 4 deg goal's Catches are at least
+        the level goal's.
+      evidence: '~/.ros/log/2026-12-02-22-36-49-593560-jetson-3313562/launch.log line
+        5191: the 4 deg goal ended ABORTED_FAULT with the Platform left at its Tilt
+        (Leg 0 CURRENT_LIMIT_VIOLATION, line 5176); 2 of 4 caught there, below the
+        level goal 5. TILT_NOT_HONOURED count 0. REFUSED_TILT_PIN refused 7 of 10,
+        6 of 6 and 9 of 15 Throws in three tilted goals.'
+      verdict: fail
 schema: 2
 steps:
   1:

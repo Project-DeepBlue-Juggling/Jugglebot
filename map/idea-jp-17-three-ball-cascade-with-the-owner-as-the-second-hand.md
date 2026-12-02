@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-01T23:24:41Z'
+updated: '2026-12-02T21:31:02Z'
 owners: []
 priority: medium
 effort: xl
@@ -21,6 +21,7 @@ links:
 - logbook/2026-11-30-sitting-debrief.md
 - logbook/2026-11-30-human-catch-fit-and-pretilt.md
 - logbook/2026-11-30-human-catch-reaim-rule.md
+- logbook/2026-12-02-sitting-debrief.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 night_skip: sitting
 night_skip_on: '2026-12-03'
@@ -154,6 +155,13 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - verdict: inconclusive
 - notes: (sheet 2026-12-01-robot, step 35) [derived: Not flown: the Sitting stopped after launch 2 (step 16); steps 17 to 42 were not reached, so there is no evidence either way.]
 
+## Sitting result (2026-12-02)
+
+- verdict: fail
+- notes (split into bullets):
+  - Only 5 of 15 throws caught: 6 missed, 4 not confirmed (cup history blind or the Attempt ended first); not counted as Feeds' (sheet 2026-12-02-robot, step 21) [derived: ~/.ros/log/2026-12-02-22-36-49-593560-jetson-3313562/launch.log line 1467: 5 of 15 human Throws caught, 6 missed, 4 not confirmed; the criterion needs 10.
+  - The 4 unplanned Throws were out of reach (outside the 150 mm box); the 6 misses were aimed within 10 mm of the last Fit. Phantom replay of the bag not run; the log shows no Catch planned on a phantom.]
+
 ## Progress
 
 - 2026-11-03: Human-throw bench landed: two human-only Sittings scored, owner decisions recorded, data Sitting section written (detail below)
@@ -182,3 +190,4 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-01: (built 2026-12-01) constant-attitude Catch in the planner and sim gate only; no pre-tilt reaches the node (FEAT-74 holds the solver that would make a tilt free). The live Leg acceleration limit on 2026-11-30 was 5200 mm/s^2.
 - 2026-12-01: Owner confirmed 2026-12-01: 0.49 s as the starting minimum re-aim lead; revisit from the HUMAN-CATCH-LOB lines after the next human Throw run.
 - 2026-12-02: Not flown at the Sitting of 2026-12-01 (flown 2026-12-02): the Sitting stopped after launch 2, before the Human Catch steps. Verdict unresolved; stays for the next sheet.
+- 2026-12-03: Failed at the Sitting of 2026-12-02: 5 of 15 human Throws caught. 4 were out of reach (outside the 150 mm box); 6 were aimed within 10 mm of the last Fit and the ball was not kept.
