@@ -44,7 +44,7 @@ Before using or reading one of these words, read its entry in `GLOSSARY.md`.
 **States and poses**: Idle, Closed-loop, Homing, Stow, Active, Active pose, Park, Armed, Tilt, Level, Tilt map, Banking
 **Safety**: Guard, Soft E-stop, E-stop button, Watchdog, Fault
 **Juggling**: Throw, Feed, Catch, Site, Landing, Apex, Dwell, Beat (β), Pattern, Columns
-**Skills and motion**: Skill, REST, Schedule, Segment, Knot, Splice, Admissible box, Feasibility gate, Sitting limits, Braking knot, Carry, Capture move, Catch plane, Hop, Oval, Ball 1, Ball 2, Handoff lead, Fresh-origin
+**Skills and motion**: Skill, REST, Schedule, Segment, Knot, Splice, Admissible box, Feasibility gate, Sitting limits, Braking knot, Carry, Capture move, Catch plane, Hop, Empty start, Holding start, Oval, Ball 1, Ball 2, Handoff lead, Fresh-origin
 **Ball tracking**: Mocap, Tracker, Fit
 **Learning**: Learner, Memory
 **Tooling**: Emit gap
