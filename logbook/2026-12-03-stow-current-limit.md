@@ -1,5 +1,5 @@
 ---
-title: "FEAT-76: every return to Stow runs each Leg under an 8 A current limit (I-FW-23), restored on every exit; built on a held branch, not flashed"
+title: "FEAT-76: every return to Stow runs each Leg under an 8 A current limit (I-FW-23), restored on every exit; ships as can-bridge FW 55"
 type: feature
 date: 2026-12-03
 status: in-progress
@@ -35,7 +35,7 @@ helpers live in `leg_stow_gate.cpp`, beside the descent monitor that already own
 
 **Not changed:** when a Stow happens, which Legs a recovery re-engages (the owner declined that change
 2026-12-02), the Hand, the drive's own trips. No wire change: Set_Limits is the frame Homing already sends.
-FW_VERSION is deliberately left at 53 on this branch (see Sequencing).
+The Stow limit ships in FW 55 (FW_VERSION 55, `EXPECTED_BRIDGE_FW_VERSION` 55, PROTOCOL stays 14); the owner confirmed the 8 A value on 2026-12-03 (see Sequencing).
 
 ## Discussion
 
@@ -82,11 +82,11 @@ position-error trip at the stop (the ODrive has none in TRAP_TRAJ; the timeout a
 
 ## Sequencing
 
-The peer branch `offline/stall-fw54-int` takes FW 54, PROTOCOL 15 and I-FW-20..22. This branch needs no
-PROTOCOL change and takes **FW 55 and I-FW-23**: rebase onto FW 54 once it merges, then bump FW_VERSION to
-55 and the host's expected version in the same commit, and flash. Textual conflicts to expect:
-`canbridge_config.h` (the bump only), the INVARIANTS.md rows after I-FW-19, the generated
-`hardware_config.h`/`.py` (regenerate), `logbook/INDEX.md` (regenerate).
+FW 54 is the name of another, unlanded body of work (`offline/stall-fw54-int`: stream-delivery contract, PROTOCOL 15,
+I-FW-20..22, awaiting bench validation). The number 54 is left to it by name; this change ships first as **FW 55**,
+PROTOCOL unchanged (14), I-FW-23. The owner confirmed 8 A and authorised the flash on 2026-12-03. When the FW 54 branch
+lands it rebases onto this: expect textual conflicts in `canbridge_config.h` (the version and its history line),
+`rpc_args.py` (the expected version), the INVARIANTS.md rows and `logbook/INDEX.md` (regenerate).
 
 ## Verification
 

@@ -24,19 +24,18 @@ clear_errors treated its reference as kept, re-engaged it, and the Platform went
 
 The owner liked that the Platform could Stow and wants that kept, with the return-to-Stow move limited in current per Leg, as Homing is, so a Leg whose reference is wrong meets its end stop gently.
 
-## Built, held on a branch (2026-12-03)
+## Built, ships as FW 55 (2026-12-03)
 
-Branch `offline/feat76-stow-current-limit`: every return to Stow runs each Leg under an 8 A limit (`stow_leg_curr_limit_a`, the owner's number to set), sent with the same ODrive limits frame Homing uses. The 20 A flight limit is put back at every end of the descent and at every Activate. Invariant I-FW-23.
+Branch `offline/feat76-fw55`: every return to Stow runs each Leg under an 8 A limit (`stow_leg_curr_limit_a`, 8 A confirmed by the owner 2026-12-03), sent with the same ODrive limits frame Homing uses. The 20 A flight limit is put back at every end of the descent and at every Activate. Invariant I-FW-23.
 
-It is firmware, so it needs a flash. It is built on FW 53 without a version bump and must go on after the FW 54 work of another Session, as FW 55. Healthy Stows peaked at 4.4 A over nine descents on 2026-12-02; the static hold is at most 2.6 A.
+It is firmware, so it needs a flash: can-bridge FW 55 (54 is left by name to the unlanded stream-delivery firmware). Healthy Stows peaked at 4.4 A over nine descents on 2026-12-02; the static hold is at most 2.6 A.
 
 ## Sitting
 
 - setup: level, tilt, armed
-- branch: offline/feat76-stow-current-limit
 - why: A Stow limit set too low would let the Platform sag, and one that is not put back would starve the next flight; only powered Stows show the margin and the restore.
 - do:
-  - Only after a Session has rebased the branch, bumped the firmware version, flashed it and confirmed the version on the bridge. Activate, then Stow from the Active pose.
+  - The launch log must show the bridge at FW 55. Activate, then Stow from the Active pose.
   - Activate, Tilt the Platform to the largest Tilt flown that day with a ball in the Cup, then Stow.
   - Activate and press the Soft E-stop in the GUI while the Platform is still rising, and let it return to Stow.
   - Activate and fly one short fed Columns goal.
@@ -47,3 +46,4 @@ It is firmware, so it needs a flash. It is built on FW 53 without a version bump
 ## Progress
 
 - 2026-12-03: Built 2026-12-03 on offline/feat76-stow-current-limit (I-FW-23, 8 A proposed). Held: needs the 8 A number confirmed by the owner, a rebase onto FW 54, a flash as FW 55 and its Sitting check.
+- 2026-12-03: The owner confirmed 8 A and authorised the flash. Prepared as can-bridge FW 55 on offline/feat76-fw55 (54 is left to the unlanded stream-delivery firmware); the Sitting check waits on the flash and a launch log showing the bridge at FW 55.

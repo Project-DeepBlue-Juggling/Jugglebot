@@ -861,7 +861,7 @@ jugglebot_operational:
   target_reached_vel_tol_rps: 0.1        # Velocity tolerance for target-reached check {rev/s}
   gentle_move_vel_limit_rps: 2.5         # Velocity limit during gentle moves {rev/s}
   stow_leg_curr_limit_a: 8.0             # Per-Leg ODrive current limit during every return-to-Stow descent {A}
-                                         # (FEAT-76, I-FW-23; OWNER DECISION, proposed 2026-12-03). The can-bridge
+                                         # (FEAT-76, I-FW-23; OWNER DECISION, 8 A confirmed 2026-12-03). The can-bridge
                                          # puts it on the wire (Set_Limits, as Homing does) just before a Leg's Stow
                                          # target and restores the flight limit (leg_curr_limit_a, or the live
                                          # SET_VEL_CURR_LIMITS override) at every end of the descent. 8 A = Homing's
