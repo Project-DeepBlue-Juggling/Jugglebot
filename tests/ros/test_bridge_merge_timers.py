@@ -1,4 +1,4 @@
-"""FEAT-72 arm D: ``bridge_merge_timers`` (default OFF) on teensy_bridge_node.
+"""FEAT-72 arm D: ``bridge_merge_timers`` (node default OFF, launch default ON since 2026-12-02) on teensy_bridge_node.
 
 Off, the node must create exactly the timers it created before the switch existed, in the same
 order (pinned literally below). On, the static default-group timers are merged per period by
@@ -379,7 +379,7 @@ def test_both_modes_publish_identical_messages(monkeypatch):
 
 # ── launch plumbing ────────────────────────────────────────────
 
-def test_launch_exposes_the_switch_default_false_bridge_only():
+def test_launch_exposes_the_switch_default_true_bridge_only():
     src = LAUNCH.read_text(encoding='utf-8')
     tree = ast.parse(src)
     defaults = {}
@@ -389,7 +389,8 @@ def test_launch_exposes_the_switch_default_false_bridge_only():
             for k in c.keywords:
                 if k.arg == 'default_value' and isinstance(k.value, ast.Constant):
                     defaults[c.args[0].value] = k.value.value
-    assert defaults['bridge_merge_timers'] == 'false'
+    # ON at launch since 2026-12-02 (owner); bridge_merge_timers:=false turns it off
+    assert defaults['bridge_merge_timers'] == 'true'
     assert src.count("'bridge_merge_timers': PythonExpression(") == 1
     assert '["\'", bridge_merge_timers, "\' == \'true\'"]' in src
     assert 'bridge_merge_timers_arg,' in src

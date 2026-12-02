@@ -2211,7 +2211,7 @@ class TeensyBridgeNode(Node):
         self._hand_fb_watch = HandFeedbackWatch()
         self._hfw_last_frames = None
         self._hand_capture_start(self.get_parameter('hand_capture_dir').value)
-        # FEAT-72 arm D (BUG-58), default OFF: true -> the static default-group
+        # FEAT-72 arm D (BUG-58), node default OFF, launch default ON since 2026-12-02: true -> the static default-group
         # timers (every _default_group_timer call below) are merged per period
         # into one executor timer each, built once after the last of them
         # (jugglebot.timer_merge). Off: _default_group_timer is create_timer.
@@ -3036,7 +3036,7 @@ class TeensyBridgeNode(Node):
     def _default_group_timer(self, period_s, callback):
         """A static timer in the node's default callback group (FEAT-72 arm D).
 
-        Switch off (``bridge_merge_timers`` false, the default): exactly
+        Switch off (``bridge_merge_timers`` false, the node default; the launch default is true since 2026-12-02): exactly
         ``self.create_timer(period_s, callback)``, today's call. Switch on: the
         callback is registered with the :class:`~jugglebot.timer_merge.TimerMerge`
         and created by :meth:`_build_merged_timers`. Only for timers created once in
