@@ -26,3 +26,14 @@ At the Sitting of 2026-12-02 the Hand tripped SPINOUT_DETECTED four times, each 
 SPINOUT_DETECTED does not clear the Hand's homed flag, so nothing forces the re-home. A Hand that has struck its top stop under a hard brake is the case where the position reference is most in doubt (BUG-57's slip candidate; BUG-125 lost five turns after an impact). BUG-122 (complete) clears the flag for MISSING_ESTIMATE and the E-stop button, not for this.
 
 Proposed: after a Hand SPINOUT_DETECTED the FAULT exit clears the Hand's homed flag, or routes through Homing, as it does for a lost reference. This changes the recovery path, so it wants the owner's yes. No harm showed on 2026-12-02: the Hand parked at -0.01 rev and the next Attempt completed 20/20.
+
+## Options (2026-12-03)
+
+`is_homed` is one flag for the robot, so clearing it means a full seven-axis Homing, not a Hand-only one. The clear already exists: `reference_loss.py` turns a rising MISSING_ESTIMATE or INITIALIZING bit into one clear of `is_homed` (BUG-122), and its docstring excludes SPINOUT_DETECTED on purpose, because the 2026-11-20 SPINOUT kept position continuity.
+
+1. Treat a Hand (axis 6) SPINOUT_DETECTED as a reference loss in `reference_loss.py`: the bridge clears `is_homed` and the FAULT exit goes through Homing. Legs unchanged. About s effort, offline-testable.
+2. As 1, but only when the Hand was past its 10.501 rev clip at the trip (it struck the top stop). Spares a Homing for a SPINOUT elsewhere, at the cost of trusting the position read at the trip.
+3. No code: the Sitting sheet and runbook tell the operator to home again after any Hand SPINOUT_DETECTED, as they did 3 of 4 times on 2026-12-02.
+4. Leave it as it is: both observed cases (2026-11-20 and 2026-12-02's fourth) kept the reference.
+
+Recommendation: 1. The cost is one Homing, which the operator chose anyway three times in four, and it closes the case where the reference is most in doubt. The change alters the recovery path, so it needs a Sitting to confirm the FAULT exit homes as expected.
