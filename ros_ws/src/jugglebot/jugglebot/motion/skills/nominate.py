@@ -1,7 +1,7 @@
 """Nomination-time admissibility check (learner-generalisation P3b, owner D8).
 
 A NOMINATION answers, before anything moves: "can this Pattern configuration
-be flown at these Sitting limits with the 10 % margin?"  :func:`nominate`
+be flown at these Sitting limits with the margin (10 % on Leg velocity and jerk, 6 % on Leg acceleration)?"  :func:`nominate`
 builds the same ``Pattern`` / ``OneBallPattern`` skill_node builds
 (:func:`build_pattern`), compiles a SHORT Schedule from it with a dummy ``t0``,
 and plans EVERY nominal Segment (``schedule.nominal_segments``) with the REAL
@@ -17,7 +17,8 @@ configuration on the operator's own grid (:data:`SEARCH_STEPS` steps of
 :data:`APEX_STEP_M` / :data:`SEPARATION_STEP_MM` / :data:`DWELL_STEP_S`).
 
 A verdict's ``margin`` is ``admissible.margin`` (headroom against
-``MARGIN_FRAC`` x the leg limits); on a Throw or a carried Throw the planned
+``MARGIN_FRAC`` x the leg velocity and jerk limits and ``MARGIN_FRAC_ACC`` x
+the leg acceleration limit); on a Throw or a carried Throw the planned
 takeoff is also judged by ``throw_envelope.evaluate`` (C-HAND-3).
 
 What a nomination does NOT see
@@ -609,11 +610,9 @@ def _binding(report, limits):
     """``(binding limit name, (vel, acc, jerk) peaks)`` or ``(None, None)``."""
     if report is None:
         return None, None
-    f = adm.MARGIN_FRAC
-    peaks = (float(report.peak_leg_vel_mmps), float(report.peak_leg_acc_mmps2),
-             float(report.peak_leg_jerk_mmps3))
-    lims = (limits.leg_vel_mmps, limits.leg_acc_mmps2, limits.leg_jerk_mmps3)
-    head = [(f * L - p) / (f * L) for p, L in zip(peaks, lims)]
+    cells = adm.margin_cells(report, limits)
+    peaks = tuple(float(c[1]) for c in cells)
+    head = [(f * L - p) / (f * L) for _n, p, L, f, _u in cells]
     return ('vel', 'acc', 'jerk')[int(np.argmin(head))], peaks
 
 

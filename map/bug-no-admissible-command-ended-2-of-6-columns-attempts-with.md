@@ -4,7 +4,7 @@ kind: bug
 title: 'NO_ADMISSIBLE_COMMAND ended 2 of 6 Columns Attempts with Ball Butler''s aim correction off: learned commands sit at the Leg-limit margin'
 status: in_progress
 created: '2026-11-30'
-updated: '2026-12-02T03:28:50Z'
+updated: '2026-12-02T08:14:21Z'
 owners: []
 priority: medium
 effort: m
@@ -45,13 +45,13 @@ Recommendation: 3. Two refusals in six Attempts is thin, the log line that names
 ## Sitting
 
 - setup: level, armed, bb-fed
-- why: owner decision of 2026-12-01 (TKT-118): change neither MARGIN_FRAC nor the Leg acceleration limit until more Columns 0.95/125/0.27 Attempts have flown with the log line that names the binding Leg quantity.
+- why: since 2026-12-02 (owner decision) the command check admits Leg acceleration up to 0.94 of its limit (4888 of 5200 mm/s^2; 0.90 before, and still 0.90 on Leg velocity and jerk). This flight shows whether the NO_ADMISSIBLE_COMMAND ends stop, and that the smaller headroom brings no install-time LIMIT_ACC refusal and no Leg lifting at its Base joint.
 - do:
   - Before arming: `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'columns,apex_m=0.95,separation_mm=125,dwell_s=0.27'}"` and read the margins.
   - Fly 6 Columns Attempts (Sep. 125, Apex 0.95, Dwell 0.27, Throws 21) at the default Catch outward authority. BUG-160's Columns Attempts at the same values count toward the 6 when they fly in the same Sitting.
   - After any Attempt that ends NO_ADMISSIBLE_COMMAND, note the clock time and fly on.
-- pass: the 6 Attempts are flown and every NO_ADMISSIBLE_COMMAND end is noted. A data row: the debrief counts the refusals against the Attempts and reads the binding Leg quantity from the launch log before any MARGIN_FRAC or limit change.
-- record: the end code and caught of thrown per Attempt, the clock time of each NO_ADMISSIBLE_COMMAND end, the launch log path.
+- pass: the 6 Attempts are flown, none ends NO_ADMISSIBLE_COMMAND with leg acceleration named as the binding quantity, and no install in them is refused LIMIT_ACC (both read from the launch log at the debrief).
+- record: the end code and caught of thrown per Attempt, the clock time of each NO_ADMISSIBLE_COMMAND end, anything seen at the Leg Base joints, the launch log path.
 - minutes: 5
 
 ## Progress
@@ -62,3 +62,4 @@ Recommendation: 3. Two refusals in six Attempts is thin, the log line that names
 - 2026-11-30: Owner numbers, no change made: MARGIN_FRAC 0.94 would admit the model command in both Attempts and 0.96 every candidate; a 5800 limit would put the peaks at 82 to 86 %, but 5230 lifted Leg 1 (BUG-78). Unpriced difference between the launches: the Mocap frame (origin moved 65 mm, yaw 2.5 deg).
 - 2026-12-02: Sitting 2026-12-01 (flown 12-02): 2 of 36 Attempts ended NO_ADMISSIBLE_COMMAND on Leg acceleration against 0.9 x 5200 = 4680 mm/s^2 (candidates 4824 and 4802; plain model commands 4765 and 4726, refused too, so the learner is not the cause). Owner 2026-12-02: MARGIN_FRAC raised 0.90 to 0.94 (4888). Open until flown.
 - 2026-12-02: 2026-12-02: the 0.94 change is not on main. The one fraction gates Leg velocity, acceleration and jerk; at 0.94 an Oval refused at P4 nominates OK, a high-low alternative changes and two more human lobs plan level. Parked on branch debrief/margin-094 (4 tests failing) until the owner says all three channels or acceleration only.
+- 2026-12-02: 2026-12-02 owner decision: the command check admits Leg acceleration up to 0.94 of its limit (MARGIN_FRAC_ACC; velocity and jerk stay 0.90). On main; first flight is sheet 2026-12-02-robot. Branch debrief/margin-094 (all three at 0.94) is superseded.

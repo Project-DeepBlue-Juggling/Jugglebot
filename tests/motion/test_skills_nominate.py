@@ -117,19 +117,21 @@ def test_phase_gate_highlow_100_90_refused_at_125_names_separation_100():
     assert _bad(rep) == [(1, 'LIMIT_VEL', 2), (3, 'LIMIT_VEL', 2),
                          (5, 'LIMIT_ACC', 1)]
     v1 = _refused(rep, 1, 0.0)
-    assert (v1.ball, v1.site, v1.binding) == ('Ball 2', 'P1', 'acc')
+    # RE-PINNED 2026-12-02 (BUG-170, MARGIN_FRAC_ACC 0.94 on Leg acceleration only; verdicts and nearest unchanged): the binding moved acc -> vel,
+    # -0.173736530 -> -0.158790865, -0.173752838 -> -0.158786414, -0.253243877 -> -0.199914350
+    assert (v1.ball, v1.site, v1.binding) == ('Ball 2', 'P1', 'vel')
     assert v1.t_s == pytest.approx(0.1875)
-    assert v1.margin == pytest.approx(-0.173736530, abs=TOL)
-    assert _refused(rep, 1, -0.20).margin == pytest.approx(-0.173752838, abs=TOL)
+    assert v1.margin == pytest.approx(-0.158790865, abs=TOL)
+    assert _refused(rep, 1, -0.20).margin == pytest.approx(-0.158786414, abs=TOL)
     v5 = _refused(rep, 5, 0.0)
     assert v5.t_s == pytest.approx(0.100)
-    assert v5.margin == pytest.approx(-0.253243877, abs=TOL)
+    assert v5.margin == pytest.approx(-0.199914350, abs=TOL)
     lines = rep.lines()
     assert len(lines) == 3
     assert lines[0].startswith('skill 1 CATCH Ball 2 at P1 -> P1, rungs -20/+0/+10 %: '
-                               'LIMIT_VEL leg 2 at t=0.188 s, margin -0.174 (acc)')
+                               'LIMIT_VEL leg 2 at t=0.188 s, margin -0.159 (vel)')
     assert lines[2].startswith('skill 5 CATCH Ball 2 at P1, rungs -20/+0/+10 %: '
-                               'LIMIT_ACC leg 1 at t=0.100 s, margin -0.253 (acc)')
+                               'LIMIT_ACC leg 1 at t=0.100 s, margin -0.200 (acc)')
     # I-ADMIT-2: the Segments downstream of a refused one are planned from a
     # LABELLED seed (never skipped), the label naming the actual refusal.
     assert _refused(rep, 2, 0.0).ok
@@ -161,7 +163,8 @@ def test_phase_gate_highlow_105_95_refused_at_125_names_separation_100():
     assert _refused(rep, 1, 0.0).margin == pytest.approx(-0.073450838, abs=TOL)
     assert _refused(rep, 1, 0.0).binding == 'vel'
     # # RE-PINNED 2026-11-28 (BUG-159, I-PLAN-18): -0.078540885 -> -0.101531885 (acc, still MARGIN)
-    assert _refused(rep, 5, 0.0).margin == pytest.approx(-0.101531885, abs=TOL)
+    # RE-PINNED 2026-12-02 (BUG-170, MARGIN_FRAC_ACC 0.94 on Leg acceleration only; verdicts and nearest unchanged): -0.101531885 -> -0.054658188
+    assert _refused(rep, 5, 0.0).margin == pytest.approx(-0.054658188, abs=TOL)
     assert _refused(rep, 5, 0.0).binding == 'acc'
     assert [(p, v) for p, v, _ in rep.nearest] == [('separation', 100.0),
                                                    ('dwell', 0.22)]
@@ -170,7 +173,8 @@ def test_phase_gate_highlow_105_95_refused_at_125_names_separation_100():
     assert (rep.searched, rep.search_solves) == (2, 48)
 
 
-@pytest.mark.parametrize('apex, apex2, worst', [(1.0, 0.9, 0.094482784),
+# RE-PINNED 2026-12-02 (BUG-170, MARGIN_FRAC_ACC 0.94 on Leg acceleration only; verdicts and nearest unchanged): 0.094482784 -> 0.112777033
+@pytest.mark.parametrize('apex, apex2, worst', [(1.0, 0.9, 0.112777033),
                                                  (1.05, 0.95, 0.163118488)])
 def test_phase_gate_highlow_viable_at_100(apex, apex2, worst):
     rep = nm.nominate(C('columns_highlow', apex, 100.0, 0.27, apex_m_ball2=apex2),
@@ -217,7 +221,8 @@ def test_oval_carry_zvd_at_gate_limits_refuses_035_and_names_040():
     assert not rep.ok
     assert {(v.idx, v.code, v.leg) for v in rep.verdicts if not v.ok} == {
         (2, 'LIMIT_ACC', 1), (3, 'LIMIT_ACC', 1)}
-    assert _refused(rep, 2, 0.0).margin == pytest.approx(-0.147113829, abs=TOL)
+    # RE-PINNED 2026-12-02 (BUG-170, MARGIN_FRAC_ACC 0.94 on Leg acceleration only; verdicts and nearest unchanged): -0.147113829 -> -0.098300475
+    assert _refused(rep, 2, 0.0).margin == pytest.approx(-0.098300475, abs=TOL)
     assert dict((p, v) for p, v, _ in rep.nearest) == {'separation': 125.0,
                                                        'dwell': 0.40}
     ok = nm.nominate(C('oval_1ball', 0.95, 150.0, 0.40, carry_zvd=True), GATE,

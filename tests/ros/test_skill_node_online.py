@@ -90,7 +90,8 @@ def test_check_states_the_command_path_line():
     resp = node._svc_check(Trigger.Request(), Trigger.Response())
     assert ('admissibility: acceptance is decided by nomination (a real plan '
             'of the Pattern at the live limits); online check on the command '
-            'path (margin 0.9, early_command=true)' in resp.message)
+            'path (margin 0.9, Leg acceleration 0.94, early_command=true)'
+            in resp.message)
     node._params['admissibility_early_command'] = False
     resp = node._svc_check(Trigger.Request(), Trigger.Response())
     assert 'early_command=false)' in resp.message

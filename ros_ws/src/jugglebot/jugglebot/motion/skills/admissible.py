@@ -6,7 +6,8 @@ A THROW's command is ``u = (landing_xy_m, apex_m)``. Before it reaches the
 platform it is judged by ONE real plan + gate of a stand-in Segment per
 evaluated command (``executor.check_segment``, run in the solver worker), and
 this module is the pure half of that check: :func:`margin` (the gate report's
-leg headroom against :data:`MARGIN_FRAC` of the sitting limits, ``>= 0`` iff
+leg headroom against :data:`MARGIN_FRAC` (velocity, jerk) and
+:data:`MARGIN_FRAC_ACC` (acceleration) of the sitting limits, ``>= 0`` iff
 the plan is admitted), :class:`CommandVerdict` (one evaluation),
 :func:`resolve_command` (the two-solve step: the Learner's candidate, else the
 model command, else a point on the line between them -- at most three
@@ -35,16 +36,24 @@ from typing import Tuple
 import numpy as np
 
 __all__ = [
-    'AdmissibleError', 'MARGIN_FRAC',
+    'AdmissibleError', 'MARGIN_FRAC', 'MARGIN_FRAC_ACC',
     'CommandVerdict', 'Resolution', 'margin', 'resolve_command',
 ]
 
-#: A plan is admitted only if every leg peak (velocity, acceleration, jerk)
-#: clears the sitting limit by this fraction -- 10% headroom for solver
-#: tolerance and the 80-sample-vs-dense-400 mesh-coarsening gap (I-PLAN-3), so
-#: a command the check calls admissible cannot be one the live gate, sampled
-#: slightly differently on the day, refuses.
+#: A plan is admitted only if its leg velocity and leg jerk peaks clear the
+#: sitting limit by this fraction -- 10% headroom for solver tolerance and the
+#: 80-sample-vs-dense-400 mesh-coarsening gap (I-PLAN-3), so a command the
+#: check calls admissible cannot be one the live gate, sampled slightly
+#: differently on the day, refuses.
 MARGIN_FRAC = 0.9
+
+#: The same fraction for the leg ACCELERATION peak alone: 6% headroom since
+#: 2026-12-02 (owner decision, BUG-170; it was :data:`MARGIN_FRAC`, 10%, until
+#: then).  At the 5200 mm/s^2 Sitting limit the 0.90 cap (4680) refused plain
+#: model commands planned at 4802 to 4824 mm/s^2 and ended Columns Attempts
+#: ``NO_ADMISSIBLE_COMMAND``; 0.94 puts the cap at 4888.  Velocity and jerk
+#: were not seen binding and keep 0.90.
+MARGIN_FRAC_ACC = 0.94
 
 
 class AdmissibleError(Exception):
@@ -93,22 +102,42 @@ class Resolution:
     verdicts: Tuple[CommandVerdict, ...]
 
 
-def margin(report, limits, frac: float = MARGIN_FRAC) -> float:
-    """The gate report's leg headroom against ``frac`` of the sitting limits:
-    ``min over leg vel/acc/jerk of (frac L - peak) / (frac L)``; ``>= 0`` iff
-    ``planner_cells.within_margin`` (the cell helpers' twin) admits the plan.  ``nan`` for a missing
-    report.  The same expression as the probe's ``margin``
-    (``online_check_replay.py``), so the two agree bit for bit."""
+def margin_cells(report, limits, frac: float = MARGIN_FRAC,
+                 acc_frac: float = MARGIN_FRAC_ACC):
+    """The three cells :func:`margin` is the minimum over, in the fixed order
+    velocity, acceleration, jerk: ``(name, peak, limit, fraction, unit)``.
+    The ONE place the per-quantity fraction is chosen (``frac`` for velocity
+    and jerk, ``acc_frac`` for acceleration); :func:`margin`,
+    :func:`binding_detail` and ``nominate._binding`` all read it."""
+    f = float(frac)
+    fa = float(acc_frac)
+    return (
+        ('leg velocity', report.peak_leg_vel_mmps, limits.leg_vel_mmps, f,
+         'mm/s'),
+        ('leg acceleration', report.peak_leg_acc_mmps2, limits.leg_acc_mmps2,
+         fa, 'mm/s^2'),
+        ('leg jerk', report.peak_leg_jerk_mmps3, limits.leg_jerk_mmps3, f,
+         'mm/s^3'))
+
+
+def _headroom(cell) -> float:
+    _name, peak, lim, f, _unit = cell
+    return (f * lim - peak) / (f * lim)
+
+
+def margin(report, limits, frac: float = MARGIN_FRAC,
+           acc_frac: float = MARGIN_FRAC_ACC) -> float:
+    """The gate report's leg headroom against the margin fractions of the
+    sitting limits: ``min over leg vel/acc/jerk of (f L - peak) / (f L)`` with
+    ``f = frac`` for velocity and jerk and ``f = acc_frac`` for acceleration
+    (:func:`margin_cells`); ``>= 0`` iff ``planner_cells.within_margin`` (the
+    cell helpers' twin) admits the plan.  ``nan`` for a missing report.  The
+    same expression as the probe's ``margin`` (``online_check_replay.py``),
+    so the two agree bit for bit."""
     if report is None:
         return float('nan')
-    f = float(frac)
-    return min(
-        (f * limits.leg_vel_mmps - report.peak_leg_vel_mmps)
-        / (f * limits.leg_vel_mmps),
-        (f * limits.leg_acc_mmps2 - report.peak_leg_acc_mmps2)
-        / (f * limits.leg_acc_mmps2),
-        (f * limits.leg_jerk_mmps3 - report.peak_leg_jerk_mmps3)
-        / (f * limits.leg_jerk_mmps3))
+    return min(_headroom(c)
+               for c in margin_cells(report, limits, frac, acc_frac))
 
 
 #: Marks the binding-limit text a refused check appends to its reply message
@@ -117,7 +146,8 @@ def margin(report, limits, frac: float = MARGIN_FRAC) -> float:
 BINDING_TAG = ' [binding: '
 
 
-def binding_detail(report, limits, frac: float = MARGIN_FRAC) -> str:
+def binding_detail(report, limits, frac: float = MARGIN_FRAC,
+                   acc_frac: float = MARGIN_FRAC_ACC) -> str:
     """Which limit :func:`margin` is bound by, for a REFUSED evaluation (log
     text, BUG-170; called only on a refusal, never on the passing path).
 
@@ -128,16 +158,8 @@ def binding_detail(report, limits, frac: float = MARGIN_FRAC) -> str:
     neither is named. Same three expressions as :func:`margin`."""
     if report is None:
         return 'no gate report'
-    f = float(frac)
-    cells = (
-        ('leg velocity', report.peak_leg_vel_mmps, limits.leg_vel_mmps,
-         'mm/s'),
-        ('leg acceleration', report.peak_leg_acc_mmps2, limits.leg_acc_mmps2,
-         'mm/s^2'),
-        ('leg jerk', report.peak_leg_jerk_mmps3, limits.leg_jerk_mmps3,
-         'mm/s^3'))
-    name, peak, lim, unit = min(
-        cells, key=lambda c: (f * c[2] - c[1]) / (f * c[2]))
+    name, peak, lim, f, unit = min(
+        margin_cells(report, limits, frac, acc_frac), key=_headroom)
     return ('%s, max over the 6 Legs: peak %.4g vs %.2g x limit %.4g = %.4g '
             '%s (%.1f%% of the cap)'
             % (name, peak, f, lim, f * lim, unit, 100.0 * peak / (f * lim)))
