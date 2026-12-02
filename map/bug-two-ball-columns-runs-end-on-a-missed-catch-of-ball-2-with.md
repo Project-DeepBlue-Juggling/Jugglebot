@@ -4,7 +4,7 @@ kind: bug
 title: 'Two-ball Columns runs end on a missed Catch of Ball 2 with no collision: 13 of 23 ends, mean run 22 Throws'
 status: in_progress
 created: '2026-11-06'
-updated: '2026-11-30T11:05:14Z'
+updated: '2026-12-01T23:27:15Z'
 owners: []
 priority: high
 effort: m
@@ -22,6 +22,7 @@ links:
 - logbook/2026-11-18-sitting-debrief.md
 - logbook/2026-11-20-sitting-debrief.md
 - logbook/2026-11-30-sitting-debrief.md
+- logbook/2026-12-01-sitting-debrief.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-11-26'
@@ -122,6 +123,14 @@ Reading: leaning positive, not proven. Owner decision: try a larger value next (
   - (sheet 2026-11-30-robot, step 19) [derived: launch log 2026-11-30-19-47-17 lines 1423-5117: no Guard latch in the eight Attempts; 185 installed Catches, planned Leg acceleration at most 4758 mm/s^2 (91.5 % of 5200, line 5088).
   - Two clauses cannot be judged: the Platform tilt reads 10.7 to 10.9 deg in every Attempt because of the planned 10 deg receive hold, so the 3.5 deg bar fails by design, and no Base joint observation was recorded for this step. Flown without BUG-160's refit: 4 of 8 Attempts were lost to Ball 2's Feed.]
 
+## Sitting result (2026-12-01 10:23)
+
+- verdict: fail
+- notes (split into bullets):
+  - (sheet 2026-12-01-robot, step 8) [derived: Owner 2026-12-02: in a few Attempts (more in bridge arm D) Leg 2 almost lifted out of its Base joint, none separated; so a Base joint moved at the 15 mm default and 5200 mm/s^2.
+  - Log side clean in launch 1 (~/.ros/log/2026-12-02-08-26-37-618471-jetson-2010444/launch.log): no Attempt ended on a Leg guard latch (3 Hand SPINOUT latches, 2 Hand-first MAX_DEVIATION), max planned Leg acceleration over accepted moves 5175 mm/s^2 (bag /trajectory/diagnostics), realized max 5131; two plans above 5200 were refused. Tilt against the hold tilt (9.5 to 9.7 deg) not read.
+  - In arm D a Leg 0 SPINOUT_DETECTED latched the guard at 08:50:51 during a Catch re-aim planned at 5054 mm/s^2.]
+
 ## Progress
 
 - 2026-11-06: 2026-11-06 20:20 Sitting: goals 2 and 4 are smooth Ball 2 misses with the ball deflected at Cup height: sideways speed jumps to 1.8 and 0.3 m/s within 30 ms, cup raw 0 throughout, so a false EMPTY and a late fit are out for these two. Ball 45 and 37 mm off the Platform origin at z 1000 (caught median 19, p90 36), Platform at 406 and 784 mm/s. Rim, Cone or edge: mocap cannot say.
@@ -138,3 +147,5 @@ Reading: leaning positive, not proven. Owner decision: try a larger value next (
 - 2026-11-29: Failed at the Sitting of 2026-11-28 (evening): Leg 1 separated from the Base at 25 mm authority on a 30.8 mm RESEND re-aim that passed every Leg limit. 25 mm is not flown again; next trial 15 mm default, 5200 mm/s^2 Leg limit, BUG-163 (detail below)
 - 2026-11-30: Flown at the Sitting of 2026-11-30, verdict unresolved: no Guard latch and planned Leg acceleration at most 4758 of 5200 mm/s^2 over 8 Attempts, but the 3.5 deg tilt bar cannot hold with the 10 deg receive hold (10.7 to 10.9 deg every Attempt) and no Base joint note was taken. 4 of 8 Attempts were lost to Ball 2's Feed (BUG-160 not refitted).
 - 2026-11-30: Of 22 missed-Catch ends in launch 2, 19 lost Ball 2 first. The pass line needs the tilt clause reworded by the owner.
+- 2026-12-02: Failed at the Sitting of 2026-12-01 (flown 12-02): at the 15 mm default and 5200 mm/s^2 the owner saw Leg 2 almost lift out of its Base joint in a few Attempts, none separated. Log side clean: no Leg guard latch in launch 1, max planned Leg acceleration 5175 mm/s^2. The tilt clause was not read.
+- 2026-12-02: Same Sitting: Ball 2 no longer dominates. It was the first Ball lost in 5 of 14 missed-Catch ends (19 of 22 on 11-30); the main class is now a Ball whose own Throw lands 80 to 240 mm from its Site (8 of 14, 4 seen as collisions). The do: lines that say to fly after BUG-160's refit are stale.

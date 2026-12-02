@@ -139,6 +139,7 @@ from teensy_link.hand_feedback_watch import HandFeedbackWatch
 from jugglebot import platform_imu_gate as _imu_gate
 from jugglebot.reference_loss import ReferenceLossWatch
 from jugglebot.state_machine import leg_idle_blockers
+from jugglebot.leg_reference import shutdown_standing_text
 from teensy_link.platform_imu import (PlatformImuService, UploadConfig as _ImuUploadConfig,
                                       format_upload_end as _imu_format_upload_end,
                                       read_gap_check as _imu_read_gap_check,
@@ -2210,7 +2211,7 @@ class TeensyBridgeNode(Node):
         self._hand_fb_watch = HandFeedbackWatch()
         self._hfw_last_frames = None
         self._hand_capture_start(self.get_parameter('hand_capture_dir').value)
-        # FEAT-72 arm D (BUG-58), default OFF: true -> the static default-group
+        # FEAT-72 arm D (BUG-58), node default OFF, launch default ON since 2026-12-02: true -> the static default-group
         # timers (every _default_group_timer call below) are merged per period
         # into one executor timer each, built once after the last of them
         # (jugglebot.timer_merge). Off: _default_group_timer is create_timer.
@@ -3035,7 +3036,7 @@ class TeensyBridgeNode(Node):
     def _default_group_timer(self, period_s, callback):
         """A static timer in the node's default callback group (FEAT-72 arm D).
 
-        Switch off (``bridge_merge_timers`` false, the default): exactly
+        Switch off (``bridge_merge_timers`` false, the node default; the launch default is true since 2026-12-02): exactly
         ``self.create_timer(period_s, callback)``, today's call. Switch on: the
         callback is registered with the :class:`~jugglebot.timer_merge.TimerMerge`
         and created by :meth:`_build_merged_timers`. Only for timers created once in
@@ -12679,13 +12680,11 @@ class TeensyBridgeNode(Node):
         if fault == int(FaultState.NONE):
             return
         name = _enum_name(FaultState, fault)
-        self.get_logger().error(
-            "SHUTDOWN: ROBOT DISARMED BUT STILL STANDING — a latched Teensy guard "
-            f"(fault_state={name}) made the profiled DEACTIVATE impossible. "
-            "mpc_active is 0 (no setpoint output) so the platform will NOT move, but "
-            "it is NOT stowed. CLEAR_ERRORS is required to release the guard: run "
-            "'ros2 service call /clear_errors std_srvs/srv/Trigger' then re-run "
-            "deactivate, OR lower the legs manually before removing power.")
+        try:
+            leg_states = self._present_leg_states()   # cache read, no I/O
+        except Exception:  # noqa: BLE001 — a message must never raise
+            leg_states = None
+        self.get_logger().error(shutdown_standing_text(name, leg_states))
 
     def on_shutdown(self):
         """Ordered, bounded, best-effort safe-shutdown, THEN transport teardown.

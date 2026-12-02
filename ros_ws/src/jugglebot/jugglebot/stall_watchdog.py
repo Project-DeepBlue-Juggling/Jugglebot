@@ -115,6 +115,8 @@ class StallWatchdog:
         self._names = {}                   # thread ident -> name, refreshed every names_every ticks
         self._names_every = max(1, int(names_every))
         self._ticks = 0
+        self._capped_cancelled = False     # timer cancelled once the report cap is reached
+        self._capped_in_stall = False      # a watched-loop stall already warned about (capped)
         self.stalls = 0                    # dumps caught
         self.reports = []                  # paths written
         self.tmp_dir = None
@@ -188,6 +190,9 @@ class StallWatchdog:
                     self._log_warn(f'stall watchdog {self.tag}: heartbeat raised {e!r}; '
                                    'treating it as unknown')
         self._max_gap_s = max(self._max_gap_s, gap, hb or 0.0)
+        if len(self.reports) >= self.max_reports:
+            self._tick_capped(gap, hb)
+            return
         size = os.fstat(self._file.fileno()).st_size
         if size > self._reported:
             if size != self._pending:
@@ -199,6 +204,30 @@ class StallWatchdog:
         if hb is not None and hb > self.period_s:
             return  # the watched loop is stuck: let the timer run out
         self._arm()
+
+    def _tick_capped(self, gap: float, hb: Optional[float]) -> None:
+        """The report cap is reached: no more files will be written, so the stack
+        capture is skipped too (the faulthandler timer is cancelled, not re-armed):
+        a dump nobody keeps is work added to a process whose stalls this measures
+        (2026-12-02: "not written: cap of 200 reports reached" on every stall). A
+        stall is still counted and warned about, from this thread's own tick gap and
+        the watched loop's heartbeat age, once per stall."""
+        with self._lock:
+            if not self._closed and not self._capped_cancelled:
+                self._capped_cancelled = True
+                faulthandler.cancel_dump_traceback_later()
+        stuck = hb is not None and hb >= self.timeout_s
+        stalled = gap >= self.timeout_s or (stuck and not self._capped_in_stall)
+        self._capped_in_stall = stuck
+        if not stalled:
+            return
+        self.stalls += 1
+        gap_ms = max(gap, hb or 0.0) * 1e3
+        self._max_gap_s = 0.0
+        self._log_warn(
+            f'stall watchdog: {self.tag} stalled (largest gap {gap_ms:.1f} ms, timeout '
+            f'{self.timeout_s * 1e3:.0f} ms); stack capture skipped: cap of '
+            f'{self.max_reports} reports reached')
 
     def _rewind(self) -> None:
         """Empty the tmpfs file after a report so repeated dumps never grow it.

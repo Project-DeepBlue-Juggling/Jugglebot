@@ -37,6 +37,7 @@ from jugglebot.state_machine import (
     LEG_STATES_MAX_AGE_S,
 )
 from jugglebot import mocap_status as mocap_st
+from jugglebot.leg_reference import is_mixed_leg_states, MIXED_CASE_REMEDY
 from jugglebot.juggle_request import parse_juggle_request
 from jugglebot.platform_imu_gate import ImuGate
 from jugglebot.can import odrive
@@ -86,6 +87,21 @@ def _fmt_xy(v):
     """'(+0.0063, +0.0084)' — a rounded rad pair for one-line operator output."""
     return f'({float(v[0]):+.4f}, {float(v[1]):+.4f})'
 
+
+
+def ignored_command_text(cmd, state_name, homes, mixed_hold=False):
+    """The WARN for a command the current state does not take. ``mixed_hold``: the
+    robot is held in BOOT because some Legs are Closed-loop and some are not (the
+    mixed-case refusal, ARMING_CONTRACT A6/A7); the text then repeats the remedy,
+    since a second clear_errors cannot release that hold. Message only."""
+    text = (f"'{cmd}' ignored: robot is {state_name} "
+            f"('{cmd}' works from {' or '.join(homes)})")
+    if mixed_hold:
+        text += ('. The robot is held in BOOT because some Legs are Closed-loop '
+                 'and some are not (mixed case, ARMING_CONTRACT A6/A7): '
+                 + MIXED_CASE_REMEDY + '; BOOT enters IDLE by itself once all '
+                 'six Legs are Idle.')
+    return text
 
 class OrchestratorNode(Node):
     def __init__(self):
@@ -343,9 +359,12 @@ class OrchestratorNode(Node):
             homes = [st.name for st, cmds in _COMMANDS_ACCEPTED.items()
                      if cmd in cmds]
             if homes:
-                self.get_logger().warning(
-                    f"'{cmd}' ignored: robot is {state.name} "
-                    f"('{cmd}' works from {' or '.join(homes)})")
+                age = (None if self.ctx.leg_states_time is None
+                       else time.monotonic() - self.ctx.leg_states_time)
+                fresh = age is not None and age <= LEG_STATES_MAX_AGE_S
+                self.get_logger().warning(ignored_command_text(
+                    cmd, state.name, homes, state == RobotState.BOOT and fresh
+                    and is_mixed_leg_states(self.ctx.leg_states)))
             else:
                 self.get_logger().warning(
                     f"'{cmd}' ignored: not a known command "

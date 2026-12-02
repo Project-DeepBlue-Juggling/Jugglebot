@@ -62,14 +62,18 @@ def tilted(lobs):
     return {deg: _tilted(lobs, deg) for deg in (4.0, 8.0)}
 
 
-@pytest.mark.parametrize('deg, n_ok, jerk_median', [(4.0, 16, 71354.0),
-                                                    (8.0, 16, 69508.0)])
+# RE-PINNED 2026-12-02 (BUG-170, MARGIN_FRAC_ACC 0.94 on Leg acceleration only):
+# lob 480 (Leg acceleration 4754 level, 4881 and 4858 mm/s^2 tilted, between
+# 0.90 and 0.94 of 5200) now plans level and tilted, so 15 -> 16 level and
+# 16 -> 17 tilted; jerk medians 71354 -> 71954 and 69508 -> 74411.
+@pytest.mark.parametrize('deg, n_ok, jerk_median', [(4.0, 17, 71954.0),
+                                                    (8.0, 17, 74411.0)])
 def test_the_tilted_frame_plan_counts_at_4_and_8_deg(level, tilted, deg,
                                                      n_ok, jerk_median):
     res = tilted[deg]
     ok = {i for i, r in res.items() if r.ok}
     level_ok = {i for i, r in level.items() if r.ok}
-    assert len(level_ok) == 15
+    assert len(level_ok) == 16
     assert len(ok) == n_ok
     assert level_ok <= ok and FAR_LOBS <= ok
     assert ok - level_ok == GAINED
@@ -79,10 +83,12 @@ def test_the_tilted_frame_plan_counts_at_4_and_8_deg(level, tilted, deg,
                                                           rel=0.02)
     # every planned lob is inside the Sitting limits
     assert np.all(peaks <= np.array(LIMITS[:3]))
-    # and the tilted frame is what cut the Leg jerk: about 0.7 of the level
-    # Catch's median (98.9k), with the three high-jerk far lobs in the set
+    # and the tilted frame is what cut the Leg jerk: about 0.73 to 0.75 of the
+    # level Catch's median (98.9k), with the three high-jerk far lobs and,
+    # since 2026-12-02, lob 480 in the set (the bound was 0.75 until then;
+    # 8 deg reads 0.753 with lob 480)
     level_peaks = np.array([level[i].peaks for i in level_ok])
-    assert np.median(peaks[:, 2]) < 0.75 * np.median(level_peaks[:, 2])
+    assert np.median(peaks[:, 2]) < 0.76 * np.median(level_peaks[:, 2])
 
 
 def test_the_far_lobs_plan_inside_the_admissible_margin(level, tilted):

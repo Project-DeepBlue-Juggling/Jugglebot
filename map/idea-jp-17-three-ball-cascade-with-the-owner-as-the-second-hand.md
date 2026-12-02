@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-11-30T21:42:54Z'
+updated: '2026-12-01T23:24:41Z'
 owners: []
 priority: medium
 effort: xl
@@ -149,6 +149,11 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
   - Started around 20:21. Went quite well! When the Platform starts tilting to receive the balls, this will be really good! (sheet 2026-11-30-robot, step 29) [derived: launch log 2026-11-30-19-47-17 (lines 17779-19147 and the result lines after each done line): goal 1 '5 of 15 human Throws caught, 0 missed, 10 not confirmed', goal 2 '7 of 15 caught, 7 missed, 1 not confirmed'; C is 5 and 7.
   - Goal 1: 10 lobs refused SETTLE_SITE (landing 0.20 to 0.46 m out, outside the 0.150 m box), all 5 aimed lobs Caught. Goal 2: 14 aimed, 7 Caught. No phantom: all 30 claimed lobs are real flights in bag 2026-11-30_19-47-17.]
 
+## Sitting result (2026-12-01 10:23)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-01-robot, step 35) [derived: Not flown: the Sitting stopped after launch 2 (step 16); steps 17 to 42 were not reached, so there is no evidence either way.]
+
 ## Progress
 
 - 2026-11-03: Human-throw bench landed: two human-only Sittings scored, owner decisions recorded, data Sitting section written (detail below)
@@ -176,3 +181,4 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-01: (built 2026-12-01) re-aim rule: an ask under 0.49 s of lead, or after the Throw's one re-aim, is declined before the solve (0.53 would have declined the installed re-aim of lob 462, which was Caught; four installs in the sample). One HUMAN-CATCH-LOB summary line per lob.
 - 2026-12-01: (built 2026-12-01) constant-attitude Catch in the planner and sim gate only; no pre-tilt reaches the node (FEAT-74 holds the solver that would make a tilt free). The live Leg acceleration limit on 2026-11-30 was 5200 mm/s^2.
 - 2026-12-01: Owner confirmed 2026-12-01: 0.49 s as the starting minimum re-aim lead; revisit from the HUMAN-CATCH-LOB lines after the next human Throw run.
+- 2026-12-02: Not flown at the Sitting of 2026-12-01 (flown 2026-12-02): the Sitting stopped after launch 2, before the Human Catch steps. Verdict unresolved; stays for the next sheet.

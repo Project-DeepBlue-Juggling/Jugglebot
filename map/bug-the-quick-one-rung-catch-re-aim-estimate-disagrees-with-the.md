@@ -2,25 +2,22 @@
 id: BUG-165
 kind: bug
 title: The quick one-rung Catch re-aim estimate disagrees with the full walk at the 5200 Leg acceleration default for Columns 0.80/100
-status: inbox
+status: complete
 created: '2026-11-29'
-updated: '2026-11-30T16:02:14Z'
+updated: '2026-12-01T16:54:26Z'
 owners: []
 priority: medium
 effort: xs
 hardware: none
-owner: decision
+owner: none
 radius: local
 diagnosis: confirmed
 area: skill-stack
 blocked_by: []
-links: []
+links:
+- logbook/2026-12-02-reaim-one-rung-walk-repinned-at-5200.md
 parent: learner-generalisation
 filed_by: claude
-night_skip: input-decision
-night_skip_on: '2026-12-01'
-night_skip_note: Builds the answer you pick (re-pin at 5200 or AIM_FULL_WALK on) and merges if the gate says MERGE.
-night_skip_input: 'TKT-116: keep the one-rung walk and re-pin its test at 5200, walk every rung, or re-probe the four cases first.'
 ---
 
 AIM_FULL_WALK = False (one rung, chosen at the 8000 limit) gives -0.288 where the full walk gives -0.302 for Columns Apex 0.80, Sep. 100 at the 5200 default. test_worst_rung_walk_equals_the_full_walk_on_the_probe_cases was moved to explicit 8000 limits, so it no longer covers the live default. Re-decide the walk or re-pin at 5200.

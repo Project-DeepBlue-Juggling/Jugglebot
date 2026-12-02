@@ -117,19 +117,21 @@ def test_phase_gate_highlow_100_90_refused_at_125_names_separation_100():
     assert _bad(rep) == [(1, 'LIMIT_VEL', 2), (3, 'LIMIT_VEL', 2),
                          (5, 'LIMIT_ACC', 1)]
     v1 = _refused(rep, 1, 0.0)
-    assert (v1.ball, v1.site, v1.binding) == ('Ball 2', 'P1', 'acc')
+    # RE-PINNED 2026-12-02 (BUG-170, MARGIN_FRAC_ACC 0.94 on Leg acceleration only; verdicts and nearest unchanged): the binding moved acc -> vel,
+    # -0.173736530 -> -0.158790865, -0.173752838 -> -0.158786414, -0.253243877 -> -0.199914350
+    assert (v1.ball, v1.site, v1.binding) == ('Ball 2', 'P1', 'vel')
     assert v1.t_s == pytest.approx(0.1875)
-    assert v1.margin == pytest.approx(-0.173736530, abs=TOL)
-    assert _refused(rep, 1, -0.20).margin == pytest.approx(-0.173752838, abs=TOL)
+    assert v1.margin == pytest.approx(-0.158790865, abs=TOL)
+    assert _refused(rep, 1, -0.20).margin == pytest.approx(-0.158786414, abs=TOL)
     v5 = _refused(rep, 5, 0.0)
     assert v5.t_s == pytest.approx(0.100)
-    assert v5.margin == pytest.approx(-0.253243877, abs=TOL)
+    assert v5.margin == pytest.approx(-0.199914350, abs=TOL)
     lines = rep.lines()
     assert len(lines) == 3
     assert lines[0].startswith('skill 1 CATCH Ball 2 at P1 -> P1, rungs -20/+0/+10 %: '
-                               'LIMIT_VEL leg 2 at t=0.188 s, margin -0.174 (acc)')
+                               'LIMIT_VEL leg 2 at t=0.188 s, margin -0.159 (vel)')
     assert lines[2].startswith('skill 5 CATCH Ball 2 at P1, rungs -20/+0/+10 %: '
-                               'LIMIT_ACC leg 1 at t=0.100 s, margin -0.253 (acc)')
+                               'LIMIT_ACC leg 1 at t=0.100 s, margin -0.200 (acc)')
     # I-ADMIT-2: the Segments downstream of a refused one are planned from a
     # LABELLED seed (never skipped), the label naming the actual refusal.
     assert _refused(rep, 2, 0.0).ok
@@ -161,7 +163,8 @@ def test_phase_gate_highlow_105_95_refused_at_125_names_separation_100():
     assert _refused(rep, 1, 0.0).margin == pytest.approx(-0.073450838, abs=TOL)
     assert _refused(rep, 1, 0.0).binding == 'vel'
     # # RE-PINNED 2026-11-28 (BUG-159, I-PLAN-18): -0.078540885 -> -0.101531885 (acc, still MARGIN)
-    assert _refused(rep, 5, 0.0).margin == pytest.approx(-0.101531885, abs=TOL)
+    # RE-PINNED 2026-12-02 (BUG-170, MARGIN_FRAC_ACC 0.94 on Leg acceleration only; verdicts and nearest unchanged): -0.101531885 -> -0.054658188
+    assert _refused(rep, 5, 0.0).margin == pytest.approx(-0.054658188, abs=TOL)
     assert _refused(rep, 5, 0.0).binding == 'acc'
     assert [(p, v) for p, v, _ in rep.nearest] == [('separation', 100.0),
                                                    ('dwell', 0.22)]
@@ -170,7 +173,8 @@ def test_phase_gate_highlow_105_95_refused_at_125_names_separation_100():
     assert (rep.searched, rep.search_solves) == (2, 48)
 
 
-@pytest.mark.parametrize('apex, apex2, worst', [(1.0, 0.9, 0.094482784),
+# RE-PINNED 2026-12-02 (BUG-170, MARGIN_FRAC_ACC 0.94 on Leg acceleration only; verdicts and nearest unchanged): 0.094482784 -> 0.112777033
+@pytest.mark.parametrize('apex, apex2, worst', [(1.0, 0.9, 0.112777033),
                                                  (1.05, 0.95, 0.163118488)])
 def test_phase_gate_highlow_viable_at_100(apex, apex2, worst):
     rep = nm.nominate(C('columns_highlow', apex, 100.0, 0.27, apex_m_ball2=apex2),
@@ -217,7 +221,8 @@ def test_oval_carry_zvd_at_gate_limits_refuses_035_and_names_040():
     assert not rep.ok
     assert {(v.idx, v.code, v.leg) for v in rep.verdicts if not v.ok} == {
         (2, 'LIMIT_ACC', 1), (3, 'LIMIT_ACC', 1)}
-    assert _refused(rep, 2, 0.0).margin == pytest.approx(-0.147113829, abs=TOL)
+    # RE-PINNED 2026-12-02 (BUG-170, MARGIN_FRAC_ACC 0.94 on Leg acceleration only; verdicts and nearest unchanged): -0.147113829 -> -0.098300475
+    assert _refused(rep, 2, 0.0).margin == pytest.approx(-0.098300475, abs=TOL)
     assert dict((p, v) for p, v, _ in rep.nearest) == {'separation': 125.0,
                                                        'dwell': 0.40}
     ok = nm.nominate(C('oval_1ball', 0.95, 150.0, 0.40, carry_zvd=True), GATE,
@@ -620,18 +625,25 @@ def test_accept_path_performs_zero_second_walk_solves(monkeypatch):
 
 
 def test_worst_rung_walk_equals_the_full_walk_on_the_probe_cases():
-    """The choice behind AIM_FULL_WALK = False: on the four cases probed
-    (2026-11-06) the one-rung walk returns the full walk's figure.
+    """The choice behind AIM_FULL_WALK = False: the one-rung walk returns the
+    full walk's figure on the probed cases, at the live launch default.
 
-    Both cases run at ``P4`` (600 / 8000), the launch limits the cases were
-    probed at; the second read ``nm.default_limits()`` until the launch
-    acceleration became 5200 (2026-11-29). At 5200 the 0.80 / 100 case no
-    longer agrees: the one-rung walk reads -0.288 against the full walk's
-    -0.302 (both below zero, a display-only figure). Reported to the owner
-    as a finding against AIM_FULL_WALK = False, not hidden here."""
+    Owner decision (TKT-116, 2026-12-01): KEEP the one-rung walk and pin this
+    test at ``nm.default_limits()``, the launch default (Leg acceleration 5200
+    since 2026-11-29), with a 0.02 tolerance.  At that default the Columns
+    Apex 0.80 / Sep. 100 case reads -0.288 one-rung against -0.302 full; both
+    are below zero and the figure is display-only, so the 0.014 gap changes
+    no verdict.  The older P4 (600 / 8000) rows stay as a second loop, the
+    8000 baseline, where the two walks still agree within 0.01."""
     assert nm.AIM_FULL_WALK is False
-    for cfg, limits in ((C('columns', 1.0, 170.0, 0.27), P4),
-                        (C('columns', 0.80, 100.0, 0.27), P4)):
+    live = nm.default_limits()
+    # pin which default was judged: a launch-limit change must show up here
+    assert live.leg_acc_mmps2 == nm.hw.JB_TRAJ_LEG_ACC_LIMIT_MMPS2 == 5200.0
+    cases = ((C('columns', 1.0, 170.0, 0.27), live, 0.02),
+             (C('columns', 0.80, 100.0, 0.27), live, 0.02),
+             (C('columns', 1.0, 170.0, 0.27), P4, 0.01),
+             (C('columns', 0.80, 100.0, 0.27), P4, 0.01))
+    for cfg, limits, tol in cases:
         nm.clear_cache()
         rep = nm.nominate(cfg, limits, search=False)
         figs = []
@@ -639,7 +651,7 @@ def test_worst_rung_walk_equals_the_full_walk_on_the_probe_cases():
             nm.add_aim_figure(rep, limits, nm._default_geom(), nm.RUNGS,
                               nm.LAUNCH_AIM, full=full)
             figs.append(rep.aim_worst().margin)
-        assert figs[0] == pytest.approx(figs[1], abs=0.01)
+        assert figs[0] == pytest.approx(figs[1], abs=tol), (cfg, figs)
 
 
 # ── BUG-148: the worst rung is not named by float noise ─────────────────────

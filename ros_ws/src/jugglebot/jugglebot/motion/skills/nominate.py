@@ -1,7 +1,7 @@
 """Nomination-time admissibility check (learner-generalisation P3b, owner D8).
 
 A NOMINATION answers, before anything moves: "can this Pattern configuration
-be flown at these Sitting limits with the 10 % margin?"  :func:`nominate`
+be flown at these Sitting limits with the margin (10 % on Leg velocity and jerk, 6 % on Leg acceleration)?"  :func:`nominate`
 builds the same ``Pattern`` / ``OneBallPattern`` skill_node builds
 (:func:`build_pattern`), compiles a SHORT Schedule from it with a dummy ``t0``,
 and plans EVERY nominal Segment (``schedule.nominal_segments``) with the REAL
@@ -17,7 +17,8 @@ configuration on the operator's own grid (:data:`SEARCH_STEPS` steps of
 :data:`APEX_STEP_M` / :data:`SEPARATION_STEP_MM` / :data:`DWELL_STEP_S`).
 
 A verdict's ``margin`` is ``admissible.margin`` (headroom against
-``MARGIN_FRAC`` x the leg limits); on a Throw or a carried Throw the planned
+``MARGIN_FRAC`` x the leg velocity and jerk limits and ``MARGIN_FRAC_ACC`` x
+the leg acceleration limit); on a Throw or a carried Throw the planned
 takeoff is also judged by ``throw_envelope.evaluate`` (C-HAND-3).
 
 What a nomination does NOT see
@@ -609,11 +610,9 @@ def _binding(report, limits):
     """``(binding limit name, (vel, acc, jerk) peaks)`` or ``(None, None)``."""
     if report is None:
         return None, None
-    f = adm.MARGIN_FRAC
-    peaks = (float(report.peak_leg_vel_mmps), float(report.peak_leg_acc_mmps2),
-             float(report.peak_leg_jerk_mmps3))
-    lims = (limits.leg_vel_mmps, limits.leg_acc_mmps2, limits.leg_jerk_mmps3)
-    head = [(f * L - p) / (f * L) for p, L in zip(peaks, lims)]
+    cells = adm.margin_cells(report, limits)
+    peaks = tuple(float(c[1]) for c in cells)
+    head = [(f * L - p) / (f * L) for _n, p, L, f, _u in cells]
     return ('vel', 'acc', 'jerk')[int(np.argmin(head))], peaks
 
 
@@ -693,11 +692,14 @@ AIM_ACROSS_SIGNS = (1, -1)
 #: the full 3-rung walk vs the worst-rung walk (both across signs), launch
 #: Sitting limits: Columns Apex 1.00 Sep. 170 0.0161 / 0.0161; Columns Apex
 #: 1.00 Sep. 120 0.1777 / 0.1777; columns_turned 90 deg Apex 1.00 Sep. 120
-#: 0.1487 / 0.1487; Columns Apex 0.80 Sep. 100 (launch default limits)
-#: -0.2354 / -0.2354 (all within 0.01, i.e. identical).  Cost: 12 solves and
+#: 0.1487 / 0.1487; Columns Apex 0.80 Sep. 100 (the then-default limits,
+#: Leg acceleration 8000) -0.2354 / -0.2354 (all within 0.01 at 8000).  Cost: 12 solves and
 #: ~0.39 s instead of 36 and ~1.2 s on an idle box.  The assumption (the rung
 #: that is worst nominally is worst re-aimed) is a probe result, not a proof:
-#: set True to walk every rung again.
+#: set True to walk every rung again.  At the 5200 launch default
+#: (2026-11-29) the 0.80 / 100 case reads -0.288 one-rung against -0.302
+#: full; the owner kept the one-rung walk (TKT-116, 2026-12-01) and the test
+#: is pinned at the launch default with a 0.02 tolerance.
 AIM_FULL_WALK = False
 
 #: What the second (re-aim) figure reads in the operator's line, and the

@@ -4,7 +4,7 @@ kind: idea
 title: 'Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate'
 status: in_progress
 created: '2026-12-01'
-updated: '2026-12-01T06:02:57Z'
+updated: '2026-12-01T23:24:59Z'
 owners: []
 priority: low
 effort: s
@@ -17,10 +17,9 @@ links:
 - idea-jp-17-three-ball-cascade-with-the-owner-as-the-second-hand
 - logbook/2026-11-30-human-catch-fit-and-pretilt.md
 filed_by: claude
-night_skip: input-decision
-night_skip_on: '2026-12-01'
-night_skip_note: Builds the default-off banking switch with a sim gate test and writes its A/B Sitting step, if you choose it.
-night_skip_input: 'TKT-119: build a banking-off switch and fly an A/B, keep banking on, or fold it into FEAT-74.'
+night_skip: sitting
+night_skip_on: '2026-12-02'
+night_skip_note: The Banking full against off A/B is built and on the 2026-12-01 Sitting sheet; the half-Banking ladder stays sim only until that flies.
 ---
 
 Side finding of the pre-tilt work, 2026-12-01. In sim/human_catch_gate.py a level Catch with banking off (--pretilt-deg 0.01 --catch-mode fixed) plans 16 of the 17 reachable lobs of 2026-11-30 at a median peak Leg jerk of 75k mm/s^3, against 15 lobs and 99k for today's level Catch, which leaves banking on (receive_tilt (0, 0)).
@@ -45,8 +44,14 @@ What it would take: a launch argument (or `receive_tilt` default) that turns ban
 - record: both result lines word for word, lobs thrown per goal, any Ball that landed in the Cup and bounced or skidded out, start and end clock times, the bag directory.
 - minutes: 10
 
+## Sitting result (2026-12-01 10:23)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-01-robot, step 36) [derived: Not flown: the Sitting stopped after launch 2 (step 16); steps 17 to 42 were not reached, so there is no evidence either way.]
+
 ## Progress
 
 - 2026-12-01: Cause found: Banking may spend half the Leg jerk limit, and lob 541 is refused at 264k of 200k mm/s^3 when Banking's peak lands on the move's own. Built, sim only: a Banking scale and a default-off ladder (1.0, 0.5, 0.0); the ladder plans 16 of 17. Not on the wire (BANKING_SCALE_NOT_ON_WIRE).
 - 2026-12-01: A retry does not fit live: the rungs must share the first plan's 150 ms solve budget and live solves take 40 to 130 ms. Owner decision open: a fixed scale chosen up front (one solve) or the rungs inside one solver request. Logbook 2026-12-01-human-catch-banking-ladder.
 - 2026-12-01: Owner, 2026-12-01: fly a fixed Banking scale as an A/B (full against off); a per-move jerk budget waits for its result. Built: node parameter human_catch_banking_scale (default 1.0) on the wire. The ladder stays sim only.
+- 2026-12-02: Not flown at the Sitting of 2026-12-01 (flown 2026-12-02): the Sitting stopped after launch 2, before the Human Catch steps. Verdict unresolved; stays for the next sheet.

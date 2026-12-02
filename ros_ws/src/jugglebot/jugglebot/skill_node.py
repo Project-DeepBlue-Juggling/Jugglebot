@@ -9213,7 +9213,7 @@ class SkillNode(Node):
         lines.append(
             'admissibility: acceptance is decided by nomination (a real plan '
             'of the Pattern at the live limits); online check on the command '
-            'path (margin 0.9, early_command=%s)'
+            'path (margin 0.9, Leg acceleration 0.94, early_command=%s)'
             % (str(bool(self.get_parameter(
                 'admissibility_early_command').value)).lower(),))
         response.success = ok
