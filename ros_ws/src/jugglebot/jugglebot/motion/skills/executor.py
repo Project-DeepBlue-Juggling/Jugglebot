@@ -1752,6 +1752,55 @@ def _rest_seed(record: PlanRecord) -> uc.CycleState:
         levelling_correction=record.meta.levelling_correction)
 
 
+#: How close a fresh seed's pose must be to the record's terminal knot to be
+#: read as sitting ON it (mm and rad).  The live seed of a record that has
+#: ended is ``CyclePlan.state_at``'s terminal hold, ``final_pose`` itself, so
+#: the match is exact on the path :func:`_held_seed_frame` exists for; the
+#: bound only keeps a float round-trip from flipping it.
+SEED_ON_TERMINAL_TOL = 1e-9
+
+
+def _holds_attitude(kind: str, terminal) -> bool:
+    """A CATCH whose terminal holds its attitude from the seed (I-LEVEL-3)."""
+    return kind == CATCH and (
+        getattr(terminal, 'hold_tilt', None) is not None
+        or getattr(terminal, 'fixed_tilt', None) is not None)
+
+
+def _held_seed_frame(seed: uc.CycleState, record: Optional[PlanRecord],
+                     kind: str, terminal) -> uc.CycleState:
+    """``seed`` in the levelling frame its pose was COMMANDED in (I-LEVEL-3).
+
+    BUG-176 (Sitting 2026-12-02).  A fresh seed reaches this module two ways:
+    from the record's own terminal rest (:func:`_rest_seed`, the record's
+    recorded frame: the node passes no ``seed_rest`` while the record still
+    streams) or from the node's live read (``seed_rest``, once the record has
+    ended), whose frame the node re-keys on the seed's x/y through the tilt
+    map (``trajectory_node._cycle_start_state``).  Same pose, two frames: the
+    REST that put the machine there was planned in the frame keyed at ITS
+    seed, so the map's change across the REST's travel separates them.  A
+    ``human_catch`` Catch dispatched from WAITING (seconds after the pre-tilt
+    or return REST ended) took the second route, read the commanded attitude
+    through the wrong matrix and was refused ``TILT_PIN`` at 0.0614-0.0874 deg
+    against the 0.0573 deg seam tolerance; the same Catch dispatched while the
+    REST still streamed would have planned.
+
+    Only a held-attitude window needs the fix: it holds ONE attitude from its
+    seed, so a frame step at the seam has nowhere to go, while every other
+    window re-pins knot 0 to the seed's float and slews its schedule from
+    there.  Every other window, and any seed that is not on the record's
+    terminal (the machine was moved by something else), is returned as is.
+    """
+    if record is None or not _holds_attitude(kind, terminal):
+        return seed
+    term = np.asarray(record.plan.pose[-1], dtype=float).reshape(6)
+    pose = np.asarray(seed.pose, dtype=float).reshape(6)
+    if not np.allclose(pose, term, rtol=0.0, atol=SEED_ON_TERMINAL_TOL):
+        return seed
+    return dataclasses.replace(
+        seed, levelling_correction=record.meta.levelling_correction)
+
+
 def _snap_to_release(meta: uc.CycleMeta, k_s: int,
                      dt: float, event_k: Optional[int] = None
                      ) -> Tuple[int, bool]:
@@ -2191,7 +2240,9 @@ def _segment_origin(record: Optional[PlanRecord],
                        None, True)
     if fresh:
         if seed_rest is not None:
-            seed = seed_rest
+            # I-LEVEL-3: a held Catch reads its seed in the frame the record
+            # commanded it in, whichever route the seed came by (BUG-176).
+            seed = _held_seed_frame(seed_rest, record, kind, terminal)
         elif record is not None:
             seed = _rest_seed(record)
         else:
