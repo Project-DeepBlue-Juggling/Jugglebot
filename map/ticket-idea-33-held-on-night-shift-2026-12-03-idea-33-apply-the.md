@@ -2,9 +2,9 @@
 id: TKT-122
 kind: ticket
 title: 'IDEA-33 held on night-shift/2026-12-03-IDEA-33: apply the audit''s 2 fixes and merge, apply only the first, merge as is, or drop?'
-status: open
+status: complete
 created: '2026-12-03'
-updated: '2026-12-02T15:59:20Z'
+updated: '2026-12-02T21:25:07Z'
 owners: []
 priority: low
 effort: xs
@@ -37,3 +37,7 @@ IDEA-33 is built on night-shift/2026-12-03-IDEA-33: `mapkit sheet check` refuses
 1, 2 or 3: a merge the next night if the gate says MERGE. 4: the Item reopens without a branch. In every case the sentence in `.claude/commands/sitting-sheet.md` telling the author to write `tee -ia` is a day Session's edit.
 
 Recommendation: 1. Both fixes are a few lines in one function, and fix 1 stops the check refusing a correct sheet.
+
+## Answer
+
+Agreed. Go with Option 1
