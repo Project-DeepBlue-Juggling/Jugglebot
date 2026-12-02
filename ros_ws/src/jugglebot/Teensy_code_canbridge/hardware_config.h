@@ -163,6 +163,7 @@ namespace JBOp {
   constexpr float TARGET_REACHED_POS_TOL_REV = 0.01f;
   constexpr float TARGET_REACHED_VEL_TOL_RPS = 0.1f;
   constexpr float GENTLE_MOVE_VEL_LIMIT_RPS = 2.5f;
+  constexpr float STOW_LEG_CURR_LIMIT_A = 8.0f;
   constexpr float ENCODER_SEARCH_TIMEOUT_S = 3.0f;
   constexpr float GENTLE_MOVE_TIMEOUT_S = 10.0f;
   constexpr float SHUTDOWN_STOW_TIMEOUT_S = 15.0f;

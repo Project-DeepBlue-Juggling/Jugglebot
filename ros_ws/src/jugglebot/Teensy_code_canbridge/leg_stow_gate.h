@@ -228,6 +228,10 @@ uint64_t legs_last_cl_cmd_us(uint8_t legs);
 //   RUNNING   otherwise.
 // A Soft E-stop is deliberately not an input: once the Stow target is commanded,
 // the descent is the safe motion (owner decision 1).
+// I-FW-23: every outcome but RUNNING and BUS_DOWN restores the flight current
+// limit of every target Leg (stow_limit_restore_tx), AFTER this tick's freeze or
+// IDLE frames; BUS_DOWN sends nothing and leaves the lowered bits for the next
+// restore point.
 enum class DescentStep : uint8_t { RUNNING, ARRIVED, BUS_DOWN, DROPPED, TIMED_OUT };
 DescentStep stow_descent_step(uint8_t targets, uint8_t& done,
                               const float seg_a[], const float seg_b[],
@@ -252,6 +256,42 @@ void     leg_held_clear_all();
 uint32_t leg_deenergise_refusals();
 // micros64() of this gate's last CLOSED_LOOP send to a Leg (0 = none since boot).
 uint64_t leg_cl_cmd_us(uint8_t leg);
+
+// ── I-FW-23 (FEAT-76): the return-to-Stow current limit ─────────────────────
+// Every descent toward Stow (DEACTIVATE's COMMAND, ACTIVATE's RETURN, the fault
+// machine's deferred stow) runs each Leg under JBOp::STOW_LEG_CURR_LIMIT_A, so a
+// Leg whose position reference has shifted meets its end stop at that current and
+// not at the flight limit. The mechanism is Homing's: the ODrive Set_Limits frame
+// (encode_set_vel_curr_limits), which the drive takes in any state. The velocity
+// limit sent with it is always the shipped one (axis_shipped_vel_limit).
+//   stow_limit_lower_tx(leg)    : Set_Limits(shipped vel, STOW_LEG_CURR_LIMIT_A)
+//                                 and set the Leg's lowered bit (set even when the
+//                                 frame did not reach the wire: the restore is
+//                                 idempotent, a missing restore is not). Nothing
+//                                 on a dead bus (I-FW-13); returns SENT-ness.
+//   stow_limit_restore_tx(legs) : for each Leg in `legs` whose lowered bit is set,
+//                                 Set_Limits(shipped vel, shipped curr); the bit is
+//                                 cleared only when the frame reached the wire, so
+//                                 a failed restore is retried at the next restore
+//                                 point. Nothing on a dead bus.
+//   stow_limit_flight_tx(leg)   : Set_Limits(shipped vel, shipped curr) whatever
+//                                 the bit says, and clear it: ACTIVATE's SETUP sends
+//                                 it per Leg so every rise starts at the flight
+//                                 limit, even after a lowered bit was lost (a bridge
+//                                 reboot mid-descent) or left (bus down mid-descent).
+//   stow_limit_mask()           : the lowered bits (bit i = Leg i).
+//   stow_limit_wire_curr(leg, c): what a SET_VEL_CURR_LIMITS RPC puts on the wire
+//                                 for `leg`: min(c, STOW_LEG_CURR_LIMIT_A) while the
+//                                 Leg is lowered, else c (the RPC still caches c as
+//                                 the shipped override the restore puts back).
+// Restore points: stow_descent_step's non-RUNNING, non-BUS_DOWN outcomes, DEACTIVATE's
+// freeze_live_and_end, the deferred stow's end_stow, and ACTIVATE SETUP (flight_tx).
+// The Hand never takes this limit (it is not lowered: it IDLEs at DEACTIVATE).
+bool    stow_limit_lower_tx(uint8_t leg);
+void    stow_limit_restore_tx(uint8_t legs);
+bool    stow_limit_flight_tx(uint8_t leg);
+uint8_t stow_limit_mask();
+float   stow_limit_wire_curr(uint8_t leg, float requested_a);
 
 // Zero every file-static (boot, and each native TEST_CASE).
 void leg_stow_gate_init();

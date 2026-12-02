@@ -860,6 +860,17 @@ jugglebot_operational:
   target_reached_pos_tol_rev: 0.01       # Position tolerance for target-reached check {rev}
   target_reached_vel_tol_rps: 0.1        # Velocity tolerance for target-reached check {rev/s}
   gentle_move_vel_limit_rps: 2.5         # Velocity limit during gentle moves {rev/s}
+  stow_leg_curr_limit_a: 8.0             # Per-Leg ODrive current limit during every return-to-Stow descent {A}
+                                         # (FEAT-76, I-FW-23; OWNER DECISION, proposed 2026-12-03). The can-bridge
+                                         # puts it on the wire (Set_Limits, as Homing does) just before a Leg's Stow
+                                         # target and restores the flight limit (leg_curr_limit_a, or the live
+                                         # SET_VEL_CURR_LIMITS override) at every end of the descent. 8 A = Homing's
+                                         # wire limit (leg_current_limit_a 5 + leg_current_headroom_a 3), the force
+                                         # the stops already take at every Homing (~41 N string tension against
+                                         # ~102 N at 20 A). Healthy Stows peak at 4.4 A |Iq setpoint| (nine Stows,
+                                         # 2026-12-02 bags, two from tilted poses); static holds 0.2-2.6 A. A
+                                         # limit below the static hold drops the Platform: never lower than ~6 A
+                                         # without a Sitting that measures the Stow from the largest Tilt flown.
   encoder_search_timeout_s: 3.0          # Timeout for encoder search phases {s}
   gentle_move_timeout_s: 10.0            # Timeout for gentle-move trajectory completion {s}
   shutdown_stow_timeout_s: 15.0          # Maximum time for shutdown stow attempt {s}

@@ -33,6 +33,7 @@ static bool     g_mpc_active = false;              // MPC-stream interlock (reje
 static bool     g_stow_pending = false;
 static int      g_hand_stall_notified = 0;          // FW 48: fault_notify_hand_stall() calls            // deferred-stow interlock (review fix); default: no stow
 static std::vector<CsSentFrame> g_sent;
+static bool g_record_limits = true;   // I-FW-23: see cs_record_limits
 static int g_send_fail_index = -1;
 static int g_send_defer_index = -1;   // attempt (0-based) that DEFERS (and is recorded); -1 = never
 static int g_send_attempts   = 0;
@@ -40,6 +41,7 @@ static int g_send_attempts   = 0;
 // ── Reset ────────────────────────────────────────────────────────────────────
 void cs_reset() {
   g_mono_us = 0;
+  g_record_limits = true;
   g_health = JbUdp::BusHealth::OK;
   g_can_bus_down = false;
   g_guard_estop = false;
@@ -108,7 +110,12 @@ void cs_set_send_defer_index(int attempt_index) {
   g_send_defer_index = attempt_index;
   g_send_attempts = 0;
 }
+void cs_record_limits(bool on) { g_record_limits = on; }
 TxResult can_jugglebot_tx(const ODrive::CanFrame& f, uint8_t /*cls*/) {   // HAL: can_buses.h
+  // I-FW-23: with recording off, a Set_Limits frame reaches the wire (MAILBOX) but
+  // is neither recorded nor counted as an attempt, so a pre-FEAT-76 case's frame
+  // counts and fail/defer indices are unchanged.
+  if (!g_record_limits && ODrive::cmd_of(f.id) == ODriveCmd::set_vel_curr_limits) return TxResult::MAILBOX;
   const int attempt = g_send_attempts++;
   if (attempt == g_send_fail_index) return TxResult::FAILED;   // presence gate refused — not recorded
   CsSentFrame s;

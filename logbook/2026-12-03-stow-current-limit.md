@@ -1,0 +1,103 @@
+---
+title: "FEAT-76: every return to Stow runs each Leg under an 8 A current limit (I-FW-23), restored on every exit; built on a held branch, not flashed"
+type: feature
+date: 2026-12-03
+status: in-progress
+phase: "FEAT-76"
+subsystem: [can-bridge, safety]
+related_plan: null
+related_issues: [FEAT-76, BUG-174]
+files_changed:
+  - config/hardware_config.yaml
+  - ros_ws/src/jugglebot/Teensy_code_canbridge/leg_stow_gate.h
+  - ros_ws/src/jugglebot/Teensy_code_canbridge/leg_stow_gate.cpp
+  - ros_ws/src/jugglebot/Teensy_code_canbridge/leg_deactivate.cpp
+  - ros_ws/src/jugglebot/Teensy_code_canbridge/leg_activate.cpp
+  - ros_ws/src/jugglebot/Teensy_code_canbridge/fault_machine.cpp
+  - ros_ws/src/jugglebot/Teensy_code_canbridge/rpc.cpp
+  - ros_ws/src/jugglebot/jugglebot/motion/skills/INVARIANTS.md
+  - tests/firmware/native/test_leg_deactivate.cpp
+  - tests/firmware/native/test_leg_activate.cpp
+  - tests/firmware/test_stow_current_limit.py
+---
+
+# FEAT-76: the return-to-Stow current limit
+
+**What.** Owner ask, 2026-12-03: keep the Stow that followed the Leg 0 fault of 2026-12-02 22:52, but limit
+the current each Leg can use on the way down, as Homing does, so a Leg whose encoder reference has shifted
+meets its end stop gently. On that night Leg 0's reference had shifted, it met its stop at +0.049 rev and
+pushed at the 20 A clamp until SPINOUT_DETECTED. New invariant **I-FW-23** (`motion/skills/INVARIANTS.md`):
+every Stow descent (DEACTIVATE's COMMAND, ACTIVATE's RETURN, the deferred stow at reconnect) puts an ODrive
+Set_Limits frame with `JBOp::STOW_LEG_CURR_LIMIT_A` (new key `jugglebot_operational.stow_leg_curr_limit_a`,
+**8 A, an owner decision**) on each Leg just before its first Stow target, and the flight limit
+(`axis_shipped_curr_limit`: the live override, else 20 A) goes back on at every end that can transmit. The
+helpers live in `leg_stow_gate.cpp`, beside the descent monitor that already owns every end of a descent.
+
+**Not changed:** when a Stow happens, which Legs a recovery re-engages (the owner declined that change
+2026-12-02), the Hand, the drive's own trips. No wire change: Set_Limits is the frame Homing already sends.
+FW_VERSION is deliberately left at 53 on this branch (see Sequencing).
+
+## Discussion
+
+**Every Stow, not only after a fault.** The only signal that a fault came first is the one that failed:
+on 2026-12-02 the software judged Leg 0's reference kept (`leg_reference.py` KEEPS_REFERENCE) and it was not.
+A limit applied only "after a fault" would therefore have been off in the one case it was built for, and it
+would run so rarely that a limit too low for a healthy Stow would first show itself on a real fault. Applied
+to every Stow, every Sitting's routine Stows rehearse it.
+
+**The number.** Measured (the 2026-12-02 bags, nine Stows, two from tilted poses; |Iq setpoint|, any Leg,
+from 1 s before to 2 s after the descent): static holds 0.2-2.6 A, the descent itself 1-3.7 A, the
+largest value 4.4 A. Physics: the descent's deceleration is 30 rev/s^2 x 0.0704 m/rev = 2.1 m/s^2, 0.21 g
+over the static hold for the last 0.08 s; a 4 deg Tilt puts at most 0.29 of the load on one Leg against
+0.17 level (x1.7); a Ball in the Cup adds a few per cent. Stacking all of these on the largest hold gives
+about 6 A. A Stow cannot drop the Platform unless the limit is below the static hold (at most 2.6 A seen);
+below about 6 A the deceleration could saturate briefly (a late, softer arrival, not a drop). 8 A is
+Homing's wire limit (5 A detect + 3 A headroom), so the stops see no more force than they already take at
+every Homing: about 41 N string tension (Kt 0.057 Nm/A, spool 11.2 mm) against about 102 N at 20 A.
+`tests/firmware/test_stow_current_limit.py` refuses a value below 6 A or at the flight limit.
+
+**What happens at the stop with a shifted reference.** A healthy Stow ends 0.1 rev above the stop (Homing's
+stop is -0.1 rev), so the limit never binds there. A Leg whose reference reads high by more than 0.1 rev
+meets the stop during the deceleration (about 1.7 rev/s at a 0.15 rev shift): the impact is the same
+(kinetic), then it pushes at 8 A, not 20 A. It never enters the arrival band, so the descent ends at its
+10 s timeout: the Platform is not at Stow, every Leg is frozen at its position (HELD) and the flight limit
+is restored after the freeze frame, so the Leg's push ends with its error. If the commutation itself is
+wrong (the 2026-12-02 signature: motion against its own torque), the wrong-frame torque is 2.5x smaller;
+the drive's SPINOUT check may then not fire, and the timeout's freeze ends the episode instead.
+
+**Restore order and the exits.** Freeze or IDLE first, then the restore: frames to one drive are taken in
+order, so a Leg's authority rises only once it is re-targeted to a stopping point. The freeze after a
+dropped Leg runs at the flight limit on purpose: that hold has flown twice at 20 A, five Legs carry more
+than one sixth each, and an 8 A hold of that case has never been tested. A dead bus gets no frame
+(I-FW-13); the lowered bit stays, the deferred stow lowers again and restores at its end, and ACTIVATE's
+SETUP now sends every Leg the flight limit whatever the bit says, which also covers a bridge reboot
+mid-descent (the bit lost with the ODrive still at 8 A). A power cycle restores the drive's saved 20 A.
+A SET_VEL_CURR_LIMITS RPC during a descent sends min(request, 8 A) and caches the request for the restore.
+
+**Ruled out.** Lowering in SETUP (the pre-descent aborts hold the posed Platform; they keep flight
+authority). A host-side limit push from `teensy_bridge_node` (the deferred stow and the RETURN have no host
+in the loop, and a second writer of the limit is a race). Reusing `Homing::LEG_CURRENT_LIMIT_A + HEADROOM`
+directly (the two numbers would then move together by accident; they are equal today by choice). A per-Leg
+position-error trip at the stop (the ODrive has none in TRAP_TRAJ; the timeout already ends the push).
+
+## Sequencing
+
+The peer branch `offline/stall-fw54-int` takes FW 54, PROTOCOL 15 and I-FW-20..22. This branch needs no
+PROTOCOL change and takes **FW 55 and I-FW-23**: rebase onto FW 54 once it merges, then bump FW_VERSION to
+55 and the host's expected version in the same commit, and flash. Textual conflicts to expect:
+`canbridge_config.h` (the bump only), the INVARIANTS.md rows after I-FW-19, the generated
+`hardware_config.h`/`.py` (regenerate), `logbook/INDEX.md` (regenerate).
+
+## Verification
+
+- 2026-12-03, native drivers built and run directly from `tests/firmware/native/build.py`'s object and link lists
+  (`test_leg_deactivate`, `test_leg_activate`, `test_fault_machine`, `test_rpc_dispatch`, `test_leg_stow_gate`,
+  `test_leg_homing`): all pass (deactivate 1002/1002 assertions, activate 1094/1094, fault machine 931/931,
+  rpc 587/587, stow gate 684/684, homing 163/163). Before the test HAL's `cs_record_limits` switch the new frames
+  failed 62 deactivate and 9 activate assertions in the pre-FEAT-76 cases: the limit frames really are on the wire.
+- 2026-12-03, `flock /tmp/jugglebot-tests.lock python -m pytest tests/firmware/test_native_firmware.py
+  tests/firmware/test_stow_current_limit.py tests/firmware/test_deactivate_xref.py tests/firmware/test_stow_gate_xref.py
+  tests/firmware/test_leg_deenergise_lint.py tests/firmware/test_config_drift.py tests/ros/test_config_identity.py
+  tests/sim/test_logbook_index.py tests/sim/test_logbook_front_matter.py tests/sim/test_docs_links.py
+  tests/sim/test_no_legacy_item_ids.py -q -p no:cacheprovider`: **127 passed in 429.06 s**.
+- Not run: the default gate and `--full` (left to the orchestrating session). Not flashed, not flown.

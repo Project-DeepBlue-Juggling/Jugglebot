@@ -47,10 +47,15 @@ static volatile uint64_t s_rig_first_axis_us = 0;     // first axis frame since 
 static volatile uint64_t s_rig_tx_since_us   = 0;     // bus transmittable since; 0 = not at last sample
 static volatile bool     s_rig_platform_seen = false;
 static volatile bool     s_rig_robot         = false;
+// I-FW-23: Legs whose ODrive current limit is lowered to STOW_LEG_CURR_LIMIT_A.
+// Read-modify-write from the ladders' task, the fault task and the net task (the
+// SET_VEL_CURR_LIMITS RPC reads it), so it changes under a PRIMASK guard.
+static volatile uint8_t  s_stow_lim_mask     = 0;
 
 void leg_stow_gate_init() {
   for (uint8_t i = 0; i < NUM_LEGS; ++i) atomic_write_u64(&s_cl_cmd_us[i], 0);
   const uint32_t pm = __get_PRIMASK(); __disable_irq();
+  s_stow_lim_mask = 0;
   s_held_mask = 0;
   s_refusals  = 0;
   s_rig_heard_mask    = 0;
@@ -276,6 +281,52 @@ bool leg_freeze_tx(uint8_t leg, float seg_lo, float seg_hi, bool stopping_distan
       ODrive::encode_set_input_pos(leg, ODrive::leg_sign(leg, target), 0, 0), TxCls::SAFETY));
 }
 
+// ── I-FW-23: the return-to-Stow current limit (FEAT-76) ──────────────────────
+// Homing's mechanism (leg_homing.cpp SETUP / RESTORE): an ODrive Set_Limits frame,
+// taken by the drive in any state. Only the current changes; the velocity limit
+// sent with it is the shipped one, so the descent's TRAP_TRAJ cruise (2.5 rev/s)
+// stays far inside it.
+static void lim_mask_set(uint8_t leg, bool on) {
+  const uint8_t bit = (uint8_t)(1u << leg);
+  const uint32_t pm = __get_PRIMASK(); __disable_irq();
+  s_stow_lim_mask = on ? (uint8_t)(s_stow_lim_mask | bit) : (uint8_t)(s_stow_lim_mask & (uint8_t)~bit);
+  __set_PRIMASK(pm);
+}
+
+static bool send_limits(uint8_t leg, float curr_a, uint8_t cls) {
+  return tx_reached_the_wire(can_jugglebot_tx(
+      ODrive::encode_set_vel_curr_limits(leg, axis_shipped_vel_limit(leg), curr_a), cls));
+}
+
+bool stow_limit_lower_tx(uint8_t leg) {
+  if (leg >= NUM_LEGS || fault_can_bus_down()) return false;   // never a dead bus (I-FW-13)
+  lim_mask_set(leg, true);                                      // before the frame: a restore can never miss it
+  return send_limits(leg, JBOp::STOW_LEG_CURR_LIMIT_A, TxCls::OTHER);
+}
+
+void stow_limit_restore_tx(uint8_t legs) {
+  if (fault_can_bus_down()) return;                             // bits kept for the next restore point
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    if (!(legs & s_stow_lim_mask & (uint8_t)(1u << i))) continue;
+    if (send_limits(i, axis_shipped_curr_limit(i), TxCls::SAFETY)) lim_mask_set(i, false);
+  }
+}
+
+bool stow_limit_flight_tx(uint8_t leg) {
+  if (leg >= NUM_LEGS || fault_can_bus_down()) return false;
+  const bool ok = send_limits(leg, axis_shipped_curr_limit(leg), TxCls::OTHER);
+  if (ok) lim_mask_set(leg, false);
+  return ok;
+}
+
+uint8_t stow_limit_mask() { return s_stow_lim_mask; }
+
+float stow_limit_wire_curr(uint8_t leg, float requested_a) {
+  if (leg >= NUM_LEGS || !(s_stow_lim_mask & (uint8_t)(1u << leg))) return requested_a;
+  // Written so a NaN request is not passed through on a lowered Leg.
+  return (requested_a < JBOp::STOW_LEG_CURR_LIMIT_A) ? requested_a : JBOp::STOW_LEG_CURR_LIMIT_A;
+}
+
 // ── The gated descent to Stow (DEACTIVATE MONITOR, ACTIVATE RETURN) ──────────
 bool leg_dropped_out(uint8_t leg, uint64_t now) {
   if (leg >= NUM_LEGS) return false;
@@ -367,7 +418,15 @@ DescentStep stow_descent_step(uint8_t targets, uint8_t& done,
   uint8_t dropped = 0;
   for (uint8_t i = 0; i < NUM_LEGS; ++i)
     if ((live & (uint8_t)(1u << i)) && leg_dropped_out(i, now)) dropped |= (uint8_t)(1u << i);
-  if (dropped) { freeze_live(live, dropped, seg_a, seg_b); return DescentStep::DROPPED; }
+  // I-FW-23: every end of the descent but BUS_DOWN restores the flight current limit
+  // of every target, after this tick's freeze or IDLE frames (frames to one drive
+  // are taken in order, so a frozen Leg is already re-targeted when its limit
+  // rises). The frozen Legs then hold with the authority FW 53 has flown.
+  if (dropped) {
+    freeze_live(live, dropped, seg_a, seg_b);
+    stow_limit_restore_tx(targets);
+    return DescentStep::DROPPED;
+  }
   // (3) Arrival: every live target at Stow AND settled, judged while still CL. The
   //     predicate runs once BEFORE the IDLE loop, so a refusal here (e.g. a stale
   //     heartbeat) is retried next tick without touching the census or HELD.
@@ -381,13 +440,17 @@ DescentStep stow_descent_step(uint8_t targets, uint8_t& done,
   }
   if (all_arrived && leg_idle_permitted(now)) {
     gated_idle_into_done(live, done, Who::ARRIVAL_RETRY);
-    if ((uint8_t)(targets & ~done & LEG_BITS) == 0) return DescentStep::ARRIVED;
+    if ((uint8_t)(targets & ~done & LEG_BITS) == 0) {
+      stow_limit_restore_tx(targets);
+      return DescentStep::ARRIVED;
+    }
   }
   // (4) Timeout: IDLE only where permitted (Stow, or the bench), else hold.
   if (timed_out) {
     const uint8_t still = (uint8_t)(targets & ~done & LEG_BITS);
     if (leg_idle_permitted(now)) gated_idle_into_done(still, done, Who::LADDER);
     else                         freeze_live(still, 0, seg_a, seg_b);
+    stow_limit_restore_tx(targets);
     return DescentStep::TIMED_OUT;
   }
   return DescentStep::RUNNING;
