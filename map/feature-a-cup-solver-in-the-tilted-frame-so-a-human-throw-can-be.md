@@ -4,7 +4,7 @@ kind: feature
 title: A Cup solver in the tilted frame, so a human Throw can be Caught with the Platform tilted toward the thrower
 status: in_progress
 created: '2026-12-01'
-updated: '2026-12-01T06:02:52Z'
+updated: '2026-12-01T23:25:22Z'
 owners: []
 priority: medium
 effort: l
@@ -50,6 +50,11 @@ Before any tilt is wired to the node, six goal exits must level the Platform bef
 - record: every result line word for word, lobs thrown per goal, the Tilt per goal, where you stood, start and end clock times, the bag directory, and anything you saw when the Platform levelled.
 - minutes: 30
 
+## Sitting result (2026-12-01 10:23)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-01-robot, step 39) [derived: Not flown: the Sitting stopped after launch 2 (step 16); steps 17 to 42 were not reached, so there is no evidence either way.]
+
 ## Progress
 
 - 2026-12-01: Design landed: plans/active/tilted-frame-cup-solver.md. P1 built (sim only): at 4 and 8 deg the tilted frame plans 13 of 17 lobs at a median Leg jerk of 66k and 63k mm/s^3 (level 15 at 99k). It loses the two long lobs 469 and 532 on Leg acceleration when leaning toward the thrower.
@@ -57,3 +62,4 @@ Before any tilt is wired to the node, six goal exits must level the Platform bef
 - 2026-12-01: P2 landed: a Platform-channel acceleration box for a held-Tilt Catch. Leaning toward the thrower now plans 16 of 17 lobs at 2, 4, 8 and 12 deg (level 15), median Leg jerk 71k and 70k mm/s^3 at 4 and 8 deg. The box works in a narrow band (6.5 m/s^2 refuses lob 469 at 8 deg, 7.0 passes).
 - 2026-12-01: P3 and P4 landed: the Tilt in the policy and the nomination (default 0), and I-PLAN-19, a tilted Attempt ends Level through SkillNode._hc_close. The node declares no Tilt parameter and the wire still refuses a tilted Catch. Left: P6 (wire) and P7 (first Rung), both waiting on the owner's decisions in the plan.
 - 2026-12-01: P6 landed: human_catch_tilt_deg (default 0) and human_catch_tilt_az_deg (36) reach the wire; the closing level REST is the nominated one (margins 0.97, 0.94, 0.91 at 4, 8, 12 deg); a dropped Tilt is refused TILT_NOT_HONOURED. Owner, 2026-12-01: first Rung 4 deg then 8; Stow from a Tilt is allowed. Left: P7, the Sitting.
+- 2026-12-02: Not flown at the Sitting of 2026-12-01 (flown 2026-12-02): the Sitting stopped after launch 2, before the Human Catch steps. Verdict unresolved; stays for the next sheet.

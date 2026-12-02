@@ -4,7 +4,7 @@ kind: bug
 title: 'NO_ADMISSIBLE_COMMAND ended 2 of 6 Columns Attempts with Ball Butler''s aim correction off: learned commands sit at the Leg-limit margin'
 status: in_progress
 created: '2026-11-30'
-updated: '2026-12-01T16:27:31Z'
+updated: '2026-12-02T03:28:50Z'
 owners: []
 priority: medium
 effort: m
@@ -18,6 +18,7 @@ links:
 - logbook/2026-11-30-sitting-debrief.md
 - bug-ball-butler-s-feed-of-ball-2-lands-25-29-mm-short-of-its
 - logbook/2026-11-30-admissibility-refusal-names-limit.md
+- logbook/2026-12-01-sitting-debrief.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-12-02'
@@ -59,3 +60,5 @@ Recommendation: 3. Two refusals in six Attempts is thin, the log line that names
 - 2026-11-30: (replay) not the Learner and not the aim correction. The plain model command was refused too (-0.043 and -0.026). Implied peak 91.9 to 95.5 % of the 5200 mm/s^2 limit, inside the check's 10 % band; installs flew at up to 92.6 %.
 - 2026-11-30: The 8000 to 5200 change of 2026-11-29 put Columns 0.95/125/0.27 on the edge in both launches (plain-Columns install median 84 to 89 % in launch 2, 89 % in launch 3).
 - 2026-11-30: Owner numbers, no change made: MARGIN_FRAC 0.94 would admit the model command in both Attempts and 0.96 every candidate; a 5800 limit would put the peaks at 82 to 86 %, but 5230 lifted Leg 1 (BUG-78). Unpriced difference between the launches: the Mocap frame (origin moved 65 mm, yaw 2.5 deg).
+- 2026-12-02: Sitting 2026-12-01 (flown 12-02): 2 of 36 Attempts ended NO_ADMISSIBLE_COMMAND on Leg acceleration against 0.9 x 5200 = 4680 mm/s^2 (candidates 4824 and 4802; plain model commands 4765 and 4726, refused too, so the learner is not the cause). Owner 2026-12-02: MARGIN_FRAC raised 0.90 to 0.94 (4888). Open until flown.
+- 2026-12-02: 2026-12-02: the 0.94 change is not on main. The one fraction gates Leg velocity, acceleration and jerk; at 0.94 an Oval refused at P4 nominates OK, a high-low alternative changes and two more human lobs plan level. Parked on branch debrief/margin-094 (4 tests failing) until the owner says all three channels or acceleration only.

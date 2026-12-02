@@ -71,6 +71,13 @@ A Catch re-aim installed late can lift a Leg off its Base joint although it pass
   - (sheet 2026-11-30-robot, step 19) [derived: Log clause met: step 19 planned Leg acceleration at most 4758 mm/s^2 over 185 installed Catches (launch log 2026-11-30-19-47-17 line 5088); launch 3 at most 4815 mm/s^2; over-limit asks were refused, not installed.
   - The joint clause has no record for step 19, and in launch 3 Attempt 3 (same code, same 15 mm authority) the owner saw Leg 2 almost separate with planned acceleration only 3 to 6 points above the other Attempts (Leg 2 peak 13.8 A). The 5200 bar does not separate that Attempt from the rest.]
 
+## Sitting result (2026-12-01 10:23)
+
+- verdict: fail
+- notes (split into bullets):
+  - (sheet 2026-12-01-robot, step 8) [derived: Numeric clause met in launch 1 (~/.ros/log/2026-12-02-08-26-37-618471-jetson-2010444/launch.log): 366 installed Catch segments, max planned Leg acceleration 4737 mm/s^2 (5175 over all accepted moves, bag), none above 5200; arm D max 5138.
+  - Physical clause not met: owner 2026-12-02 saw Leg 2 almost lift out of its Base joint in a few Attempts (more in arm D), none separated. So a Catch that passes the 5200 limit still nearly lifts a Leg, which is this Item s claim.]
+
 ## Progress
 
 - 2026-11-29: Night Shift 2026-11-29: held on night-shift/2026-11-29-BUG-163: authority 15 mm refused above at nomination, Leg acc 4500 in config; (f) config and (c) robot; admissible box not re-swept, no audit or gate; unblocked by a day Session merge, then the Sitting
