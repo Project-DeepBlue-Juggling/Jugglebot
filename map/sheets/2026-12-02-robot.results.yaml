@@ -71,9 +71,46 @@ steps:
     comments: ''
     saved_at: '2026-12-02 22:36:44'
     status: done
+  17:
+    comments: ''
+    saved_at: '2026-12-02 22:36:54'
+    status: done
   18:
     comments: ''
     saved_at: '2026-12-02 22:36:37'
+    status: done
+  19:
+    comments: ''
+    saved_at: '2026-12-02 22:38:22'
+    status: done
+  20:
+    comments: ''
+    saved_at: '2026-12-02 22:38:54'
+    status: done
+  23:
+    comments: ''
+    saved_at: '2026-12-02 22:45:47'
+    status: done
+  24:
+    comments: Tilting seemed to be kinda janky. The tilting was slow and the system
+      got stuck thinking that some phantom marker (at one point, one being a real
+      ball that was simply resting on Jugglebot's base [perhaps we ought to have a
+      set floor at eg. z=~300 mm below which balls are never assumed to be track-worthy]).
+    saved_at: '2026-12-02 22:51:12'
+    status: done
+  26:
+    comments: 'No real attempt was made to catch any throw: " ''human_catch result:
+      0 of 15 human Throws caught, 1 missed, 14 not confirmed (cup history blind or
+      the Attempt ended first); not counted as Feeds'' "'
+    saved_at: '2026-12-02 22:58:44'
+    status: done
+  27:
+    comments: ''
+    saved_at: '2026-12-02 22:58:46'
+    status: done
+  28:
+    comments: ''
+    saved_at: '2026-12-02 22:58:55'
     status: done
 verdicts:
   15:
@@ -89,3 +126,20 @@ verdicts:
         - Messy catch led to crazy throw 21 - Messy catch 22 - clean finish 23 - Mid-air
         collision 24 - clean finish 25 - Messy catch'
       saved_at: '2026-12-02 22:35:20'
+  21:
+    IDEA-16:
+      notes: 'Only 5 of 15 throws caught: 6 missed, 4 not confirmed (cup history blind
+        or the Attempt ended first); not counted as Feeds'''
+      saved_at: '2026-12-02 22:41:20'
+  22:
+    IDEA-32:
+      notes: First attempt only had one ball caught. I think I wasn't standing in
+        a good position. Second attempt had a ball jam under the hand (that was correctly
+        detected). THird attempt also had a hand jam.
+      saved_at: '2026-12-02 22:45:39'
+  25:
+    FEAT-74:
+      notes: Leg0 had a current limit violation and had to be re-calibrated with the
+        ODrive GUI. After recovering, catching human throws didn't work; no attempt
+        was actually made to catch a ball.
+      saved_at: '2026-12-02 22:56:35'
