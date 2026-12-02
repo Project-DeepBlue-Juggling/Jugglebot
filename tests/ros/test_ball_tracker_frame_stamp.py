@@ -196,3 +196,11 @@ def test_human_throw_exclusion_box_is_wired_from_the_config():
         hw.TRACKING_HUMAN_THROW_EXCLUSION_Z_MAX_MM)
     assert node._tracker.human_throw_exclusion_box == (
         -1028.0, -690.0, 1625.0, 1901.0)
+
+
+def test_human_throw_height_floor_is_wired_from_the_config():
+    """BUG-175: the human-Throw height floor reaches the tracker from `hw`."""
+    from jugglebot import hardware_config as hw
+    node = BallTrackerNode()
+    assert node._tracker.human_throw_min_start_z_mm == hw.TRACKING_HUMAN_THROW_MIN_START_Z_MM
+    assert node._tracker.human_throw_min_start_z_mm == 150.0

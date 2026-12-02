@@ -317,6 +317,105 @@ class TestHumanThrowCarriedAcrossFlights:
         assert abs(ball.landing_time - t_true) > 0.030
 
 
+class TestHumanThrowHeightFloor:
+    """BUG-175: a human-throw candidate whose FIRST sample is below
+    `human_throw_min_start_z_mm` never starts a track. Human-throw path only:
+    the announced-ball path keeps its deliberate "no height floor"
+    (matcher `_match_announced_balls`, Ball in the Cup at 717-742 mm)."""
+
+    FLOOR = 150.0
+
+    def _tracker(self, floor):
+        return BallTracker(
+            dt=DT, landing_z=LANDING_Z, parabolic_min_frames=3,
+            parabolic_accel_threshold_mmps2=3000.0,
+            detect_human_throws=True, human_throw_min_start_z_mm=floor,
+        )
+
+    def _humans(self, tracker):
+        return [b for b in tracker.active_balls if b.source == "human_throw"]
+
+    @staticmethod
+    def _wobble(base, i):
+        """Static marker whose noise follows a gravity-shaped micro-arc (the
+        measured phantom mechanism of TestHumanThrowExclusionBox)."""
+        t = i * DT
+        return base + np.array([0.0, 0.0, -0.5 * GRAVITY_MMPS2 * t * t])
+
+    def test_ball_resting_below_the_floor_starts_no_track(self):
+        tracker = self._tracker(self.FLOOR)
+        base = np.array([0.0, 0.0, 95.0])       # the 2026-09-15 floor marker height (12-02 lows: -75..+10)
+        for i in range(8):
+            tracker.process_frame([self._wobble(base, i)], i * DT)
+        assert self._humans(tracker) == []
+
+    def test_control_without_a_floor_the_same_marker_starts_a_track(self):
+        tracker = self._tracker(None)
+        base = np.array([0.0, 0.0, 95.0])
+        for i in range(8):
+            tracker.process_frame([self._wobble(base, i)], i * DT)
+        assert len(self._humans(tracker)) >= 1
+
+    def test_same_marker_above_the_floor_still_starts_a_track(self):
+        """The rule is the floor, not a general suppression of static phantoms."""
+        tracker = self._tracker(self.FLOOR)
+        base = np.array([0.0, 0.0, self.FLOOR + 50.0])
+        for i in range(8):
+            tracker.process_frame([self._wobble(base, i)], i * DT)
+        assert len(self._humans(tracker)) >= 1
+
+    def test_lowest_real_lob_start_in_the_bags_is_detected(self):
+        """The lowest detected human lob start in the 2026-11-02 bags was z 187."""
+        tracker = self._tracker(self.FLOOR)
+        pos0 = np.array([0.0, 0.0, 187.0])
+        vel0 = np.array([1000.0, 0.0, 3500.0])
+        for i in range(5):
+            t = i * DT
+            tracker.process_frame([_ballistic_pos(pos0, vel0, t)], t)
+        assert len(self._humans(tracker)) == 1
+
+    def test_real_lob_starting_above_the_floor_is_detected(self):
+        tracker = self._tracker(self.FLOOR)
+        pos0 = np.array([0.0, 0.0, 700.0])      # a Throw released near the Platform height
+        vel0 = np.array([1500.0, 0.0, 2500.0])
+        for i in range(5):
+            t = i * DT
+            tracker.process_frame([_ballistic_pos(pos0, vel0, t)], t)
+        humans = self._humans(tracker)
+        assert len(humans) == 1
+        assert humans[0].tracking == TrackingConfidence.CONFIRMED
+
+    def test_a_track_already_running_is_not_dropped_when_it_dips_below_the_floor(self):
+        """The floor reads the FIRST sample only: a started flight is never
+        cut mid-flight (a descent through the floor must keep its Fit)."""
+        tracker = self._tracker(self.FLOOR)
+        pos0 = np.array([0.0, 0.0, 700.0])
+        vel0 = np.array([0.0, 0.0, 0.0])
+        for i in range(30):
+            t = i * DT
+            tracker.process_frame([_ballistic_pos(pos0, vel0, t)], t)
+        assert len(self._humans(tracker)) == 1
+        assert _ballistic_pos(pos0, vel0, 29 * DT)[2] < 700.0
+
+    def test_announced_ball_released_below_the_floor_is_still_confirmed(self):
+        """Other consumers unchanged: an announced Ball (the Cup, 717 mm at
+        Stow; here deliberately below the floor) never meets the floor."""
+        tracker = self._tracker(self.FLOOR)
+        pos0 = np.array([0.0, 0.0, 200.0])
+        vel0 = np.array([0.0, 0.0, 1500.0])
+        bid = tracker.handle_announcement(
+            initial_position=pos0, initial_velocity=vel0, throw_time=0.0,
+            source="ball_butler", destination="jugglebot",
+        )
+        for i in range(1, 12):
+            t = i * DT
+            tracker.process_frame([_ballistic_pos(pos0, vel0, t)], t)
+        ball = tracker.get_ball(bid)
+        assert ball is not None
+        assert ball.tracking == TrackingConfidence.CONFIRMED
+        assert ball.source != "human_throw"
+
+
 class TestHumanThrowExclusionBox:
     """BUG-92 (TKT-71 option 3): a human-throw candidate whose first sample is
     inside the Ball Butler frame box is dropped. Box here is the config's
