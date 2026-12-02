@@ -1760,11 +1760,25 @@ def _rest_seed(record: PlanRecord) -> uc.CycleState:
 SEED_ON_TERMINAL_TOL = 1e-9
 
 
+#: How far the live levelling frame may sit from the record's and still be
+#: read as the SAME levelling, differing only by the tilt map's gradient over
+#: the previous window's travel (about 1.4e-3 rad at the 0.09 deg seen in
+#: BUG-176).  A re-level or a ``level_trim_deg`` change moves the frame by
+#: 3e-3 to 12e-3 rad, and C-LEVEL-1 says the NEXT install takes it, so a
+#: larger difference keeps the live frame (and the pin refuses, as before).
+FRAME_INHERIT_TOL = 2e-3
+
+
 def _holds_attitude(kind: str, terminal) -> bool:
-    """A CATCH whose terminal holds its attitude from the seed (I-LEVEL-3)."""
-    return kind == CATCH and (
-        getattr(terminal, 'hold_tilt', None) is not None
-        or getattr(terminal, 'fixed_tilt', None) is not None)
+    """A CATCH whose terminal holds a FIXED Tilt from the seed (I-LEVEL-3).
+
+    Only ``fixed_tilt`` (the tilted human Catch, where BUG-176 was seen).
+    The reload CATCH's ``hold_tilt`` (Ball Butler Feeds, the Columns lead-in)
+    holds an attitude too, but it has flown thousands of Catches on the live
+    lookup and none under this rule, so it keeps the live lookup until a
+    Sitting has flown it (audit 2026-12-03).
+    """
+    return kind == CATCH and getattr(terminal, 'fixed_tilt', None) is not None
 
 
 def _held_seed_frame(seed: uc.CycleState, record: Optional[PlanRecord],
@@ -1785,7 +1799,7 @@ def _held_seed_frame(seed: uc.CycleState, record: Optional[PlanRecord],
     against the 0.0573 deg seam tolerance; the same Catch dispatched while the
     REST still streamed would have planned.
 
-    Only a held-attitude window needs the fix: it holds ONE attitude from its
+    Only a fixed-Tilt window gets the fix: it holds ONE attitude from its
     seed, so a frame step at the seam has nowhere to go, while every other
     window re-pins knot 0 to the seed's float and slews its schedule from
     there.  Every other window, and any seed that is not on the record's
@@ -1797,6 +1811,13 @@ def _held_seed_frame(seed: uc.CycleState, record: Optional[PlanRecord],
     pose = np.asarray(seed.pose, dtype=float).reshape(6)
     if not np.allclose(pose, term, rtol=0.0, atol=SEED_ON_TERMINAL_TOL):
         return seed
+    rec_c, live_c = record.meta.levelling_correction, seed.levelling_correction
+    if (rec_c is None) != (live_c is None):
+        return seed
+    if rec_c is not None and not np.allclose(
+            np.asarray(live_c, dtype=float), np.asarray(rec_c, dtype=float),
+            rtol=0.0, atol=FRAME_INHERIT_TOL):
+        return seed                      # re-levelled since: C-LEVEL-1
     return dataclasses.replace(
         seed, levelling_correction=record.meta.levelling_correction)
 

@@ -121,3 +121,11 @@ def test_the_held_seed_takes_the_records_frame_only_on_its_terminal():
     free = dataclasses.replace(term, fixed_tilt=None)
     assert ex._held_seed_frame(live, record, sc.CATCH, free) is live
     assert ex._held_seed_frame(live, None, sc.CATCH, term) is live
+    # A reload CATCH (hold_tilt) keeps the live lookup until it has been flown.
+    reload_like = dataclasses.replace(term, fixed_tilt=None, hold_tilt=0.05)
+    assert ex._held_seed_frame(live, record, sc.CATCH, reload_like) is live
+    # A re-level since the record (a frame further off than the map term)
+    # is the next install's frame, C-LEVEL-1: the live frame is kept.
+    far = dataclasses.replace(live, levelling_correction=np.asarray(
+        live.levelling_correction, dtype=float) + 5e-3)
+    assert ex._held_seed_frame(far, record, sc.CATCH, term) is far

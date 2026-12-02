@@ -72,8 +72,13 @@ def current_records():
     except OSError:
         return records
     if mtime != _records_mtime:
-        records = _load_records_module()
-        _records_mtime = mtime
+        _records_mtime = mtime           # one try per edit, not per request
+        old = sys.modules.get("jugglebot_records")
+        try:
+            records = _load_records_module()
+        except Exception:                # a half-written file: keep the old
+            if old is not None:
+                sys.modules["jugglebot_records"] = old
     return records
 
 

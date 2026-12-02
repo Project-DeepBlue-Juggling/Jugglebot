@@ -111,21 +111,26 @@ three fixes:
 3. *Make the held Catch use the frame that commanded its seed* (chosen). The
    streaming route, `executor._rest_seed`, `nominate._chain_seed` and every
    splice (I-LEVEL-2) already do this, so only the node's late route was
-   different. The rule is narrow: a CATCH whose terminal names `hold_tilt` or
-   `fixed_tilt`, whose `seed_rest` sits on the record's terminal knot (within
-   1e-9). For a held window a frame step at the seam has nowhere to go. Every
+   different. The rule is narrow: a CATCH whose terminal names `fixed_tilt`
+   (the tilted human Catch), whose `seed_rest` sits on the record's terminal
+   knot (within 1e-9) and whose live frame is within 2e-3 rad of the record's.
+   The reload CATCH (`hold_tilt`: Ball Butler Feeds and the Columns lead-in)
+   holds an attitude too, but it is left on the live lookup until a Sitting
+   has flown it under this rule (audit 2026-12-03). For a held window a frame step at the seam has nowhere to go. Every
    other window re-pins knot 0 to the seed's float and its schedule slews, so
    those windows keep the live lookup (C-LEVEL-2's per-position correction).
-   After a re-level or a `level_trim_deg` change, that is also the next
-   install that picks up the new frame (C-LEVEL-1 in-flight).
+   After a re-level or a `level_trim_deg` change the frames differ by more
+   than 2e-3 rad, the live frame is kept, and the next install picks up the
+   new frame (C-LEVEL-1); the pin may then refuse, as it did before the fix.
 
 **Tradeoffs accepted.**
 - The held Catch now holds the attitude the Platform already holds, in the
   REST's frame. By the map that is up to 0.09 deg off true gravity at the wait
   Site, the same as before the Catch. A 0.09 deg error in the Cup axis does not
   matter for a Catch: the arrival residuals are several degrees.
-- A re-level during a held span is not picked up until the next window that is
-  not held, which is the return or level REST.
+- A re-level during a held span moves the frame by more than the 2e-3 rad
+  bound, so the held Catch keeps the live frame and may be refused by the pin
+  until the next REST re-seats the Platform.
 - The timing-dependent frame derivation still applies to windows that are not
   held. There it is absorbed: knot 0 is pinned, and the attitude belief moves
   by at most 0.09 deg. It is listed as a follow-up rather than changed here,
