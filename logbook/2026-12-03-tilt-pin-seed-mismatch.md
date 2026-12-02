@@ -114,7 +114,7 @@ three fixes:
    different. The rule is narrow: a CATCH whose terminal names `fixed_tilt`
    (the tilted human Catch), whose `seed_rest` sits on the record's terminal
    knot (within 1e-9) and whose live frame is within 2e-3 rad of the record's.
-   The reload CATCH (`hold_tilt`: Ball Butler Feeds and the Columns lead-in)
+   The `reload` CATCH (`hold_tilt`: Ball Butler Feeds and the Columns lead-in)
    holds an attitude too, but it is left on the live lookup until a Sitting
    has flown it under this rule (audit 2026-12-03). For a held window a frame step at the seam has nowhere to go. Every
    other window re-pins knot 0 to the seed's float and its schedule slews, so

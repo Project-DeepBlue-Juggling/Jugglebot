@@ -4,10 +4,14 @@ kind: bug
 title: GUI no longer shows the records and the total drop count
 status: complete
 created: '2026-12-03'
-updated: '2026-12-02T22:06:40Z'
+updated: '2026-12-02T22:31:12Z'
 owners: []
 priority: medium
+effort: s
 hardware: none
+owner: none
+radius: local
+diagnosis: confirmed
 area: gui
 blocked_by: []
 links:

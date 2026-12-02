@@ -4,10 +4,14 @@ kind: bug
 title: Columns Attempts that start with the hop entry complete far less often than those that start with a Feed
 status: inbox
 created: '2026-12-03'
-updated: '2026-12-02T21:31:28Z'
+updated: '2026-12-02T22:31:37Z'
 owners: []
 priority: medium
+effort: m
 hardware: none
+owner: none
+radius: subsystem
+diagnosis: unknown
 area: skill-stack
 blocked_by: []
 links:

@@ -4,10 +4,14 @@ kind: bug
 title: 'REFUSED_TILT_PIN refuses most human Throws at a held Tilt: the seed attitude is 0.06 to 0.09 deg off the receive attitude against a 0.057 deg tolerance'
 status: in_progress
 created: '2026-12-03'
-updated: '2026-12-02T22:06:52Z'
+updated: '2026-12-02T22:31:25Z'
 owners: []
 priority: high
+effort: m
 hardware: robot
+owner: hands
+radius: subsystem
+diagnosis: confirmed
 area: skill-stack
 blocked_by: []
 links:

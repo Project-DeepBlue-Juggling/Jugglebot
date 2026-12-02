@@ -4,10 +4,14 @@ kind: bug
 title: 'Human-Throw detection has no height floor: a ball resting on the robot Base and slow low tracks hold a goal waiting'
 status: in_progress
 created: '2026-12-03'
-updated: '2026-12-02T22:06:46Z'
+updated: '2026-12-02T22:31:19Z'
 owners: []
 priority: medium
+effort: s
 hardware: robot
+owner: hands
+radius: subsystem
+diagnosis: confirmed
 area: tracking
 blocked_by: []
 links:

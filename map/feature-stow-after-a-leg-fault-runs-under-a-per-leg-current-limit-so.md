@@ -4,10 +4,13 @@ kind: feature
 title: Stow after a Leg fault runs under a per-Leg current limit, so a Leg with a lost encoder reference cannot drive hard into its end stop
 status: in_progress
 created: '2026-12-03'
-updated: '2026-12-02T22:06:58Z'
+updated: '2026-12-02T22:31:31Z'
 owners: []
 priority: high
+effort: m
 hardware: robot
+owner: decision
+radius: cross-cutting
 area: can-bridge
 blocked_by: []
 links:
