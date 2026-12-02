@@ -18,6 +18,9 @@ links:
 - logbook/2026-12-01-sitting-debrief.md
 - bug-a-catch-re-aim-that-passes-every-leg-limit-can-lift-a-leg
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-03'
+night_skip_note: Cause unknown; its Sitting section (Leg 0 inspection, then Columns flights) is ready to fly.
 ---
 
 At the Sitting of 2026-12-02 (sheet 2026-12-01-robot, second launch, 08:50:51) Leg 0 tripped SPINOUT_DETECTED alone during a two-ball Columns Attempt at 14/14 caught. It was back-driven at its 20 A current clamp near the end of a routine fast move, during a Catch re-aim planned at 5054 mm/s^2 (97.2 % of the 5200 limit).

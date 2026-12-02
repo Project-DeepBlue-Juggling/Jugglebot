@@ -23,8 +23,8 @@ links:
 parent: learner-generalisation
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-02'
-night_skip_note: Its Sitting section flies Ball Butler's aim learner over 8 Columns Attempts; the aim-table refit is no longer the route.
+night_skip_on: '2026-12-03'
+night_skip_note: 'Re-read after the 2026-12-02 Sitting: the loss clause needs the next flight''s measurement.'
 ---
 
 Ball Butler's Feed of Ball 2 in Columns lands about 25 to 29 mm short of the point it announced, so it arrives outward of Ball 2's Site, past the 10 mm outward Catch authority. The owner confirmed this matches what he sees and decided to trim it in software.

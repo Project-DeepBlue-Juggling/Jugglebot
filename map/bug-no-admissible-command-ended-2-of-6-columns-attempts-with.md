@@ -21,8 +21,8 @@ links:
 - logbook/2026-12-01-sitting-debrief.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-02'
-night_skip_note: You chose to fly more Columns 0.95/125/0.27 Attempts first (TKT-118); its Sitting section flies 6 with the binding-quantity log line.
+night_skip_on: '2026-12-03'
+night_skip_note: Margin 0.94 is on main since 2026-12-02; its first flight decides the Item.
 ---
 
 Sitting of 2026-11-30, launch 3 (~/.ros/log/2026-11-30-20-26-48-321931-jetson-3978709/launch.log, lines 938 and 3384; apply_aim_correction:=false). Two Columns Attempts ended NO_ADMISSIBLE_COMMAND at the CATCH: 'ADMISSIBILITY skill 4: candidate (-2.8, 6.3) mm, apex 0.879 m refused MARGIN' and 'skill 2: candidate (1.9, 5.0) mm, apex 0.883 m', margins -0.021 and -0.061. The apex of 0.88 m is the Learner's command for a 0.95 m Throw (K about 1.08), not a low Throw.

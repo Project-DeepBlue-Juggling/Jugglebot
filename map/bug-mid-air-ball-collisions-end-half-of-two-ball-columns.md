@@ -23,8 +23,8 @@ links:
 - logbook/2026-11-30-sitting-debrief.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-11-26'
-night_skip_note: 'Position-fit read 2026-11-25: 2 confirmed contacts in 195 events; next data comes from a Columns Sitting.'
+night_skip_on: '2026-12-03'
+night_skip_note: 'Re-read after the 2026-12-02 Sitting: closest approach needs flight with tracking that resolves both Balls.'
 ---
 
 At the Sitting of 2026-11-06 four of eight two-ball Columns Attempts (Apex 1.00, Dwell 0.27) ended on a mid-air collision between the two balls; a fifth early end is unclassified. Collisions are now the main Attempt killer for Columns.

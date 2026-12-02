@@ -23,8 +23,8 @@ links:
 - logbook/2026-11-30-human-catch-reaim-rule.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 night_skip: sitting
-night_skip_on: '2026-11-28'
-night_skip_note: Its Sitting section is now the armed first human_catch Catch (PWAY-11 P3).
+night_skip_on: '2026-12-03'
+night_skip_note: Not flown on 2026-12-02 (the Sitting stopped after launch 2); stays for the next sheet.
 ---
 
 Owner 2026-10-30: a plain three-ball cascade, every throw at an equal Apex and timing, the Platform held tilted toward the owner the whole Attempt, catch and throw sites free.

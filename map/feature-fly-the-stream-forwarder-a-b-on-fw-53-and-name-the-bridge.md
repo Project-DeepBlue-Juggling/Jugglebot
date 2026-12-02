@@ -20,8 +20,8 @@ links:
 parent: stream-delivery-no-attempt-lost-to-a-host-delay
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-01'
-night_skip_note: 'Flight only: the forwarder A/B arms are built and the Sitting section names each arm; nothing offline is left for the night.'
+night_skip_on: '2026-12-03'
+night_skip_note: Sitting section rewritten 2026-12-02 (baseline, arm B, arm C); waits for the flight.
 ---
 
 Plan `plans/active/stream-delivery-contract.md`, phase PS2. The setpoint forwarding path can now run in its own process with no rclpy (`stream_forwarder:=true`, I-STREAM-3), so nothing inside `teensy_bridge_node` can delay a Knot. This Sitting compares it with the in-process path on unchanged firmware (FW 53) and, with the stall watchdog at 30 ms, names what stalls the bridge for 34 to 58 ms.

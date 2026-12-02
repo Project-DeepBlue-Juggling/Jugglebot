@@ -18,8 +18,8 @@ links:
 - logbook/2026-11-30-human-catch-fit-and-pretilt.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-02'
-night_skip_note: P1 to P6 are built and on the wire; P7, the first tilted human Catches (level, 4 deg, 8 deg), is its Sitting.
+night_skip_on: '2026-12-03'
+night_skip_note: Not flown on 2026-12-02 (the Sitting stopped after launch 2); stays for the next sheet.
 ---
 
 From IDEA-16 (owner, Sitting of 2026-11-30: 'when the Platform starts tilting to receive the balls, this will be really good').

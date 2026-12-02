@@ -18,8 +18,8 @@ links:
 - logbook/2026-11-30-human-catch-fit-and-pretilt.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-02'
-night_skip_note: The Banking full against off A/B is built and on the 2026-12-01 Sitting sheet; the half-Banking ladder stays sim only until that flies.
+night_skip_on: '2026-12-03'
+night_skip_note: Not flown on 2026-12-02 (the Sitting stopped after launch 2); stays for the next sheet.
 ---
 
 Side finding of the pre-tilt work, 2026-12-01. In sim/human_catch_gate.py a level Catch with banking off (--pretilt-deg 0.01 --catch-mode fixed) plans 16 of the 17 reachable lobs of 2026-11-30 at a median peak Leg jerk of 75k mm/s^3, against 15 lobs and 99k for today's level Catch, which leaves banking on (receive_tilt (0, 0)).
