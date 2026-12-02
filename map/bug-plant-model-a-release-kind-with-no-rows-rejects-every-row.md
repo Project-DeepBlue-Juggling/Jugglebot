@@ -2,11 +2,10 @@
 id: BUG-153
 kind: bug
 title: 'Plant model: a release kind with no rows rejects every row more than about 120 mm off its prior, so a cold carried kind cannot learn the oval''s 179 mm offset'
-status: in_progress
+status: complete
 created: '2026-11-28'
 updated: '2026-12-01T16:03:28Z'
-owners:
-- night-shift
+owners: []
 priority: low
 effort: s
 hardware: none
@@ -15,7 +14,8 @@ radius: subsystem
 diagnosis: confirmed
 area: learner
 blocked_by: []
-links: []
+links:
+- logbook/2026-11-29-plant-model-run-length-recovery.md
 parent: learner-generalisation
 filed_by: claude-e2
 ---
