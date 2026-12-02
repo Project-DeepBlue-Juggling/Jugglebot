@@ -1,7 +1,7 @@
 """Nomination-time admissibility check (learner-generalisation P3b, owner D8).
 
 A NOMINATION answers, before anything moves: "can this Pattern configuration
-be flown at these Sitting limits with the 10 % margin?"  :func:`nominate`
+be flown at these Sitting limits with the 6 % margin (10 % until 2026-12-02)?"  :func:`nominate`
 builds the same ``Pattern`` / ``OneBallPattern`` skill_node builds
 (:func:`build_pattern`), compiles a SHORT Schedule from it with a dummy ``t0``,
 and plans EVERY nominal Segment (``schedule.nominal_segments``) with the REAL

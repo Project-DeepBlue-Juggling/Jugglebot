@@ -70,4 +70,4 @@ float64[2] release_offset_xy_mm  # BUMP only: the realised release offset b(t_re
 float64[2] launch_bias_xy_mm_s   # BUMP only: the lateral launch-velocity bias v_b, mm/s
 string planner_mode            # the planner this segment was SOLVED with (the installed head window's CycleMeta.planner_mode); '' for a refusal and for BUMP
 bool carry_zvd                # the carry_zvd flag this segment was SOLVED with (False unless the solved window was the pose formulation); False for a refusal and for BUMP
-float64 margin                 # check_only replies: the gate margin at MARGIN_FRAC 0.9, min over leg vel/acc/jerk of (0.9 L - peak)/(0.9 L) (>= 0 = inside); NaN when the gate produced no report, on every non-check reply and on every guard refusal
+float64 margin                 # check_only replies: the gate margin at MARGIN_FRAC 0.94 (0.90 until 2026-12-02), min over leg vel/acc/jerk of (0.94 L - peak)/(0.94 L) (>= 0 = inside); NaN when the gate produced no report, on every non-check reply and on every guard refusal

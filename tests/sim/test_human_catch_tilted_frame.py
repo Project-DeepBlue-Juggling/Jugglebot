@@ -69,10 +69,11 @@ def test_the_tilted_frame_plan_counts_at_4_and_8_deg(level, tilted, deg,
     res = tilted[deg]
     ok = {i for i, r in res.items() if r.ok}
     level_ok = {i for i, r in level.items() if r.ok}
-    assert len(level_ok) == 15
+    # 16 since MARGIN_FRAC 0.94 (2026-12-02, BUG-170): 541 (level LIMIT_JERK at 0.90) now plans level
+    assert len(level_ok) == 16
     assert len(ok) == n_ok
     assert level_ok <= ok and FAR_LOBS <= ok
-    assert ok - level_ok == GAINED
+    assert ok - level_ok == GAINED - {541}
     assert sum(1 for r in res.values() if r.code == 'SETTLE_SITE') == 10
     peaks = np.array([res[i].peaks for i in ok])
     assert float(np.median(peaks[:, 2])) == pytest.approx(jerk_median,

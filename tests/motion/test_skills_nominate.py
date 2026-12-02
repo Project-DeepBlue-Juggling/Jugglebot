@@ -80,10 +80,10 @@ def test_columns_at_p4_plans_every_segment_and_matches_the_p3a_probe_cell():
         v = _refused(rep, 2, frac)
         assert (v.kind, v.ball, v.site, v.target) == ('CATCH', 'Ball 1', 'P2', 'P2')
         assert v.seed == 'release of skill 1'
-        assert v.margin == pytest.approx(0.381994251, abs=TOL)
-        assert _refused(rep, 1, frac).margin == pytest.approx(0.383161404, abs=TOL)
-        # # RE-PINNED 2026-11-28 (BUG-159, I-PLAN-18): 0.334698211 -> 0.324625858 (jerk, CATCH Ball 2 at P1)
-        assert _refused(rep, 5, frac).margin == pytest.approx(0.324625858, abs=TOL)
+        assert v.margin == pytest.approx(0.408292368, abs=TOL)
+        assert _refused(rep, 1, frac).margin == pytest.approx(0.409409855, abs=TOL)
+        # # RE-PINNED 2026-11-28 (BUG-159, I-PLAN-18): 0.334698211 -> 0.353365184 (jerk, CATCH Ball 2 at P1)
+        assert _refused(rep, 5, frac).margin == pytest.approx(0.353365184, abs=TOL)
         assert _refused(rep, 0, frac).margin == pytest.approx(1.0, abs=TOL)
     w = rep.worst()
     assert (w.idx, w.flight_frac, w.binding) == (5, -0.20, 'jerk')
@@ -92,14 +92,14 @@ def test_columns_at_p4_plans_every_segment_and_matches_the_p3a_probe_cell():
     assert rep.aim_verdicts == [] and rep.aim_solves == 0
     assert rep.summary() == (
         'nomination OK: columns apex 0.95 m, separation 125 mm, dwell 0.27 s, '
-        'pose; worst margin 0.325 (jerk, CATCH Ball 2 at P1, rung -20 %)')  # # RE-PINNED 2026-11-28 (BUG-159, I-PLAN-18): 0.335 -> 0.325
+        'pose; worst margin 0.353 (jerk, CATCH Ball 2 at P1, rung -20 %)')  # # RE-PINNED 2026-11-28 (BUG-159, I-PLAN-18): 0.335 -> 0.325
     # ... and asking for it adds the second figure to the SAME cached report
     both = nm.nominate(C('columns', 0.95, 125.0, 0.27), P4, search=False,
                        aim=nm.LAUNCH_AIM)
     assert both is rep
     assert both.summary().startswith(
         'nomination OK: columns apex 0.95 m, separation 125 mm, dwell 0.27 s, '
-        'pose; worst margin 0.325 at the nominal Sites '  # # RE-PINNED 2026-11-28 (BUG-159, I-PLAN-18): 0.335 -> 0.325
+        'pose; worst margin 0.353 at the nominal Sites '  # # RE-PINNED 2026-11-28 (BUG-159, I-PLAN-18): 0.335 -> 0.325
         '(jerk, CATCH Ball 2 at P1, rung -20 %), ')
     assert 'with the Catch re-aim at its limit' in both.summary()
 
@@ -119,17 +119,17 @@ def test_phase_gate_highlow_100_90_refused_at_125_names_separation_100():
     v1 = _refused(rep, 1, 0.0)
     assert (v1.ball, v1.site, v1.binding) == ('Ball 2', 'P1', 'acc')
     assert v1.t_s == pytest.approx(0.1875)
-    assert v1.margin == pytest.approx(-0.173736530, abs=TOL)
-    assert _refused(rep, 1, -0.20).margin == pytest.approx(-0.173752838, abs=TOL)
+    assert v1.margin == pytest.approx(-0.1237902950, abs=TOL)
+    assert _refused(rep, 1, -0.20).margin == pytest.approx(-0.123805909, abs=TOL)
     v5 = _refused(rep, 5, 0.0)
     assert v5.t_s == pytest.approx(0.100)
-    assert v5.margin == pytest.approx(-0.253243877, abs=TOL)
+    assert v5.margin == pytest.approx(-0.199914350, abs=TOL)
     lines = rep.lines()
     assert len(lines) == 3
     assert lines[0].startswith('skill 1 CATCH Ball 2 at P1 -> P1, rungs -20/+0/+10 %: '
-                               'LIMIT_VEL leg 2 at t=0.188 s, margin -0.174 (acc)')
+                               'LIMIT_VEL leg 2 at t=0.188 s, margin -0.124 (acc)')
     assert lines[2].startswith('skill 5 CATCH Ball 2 at P1, rungs -20/+0/+10 %: '
-                               'LIMIT_ACC leg 1 at t=0.100 s, margin -0.253 (acc)')
+                               'LIMIT_ACC leg 1 at t=0.100 s, margin -0.200 (acc)')
     # I-ADMIT-2: the Segments downstream of a refused one are planned from a
     # LABELLED seed (never skipped), the label naming the actual refusal.
     assert _refused(rep, 2, 0.0).ok
@@ -158,10 +158,10 @@ def test_phase_gate_highlow_105_95_refused_at_125_names_separation_100():
     assert not rep.ok
     assert _bad(rep) == [(1, 'MARGIN', None), (3, 'MARGIN', None),
                          (5, 'MARGIN', None)]
-    assert _refused(rep, 1, 0.0).margin == pytest.approx(-0.073450838, abs=TOL)
+    assert _refused(rep, 1, 0.0).margin == pytest.approx(-0.027772079, abs=TOL)
     assert _refused(rep, 1, 0.0).binding == 'vel'
     # # RE-PINNED 2026-11-28 (BUG-159, I-PLAN-18): -0.078540885 -> -0.101531885 (acc, still MARGIN)
-    assert _refused(rep, 5, 0.0).margin == pytest.approx(-0.101531885, abs=TOL)
+    assert _refused(rep, 5, 0.0).margin == pytest.approx(-0.054658188, abs=TOL)
     assert _refused(rep, 5, 0.0).binding == 'acc'
     assert [(p, v) for p, v, _ in rep.nearest] == [('separation', 100.0),
                                                    ('dwell', 0.22)]
@@ -170,8 +170,8 @@ def test_phase_gate_highlow_105_95_refused_at_125_names_separation_100():
     assert (rep.searched, rep.search_solves) == (2, 48)
 
 
-@pytest.mark.parametrize('apex, apex2, worst', [(1.0, 0.9, 0.094482784),
-                                                 (1.05, 0.95, 0.163118488)])
+@pytest.mark.parametrize('apex, apex2, worst', [(1.0, 0.9, 0.133015432),
+                                                 (1.05, 0.95, 0.198730467)])
 def test_phase_gate_highlow_viable_at_100(apex, apex2, worst):
     rep = nm.nominate(C('columns_highlow', apex, 100.0, 0.27, apex_m_ball2=apex2),
                       GATE)
@@ -191,9 +191,9 @@ def test_oval_refused_dwell_names_the_first_viable_dwell_at_p4():
     assert not rep.ok
     v = _refused(rep, 2, -0.20)
     assert (v.code, v.leg, v.site, v.release) == ('LIMIT_JERK', 0, 'P2', 'P1')
-    assert v.margin == pytest.approx(-0.271565794, abs=TOL)
+    assert v.margin == pytest.approx(-0.217456611, abs=TOL)
     assert _refused(rep, 2, 0.0).code == 'MARGIN'
-    assert _refused(rep, 2, 0.0).margin == pytest.approx(-0.033695992, abs=TOL)
+    assert _refused(rep, 2, 0.0).margin == pytest.approx(0.010291071, abs=TOL)
     assert _refused(rep, 2, 0.10).ok
     # a dependant of a planned-then-refused producer names its actual refusal
     assert _refused(rep, 3, 0.0).seed == 'release of skill 2 (itself refused MARGIN)'
@@ -205,7 +205,7 @@ def test_oval_refused_dwell_names_the_first_viable_dwell_at_p4():
     ok = nm.nominate(C('oval_1ball', 0.95, 150.0, 0.35), P4, search=False)
     # # RE-PINNED 2026-11-28 (BUG-159, I-PLAN-18): 0.123371798 -> 0.210430375 (the worst moved from THROW
     # Ball 1 at P1, now 0.4437, to CATCH Ball 1 at P2, rung -20 %)
-    assert ok.ok and ok.worst().margin == pytest.approx(0.210430375, abs=TOL)
+    assert ok.ok and ok.worst().margin == pytest.approx(0.244029082, abs=TOL)
 
 
 def test_oval_carry_zvd_at_gate_limits_refuses_035_and_names_040():
@@ -217,31 +217,31 @@ def test_oval_carry_zvd_at_gate_limits_refuses_035_and_names_040():
     assert not rep.ok
     assert {(v.idx, v.code, v.leg) for v in rep.verdicts if not v.ok} == {
         (2, 'LIMIT_ACC', 1), (3, 'LIMIT_ACC', 1)}
-    assert _refused(rep, 2, 0.0).margin == pytest.approx(-0.147113829, abs=TOL)
+    assert _refused(rep, 2, 0.0).margin == pytest.approx(-0.098300475, abs=TOL)
     assert dict((p, v) for p, v, _ in rep.nearest) == {'separation': 125.0,
                                                        'dwell': 0.40}
     ok = nm.nominate(C('oval_1ball', 0.95, 150.0, 0.40, carry_zvd=True), GATE,
                      search=False)
-    assert ok.ok and ok.worst().margin == pytest.approx(0.116713586, abs=TOL)
+    assert ok.ok and ok.worst().margin == pytest.approx(0.154300242, abs=TOL)
 
 
 # ── one nomination per GUI pre-fill (juggle-panel.js PATTERN_POINTS), P4 ────
 
 # # RE-PINNED 2026-11-28 (BUG-159, I-PLAN-18): every non-1.0 margin below except columns_highlow (unchanged) moved:
-# hop 0.206879713 -> 0.295808721; columns and columns_1ball_fed 0.334698211 -> 0.324625858;
-# columns_1ball 0.333152066 -> 0.322881741; columns_turned 0.035540900 -> 0.025742961;
-# oval_1ball and oval_1ball_fed 0.123371798 -> 0.438746375.  The parametrised ids embed
+# hop 0.206879713 -> 0.325774307; columns and columns_1ball_fed 0.334698211 -> 0.353365184;
+# columns_1ball 0.333152066 -> 0.351695283; columns_turned 0.035540900 -> 0.067200708;
+# oval_1ball and oval_1ball_fed 0.123371798 -> 0.462629508.  The parametrised ids embed
 # the value, so they changed with it.
 @pytest.mark.parametrize('config, worst, solves', [
     (C('self_toss', 0.9, 0.0, 0.27), 1.0, 12),
-    (C('hop', 0.9, 250.0, 0.27), 0.295808721, 18),
-    (C('columns', 0.95, 125.0, 0.27), 0.324625858, 18),
-    (C('columns_1ball', 0.95, 125.0, 0.27), 0.322881741, 21),
-    (C('columns_1ball_fed', 0.95, 125.0, 0.27), 0.324625858, 18),
-    (C('columns_turned', 0.95, 125.0, 0.27, angle_deg=45.0), 0.025742961, 18),
-    (C('columns_highlow', 1.0, 100.0, 0.27, apex_m_ball2=0.9), 0.136236957, 18),
-    (C('oval_1ball', 0.95, 150.0, 0.65), 0.438746375, 12),
-    (C('oval_1ball_fed', 0.95, 150.0, 0.65), 0.438746375, 12),
+    (C('hop', 0.9, 250.0, 0.27), 0.325774307, 18),
+    (C('columns', 0.95, 125.0, 0.27), 0.353365184, 18),
+    (C('columns_1ball', 0.95, 125.0, 0.27), 0.351695283, 21),
+    (C('columns_1ball_fed', 0.95, 125.0, 0.27), 0.353365184, 18),
+    (C('columns_turned', 0.95, 125.0, 0.27, angle_deg=45.0), 0.067200708, 18),
+    (C('columns_highlow', 1.0, 100.0, 0.27, apex_m_ball2=0.9), 0.172992831, 18),
+    (C('oval_1ball', 0.95, 150.0, 0.65), 0.462629508, 12),
+    (C('oval_1ball_fed', 0.95, 150.0, 0.65), 0.462629508, 12),
 ], ids=lambda x: x.pattern if isinstance(x, C) else None)
 def test_every_gui_prefill_nominates_at_p4(config, worst, solves):
     rep = nm.nominate(config, P4, search=False)
@@ -505,18 +505,19 @@ def test_reaim_figure_is_a_floor_below_the_nominal_and_rounds_out_the_line():
     rep = nm.nominate(C('columns', 1.0, 170.0, 0.27), P4, search=False,
                       aim=nm.LAUNCH_AIM)
     assert rep.ok
-    assert rep.worst().margin == pytest.approx(0.211, abs=1e-3)
+    assert rep.worst().margin == pytest.approx(0.245, abs=1e-3)
+    # Pins re-derived 2026-12-02 for MARGIN_FRAC 0.94 (0.211 / 0.019 at 0.90, BUG-170).
     # 0.016 at the 10 mm launch outward authority; 0.019 at 15 mm (BUG-78,
     # 2026-11-29): the worst corner moves, the figure stays a floor.
-    assert rep.aim_worst().margin == pytest.approx(0.019, abs=1e-3)
+    assert rep.aim_worst().margin == pytest.approx(0.061, abs=1e-3)
     assert rep.aim_worst().margin < rep.worst().margin
     assert not rep.aim_below_zero()
     assert NEGATIVE not in rep.summary()
     assert nm.AIM_WARNING_TEXT not in rep.summary()
     assert rep.aim_solves == 2 * 6 and rep.solves == 18   # worst rung only, 2 signs
     # the plain wording of the operator's line
-    assert ('worst margin 0.211 at the nominal Sites (jerk, CATCH Ball 1 at P2, '
-            'rung -20 %), 0.019 with the Catch re-aim at its limit (') in rep.summary()
+    assert ('worst margin 0.245 at the nominal Sites (jerk, CATCH Ball 1 at P2, '
+            'rung -20 %), 0.061 with the Catch re-aim at its limit (') in rep.summary()
 
 
 NEGATIVE = nm.AIM_NEGATIVE_TEXT
@@ -524,13 +525,13 @@ NEGATIVE = nm.AIM_NEGATIVE_TEXT
 
 def test_reaim_below_zero_is_still_accepted_and_says_so():
     """Columns Apex 0.80 / Sep. 100 / Dwell 0.27 at the generated launch limits
-    (the BUG-73 sim case): nominal 0.060 (accepted, as before), re-aim figure
+    (the BUG-73 sim case): nominal 0.100 (0.060 at MARGIN_FRAC 0.90, accepted, as before), re-aim figure
     negative, the one added sentence names the consequence."""
     nm.clear_cache()
     rep = nm.nominate(C('columns', 0.80, 100.0, 0.27), search=False,
                       aim=nm.LAUNCH_AIM)
     assert rep.ok and rep.refusals == []
-    assert rep.worst().margin == pytest.approx(0.060, abs=1e-3)
+    assert rep.worst().margin == pytest.approx(0.100, abs=1e-3)
     assert rep.aim_worst().margin < 0.0 and rep.aim_below_zero()
     assert rep.summary().endswith('. ' + NEGATIVE + ' ' + nm.AIM_WARNING_TEXT)
     assert nm.AIM_WARNING_TEXT == 'WARNING: RE-AIM MARGIN NEGATIVE'
@@ -653,7 +654,7 @@ def test_worst_rung_walk_equals_the_full_walk_on_the_probe_cases():
 
 def test_worst_rung_is_independent_of_float_noise_between_tied_margins():
     """The margin is flat across the rungs where one leg peak binds (skill 5
-    at P4: 0.3246258584 at all three, differing ~1e-10 with BLAS threading and
+    at P4: 0.3533651844 at all three, differing ~1e-10 with BLAS threading and
     summation order).  A bare ``min`` named -20 % on a quiet one-thread run and
     +10 % on a loaded box (BUG-148).  No wall clock is in the path (the only
     ``perf_counter`` reads fill report timing fields); the noise is.  Driven

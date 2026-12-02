@@ -40,11 +40,11 @@ __all__ = [
 ]
 
 #: A plan is admitted only if every leg peak (velocity, acceleration, jerk)
-#: clears the sitting limit by this fraction -- 10% headroom for solver
-#: tolerance and the 80-sample-vs-dense-400 mesh-coarsening gap (I-PLAN-3), so
+#: clears the sitting limit by this fraction -- 6% headroom (10% until
+#: 2026-12-02: owner decision, BUG-170) for solver tolerance and the 80-sample-vs-dense-400 mesh-coarsening gap (I-PLAN-3), so
 #: a command the check calls admissible cannot be one the live gate, sampled
 #: slightly differently on the day, refuses.
-MARGIN_FRAC = 0.9
+MARGIN_FRAC = 0.94
 
 
 class AdmissibleError(Exception):

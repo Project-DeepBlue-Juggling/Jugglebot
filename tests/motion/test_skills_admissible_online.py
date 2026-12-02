@@ -98,7 +98,7 @@ class _Limits:
 @pytest.mark.parametrize('peaks', [(300.0, 1000.0, 1000.0),
                                    (100.0, 7000.0, 1000.0),
                                    (100.0, 1000.0, 190000.0),
-                                   (540.0, 7200.0, 180000.0)])
+                                   (564.0, 7520.0, 188000.0)])
 def test_margin_is_the_probe_formula(probe, peaks):
     rep = _Report(*peaks)
     assert adm.margin(rep, _Limits) == probe.margin(rep, _Limits)
@@ -107,8 +107,8 @@ def test_margin_is_the_probe_formula(probe, peaks):
                (f * 8000.0 - peaks[1]) / (f * 8000.0),
                (f * 200000.0 - peaks[2]) / (f * 200000.0))
     assert adm.margin(rep, _Limits) == want
-    # exactly at 0.9 L on the binding channel the margin is 0: admitted.
-    assert peaks != (540.0, 7200.0, 180000.0) or adm.margin(rep, _Limits) == 0.0
+    # exactly at 0.94 L (MARGIN_FRAC since 2026-12-02; 0.9 L = 540/7200/180000 before) on the binding channel the margin is 0: admitted.
+    assert peaks != (564.0, 7520.0, 188000.0) or adm.margin(rep, _Limits) == 0.0
 
 
 def test_margin_is_nan_without_a_report():
@@ -216,10 +216,10 @@ def test_an_unevaluated_check_fails_closed_after_one_call():
 
 
 def test_binding_detail_names_the_limiting_cell_with_value_and_limit():
-    """BUG-170: acceleration 95.5% of the 0.9 cap binds, not vel / jerk."""
+    """BUG-170: acceleration 101.6% of the 0.94 cap binds, not vel / jerk."""
     text = adm.binding_detail(_Report(300.0, 7640.0, 1000.0), _Limits)
     assert text.startswith('leg acceleration')
-    assert '7640' in text and '7200' in text and 'mm/s^2' in text
+    assert '7640' in text and '7520' in text and 'mm/s^2' in text
     assert adm.binding_detail(_Report(560.0, 100.0, 100.0),
                               _Limits).startswith('leg velocity')
     assert adm.binding_detail(_Report(1.0, 1.0, 190000.0),
@@ -311,13 +311,20 @@ def _pin(probe_mod, fixture_path):
     return out
 
 
+def _at_frac(m_at_090):
+    """The fixtures were recorded at MARGIN_FRAC 0.90.  A margin is
+    (f L - peak) / (f L) on the binding channel, so the same plan at the live
+    fraction reads 1 - (1 - m) * 0.90 / f exactly (2026-12-02, BUG-170: 0.94)."""
+    return 1.0 - (1.0 - m_at_090) * 0.90 / adm.MARGIN_FRAC
+
+
 def test_pin_p4_point_every_candidate_passes_as_the_probe_found(probe):
     rows = _pin(probe, _P4_FIXTURE)
     assert len(rows) == 48
     for row, res in rows:
         cand = res.verdicts[0]
         assert cand.code == row['candidate_code'] == 'OK', row
-        assert cand.margin == pytest.approx(row['candidate_m'], abs=1e-6), row
+        assert cand.margin == pytest.approx(_at_frac(row['candidate_m']), abs=1e-6), row
         assert res.how == 'candidate' and res.solves == 1
 
 
@@ -329,20 +336,32 @@ def test_pin_old_point_15_refused_candidates_step_in_three_solves(probe):
     rows = _pin(probe, _OLD_FIXTURE)
     assert len(rows) == 48
     stepped = 0
+    admitted_now = 0
     for row, res in rows:
         cand = res.verdicts[0]
-        assert cand.code == row['candidate_code'], row
-        assert cand.margin == pytest.approx(row['candidate_m'], abs=1e-6), row
+        m_now = _at_frac(row['candidate_m'])
+        assert cand.margin == pytest.approx(m_now, abs=1e-6), row
         if row['real_solves'] == 1:
+            assert cand.code == row['candidate_code'], row
             assert res.how == 'candidate' and res.solves == 1, row
             continue
+        if m_now >= 0.0:
+            # refused at 0.90, inside the 0.94 margin: admitted as commanded
+            admitted_now += 1
+            assert cand.code == 'OK', row
+            assert res.how == 'candidate' and res.solves == 1, row
+            continue
+        assert cand.code == row['candidate_code'], row
         stepped += 1
         assert row['confirm_code'] == 'OK'
         assert res.how == 'stepped' and res.solves == 3, (row, res.verdicts)
         assert res.verdicts[2].margin >= 0.0
         dist_mm = float(np.linalg.norm(res.u[0])) * 1000.0
-        assert dist_mm == pytest.approx(row['r'] * row['step_frac'], abs=0.5), row
-    assert stepped == 15
+        # the 0.90 fixture's stepped distance: the zero of the margin is nearer
+        # the candidate at 0.94, so the step stops no nearer the model command
+        assert dist_mm >= row['r'] * row['step_frac'] - 0.5, row
+        assert dist_mm <= row['r'], row
+    assert stepped + admitted_now == 15 and admitted_now > 0
 
 
 # ---------------------------------------------------------------------------
@@ -538,8 +557,9 @@ _RETIRED_NAMES = (
     'SITE_OUTSIDE_WORKSPACE_REASON')
 
 
-def test_margin_frac_is_the_ten_percent_headroom():
-    assert adm.MARGIN_FRAC == 0.9
+def test_margin_frac_is_the_six_percent_headroom():
+    # 0.94 since 2026-12-02 (owner decision, BUG-170); 0.90 before
+    assert adm.MARGIN_FRAC == 0.94
 
 
 @pytest.mark.parametrize('name', _RETIRED_NAMES)
