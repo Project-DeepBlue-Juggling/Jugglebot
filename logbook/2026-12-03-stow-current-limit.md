@@ -112,7 +112,7 @@ lands it rebases onto this: expect textual conflicts in `canbridge_config.h` (th
   `-n 4 --dist loadfile -m "not nightly"`: 2018 passed, 4 skipped; `pio run -e teensy41` SUCCESS (compile only).
 - Audit fix (2026-12-03): the lowering sends min(shipped limit, Stow limit), never a raise; new native case
   "I-FW-23: the lowering never raises a Leg whose shipped limit is already below the Stow limit".
-- Full gate: filled in at landing.
+- Full gate, 2026-12-03, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full` on the FW 55 tree with the audit fixes: parallel 12516 passed, 54 skipped, 1 xfailed; serial 18 passed.
 - Not flashed, not flown.
 
 ## Known limits (audit 2026-12-03)
