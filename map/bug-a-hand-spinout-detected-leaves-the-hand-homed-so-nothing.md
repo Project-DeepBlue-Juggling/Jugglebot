@@ -20,10 +20,6 @@ links:
 - bug-hand-spinout-at-the-throw-peak-after-a-setpoint-12-6-ms-late
 - bug-hand-drive-missing-estimate-at-rest-lost-exactly-five-turns
 filed_by: claude
-night_skip: input-decision
-night_skip_on: '2026-12-03'
-night_skip_note: Builds the option you choose with tests, then holds it for a Sitting that confirms the FAULT exit homes.
-night_skip_input: 'TKT-121: should a Hand SPINOUT_DETECTED force a Homing: always (1), only past the clip (2), by sheet rule only (3), or not at all (4)?'
 ---
 
 At the Sitting of 2026-12-02 the Hand tripped SPINOUT_DETECTED four times, each time after overshooting past its 10.501 rev clip into the top stop (10.52 to 10.80 rev). After the fourth (08:45:59, log `~/.ros/log/2026-12-02-08-43-19-589238-jetson-2111740/launch.log` lines 1723 to 1751) the recovery went FAULT, BOOT, IDLE, ACTIVE with no Homing, and the next Attempt flew. After the other three the operator homed again.

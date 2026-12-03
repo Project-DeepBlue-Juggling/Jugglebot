@@ -23,6 +23,9 @@ links:
 - logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
 parent: learner-generalisation
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-04'
+night_skip_note: Failed 2026-12-02 (Leg 1 lifted at 96.8 % of the limit); the Base joint load gate is design work for a day Session, then flight.
 ---
 
 A Catch re-aim installed late can lift a Leg off its Base joint although it passes every Leg limit: the gate bounds along-Leg motion, and the failure is at the Base joint. Found at the Sitting of 2026-11-28 (evening).

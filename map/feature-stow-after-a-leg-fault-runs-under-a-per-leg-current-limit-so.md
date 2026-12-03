@@ -17,6 +17,9 @@ links:
 - map/bug-leg-0-tripped-spinout-detected-at-its-20-a-current-clamp.md
 - logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-04'
+night_skip_note: Flashed as FW 55 on 2026-12-03; no FW 55 Stow has been flown, which is its Sitting check.
 ---
 
 Owner ask at the debrief of the Sitting of 2026-12-02. At 22:52 Leg 0 disarmed CURRENT_LIMIT_VIOLATION (34.1 A measured against a 20 A setpoint) after its position estimate froze mid-move.
