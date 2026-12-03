@@ -75,7 +75,7 @@ def _reason(active: int, disarm: int, bits: int) -> str:
     if (active | disarm) & odrive.ERR_INITIALIZING:
         parts.append('drive reboot (INITIALIZING)')
     if bits & (active | disarm) & odrive.ERR_SPINOUT_DETECTED:
-        parts.append('SPINOUT_DETECTED (top-stop strike)')
+        parts.append('SPINOUT_DETECTED')
     return ', '.join(parts)
 
 

@@ -48,7 +48,7 @@ Built on the owner's TKT-121 answer (option 1): `reference_loss.py` counts a Han
 - setup: level, armed
 - why: the branch makes a Hand SPINOUT_DETECTED clear the homed flag, and only flight shows the FAULT exit then goes through Homing.
 - do:
-  - Launch with the branch checked out; Boot > Home > Level > Activate, and confirm the launch log has no `homed flag cleared` line at start-up.
+  - Launch with the branch checked out; Boot > Home > Level > Activate, and confirm the launch log has no `homed flag cleared` line at start-up unless the previous run ended on a Hand SPINOUT_DETECTED (a sticky one is counted on the first frame, by design).
   - Fly the Sitting's planned Attempts; whenever the Hand trips SPINOUT_DETECTED, recover from FAULT as usual.
 - pass: after a Hand SPINOUT_DETECTED the launch log shows one `homed flag cleared: hand reported SPINOUT_DETECTED` line and the FAULT exit goes BOOT then HOMING, not BOOT then IDLE; with no Hand SPINOUT the run is data, not a pass.
 - record: each Hand SPINOUT's time, the `homed flag cleared` line, and the state sequence of the FAULT exit that followed.
