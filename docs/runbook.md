@@ -49,8 +49,8 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
-| FEAT-73 Bench-validate FW 54 with injected delivery stalls on the bench Hand | 90 | armed, bridge-cycled | - | - |
-| BUG-41 Hand brake and hold currents sit far below the throw envelope's model (brake -14 to -20 A measured vs 35 to 40 A predicted; hold 1.5 vs 2.6 A): Kt, moving mass or friction is mis-modelled | 30 | bridge-cycled | - | - |
+| FEAT-73 Bench-validate FW 54 with injected delivery stalls on the bench Hand | 90 | armed, bridge-cycled | - | 2026-12-04-bench-hand |
+| BUG-41 Hand brake and hold currents sit far below the throw envelope's model (brake -14 to -20 A measured vs 35 to 40 A predicted; hold 1.5 vs 2.6 A): Kt, moving mass or friction is mis-modelled | 30 | bridge-cycled | - | 2026-12-04-bench-hand |
 
 ## Needs a Sitting section
 
