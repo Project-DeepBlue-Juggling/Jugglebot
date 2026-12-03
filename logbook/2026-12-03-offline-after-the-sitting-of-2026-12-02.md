@@ -22,6 +22,10 @@ files_changed:
   - tools/probes/README.md
   - tests/sim/test_feed_site_offset.py
   - tests/motion/test_catch_tilt_vs_hold_probe.py
+  - sim/skills_gate.py
+  - tools/probes/columns_golden.py
+  - tools/probes/emit_lead_admissibility.py
+  - tests/fixtures/columns_schedule_golden_2026-11-06.json
 ---
 
 # Offline work after the Sitting of 2026-12-02
@@ -50,8 +54,9 @@ fixture. Old launch logs still parse.
 
 **Leg 0 (BUG-174).** Leg length from the Mocap Platform pose minus length from the encoder, per rest,
 has a noise floor under 0.02 rev when the Robot frame is re-read per rest. In the morning fault Leg 0
-steps +0.090 rev (6.4 mm) in one step at the freeze, flat through the fast moves before it: lost
-counts, not a gradual slip. In the evening fault there is no step at the freeze; an offset of 0.06 to
+steps +0.090 rev (6.4 mm) in one step at the freeze, flat through the fast moves before it. That fits
+frozen or lost counts better than a slow slip, but slip of the coupling against an electrical dropout
+is not separated: the paint mark and the cable-wiggle check decide it. In the evening fault there is no step at the freeze; an offset of 0.06 to
 0.08 rev appears only in the recovery descent. The fault-free launches show no slow drift.
 
 **Holding start (BUG-178).** Every Holding start follows a failed Attempt, so part of the gap is
@@ -65,4 +70,8 @@ Attempts, taking the ball out and leaving it in.
 
 ## Verification
 
-Filled in at landing.
+- 2026-12-03, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full` on the combined tree: parallel 12532 passed, 53 skipped,
+  1 xfailed; serial 18 passed.
+- 2026-12-03, `python tools/probes/columns_golden.py --check`: OK, 227 cases identical (the rename changes no schedule).
+- 2026-12-03, `pytest tests/sim/test_feed_site_offset.py -q`: 7 passed. `pytest tests/motion/test_catch_tilt_vs_hold_probe.py -q`: 8 passed.
+- One audit pass on the batch: no behaviour finding; three narrative findings applied.

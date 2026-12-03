@@ -33,7 +33,7 @@ THE PER-ATTEMPT FRAME, exactly what is used
     landings are now corrected by (x X, y Y) mm` DEBUG line at or before the
     Feed's `columns feed bias` line (offset = -(X, Y); the stack persists
     the last value when it cannot update it). Cross-checked against the
-    `BB aim` line, which is ``Site + offset - bias`` in the robot frame.
+    `BB aim` line, which is ``request + offset - bias`` (= Site + offset) in the robot frame.
   * Site: the schedule landing of the Feed -- the `corrected prior (x, y)`
     of the Attempt's `columns feed bias ... for Ball 2` line (the schedule's
     own Feed landing; ``request - bias``, and with `columns_feed_bb_bias_mm`
