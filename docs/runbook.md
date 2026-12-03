@@ -94,4 +94,4 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
 ## Questions a Sitting can answer
 
-- TKT-123 BUG-173 held on night-shift/2026-12-04-BUG-173: apply the audit's per-bit edge fix, leave it as is for the Sitting, or drop? (parent BUG-173)
+- none
