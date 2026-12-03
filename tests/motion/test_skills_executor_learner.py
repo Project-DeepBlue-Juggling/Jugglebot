@@ -384,7 +384,7 @@ def test_an_envelope_refused_launch_candidate_falls_back_to_the_model_command(
                for ln in lines)
 
 
-def test_the_hop_entry_commands_the_model_command_and_writes_no_row():
+def test_the_holding_start_commands_the_model_command_and_writes_no_row():
     learner = _gain_trained()
     p1, p2 = st.columns_sites(100.0)
     t_rel = 10.4

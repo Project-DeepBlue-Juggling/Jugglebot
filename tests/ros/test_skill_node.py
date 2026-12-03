@@ -878,9 +878,9 @@ def test_columns_entry_hop_bb_request_aims_at_the_unwalked_feed_site_plus_bias(
     assert throw_req.target_point_global_mm.y == pytest.approx(float(aim[1]) - 25.0)
 
 
-def test_the_installed_fed_columns_schedule_marks_throw_0_as_the_hop_entry(
+def test_the_installed_fed_columns_schedule_marks_throw_0_as_the_holding_start(
         tmp_path):
-    """`_install_columns_schedule` must pass ``hop_entry=True`` to
+    """`_install_columns_schedule` must pass ``holding_start=True`` to
     `compile_columns` (its committed default is the parked, non-Holding start),
     or THROW 0 of the live fed schedule silently loses ``entry_hop``.
     2026-10-15: the transit retirement dropped the argument and the committed
@@ -5142,8 +5142,8 @@ def test_columns_bb_announcement_refuses_an_uncatchable_feed(tmp_path):
 
     Why not geometry: the old -80 mm pin ("refuses LIMIT_VEL") was measured
     2026-10-14 while the live call was silently compiling with the parked
-    entry (`hop_entry=False`). Probe 2026-10-15 under the real Holding start
-    (`hop_entry=True`; scratch pytest driving `_on_announcement` with
+    entry (`holding_start=False`). Probe 2026-10-15 under the real Holding start
+    (`holding_start=True`; scratch pytest driving `_on_announcement` with
     `landing_vel=(1058, 475, -5507)`, landing x offset from the feed site):
     -80, +60, +80, +100 mm SWAP (accepted); -100, -110, -120, -150, -200,
     -250, -300, -350, -400 and +200, +250, +300, +400 mm refuse

@@ -101,7 +101,7 @@ def _compile(case):
     pat = _pattern(**case['pattern'])
     if case['feed']:
         return pat, sc.compile_columns(pat, feed=_feed(pat),
-                                       hop_entry=case['hop'])
+                                       holding_start=case['hop'])
     return pat, sc.compile_columns(pat, t0_abs_s=case['t0'])
 
 
@@ -109,7 +109,7 @@ def _compile(case):
 def test_compile_columns_source_is_its_columns_events(case):
     pat, sched = _compile(case)
     assert sched.source is not None
-    assert sched.source.events == sc.columns_events(pat, hop_entry=case['hop'])
+    assert sched.source.events == sc.columns_events(pat, holding_start=case['hop'])
     assert len(sched.source.events) + 2 == len(sched.skills)
 
 
@@ -498,7 +498,7 @@ def test_first_changed_skill_is_the_one_carrying_throw_j(ckw, j):
     -- the CATCH that carries Throw j -- is the first that differs.  Pinned
     at a fed, Holding start wall-clock Schedule through with_events."""
     pat = _pattern(n=12, apex=1.0, dwell=0.27)
-    sched = sc.compile_columns(pat, feed=_feed(pat), hop_entry=True)
+    sched = sc.compile_columns(pat, feed=_feed(pat), holding_start=True)
     new = sched.with_events(sc.columns_change(sched.source.events, j, **ckw))
     a = [cg.ser(s) for s in sched.skills]
     b = [cg.ser(s) for s in new.skills]

@@ -249,7 +249,7 @@ class NominationConfig:
     #: only (:func:`landing_offset_refusal`, :func:`build_pattern`).
     landing_offset_mm: Tuple[float, float] = (0.0, 0.0)
     #: 't0': compile with a dummy t0 (the design).  'hop': what skill_node
-    #: dispatches for a FED Columns (``compile_columns(feed=..., hop_entry=
+    #: dispatches for a FED Columns (``compile_columns(feed=..., holding_start=
     #: True)``) with a VERTICAL identity feed at the fed Site.
     entry: str = 't0'
     #: ``polygon_walk`` only (JP-5): the Site count N (skill_node param
@@ -544,7 +544,7 @@ def compile_schedule(config: NominationConfig, t0: float = DUMMY_T0_S):
                 vel_mm_s=np.asarray(bal.arrival_velocity(lv, tm.flights[1]),
                                     dtype=float),
                 t_land_abs_s=float(t0) + tm.transits[1])
-            return sc.compile_columns(pat, feed=feed, hop_entry=True)
+            return sc.compile_columns(pat, feed=feed, holding_start=True)
         return sc.compile_columns(pat, t0_abs_s=t0)
     return sc.compile_one_ball(pat, t0)
 

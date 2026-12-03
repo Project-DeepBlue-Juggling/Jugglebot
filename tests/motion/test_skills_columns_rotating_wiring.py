@@ -73,7 +73,7 @@ def test_an_unequal_apex_pair_is_refused_by_name():
 
 
 def test_a_t0_entry_refuses_by_name_as_a_compile_refusal():
-    with pytest.raises(ValueError, match=st.ROTATING_NEEDS_HOP_ENTRY):
+    with pytest.raises(ValueError, match=st.ROTATING_NEEDS_HOLDING_START):
         nm.compile_schedule(_cfg(10.0, entry='t0', n_throws=6))
 
 

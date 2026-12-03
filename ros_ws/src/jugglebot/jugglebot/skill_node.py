@@ -171,7 +171,7 @@ def _single_site_x(pattern) -> Optional[float]:
 #: the fed Columns Patterns (`nominate.COLUMNS_FED`) nominate with
 #: ``entry='hop'``; `columns_1ball` (a REST-first `compile_rest_columns`) and
 #: the one-ball patterns do not.
-_FED_COLUMNS_HOP_ENTRY = True
+_FED_COLUMNS_HOLDING_START = True
 
 # ``sk_seg`` kind string -> ``InstallSegment.Request`` wire constant. Built from
 # the module's own KIND_* names below (not restated as bare ints), same
@@ -5023,7 +5023,7 @@ class SkillNode(Node):
             orbit_n=(int(orbit_n) if orbit_n is not None
                      else int(self.get_parameter('orbit_n').value)),
             planner_mode=self._planner_mode(), carry_zvd=self._carry_zvd(),
-            entry=('hop' if _FED_COLUMNS_HOP_ENTRY
+            entry=('hop' if _FED_COLUMNS_HOLDING_START
                    and pattern in nom.COLUMNS_FED else 't0'),
             landing_offset_mm=(self._landing_offset_mm()
                                if pattern in nom.LANDING_OFFSET_PATTERNS
@@ -8116,7 +8116,7 @@ class SkillNode(Node):
             self, ctx, feed: LandingPrior,
             score_target_xy_mm: Optional[Tuple[float, float]] = None
     ) -> None:
-        """Compile ``compile_columns(..., feed=feed, hop_entry=True)`` and
+        """Compile ``compile_columns(..., feed=feed, holding_start=True)`` and
         install it for ``ctx`` -- the columns counterpart of
         `_install_announced_reload`'s reload compile-then-swap tail (R5, owner decision D1, 2026-09-30), sharing its
         claim-then-swap shape exactly (the 2026-09-29 race fix: the caller
@@ -8154,7 +8154,7 @@ class SkillNode(Node):
                    else 'holding %s' % (ball_label(0),))
         try:
             schedule = compile_columns(ctx.columns_pattern, feed=feed,
-                                       hop_entry=_FED_COLUMNS_HOP_ENTRY)
+                                       holding_start=_FED_COLUMNS_HOLDING_START)
         except ValueError as exc:
             # The claim already holds `_reload_ctx`, so this attempt must be
             # ended here, not left to time out.

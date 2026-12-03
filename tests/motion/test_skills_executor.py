@@ -5419,7 +5419,7 @@ _BBFED_ARRIVAL_MM_S = np.array([1058.0, 475.0, -5507.0])
 
 
 def _bbfed_schedule(sites, dx_mm: float = 0.0, dy_mm: float = 0.0,
-                    hop_entry: bool = False):
+                    holding_start: bool = False):
     """A `compile_columns(feed=...)` schedule at the R5 operating point (apex
     ~0.9 m, dwell 0.30 s, 6 throws), BB's real arrival landing at P2 offset
     by `(dx_mm, dy_mm)` -- the announced-landing displacement Ball Butler's
@@ -5430,7 +5430,7 @@ def _bbfed_schedule(sites, dx_mm: float = 0.0, dy_mm: float = 0.0,
     landing_mm = p2.catch_site_mm() + np.array([dx_mm, dy_mm, 0.0])
     feed = sc.LandingPrior(pos_mm=landing_mm, vel_mm_s=_BBFED_ARRIVAL_MM_S,
                            t_land_abs_s=T0_ABS)
-    return sc.compile_columns(pattern, feed=feed, hop_entry=hop_entry)
+    return sc.compile_columns(pattern, feed=feed, holding_start=holding_start)
 
 
 def test_plan_columns_first_cycle_accepts_the_nominal_bb_feed(
@@ -5470,13 +5470,13 @@ def test_plan_columns_first_cycle_refuses_a_feed_displaced_toward_the_far_site(
     assert 'LIMIT_VEL' in result, result
 
 
-def test_plan_columns_first_cycle_accepts_the_hop_entry(limits, geom, sites):
+def test_plan_columns_first_cycle_accepts_the_holding_start(limits, geom, sites):
     """The Holding start (owner decision, 2026-10-05, R5 sitting-6 prep): THROW
     0 releases cross-site, from the feed site (P2) where the bridge REST now
     parks ball A, straight into the level-pinned feed CATCH at the SAME
     site -- no transit needed at all, so this plans at least as cleanly as
     the nominal (undisplaced) transit-entry case above."""
-    schedule = _bbfed_schedule(sites, hop_entry=True)
+    schedule = _bbfed_schedule(sites, holding_start=True)
     throw0 = next(s for s in schedule.skills if s.kind == sg.THROW)
     p1, p2 = sites
     assert throw0.entry_hop is True
@@ -5524,7 +5524,7 @@ def a1_hop_fed_catch(limits_r5, sites_r5, geom):
                          n_throws=6, phantom_balls=(0,))
     feed = sc.LandingPrior(pos_mm=p2.catch_site_mm(), vel_mm_s=_A1_ARRIVAL_MM_S,
                            t_land_abs_s=T0_ABS)
-    schedule = sc.compile_columns(pattern, feed=feed, hop_entry=True)
+    schedule = sc.compile_columns(pattern, feed=feed, holding_start=True)
     dry = ex.SkillExecutor(schedule, ex._never_install)
     throw_idx, throw_skill = next((i, s) for i, s in enumerate(schedule.skills)
                                   if s.kind == sg.THROW)
