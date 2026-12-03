@@ -546,6 +546,19 @@ def test_a_launch_steps_tee_appends(good, repo):
     assert sh.check_sheet(good, str(repo)) == []
 
 
+def test_the_launch_tee_rule_reads_each_action_and_a_tee_with_no_path(good, repo):
+    """TKT-122 (the two IDEA-33 audit findings). 1: the rule reads the action that holds the launch, so a
+    step that launches with an appending tee in one action and tees another command with ``-i`` in a second
+    action is not refused. 2: a tee with flags and no path is not read as a tee to its own flag."""
+    acts = good["steps"][1]["actions"]
+    log = "~/Desktop/Jugglebot/temp/logs/launch_2026-12-04_1.log"
+    acts.append({"where": "Terminal 1", "command": "ros2 launch jugglebot jugglebot_launch.py 2>&1 | tee -ia " + log})
+    acts.append({"where": "Terminal 2", "command": "python tools/x.py 2>&1 | tee -i ~/Desktop/Jugglebot/temp/logs/x.log"})
+    assert sh.check_sheet(good, str(repo)) == []
+    acts[-1]["command"] = "ros2 launch jugglebot jugglebot_launch.py 2>&1 | tee -ia"
+    assert not [e for e in sh.check_sheet(good, str(repo)) if "-ia" in e]
+
+
 def test_setup_waived_needs_a_reason(good, repo):
     run = next(st for st in good["steps"] if any(sv.get("pass") for sv in st["serves"]))
     run["from"] = []

@@ -311,10 +311,12 @@ _SOURCE_BASH = re.compile(r"\b(?:source|\.)\s+\S*setup\.bash\b")
 #: ``tee [-flags] <path>``; a relative path breaks when the shell is not where the author assumed
 #: (2026-11-13: ``tee -i ../temp/logs/...`` from the repo root, launches 3 and 4 lost their logs).
 #: Group 1 is the flags (short clusters such as ``-ia`` and long ones such as ``--append``), group 2 the path.
-_TEE_PATH = re.compile(r"\btee\b((?:\s+-[-\w]+)*)\s+(\S+)")
-#: A step that launches the stack. Its tee must append (IDEA-33, 2026-12-02: a fault ended launch 2 of sheet
+#: The path cannot start with a dash, so a bare ``tee -ia`` (no path) is not read as a tee to ``-ia``.
+_TEE_PATH = re.compile(r"\btee\b((?:\s+-[-\w]+)*)\s+([^\s-]\S*)")
+#: An action that launches the stack. Its tee must append (IDEA-33, 2026-12-02: a fault ended launch 2 of sheet
 #: 2026-12-01-robot inside step 15; repeating the step's command would have overwritten the first launch's
 #: log, so the operator invented a name). With ``-a`` a relaunch within the step repeats the command as written.
+#: The rule reads each action on its own: a tee in another action of a launch step is not the launch's log.
 _LAUNCH = "ros2 launch"
 
 
@@ -333,14 +335,18 @@ def _check_shell(steps: List[Dict[str, Any]]) -> List[str]:
         for m in _SOURCE_BASH.finditer(text):
             errs.append("step %s: '%s' is bash-only and fails in the operator's zsh; source "
                         "setup.zsh instead" % (st.get("n"), m.group(0)))
-        for m in _TEE_PATH.finditer(text):
-            target = m.group(2).strip("\"'")
-            if not target.startswith(("/", "~", "$")):
-                errs.append("step %s: tee to the relative path %s depends on the working directory; "
-                            "use an absolute path (~/Desktop/Jugglebot/temp/logs/...)" % (st.get("n"), target))
-            if _LAUNCH in text and not _tee_appends(m.group(1)):
-                errs.append("step %s: the launch step's tee to %s overwrites the log on a relaunch within the "
-                            "step; append with tee -ia" % (st.get("n"), target))
+        for act in st.get("actions") or []:
+            if not isinstance(act, dict):
+                continue
+            atext = " ".join(" ".join([str(act.get("command") or ""), str(act.get("text") or "")]).split())
+            for m in _TEE_PATH.finditer(atext):
+                target = m.group(2).strip("\"'")
+                if not target.startswith(("/", "~", "$")):
+                    errs.append("step %s: tee to the relative path %s depends on the working directory; "
+                                "use an absolute path (~/Desktop/Jugglebot/temp/logs/...)" % (st.get("n"), target))
+                if _LAUNCH in atext and not _tee_appends(m.group(1)):
+                    errs.append("step %s: the launch step's tee to %s overwrites the log on a relaunch within the "
+                                "step; append with tee -ia" % (st.get("n"), target))
     return errs
 
 
