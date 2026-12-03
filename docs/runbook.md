@@ -6,7 +6,7 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (27 Items, 757 min)
+## Robot  (28 Items, 762 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
@@ -25,6 +25,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | BUG-140 Fresh REST rebases outside the band are uncapped (up to 1.0 s logged) and land off the knot grid | 10 | level, armed, bb-fed | `night-shift/2026-11-27-BUG-140` | - |
 | BUG-144 Juggle action feedback and status topics are in the bag record list but have never been recorded | 5 | level, armed, bridge-cycled | `night-shift/2026-11-26-BUG-144` | - |
 | BUG-146 Aimed Throw from a level rest is refused HAND_LIMIT_C2 past about 6.3 deg of release tilt | 15 | level, armed, bb-fed | `night-shift/2026-11-28-BUG-146` | - |
+| BUG-173 A Hand SPINOUT_DETECTED leaves the Hand homed, so nothing forces a re-home after it strikes the top stop | 5 | level, armed | `night-shift/2026-12-04-BUG-173` | - |
 | BUG-175 Human-Throw detection has no height floor: a ball resting on the robot Base and slow low tracks hold a goal waiting | 5 | level, armed | - | - |
 | BUG-178 Columns Attempts with a Holding start complete far less often than those with an Empty start | 5 | level, armed, bb-fed | - | - |
 | BUG-179 The Robot frame moved 146 mm and 10.6 deg through two Columns launches: the base may be creeping on the floor | 2 | level, armed, bb-fed | - | - |
@@ -93,4 +94,4 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
 ## Questions a Sitting can answer
 
-- none
+- TKT-123 BUG-173 held on night-shift/2026-12-04-BUG-173: apply the audit's per-bit edge fix, leave it as is for the Sitting, or drop? (parent BUG-173)
