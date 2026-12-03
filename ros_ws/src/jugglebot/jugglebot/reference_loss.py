@@ -23,7 +23,14 @@ What counts as a loss (a rising edge, per axis, of either bit in EITHER mask):
   2026-11-20 E-stop button) and never during Homing, encoder search or
   configure in the 2026-11-18/20 launch logs.
 
-What does NOT count: SPINOUT_DETECTED and every other drive error (the
+* ``SPINOUT_DETECTED`` on the Hand only (BUG-173, owner's answer TKT-121,
+  2026-12-04). On 2026-12-02 the Hand tripped it four times, each after
+  overshooting its 10.501 rev clip into the top stop under a hard brake, which
+  is when its position reference is most in doubt; after the fourth the FAULT
+  exit skipped Homing. ``is_homed`` is one flag for the robot, so this costs a
+  full seven-axis Homing, the recovery the operator chose three times in four.
+
+What does NOT count: SPINOUT_DETECTED on a Leg and every other drive error (the
 2026-11-20 SPINOUT kept position continuity), and the can-bridge guard faults
 (MAX_DEVIATION etc. are HeartbeatT2J fault states, not Diagnostic bits).
 
@@ -47,6 +54,12 @@ REFERENCE_LOSS_BITS = odrive.ERR_MISSING_ESTIMATE | odrive.ERR_INITIALIZING
 #: Highest watched axis id (the Hand); 0..5 are the Legs.
 HOMED_AXIS_MAX = 6
 
+#: The Hand's axis id, the one axis whose SPINOUT_DETECTED also counts (BUG-173).
+HAND_AXIS = 6
+
+#: The Hand's bits: a SPINOUT there follows a strike on the top stop (BUG-173).
+HAND_REFERENCE_LOSS_BITS = REFERENCE_LOSS_BITS | odrive.ERR_SPINOUT_DETECTED
+
 
 class ReferenceLossEvent(NamedTuple):
     axis: int
@@ -54,13 +67,15 @@ class ReferenceLossEvent(NamedTuple):
     seq: int         # monotonically increasing event number
 
 
-def _reason(active: int, disarm: int) -> str:
+def _reason(active: int, disarm: int, bits: int) -> str:
     parts = []
     if (active | disarm) & odrive.ERR_MISSING_ESTIMATE:
         where = 'disarm' if disarm & odrive.ERR_MISSING_ESTIMATE else 'active'
         parts.append(f'MISSING_ESTIMATE ({where})')
     if (active | disarm) & odrive.ERR_INITIALIZING:
         parts.append('drive reboot (INITIALIZING)')
+    if bits & (active | disarm) & odrive.ERR_SPINOUT_DETECTED:
+        parts.append('SPINOUT_DETECTED (top-stop strike)')
     return ', '.join(parts)
 
 
@@ -93,13 +108,14 @@ class ReferenceLossWatch:
         if axis < 0 or axis > HOMED_AXIS_MAX:
             return None
         active, disarm = int(active_errors), int(disarm_reason)
-        now = bool((active | disarm) & REFERENCE_LOSS_BITS)
+        bits = HAND_REFERENCE_LOSS_BITS if axis == HAND_AXIS else REFERENCE_LOSS_BITS
+        now = bool((active | disarm) & bits)
         was = self._prev.get(axis, False)
         self._prev[axis] = now
         if not now or was:
             return None
         self._seq += 1
-        return ReferenceLossEvent(axis, _reason(active, disarm), self._seq)
+        return ReferenceLossEvent(axis, _reason(active, disarm, bits), self._seq)
 
     def arm(self, event: ReferenceLossEvent) -> None:
         """Remember that ``is_homed`` must be cleared because of ``event``."""

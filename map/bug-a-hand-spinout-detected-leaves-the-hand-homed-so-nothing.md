@@ -2,14 +2,14 @@
 id: BUG-173
 kind: bug
 title: A Hand SPINOUT_DETECTED leaves the Hand homed, so nothing forces a re-home after it strikes the top stop
-status: inbox
+status: complete
 created: '2026-12-02'
-updated: '2026-12-01T23:30:29Z'
+updated: '2026-12-03T15:51:26Z'
 owners: []
 priority: medium
 effort: s
-hardware: none
-owner: decision
+hardware: robot
+owner: none
 radius: subsystem
 diagnosis: confirmed
 area: hand
@@ -18,11 +18,8 @@ links:
 - logbook/2026-12-01-sitting-debrief.md
 - bug-hand-spinout-at-the-throw-peak-after-a-setpoint-12-6-ms-late
 - bug-hand-drive-missing-estimate-at-rest-lost-exactly-five-turns
+- logbook/2026-12-04-hand-spinout-clears-homed.md
 filed_by: claude
-night_skip: input-decision
-night_skip_on: '2026-12-03'
-night_skip_note: Builds the option you choose with tests, then holds it for a Sitting that confirms the FAULT exit homes.
-night_skip_input: 'TKT-121: should a Hand SPINOUT_DETECTED force a Homing: always (1), only past the clip (2), by sheet rule only (3), or not at all (4)?'
 ---
 
 At the Sitting of 2026-12-02 the Hand tripped SPINOUT_DETECTED four times, each time after overshooting past its 10.501 rev clip into the top stop (10.52 to 10.80 rev). After the fourth (08:45:59, log `~/.ros/log/2026-12-02-08-43-19-589238-jetson-2111740/launch.log` lines 1723 to 1751) the recovery went FAULT, BOOT, IDLE, ACTIVE with no Homing, and the next Attempt flew. After the other three the operator homed again.
@@ -41,3 +38,20 @@ Proposed: after a Hand SPINOUT_DETECTED the FAULT exit clears the Hand's homed f
 4. Leave it as it is: both observed cases (2026-11-20 and 2026-12-02's fourth) kept the reference.
 
 Recommendation: 1. The cost is one Homing, which the operator chose anyway three times in four, and it closes the case where the reference is most in doubt. The change alters the recovery path, so it needs a Sitting to confirm the FAULT exit homes as expected.
+
+## Fix (2026-12-04)
+
+Built on the owner's TKT-121 answer (option 1): `reference_loss.py` counts a Hand SPINOUT_DETECTED as a reference loss, so the bridge clears `is_homed` and the FAULT exit homes (all seven axes). Legs unchanged. Held for a Sitting: it changes the recovery path. Logbook: `logbook/2026-12-04-hand-spinout-clears-homed.md`.
+
+## Sitting
+
+- setup: level, armed
+- why: the branch makes a Hand SPINOUT_DETECTED clear the homed flag, and only flight shows the FAULT exit then goes through Homing.
+- do:
+  - Launch with the branch checked out; Boot > Home > Level > Activate, and confirm the launch log has no `homed flag cleared` line at start-up.
+  - Fly the Sitting's planned Attempts; whenever the Hand trips SPINOUT_DETECTED, recover from FAULT as usual.
+- pass: after a Hand SPINOUT_DETECTED the launch log shows one `homed flag cleared: hand reported SPINOUT_DETECTED` line and the FAULT exit goes BOOT then HOMING, not BOOT then IDLE; with no Hand SPINOUT the run is data, not a pass.
+- record: each Hand SPINOUT's time, the `homed flag cleared` line, and the state sequence of the FAULT exit that followed.
+- minutes: 5
+- branch: night-shift/2026-12-04-BUG-173
+

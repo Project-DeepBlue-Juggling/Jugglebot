@@ -49,11 +49,30 @@ def test_watch_reboot_signature_and_ignored_errors():
     w = ReferenceLossWatch()
     ev = w.observe(LEG_2, odrive.ERR_INITIALIZING | UV, 0)
     assert ev is not None and 'INITIALIZING' in ev.reason
-    # SPINOUT and under-voltage alone keep the reference: no event.
-    assert w.observe(HAND, 0, odrive.ERR_SPINOUT_DETECTED) is None
+    # A Leg SPINOUT and under-voltage alone keep the reference: no event.
+    assert w.observe(LEG_2 + 1, 0, odrive.ERR_SPINOUT_DETECTED) is None
     assert w.observe(0, UV, UV) is None
     # Ball Butler drives are not in the homed set.
     assert w.observe(BB_HAND, odrive.ERR_INITIALIZING, 0) is None
+
+
+def test_watch_hand_spinout_is_a_loss_once_per_edge():
+    """BUG-173 (TKT-121, option 1): a Hand SPINOUT_DETECTED follows a strike on
+    the top stop (four times on 2026-12-02), so it counts as a reference loss on
+    the Hand, once per rising edge of the sticky disarm_reason. A Leg's does not."""
+    w = ReferenceLossWatch()
+    ev = w.observe(HAND, 0, odrive.ERR_SPINOUT_DETECTED)
+    assert ev is not None and ev.axis == HAND
+    assert 'SPINOUT_DETECTED' in ev.reason
+    for _ in range(3):
+        assert w.observe(HAND, 0, odrive.ERR_SPINOUT_DETECTED) is None
+    assert w.observe(HAND, 0, 0) is None                      # CLEAR_ERRORS
+    assert w.observe(HAND, odrive.ERR_SPINOUT_DETECTED, 0) is not None
+    for leg in range(6):
+        assert w.observe(leg, 0, odrive.ERR_SPINOUT_DETECTED) is None
+    # A Leg's MISSING_ESTIMATE reason does not name SPINOUT even with the bit set.
+    ev_leg = w.observe(0, 0, odrive.ERR_MISSING_ESTIMATE | odrive.ERR_SPINOUT_DETECTED)
+    assert ev_leg is not None and 'SPINOUT' not in ev_leg.reason
 
 
 def test_watch_home_answers_only_earlier_events():
@@ -163,12 +182,35 @@ def test_drive_reboot_clears():
         _teardown(teensy, client, node)
 
 
-def test_spinout_does_not_clear():
+def test_hand_spinout_clears():
+    """BUG-173: after the fourth Hand SPINOUT_DETECTED of 2026-12-02 the FAULT
+    exit went BOOT -> IDLE with no Homing. Now the Hand's SPINOUT clears is_homed,
+    so the FAULT exit homes (one flag: a full seven-axis Homing)."""
     teensy, client, node = _build_paired_node()
     try:
         _homed(node)
         writes = _record_writes(teensy)
-        _diag(node, HAND, disarm=odrive.ERR_SPINOUT_DETECTED)
+        errors = _errors(node)
+        for _ in range(3):   # sticky disarm, several frames
+            _diag(node, HAND, disarm=odrive.ERR_SPINOUT_DETECTED)
+        assert node._cold_start_state.is_homed is False
+        assert _wait_until(lambda: len(writes) == 1, timeout=3.0)
+        _wait_idle(node)
+        assert writes[0] == rpc_args.encode_state_write(False, True, 0.03, -0.04)
+        assert node._ref_loss.pending is None
+        cleared = [e for e in errors if e.startswith('homed flag cleared')]
+        assert len(cleared) == 1
+        assert 'hand' in cleared[0] and 'SPINOUT_DETECTED' in cleared[0]
+    finally:
+        _teardown(teensy, client, node)
+
+
+def test_leg_spinout_does_not_clear():
+    teensy, client, node = _build_paired_node()
+    try:
+        _homed(node)
+        writes = _record_writes(teensy)
+        _diag(node, LEG_2, disarm=odrive.ERR_SPINOUT_DETECTED)
         _diag(node, LEG_2, active=UV, disarm=UV)
         node._kick_reference_loss_clear()
         time.sleep(0.2)
