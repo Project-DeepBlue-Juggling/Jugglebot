@@ -107,13 +107,13 @@ def test_timing_is_columns_at_one_apex():
     assert [s.t_abs_s for s in sched.skills] == [s.t_abs_s for s in col.skills]
 
 
-def test_the_fed_hop_entry_launches_ball1_from_the_feed_site_to_the_centre():
+def test_the_fed_holding_start_launches_ball1_from_the_feed_site_to_the_centre():
     pat = _pattern()
     tm = sc.columns_ball_timing(0.95, 0.95, 0.27)
     feed = sc.LandingPrior(pos_mm=pat.sites[1].catch_site_mm(),
                            vel_mm_s=np.array([0.0, 0.0, -4000.0]),
                            t_land_abs_s=20.0 + tm.transits[1])
-    sched = sc.compile_columns(pat, feed=feed, hop_entry=True)
+    sched = sc.compile_columns(pat, feed=feed, holding_start=True)
     first = [s for s in sched.skills if s.kind == THROW][0]
     assert (first.site.name, first.target.name, first.entry_hop) == (
         'O1', 'C', True)

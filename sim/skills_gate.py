@@ -283,10 +283,10 @@ class SkillsGateConfig:
     #: ``Pattern.orbit_sites``).  ``None`` = plain Columns, unchanged.
     orbit_n: Optional[int] = None
     #: JP-11 rotating Columns (``--step-deg``): the Site pair turns by this
-    #: many degrees per Beat (``Pattern.step_deg``).  Flown from the HOP ENTRY
+    #: many degrees per Beat (``Pattern.step_deg``).  Flown from the Holding start
     #: (the only start a rotating stream has): ball A is held at the Feed Site
     #: P1 and hop-thrown from it, ball B is fed at P1 (``compile_columns(feed=
-    #: ..., hop_entry=True)``, the node's own compile).  ``None`` = plain
+    #: ..., holding_start=True)``, the node's own compile).  ``None`` = plain
     #: Columns, unchanged.
     step_deg: Optional[float] = None
     dwell_s: float = 0.27
@@ -1175,7 +1175,7 @@ class SelfTossGateConfig:
     #: sitting-6 prep): a FEED trial spawns Jugglebot already parked at the
     #: feed site holding ball A (or empty, for a one-ball-fed trial), and
     #: THROW 0 releases it cross-site from there
-    #: (`schedule.compile_columns(hop_entry=True)`). A vertical-spawn trial
+    #: (`schedule.compile_columns(holding_start=True)`). A vertical-spawn trial
     #: (no `feed_angle_deg`/`feed_speed_mmps`) has no feed to park for. The
     #: 'transit' entry and this `columns_entry` knob were retired 2026-10-14.
 
@@ -1734,7 +1734,7 @@ class SkillsGate:
                                                cfg.angle_deg)
 
         # 1. Settle the machine at rest at site 0 (ball A's home); a rotating
-        # stream's hop entry holds ball A at the Feed Site (site 1) instead.
+        # stream's Holding start holds ball A at the Feed Site (site 1) instead.
         rest0 = self._rest_state(site1 if rotating else site0)
         pose0 = np.asarray(rest0.pose, dtype=float)
         plant.reset(pose0)
@@ -1785,7 +1785,7 @@ class SkillsGate:
                     np.array([0.0, 0.0, v0_mm_s]), _tm.flights[1]),
                     dtype=float),
                 t_land_abs_s=t_spawn + _tm.flights[1])
-            sched = sk.compile_columns(pattern, feed=_feed, hop_entry=True)
+            sched = sk.compile_columns(pattern, feed=_feed, holding_start=True)
         else:
             sched = sk.compile_columns(pattern, t0_abs_s)
         scheduled_catches = sum(1 for s in sched.skills if s.kind == CATCH)
@@ -2553,12 +2553,12 @@ class SkillsGate:
         verdict this feeds (:meth:`run_columns_1ball_fed_seed`) counts ball
         B alone with no extra filtering needed.
 
-        The hop entry (owner decision, 2026-10-05, R5 sitting-6 prep;
+        The Holding start (owner decision, 2026-10-05, R5 sitting-6 prep;
         'transit' retired 2026-10-14): inside a FEED trial only, spawns
         Jugglebot already AT the feed site (``rest0`` is ``feed_site``'s own
         rest, not ``a_site``'s) holding ball A (or empty, ``phantom_a``) and
-        compiles the schedule with ``compile_columns(..., hop_entry=True)`` --
-        mirroring ``SkillNode._run_columns``'s own hop entry bit for bit,
+        compiles the schedule with ``compile_columns(..., holding_start=True)`` --
+        mirroring ``SkillNode._run_columns``'s own Holding start bit for bit,
         including the un-walked Ball-Butler-equivalent aim point.
         A non-FEED (vertical-spawn) trial keeps ``rest0`` at ``a_site`` with
         a self-toss THROW 0.
@@ -2592,13 +2592,13 @@ class SkillsGate:
                 'phantom_a requires feed_mode (feed_angle_deg/feed_speed_mmps '
                 'both set) -- a vertical, un-fed spawn leaves ball B with '
                 'nothing real to catch')
-        # The hop entry (owner decision, 2026-10-05, R5 sitting-6 prep):
+        # The Holding start (owner decision, 2026-10-05, R5 sitting-6 prep):
         # FEED trials only -- the vertical spawn below never reads it,
-        # `compile_columns` itself refuses `hop_entry=True` without a
+        # `compile_columns` itself refuses `holding_start=True` without a
         # `feed`. Mirrors `SkillNode._run_columns`'s own `bridge_site`.
-        hop_entry = feed_mode
+        holding_start = feed_mode
 
-        rest0 = self._rest_state(feed_site if hop_entry else a_site)
+        rest0 = self._rest_state(feed_site if holding_start else a_site)
         pose0 = np.asarray(rest0.pose, dtype=float)
         plant.reset(pose0)
         plant.command(plant.pose_to_extensions(pose0))
@@ -2657,7 +2657,7 @@ class SkillsGate:
             # feed site walked `feed_aim_toward_a_mm` TOWARD A's site
             # (`SkillNode._columns_feed_aim_site`'s own mirror) -- the
             # swapped layout's UNDISPLACED feed catch refuses LIMIT_ACC at
-            # 101 % (class docstring above). The hop entry (2026-10-05)
+            # 101 % (class docstring above). The Holding start (2026-10-05)
             # never makes that reversal (the cup is already parked at the
             # feed site), so it targets the UN-walked feed site, mirroring
             # `_run_columns`'s own `0.0 if entry == 'hop' else ...`.
@@ -2666,7 +2666,7 @@ class SkillsGate:
             norm = float(np.linalg.norm(a_minus_feed_xy))
             aim_unit_xy = (a_minus_feed_xy / norm if norm > 1e-9
                           else np.zeros(2))
-            aim_toward_a_mm = 0.0 if hop_entry else cfg.feed_aim_toward_a_mm
+            aim_toward_a_mm = 0.0 if holding_start else cfg.feed_aim_toward_a_mm
             aim_xy = (np.asarray(feed_site.cup_mm[:2], dtype=float)
                      + aim_toward_a_mm * aim_unit_xy)
             land_pos_nom = np.array([aim_xy[0], aim_xy[1], float(pos1[2])])
@@ -2715,7 +2715,7 @@ class SkillsGate:
             feed = sk.LandingPrior(pos_mm=land_pos, vel_mm_s=land_vel,
                                    t_land_abs_s=t_land_abs_s)
             sched = sk.compile_columns(
-                pattern, feed=feed, hop_entry=hop_entry)
+                pattern, feed=feed, holding_start=holding_start)
 
         ball_state = {
             # B2 (`columns_1ball_fed`): the SAME inert shape
@@ -2833,14 +2833,14 @@ class SkillsGate:
         t_wall0 = time.time()
 
         # Throws per attempt that carry no experience row: the Stop
-        # (`shadow_landing`) always, plus the hop entry's THROW 0 (`entry_hop`,
-        # `run_columns_attempt`'s own `hop_entry` condition) on a fed trial.
-        # Sized `remaining + 1` with the hop entry, an attempt nets one row
+        # (`shadow_landing`) always, plus the Holding start's THROW 0 (`entry_hop`,
+        # `run_columns_attempt`'s own `holding_start` condition) on a fed trial.
+        # Sized `remaining + 1` with the Holding start, an attempt nets one row
         # short and every later attempt (2 throws: hop + Stop) nets zero --
         # 60 attempts, longest 29, MEASURED 2026-10-05 on the first hop runs.
-        hop_entry = not (cfg.feed_angle_deg is None
+        holding_start = not (cfg.feed_angle_deg is None
                          and cfg.feed_speed_mmps is None)
-        rowless = 2 if hop_entry else 1
+        rowless = 2 if holding_start else 1
         while len(throws) < cfg.target_throws and attempts < cfg.max_attempts:
             remaining = cfg.target_throws - len(throws)
             n_throws = max(1 + rowless, remaining + rowless)

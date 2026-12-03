@@ -1,0 +1,40 @@
+---
+id: BUG-179
+kind: bug
+title: 'The Robot frame moved 146 mm and 10.6 deg through two Columns launches: the base may be creeping on the floor'
+status: in_progress
+created: '2026-12-03'
+updated: '2026-12-03T02:46:57Z'
+owners: []
+priority: medium
+effort: s
+hardware: robot
+owner: hands
+radius: subsystem
+diagnosis: confirmed
+area: tracking
+blocked_by: []
+links:
+- logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
+filed_by: claude
+---
+
+Sitting of 2026-12-02. The launch log's `Robot frame MOVED` lines step the Robot frame's origin from x -91 mm to x -237 mm and its yaw from -37.2 deg to -47.9 deg across the two Columns launches (15 steps in the first, 23 in the second), always the same way, in steps of about 5 mm and 0.3 deg.
+
+The morning launch of the same day has 2 such lines, the human Throw launch none, and the Columns launch of 2026-11-30 has 14. The Tracker follows the frame, so Catches are not affected directly.
+
+Either the robot's base is walking on the floor while it juggles Columns, or the fit of the base markers is drifting. A base that walks 10 deg in half an hour would also change where Ball Butler's Feeds arrive from.
+
+## Sitting
+
+- setup: level, armed, bb-fed
+- why: The owner confirmed on 2026-12-03 that the base moves on the floor during hard Columns juggling and is working on a fix. The launch log counts the movement, so the Columns Attempts flown after the fix show whether it holds.
+- do:
+  - Only once the owner's fix to the base is in place. Fly the Sitting's fed two-ball Columns Attempts for at least 15 minutes.
+- pass: no more than 2 `Robot frame MOVED` lines in the launch log over those Attempts (the debrief counts them; 15 and 23 on 2026-12-02), and the frame's yaw at the end within 0.5 deg of its value at the start.
+- record: what the fix is, and anything seen at the base's feet during the flights.
+- minutes: 2
+
+## Progress
+
+- 2026-12-03: Owner, 2026-12-03: confirmed, the base does move on the floor during hard Columns juggling; the owner is working on a fix. The Sitting section now checks the fix by counting the launch log's Robot frame MOVED lines.

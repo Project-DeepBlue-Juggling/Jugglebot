@@ -171,7 +171,7 @@ def _single_site_x(pattern) -> Optional[float]:
 #: the fed Columns Patterns (`nominate.COLUMNS_FED`) nominate with
 #: ``entry='hop'``; `columns_1ball` (a REST-first `compile_rest_columns`) and
 #: the one-ball patterns do not.
-_FED_COLUMNS_HOP_ENTRY = True
+_FED_COLUMNS_HOLDING_START = True
 
 # ``sk_seg`` kind string -> ``InstallSegment.Request`` wire constant. Built from
 # the module's own KIND_* names below (not restated as bare ints), same
@@ -665,7 +665,7 @@ _CUP_RULE = {
     # JP-14 Centre and orbit: Columns' own entry (Ball 1 held or reloaded at
     # the Feed Site O1, hopped to the centre; Ball 2 fed at O1).
     'centre_orbit': {_E: RELOAD_FIRST, _S: THROW_FIRST},
-    # JP-11 rotating Columns: Columns' own fed entry (hop entry at P1, Ball 2
+    # JP-11 rotating Columns: Columns' own fed entry (Holding start at P1, Ball 2
     # fed at P1), both cup states.
     'columns_rotating': {_E: RELOAD_FIRST, _S: THROW_FIRST},
     # A is phantom, B is BB-fed: needs an EMPTY cup.
@@ -1380,7 +1380,7 @@ class SkillNode(Node):
         #: the operator's lines (`_start_pattern`).
         self._goal_reports = []
         self._attempt_label = ''
-        self._attempt_fed = False        # BUG-77: end line says "entered by a Feed"
+        self._attempt_fed = False        # BUG-77: end line says "Empty start"
         # Magazine program state (U2c): the latest bb/base_frame_pose
         # (origin_mm, R, stamp_ros_s) and the live miss-report context.
         self._bb_base_pose = None
@@ -1618,7 +1618,7 @@ class SkillNode(Node):
                 'DEBUG %s=True at launch: the first CATCH dispatch will be '
                 'REFUSED on purpose (CATCH_AXIS) -- a production launch must '
                 'not set this' % _DEBUG_FORCE_CATCH_REFUSAL_PARAM)
-        # The fed columns entry is always the HOP entry (owner decision,
+        # The fed columns entry is always the Holding start (owner decision,
         # 2026-10-05, R5 sitting-6 prep -- `schedule.compile_columns`): ball A
         # is parked at the FEED site through the opening REST and THROW 0
         # releases it FROM THERE, cross-site, to ball A's own site -- the cup
@@ -1630,7 +1630,7 @@ class SkillNode(Node):
         # Ball-Butler-fed path); `columns_1ball` (`_run_columns_1ball`, its own reload
         # into a parked cup, no feed) is untouched.
         # The 'transit' entry (pre-R5 self-toss) was retired 2026-10-14 after
-        # the hop entry met the R5 gate at sitting 8; `columns_entry` no
+        # the Holding start met the R5 gate at sitting 8; `columns_entry` no
         # longer exists.
 
         # ── the install client + tick timer share ONE reentrant group ──────
@@ -5023,7 +5023,7 @@ class SkillNode(Node):
             orbit_n=(int(orbit_n) if orbit_n is not None
                      else int(self.get_parameter('orbit_n').value)),
             planner_mode=self._planner_mode(), carry_zvd=self._carry_zvd(),
-            entry=('hop' if _FED_COLUMNS_HOP_ENTRY
+            entry=('hop' if _FED_COLUMNS_HOLDING_START
                    and pattern in nom.COLUMNS_FED else 't0'),
             landing_offset_mm=(self._landing_offset_mm()
                                if pattern in nom.LANDING_OFFSET_PATTERNS
@@ -5365,13 +5365,13 @@ class SkillNode(Node):
         three call sites, plus the precondition ladder and the D3 survivor
         policy in ``executor.py``) applies to it. Ball Butler is the ONLY feed (columns has no other since D2).
 
-        The HOP entry (owner decision, 2026-10-05, R5 sitting-6 prep) parks
+        The Holding start (owner decision, 2026-10-05, R5 sitting-6 prep) parks
         ball A at the FEED site through the bridge REST and has THROW 0
         release it cross-site, from there -- the cup is already parked for
         the feed catch instead of having to transit there after the launch
         (``schedule.compile_columns``'s docstring has the full mechanism and
         the measured reason). The 'transit' entry (pre-R5 self-toss) was
-        retired 2026-10-14 after the hop entry met the R5 gate at sitting 8;
+        retired 2026-10-14 after the Holding start met the R5 gate at sitting 8;
         `columns_entry` no longer exists.
 
         ``apex_m_ball2`` (``columns_highlow``, JP-9; default ``None`` = plain
@@ -5410,7 +5410,7 @@ class SkillNode(Node):
             feed_site, a_site = sites[0], sites[1]
         elif step_deg is not None:
             # JP-11: the Feed Site is ALWAYS P1 (S(1) = P1: Ball Butler's
-            # lane and the hop entry are Columns' own); `columns_feed_site`
+            # lane and the Holding start are Columns' own); `columns_feed_site`
             # is not read.
             feed_site, a_site = sites[0], sites[1]
         elif angle_deg != 0.0:
@@ -5431,17 +5431,17 @@ class SkillNode(Node):
             feed_site, a_site = sites[0], sites[1]
         else:
             feed_site, a_site = sites[1], sites[0]
-        # The hop entry (owner decision, 2026-10-05, R5 sitting-6 prep --
+        # The Holding start (owner decision, 2026-10-05, R5 sitting-6 prep --
         # `schedule.compile_columns`): the bridge REST parks at the FEED
         # site (not `a_site`) and Ball Butler's aim is the UN-walked feed
         # site -- the `columns_feed_aim_toward_a_mm` walk existed only
         # because the retired transit entry's catch reversed the cup against
-        # Ball Butler's own +x arrival; the hop entry never makes that
+        # Ball Butler's own +x arrival; the Holding start never makes that
         # reversal, and walking it anyway would cost 10 mm of ball-ball
         # clearance for nothing.
         bridge_site = feed_site
         feed_aim_site = _columns_feed_aim_site(feed_site, a_site, 0.0)
-        entry_tag = ('hop entry: %s thrown from %s to %s, cup parked for '
+        entry_tag = ('Holding start: %s thrown from %s to %s, cup parked for '
                     '%s -- ' % (ball_label(0), feed_site.name, a_site.name,
                                 ball_label(1)))
         # ONE builder for the node and the nomination (P3b): the Pattern a
@@ -5790,7 +5790,7 @@ class SkillNode(Node):
         run between the accept read and that request (about 10 s on
         2026-11-30) and a Feed already asked for cannot be cancelled once
         thrown. Nothing has moved and Ball Butler has not been asked when it
-        refuses. SEATED -> EMPTY: `REJECTED_NO_BALL` (the hop entry would
+        refuses. SEATED -> EMPTY: `REJECTED_NO_BALL` (the Holding start would
         throw an empty cup). EMPTY -> SEATED: `REJECTED_BALL_IN_HAND` (the
         goal was built to open with a catch-only reload, which a seated Ball
         would collide with; send the goal again and the cup decides afresh).
@@ -6842,11 +6842,11 @@ class SkillNode(Node):
                                 'before the Ball Butler wait armed')
             return response
         response.success = True
-        # The hop entry's own name, `kind='columns'` only (`_run_columns`'s
+        # The Holding start's own name, `kind='columns'` only (`_run_columns`'s
         # own `entry_tag` -- restated here rather than threaded through as a
         # parameter, since this response text has nothing else in common
         # with that method's).
-        entry_tag = ('hop entry: %s held at %s, thrown cross-site at the '
+        entry_tag = ('Holding start: %s held at %s, thrown cross-site at the '
                     'feed -- ' % (ball_label(0), site.name)
                     if kind == 'columns' else '')
         response.message = (
@@ -8116,7 +8116,7 @@ class SkillNode(Node):
             self, ctx, feed: LandingPrior,
             score_target_xy_mm: Optional[Tuple[float, float]] = None
     ) -> None:
-        """Compile ``compile_columns(..., feed=feed, hop_entry=True)`` and
+        """Compile ``compile_columns(..., feed=feed, holding_start=True)`` and
         install it for ``ctx`` -- the columns counterpart of
         `_install_announced_reload`'s reload compile-then-swap tail (R5, owner decision D1, 2026-09-30), sharing its
         claim-then-swap shape exactly (the 2026-09-29 race fix: the caller
@@ -8132,7 +8132,7 @@ class SkillNode(Node):
         resolve it differently (a fresh, unlatched `FlightLatch` search for
         the announcement path vs. a KNOWN tracker id for the tracker path).
 
-        A fed `compile_columns` is always the hop entry (owner decision,
+        A fed `compile_columns` is always the Holding start (owner decision,
         2026-10-05; the transit entry was retired 2026-10-14): the bridge
         REST this ctx's own schedule already committed to (`_run_columns`'s
         ``bridge_site``, the feed site) matches the site the compiled
@@ -8154,7 +8154,7 @@ class SkillNode(Node):
                    else 'holding %s' % (ball_label(0),))
         try:
             schedule = compile_columns(ctx.columns_pattern, feed=feed,
-                                       hop_entry=_FED_COLUMNS_HOP_ENTRY)
+                                       holding_start=_FED_COLUMNS_HOLDING_START)
         except ValueError as exc:
             # The claim already holds `_reload_ctx`, so this attempt must be
             # ended here, not left to time out.
@@ -8283,7 +8283,7 @@ class SkillNode(Node):
                           feed.pos_mm[0], feed.pos_mm[1], feed.pos_mm[2],
                           float(feed.t_land_abs_s) - now))
         self.get_logger().info(
-            'columns feed accepted (hop entry): %s lands in %.2f s -- '
+            'columns feed accepted (Holding start): %s lands in %.2f s -- '
             'catching it, then %d throw%s'
             % (ball_label(1), float(feed.t_land_abs_s) - now,
                n_after, '' if n_after == 1 else 's'))

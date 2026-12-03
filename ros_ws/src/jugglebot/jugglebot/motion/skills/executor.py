@@ -1389,7 +1389,7 @@ class _PendingOutcome:
     #: caught, not missed, not counted -- while its landing is still the
     #: Throw's real flight and its learner row is written as usual.
     final_unverifiable: bool = False
-    #: A fed columns schedule's HOP ENTRY throw (owner decision, 2026-10-05,
+    #: A fed columns schedule's Holding start throw (owner decision, 2026-10-05,
     #: R5 sitting-6 prep — read straight off
     #: :attr:`~jugglebot.motion.skills.schedule.Skill.entry_hop` at
     #: registration, THROW only). Shares ``shadow_landing``'s command bypass
@@ -1402,7 +1402,7 @@ class _PendingOutcome:
     #: ball is caught in the ordinary way (it is not landing on a ball
     #: already held), so ``caught`` is read normally and the OUTCOME line is
     #: reported exactly like any other throw's, just tagged so an operator
-    #: can tell it was the hop entry.
+    #: can tell it was the Holding start.
     entry_hop: bool = False
     #: The Learner's :class:`~jugglebot.motion.skills.learner.ThrowContext`
     #: of this release (P1, 2026-11-06), as it was queried, with its
@@ -1750,6 +1750,76 @@ def _rest_seed(record: PlanRecord) -> uc.CycleState:
     return uc.CycleState.at_rest(
         record.plan.pose[-1], float(record.plan.hand_rev[-1]),
         levelling_correction=record.meta.levelling_correction)
+
+
+#: How close a fresh seed's pose must be to the record's terminal knot to be
+#: read as sitting ON it (mm and rad).  The live seed of a record that has
+#: ended is ``CyclePlan.state_at``'s terminal hold, ``final_pose`` itself, so
+#: the match is exact on the path :func:`_held_seed_frame` exists for; the
+#: bound only keeps a float round-trip from flipping it.
+SEED_ON_TERMINAL_TOL = 1e-9
+
+
+#: How far the live levelling frame may sit from the record's and still be
+#: read as the SAME levelling, differing only by the tilt map's gradient over
+#: the previous window's travel (about 1.4e-3 rad at the 0.09 deg seen in
+#: BUG-176).  A re-level or a ``level_trim_deg`` change moves the frame by
+#: 3e-3 to 12e-3 rad, and C-LEVEL-1 says the NEXT install takes it, so a
+#: larger difference keeps the live frame (and the pin refuses, as before).
+FRAME_INHERIT_TOL = 2e-3
+
+
+def _holds_attitude(kind: str, terminal) -> bool:
+    """A CATCH whose terminal holds a FIXED Tilt from the seed (I-LEVEL-3).
+
+    Only ``fixed_tilt`` (the tilted human Catch, where BUG-176 was seen).
+    The reload CATCH's ``hold_tilt`` (Ball Butler Feeds, the Columns lead-in)
+    holds an attitude too, but it has flown thousands of Catches on the live
+    lookup and none under this rule, so it keeps the live lookup until a
+    Sitting has flown it (audit 2026-12-03).
+    """
+    return kind == CATCH and getattr(terminal, 'fixed_tilt', None) is not None
+
+
+def _held_seed_frame(seed: uc.CycleState, record: Optional[PlanRecord],
+                     kind: str, terminal) -> uc.CycleState:
+    """``seed`` in the levelling frame its pose was COMMANDED in (I-LEVEL-3).
+
+    BUG-176 (Sitting 2026-12-02).  A fresh seed reaches this module two ways:
+    from the record's own terminal rest (:func:`_rest_seed`, the record's
+    recorded frame: the node passes no ``seed_rest`` while the record still
+    streams) or from the node's live read (``seed_rest``, once the record has
+    ended), whose frame the node re-keys on the seed's x/y through the tilt
+    map (``trajectory_node._cycle_start_state``).  Same pose, two frames: the
+    REST that put the machine there was planned in the frame keyed at ITS
+    seed, so the map's change across the REST's travel separates them.  A
+    ``human_catch`` Catch dispatched from WAITING (seconds after the pre-tilt
+    or return REST ended) took the second route, read the commanded attitude
+    through the wrong matrix and was refused ``TILT_PIN`` at 0.0614-0.0874 deg
+    against the 0.0573 deg seam tolerance; the same Catch dispatched while the
+    REST still streamed would have planned.
+
+    Only a fixed-Tilt window gets the fix: it holds ONE attitude from its
+    seed, so a frame step at the seam has nowhere to go, while every other
+    window re-pins knot 0 to the seed's float and slews its schedule from
+    there.  Every other window, and any seed that is not on the record's
+    terminal (the machine was moved by something else), is returned as is.
+    """
+    if record is None or not _holds_attitude(kind, terminal):
+        return seed
+    term = np.asarray(record.plan.pose[-1], dtype=float).reshape(6)
+    pose = np.asarray(seed.pose, dtype=float).reshape(6)
+    if not np.allclose(pose, term, rtol=0.0, atol=SEED_ON_TERMINAL_TOL):
+        return seed
+    rec_c, live_c = record.meta.levelling_correction, seed.levelling_correction
+    if (rec_c is None) != (live_c is None):
+        return seed
+    if rec_c is not None and not np.allclose(
+            np.asarray(live_c, dtype=float), np.asarray(rec_c, dtype=float),
+            rtol=0.0, atol=FRAME_INHERIT_TOL):
+        return seed                      # re-levelled since: C-LEVEL-1
+    return dataclasses.replace(
+        seed, levelling_correction=record.meta.levelling_correction)
 
 
 def _snap_to_release(meta: uc.CycleMeta, k_s: int,
@@ -2191,7 +2261,9 @@ def _segment_origin(record: Optional[PlanRecord],
                        None, True)
     if fresh:
         if seed_rest is not None:
-            seed = seed_rest
+            # I-LEVEL-3: a held Catch reads its seed in the frame the record
+            # commanded it in, whichever route the seed came by (BUG-176).
+            seed = _held_seed_frame(seed_rest, record, kind, terminal)
         elif record is not None:
             seed = _rest_seed(record)
         else:
@@ -2798,7 +2870,7 @@ class SkillExecutor:
     InstallSegment, the sim gate's ``check_segment`` twin). With a
     ``checker`` the command is the ONLINE one (:meth:`_resolve_catch_command`
     for a CATCH carrying a throw, :meth:`_resolve_throw_envelope` for a plain
-    THROW and the hop entry). No ``checker`` ⇒ no admissibility check at all:
+    THROW and the Holding start). No ``checker`` ⇒ no admissibility check at all:
     the command is the Learner's authority-clipped candidate (``y_d`` without
     a Learner), never clipped and never refused here -- the sim runs and the
     unit tests without a checker rely on it. (Until 2026-11-06, P3c, that
@@ -3238,7 +3310,7 @@ class SkillExecutor:
         segment shape was never measured for the Learner).
 
         ``entry_hop`` (owner decision, 2026-10-05, R5 sitting-6 prep): a fed
-        columns schedule's HOP ENTRY (THROW 0, released from the feed site)
+        columns schedule's Holding start (THROW 0, released from the feed site)
         gets the SAME bypass as
         ``shadow_landing`` for the SAME structural reason — this is a
         cross-site throw (the Learner's memory holds SAME-site throws), and a
@@ -3266,7 +3338,7 @@ class SkillExecutor:
         unclipped.
 
         **P3a online path (``self.checker`` set).** A
-        plain THROW and the hop entry (``online_release_mm`` = the release
+        plain THROW and the Holding start (``online_release_mm`` = the release
         the THROW terminal uses) get the ENVELOPE-only resolution
         (:meth:`_resolve_throw_envelope`). A CATCH's carried throw never reaches the online
         branch here: :meth:`_catch_terminal` fills the cache first
@@ -3588,7 +3660,7 @@ class SkillExecutor:
 
     def _resolve_throw_envelope(self, idx: int, release_mm, target_site,
                                 u_cand, u_model) -> Tuple[np.ndarray, float]:
-        """P3a, a plain THROW from rest and the hop entry: the ENVELOPE alone
+        """P3a, a plain THROW from rest and the Holding start: the ENVELOPE alone
         (closed form, no worker call -- the launch cell's leg margin is 1.0,
         and a solve before a fresh-origin THROW would shorten its launch
         window by the solve time). The candidate's Throw (``release_mm`` ->
@@ -4066,7 +4138,7 @@ class SkillExecutor:
 
     def _hop_command(self, idx: int, site, dy, apex, x,
                      ctx: Optional['lrn.ThrowContext'] = None):
-        """The hop entry's command: ``y_d`` plus the learner's P1 column
+        """The Holding start's command: ``y_d`` plus the learner's P1 column
         correction (read-only; see :meth:`_command_u`'s ``entry_hop`` note).
 
         Frame check (2026-10-11): ``dy`` is a landing offset relative to the
@@ -4786,13 +4858,13 @@ class SkillExecutor:
         ``y_d`` + that residual, not at ``y_d``. Sitting 7: P1 landed +27 mm toward P2
         (the learner's unclipped command was -24 mm, the then columns box
         allowed -4), every catch whose tracker fit never converged (28 in L2, every
-        hop-entry catch among them) stayed on the ``y_d`` prior, and every
+        Holding start catch among them) stayed on the ``y_d`` prior, and every
         landing < 30 mm off the aim was caught. The forward model is the same
         local fit that produced the command (``learner.predict``'s
         docstring), queried at the cached ``(x, u)`` of :attr:`_u_cache` --
         no new per-throw state, only the :attr:`_learned_u` flag -- with
         ``x[2:4]`` the LATEST release offset, as :meth:`_register_outcome`
-        writes the row. The hop entry borrowed the P1 learner (:meth:`_hop_
+        writes the row. The Holding start borrowed the P1 learner (:meth:`_hop_
         command`), so its catch asks the same model the same question.
 
         Position: the predicted landing offset about the TARGET's catch point
@@ -5902,7 +5974,7 @@ class SkillExecutor:
             # own (`ThenThrow` carries only `shadow_landing` —
             # `compile_columns` never folds THROW 0 into a catch: nothing
             # precedes it to fold with, it is always the schedule's first
-            # skill): a hop-entry THROW is always registered as a standalone
+            # skill): a Holding start THROW is always registered as a standalone
             # THROW skill, never through this branch.
             entry_hop = False
         else:
@@ -7727,7 +7799,7 @@ class SkillExecutor:
                  % (pend.t_seat_s - float(pend.t_land_scheduled_s)))
         shadow = (' (Stop: landed on the held ball, by design; not counted)'
                   if pend.shadow_landing else '')
-        hop = ' (hop entry, no learner row)' if pend.entry_hop else ''
+        hop = ' (Holding start, no learner row)' if pend.entry_hop else ''
         if self._row_unverified(pend):
             caught = 'unverifiable'
             shadow = (' (the goal ended on a Stop; final Catch unverifiable, '

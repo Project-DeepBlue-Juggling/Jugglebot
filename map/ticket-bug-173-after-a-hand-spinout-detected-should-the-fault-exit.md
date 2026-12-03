@@ -2,9 +2,9 @@
 id: TKT-121
 kind: ticket
 title: 'BUG-173: after a Hand SPINOUT_DETECTED should the FAULT exit force a Homing, always, only past the clip, by the sheet rule only, or not at all?'
-status: open
+status: complete
 created: '2026-12-03'
-updated: '2026-12-02T15:52:17Z'
+updated: '2026-12-02T21:26:32Z'
 owners: []
 priority: medium
 effort: xs
@@ -32,3 +32,7 @@ At the Sitting of 2026-12-02 the Hand tripped SPINOUT_DETECTED four times after 
 1 or 2: the next night builds it with tests and holds it for a Sitting that confirms the FAULT exit homes, since it changes the recovery path. 3: a day Session edits the sheet rules (the night cannot edit `.claude/`). 4: the Item closes.
 
 Recommendation: 1. One Homing is what the operator chose three times in four anyway, and it covers the case where the position reference is most in doubt.
+
+## Answer
+
+Agreed. Go with Option 1

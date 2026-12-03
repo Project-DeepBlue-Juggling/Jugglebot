@@ -4,7 +4,7 @@ kind: bug
 title: 'Two-ball Columns runs end on a missed Catch of Ball 2 with no collision: 13 of 23 ends, mean run 22 Throws'
 status: in_progress
 created: '2026-11-06'
-updated: '2026-12-01T23:27:15Z'
+updated: '2026-12-03T01:39:58Z'
 owners: []
 priority: high
 effort: m
@@ -23,10 +23,12 @@ links:
 - logbook/2026-11-20-sitting-debrief.md
 - logbook/2026-11-30-sitting-debrief.md
 - logbook/2026-12-01-sitting-debrief.md
+- logbook/2026-12-02-sitting-debrief.md
+- logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-11-26'
-night_skip_note: 300 Hz replay 2026-11-25 found no separating feature; the 15 mm outward Catch authority trial in its Sitting section decides.
+night_skip_on: '2026-12-03'
+night_skip_note: 'Re-read after the 2026-12-02 Sitting: the missed-Catch classes are measured in flight; no offline part named.'
 ---
 
 Two-ball Columns runs of 2026-11-06 mostly end on a smooth missed Catch of Ball 2, not on a collision (BUG-74).
@@ -59,7 +61,7 @@ Two-ball Columns runs of 2026-11-06 mostly end on a smooth missed Catch of Ball 
   - Before arming: `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'columns,apex_m=0.95,separation_mm=125,dwell_s=0.27'}"` and read the margins, including the line with the Catch re-aim at its limit.
   - Fly 8 Columns Attempts (Sep. 125, Apex 0.95, Dwell 0.27, Throws 21) at the default authority.
 - pass: no Leg base joint moves and no Attempt ends on a Leg guard latch; the debrief reads the realized Leg acceleration per Catch (bar: no planned Leg acceleration above 5200 mm/s^2 per installed Catch) and the Platform tilt (none more than 3.5 deg above the planned receive hold, the angle the launch log prints as `hold tilt N deg`; reworded 2026-11-30, because the bare 3.5 deg bar fails by design under the 10 deg hold).
-- record: the nomination margins, caught of thrown and the end code per Attempt, what was heard or seen at the Leg base joints, written down even when nothing moved (the pass line cannot be judged without it).
+- record: the nomination margins, caught of thrown and the end code per Attempt, what was heard or seen at the Leg base joints, written down even when nothing moved (the pass line cannot be judged without it). The debrief reads the tilt and the planned Leg acceleration with `python tools/probes/catch_tilt_vs_hold.py <bag> <launch.log>`.
 - minutes: 15
 
 ## Sitting result (2026-11-28 12:39)
@@ -131,6 +133,11 @@ Reading: leaning positive, not proven. Owner decision: try a larger value next (
   - Log side clean in launch 1 (~/.ros/log/2026-12-02-08-26-37-618471-jetson-2010444/launch.log): no Attempt ended on a Leg guard latch (3 Hand SPINOUT latches, 2 Hand-first MAX_DEVIATION), max planned Leg acceleration over accepted moves 5175 mm/s^2 (bag /trajectory/diagnostics), realized max 5131; two plans above 5200 were refused. Tilt against the hold tilt (9.5 to 9.7 deg) not read.
   - In arm D a Leg 0 SPINOUT_DETECTED latched the guard at 08:50:51 during a Catch re-aim planned at 5054 mm/s^2.]
 
+## Sitting result (2026-12-02)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-02-robot, step 8) [derived: ~/.ros/log/2026-12-02-21-58-04-828329-jetson-2867322/launch.log: no installed Catch planned above 5200 mm/s^2 (max 5023); Platform tilt against the receive hold not read (no bag tool); the owner confirmed at the debrief that no Leg Base joint moved in launch 1; 2 Attempts ended LANE_REFUSED on a guard latch with the Hand first to cross (lines 1645, 2375), no Leg latch.]
+
 ## Progress
 
 - 2026-11-06: 2026-11-06 20:20 Sitting: goals 2 and 4 are smooth Ball 2 misses with the ball deflected at Cup height: sideways speed jumps to 1.8 and 0.3 m/s within 30 ms, cup raw 0 throughout, so a false EMPTY and a late fit are out for these two. Ball 45 and 37 mm off the Platform origin at z 1000 (caught median 19, p90 36), Platform at 406 and 784 mm/s. Rim, Cone or edge: mocap cannot say.
@@ -149,3 +156,5 @@ Reading: leaning positive, not proven. Owner decision: try a larger value next (
 - 2026-11-30: Of 22 missed-Catch ends in launch 2, 19 lost Ball 2 first. The pass line needs the tilt clause reworded by the owner.
 - 2026-12-02: Failed at the Sitting of 2026-12-01 (flown 12-02): at the 15 mm default and 5200 mm/s^2 the owner saw Leg 2 almost lift out of its Base joint in a few Attempts, none separated. Log side clean: no Leg guard latch in launch 1, max planned Leg acceleration 5175 mm/s^2. The tilt clause was not read.
 - 2026-12-02: Same Sitting: Ball 2 no longer dominates. It was the first Ball lost in 5 of 14 missed-Catch ends (19 of 22 on 11-30); the main class is now a Ball whose own Throw lands 80 to 240 mm from its Site (8 of 14, 4 seen as collisions). The do: lines that say to fly after BUG-160's refit are stale.
+- 2026-12-03: Flown at the Sitting of 2026-12-02, verdict unresolved: no Base joint moved in launch 1 and no installed Catch planned above 5200 (max 5023), but the Platform tilt against the receive hold was not read; no bag tool for it exists.
+- 2026-12-03: Tool built 2026-12-03: tools/probes/catch_tilt_vs_hold.py reads the Platform tilt against the planned hold per Catch. On 2026-12-02 the worst excess is 0.26 deg (launch 1) and 0.40 deg (launch 2) against the 3.5 deg bar. The log prints one hold per Attempt, so the bar tests the Feed Catch; Holding-start Attempts print none.

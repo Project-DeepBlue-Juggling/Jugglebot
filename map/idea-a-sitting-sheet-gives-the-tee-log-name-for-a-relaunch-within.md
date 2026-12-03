@@ -30,3 +30,7 @@ Built the `tee -a` half: `mapkit sheet check` now refuses a launch step (one who
 No reader needs a new name: `tools/sitting_times.py` and the debrief read each launch's own `launch.log` under the ROS log directory, whatever the tee did. Effort xs, hardware none.
 
 Left for a day Session: the rule's sentence in `.claude/commands/sitting-sheet.md` (the night cannot edit `.claude/`); until then the check's own message tells the sheet's author. Risk: one file then holds two launches, which a reader of the tee log has to split by the launch banner.
+
+## Progress
+
+- 2026-12-03: Night Shift 2026-12-03: held on night-shift/2026-12-03-IDEA-33: sheet check needs launch tees to append; 2 audit findings open, not gated; unblocked by TKT-122

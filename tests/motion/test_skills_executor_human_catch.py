@@ -197,7 +197,7 @@ def _all_other_compiles():
                  if p == sc.COLUMNS_ROTATING else {})
         out.append((p, nm.compile_schedule(
             nm.NominationConfig(p, 0.9, 100.0, 0.27, **extra))))
-    out.append(('columns hop entry', nm.compile_schedule(
+    out.append(('columns Holding start', nm.compile_schedule(
         nm.NominationConfig('columns', 0.9, 100.0, 0.27, entry='hop'))))
     site = st.columns_sites(150.0)[0]
     one = sc.OneBallPattern(sites=(site,), apex_m=1.0, dwell_s=0.27,

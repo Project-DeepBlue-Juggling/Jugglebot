@@ -2679,7 +2679,7 @@ def _realize(kind, cup, goals, state, limits, geom, rcfg, *, t_wall,
     t_stage = time.perf_counter()
     # I-PLAN-17: a plan seeded from REST opens at the seed's own (zero) rate in
     # every finite-differenced channel, not at a one-sided stencil over its
-    # first knots (BUG-152: the hop entry's opening THROW streamed
+    # first knots (BUG-152: the Holding start's opening THROW streamed
     # x -1.13 mm/s / ry -0.018 rad/s beside a held position before t0).
     realized = cr.decompose(cup, tilts, rcfg,
                             seed_at_rest=_seed_is_at_rest(state))

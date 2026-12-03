@@ -404,8 +404,14 @@ static uint16_t dispatch(uint16_t method, const uint8_t* args, uint16_t arg_len,
     }
     case RpcMethod::SET_VEL_CURR_LIMITS: {
       ArgVelCurr a; if (!take(args, arg_len, a)) return RpcStatus::ERR_BAD_ARGS;
+      // I-FW-23 (FEAT-76): a Leg inside a Stow descent keeps the Stow current limit
+      // on the wire (min of the two); the request is still cached below, so the
+      // descent's restore puts the operator's value back.
+      const float wire_curr = (a.axis < NUM_LEGS)
+                                  ? CanBridge::stow_limit_wire_curr(a.axis, a.curr_limit)
+                                  : a.curr_limit;
       const uint16_t st = send_axis_frame(method, a.axis,
-                              ODrive::encode_set_vel_curr_limits(a.axis, a.vel_limit, a.curr_limit));
+                              ODrive::encode_set_vel_curr_limits(a.axis, a.vel_limit, wire_curr));
       // Cache the operator's live override so a later cold-start restore
       // (leg_homing's RESTORE) puts THIS back rather than the config default.
       if (st == RpcStatus::OK && a.axis < NUM_AXES) {

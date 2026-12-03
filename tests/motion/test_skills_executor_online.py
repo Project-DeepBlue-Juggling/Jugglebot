@@ -470,7 +470,7 @@ def test_the_envelope_is_evaluated_on_a_launch_throw_and_no_check_is_solved(
     assert any('passed the envelope' in ln for ln in lines)
 
 
-def test_a_hop_entry_takes_the_envelope_and_no_apex_clip_and_no_check(env_spy):
+def test_a_holding_start_takes_the_envelope_and_no_apex_clip_and_no_check(env_spy):
     """The hop's apex-only clip to a same-site box is retired (P3c); online
     the learner's 0.93 apex is commanded as is, judged by the envelope
     only."""
@@ -1347,7 +1347,7 @@ def _compiled(step, n):
     feed = sc.LandingPrior(pos_mm=pat.sites[1].catch_site_mm(),
                            vel_mm_s=np.array([0.0, 0.0, -4000.0]),
                            t_land_abs_s=10.0 + tm.transits[1])
-    return sc.compile_columns(pat, feed=feed, hop_entry=True)
+    return sc.compile_columns(pat, feed=feed, holding_start=True)
 
 
 @pytest.mark.parametrize('step', [None, 5.0, 10.0, 20.0])

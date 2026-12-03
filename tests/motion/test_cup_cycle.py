@@ -1924,7 +1924,7 @@ def _hop_start_catch():
     ``test_validate_cycle.py::test_the_hop_start_catch_no_longer_dips_between_knots``
     rebuilds."""
     from tests.motion import test_validate_cycle as tv
-    return tv._hop_entry_skill2_pose_plan()[0]
+    return tv._holding_start_skill2_pose_plan()[0]
 
 
 def _oval_rung1_carry():

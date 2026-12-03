@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-01T23:24:41Z'
+updated: '2026-12-03T13:15:57Z'
 owners: []
 priority: medium
 effort: xl
@@ -21,10 +21,13 @@ links:
 - logbook/2026-11-30-sitting-debrief.md
 - logbook/2026-11-30-human-catch-fit-and-pretilt.md
 - logbook/2026-11-30-human-catch-reaim-rule.md
+- logbook/2026-12-02-sitting-debrief.md
+- logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
+- logbook/2026-12-04-human-throw-late-re-aim-drag-and-flight-bend.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 night_skip: sitting
-night_skip_on: '2026-11-28'
-night_skip_note: Its Sitting section is now the armed first human_catch Catch (PWAY-11 P3).
+night_skip_on: '2026-12-03'
+night_skip_note: Not flown on 2026-12-02 (the Sitting stopped after launch 2); stays for the next sheet.
 ---
 
 Owner 2026-10-30: a plain three-ball cascade, every throw at an equal Apex and timing, the Platform held tilted toward the owner the whole Attempt, catch and throw sites free.
@@ -154,6 +157,13 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - verdict: inconclusive
 - notes: (sheet 2026-12-01-robot, step 35) [derived: Not flown: the Sitting stopped after launch 2 (step 16); steps 17 to 42 were not reached, so there is no evidence either way.]
 
+## Sitting result (2026-12-02)
+
+- verdict: fail
+- notes (split into bullets):
+  - Only 5 of 15 throws caught: 6 missed, 4 not confirmed (cup history blind or the Attempt ended first); not counted as Feeds' (sheet 2026-12-02-robot, step 21) [derived: ~/.ros/log/2026-12-02-22-36-49-593560-jetson-3313562/launch.log line 1467: 5 of 15 human Throws caught, 6 missed, 4 not confirmed; the criterion needs 10.
+  - The 4 unplanned Throws were out of reach (outside the 150 mm box); the 6 misses were aimed within 10 mm of the last Fit. Phantom replay of the bag not run; the log shows no Catch planned on a phantom.]
+
 ## Progress
 
 - 2026-11-03: Human-throw bench landed: two human-only Sittings scored, owner decisions recorded, data Sitting section written (detail below)
@@ -182,3 +192,8 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-01: (built 2026-12-01) constant-attitude Catch in the planner and sim gate only; no pre-tilt reaches the node (FEAT-74 holds the solver that would make a tilt free). The live Leg acceleration limit on 2026-11-30 was 5200 mm/s^2.
 - 2026-12-01: Owner confirmed 2026-12-01: 0.49 s as the starting minimum re-aim lead; revisit from the HUMAN-CATCH-LOB lines after the next human Throw run.
 - 2026-12-02: Not flown at the Sitting of 2026-12-01 (flown 2026-12-02): the Sitting stopped after launch 2, before the Human Catch steps. Verdict unresolved; stays for the next sheet.
+- 2026-12-03: Failed at the Sitting of 2026-12-02: 5 of 15 human Throws caught. 4 were out of reach (outside the 150 mm box); 6 were aimed within 10 mm of the last Fit and the ball was not kept.
+- 2026-12-03: Bag analysis 2026-12-03: the 6 aimed Catches were lost because the Fit was 49 to 74 mm off the true crossing; the Cup was within about 9 mm of its aim. Human lobs are not clean parabolas (a fit to the early flight misses by a median 51 mm; horizontal speed falls about 7 %); drag explains at most 5 mm. All 4 Catches under a 35 mm true miss were kept; 4 of 17 between 35 and 80 mm.
+- 2026-12-03: Same analysis: Fits made under 0.3 s before landing were right to 10 to 28 mm, but the re-aim was declined (minimum lead 0.49 s). Owner decisions are listed in the logbook entry: a late second re-aim, a flight-bending term in the Fit, landing_drag_k 0.055, a wider Cup mouth. Without code: flat lobs, no side-spin, from straight behind the x axis.
+- 2026-12-04: Replay 2026-12-04 of the 21 aimed Catches of 2026-12-02 through the real planner: a re-aim at 0.30 s of lead cannot be built (it takes effect 0.225 s after it is asked; fences at 0.35 and 0.425 s). Inside the limits a later re-aim gains one aim inside 35 mm (4 against 3); 6 of 8 late re-aims are refused on Leg jerk. landing_drag_k 0.055 gains nothing (7 aims better, 10 worse).
+- 2026-12-04: Same work: the bend in the lobs is not a sand wobble at 2 Hz or above (residual 0.2 mm, no periodic line) and not a frame tilt (Columns flights show 0.26 deg). It is a smooth sideways acceleration, median 180 mm/s^2, that the early flight cannot identify. Open owner choices: a trial at reaim_min_lead_s 0.43, a spin trial, re-measuring the Fit's gravity vector.

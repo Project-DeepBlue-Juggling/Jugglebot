@@ -62,6 +62,11 @@ void cs_set_stow_pending(bool pending);        // → fault_stow_pending() (defe
 // ── Recording CAN3 TX (drives can_jugglebot_tx()) ────────────────────────────
 size_t             cs_sent_count();
 const CsSentFrame& cs_sent_at(size_t i);
+// I-FW-23 (FEAT-76): false = Set_Limits frames succeed but are not recorded nor
+// counted as attempts (the ACTIVATE/DEACTIVATE cases that predate the Stow current
+// limit set it in their full_reset; the "I-FW-23:" cases turn it back on). cs_reset
+// sets it true, so every other driver (Homing's limits) records as before.
+void cs_record_limits(bool on);
 void               cs_clear_sent();
 // Fail the Nth can_jugglebot_tx ATTEMPT after this call (0-based); -1 = never.
 // FAILED models the bus-partner presence gate refusing: nothing is queued, so the

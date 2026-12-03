@@ -464,7 +464,7 @@ def test_the_nomination_entry_matches_the_flown_compile(pattern, entry):
     assert node._nomination_config(pattern, 0.9, 125.0, 0.27).entry == entry
     # the one flag both the compile (`_install_columns_schedule`) and the
     # config read
-    assert sn._FED_COLUMNS_HOP_ENTRY is True
+    assert sn._FED_COLUMNS_HOLDING_START is True
 
 
 def test_nominate_request_dwell_is_used_and_zero_is_the_pattern_default():

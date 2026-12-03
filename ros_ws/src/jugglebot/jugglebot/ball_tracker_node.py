@@ -145,6 +145,7 @@ class BallTrackerNode(Node):
                 hw.TRACKING_EXCLUDED_LABEL_PREFIXES),
             detect_human_throws=detect_human_throws,
             human_throw_exclusion_box=human_throw_box,
+            human_throw_min_start_z_mm=float(hw.TRACKING_HUMAN_THROW_MIN_START_Z_MM),
             flight_fit_min_samples=hw.TRACKING_FLIGHT_FIT_MIN_SAMPLES,
             flight_fit_residual_mm=hw.TRACKING_FLIGHT_FIT_RESIDUAL_MM,
             flight_fit_freeze_above_plane_mm=hw.TRACKING_FLIGHT_FIT_FREEZE_ABOVE_PLANE_MM,
@@ -250,6 +251,7 @@ class BallTrackerNode(Node):
             f"detect_human_throws={detect_human_throws}, "
             f"gravity_world_xy=({gravity_xy[0]:.1f}, {gravity_xy[1]:.1f}) mm/s^2, "
             f"human_throw_exclusion_box(x,z mm)={human_throw_box}, "
+            f"human_throw_min_start_z={hw.TRACKING_HUMAN_THROW_MIN_START_Z_MM:.0f} mm, "
             f"{blas_threads.format_blas_short(self._blas_threads)})")
         self.get_logger().debug(
             f"BallTrackerNode ready: landing_z={self._landing_z:.1f}mm, "
