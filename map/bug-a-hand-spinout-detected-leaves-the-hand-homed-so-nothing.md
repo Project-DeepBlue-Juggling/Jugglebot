@@ -2,14 +2,15 @@
 id: BUG-173
 kind: bug
 title: A Hand SPINOUT_DETECTED leaves the Hand homed, so nothing forces a re-home after it strikes the top stop
-status: inbox
+status: in_progress
 created: '2026-12-02'
-updated: '2026-12-01T23:30:29Z'
-owners: []
+updated: '2026-12-03T16:47:07Z'
+owners:
+- night-shift
 priority: medium
 effort: s
-hardware: none
-owner: decision
+hardware: robot
+owner: none
 radius: subsystem
 diagnosis: confirmed
 area: hand
@@ -41,3 +42,23 @@ Proposed: after a Hand SPINOUT_DETECTED the FAULT exit clears the Hand's homed f
 4. Leave it as it is: both observed cases (2026-11-20 and 2026-12-02's fourth) kept the reference.
 
 Recommendation: 1. The cost is one Homing, which the operator chose anyway three times in four, and it closes the case where the reference is most in doubt. The change alters the recovery path, so it needs a Sitting to confirm the FAULT exit homes as expected.
+
+## Fix (2026-12-04)
+
+Built on the owner's TKT-121 answer (option 1): `reference_loss.py` counts a Hand SPINOUT_DETECTED as a reference loss, so the bridge clears `is_homed` and the FAULT exit homes (all seven axes). Legs unchanged. Held for a Sitting: it changes the recovery path. Logbook: `logbook/2026-12-04-hand-spinout-clears-homed.md`.
+
+## Sitting
+
+- setup: level, armed
+- why: the branch makes a Hand SPINOUT_DETECTED clear the homed flag, and only flight shows the FAULT exit then goes through Homing.
+- do:
+  - Launch with the branch checked out; Boot > Home > Level > Activate, and confirm the launch log has no `homed flag cleared` line at start-up unless the previous run ended on a Hand SPINOUT_DETECTED (a sticky one is counted on the first frame, by design).
+  - Fly the Sitting's planned Attempts; whenever the Hand trips SPINOUT_DETECTED, recover from FAULT as usual.
+- pass: after a Hand SPINOUT_DETECTED the launch log shows one `homed flag cleared: hand reported SPINOUT_DETECTED` line and the FAULT exit goes BOOT then HOMING, not BOOT then IDLE; with no Hand SPINOUT the run is data, not a pass.
+- record: each Hand SPINOUT's time, the `homed flag cleared` line, and the state sequence of the FAULT exit that followed.
+- minutes: 5
+- branch: night-shift/2026-12-04-BUG-173
+
+## Progress
+
+- 2026-12-04: Night Shift 2026-12-04: held on night-shift/2026-12-04-BUG-173: built TKT-121 option 1, suite green; 1 audit finding open (per-bit edge), (c) robot; unblocked by TKT answer and a Sitting
