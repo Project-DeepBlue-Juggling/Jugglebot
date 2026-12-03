@@ -15,6 +15,12 @@ files_changed:
   - ros_ws/src/jugglebot/Teensy_code_canbridge/leg_activate.cpp
   - ros_ws/src/jugglebot/Teensy_code_canbridge/fault_machine.cpp
   - ros_ws/src/jugglebot/Teensy_code_canbridge/rpc.cpp
+  - ros_ws/src/jugglebot/Teensy_code_canbridge/canbridge_config.h
+  - ros_ws/src/jugglebot/Teensy_code_canbridge/can_buses.h
+  - teensy_link/rpc_args.py
+  - tests/firmware/native/coldstart_hal.h
+  - tests/firmware/native/coldstart_hal.cpp
+  - tests/firmware/test_bridge_fw_version_xref.py
   - ros_ws/src/jugglebot/jugglebot/motion/skills/INVARIANTS.md
   - tests/firmware/native/test_leg_deactivate.cpp
   - tests/firmware/native/test_leg_activate.cpp
@@ -65,8 +71,10 @@ is restored after the freeze frame, so the Leg's push ends with its error. If th
 wrong (the 2026-12-02 signature: motion against its own torque), the wrong-frame torque is 2.5x smaller;
 the drive's SPINOUT check may then not fire, and the timeout's freeze ends the episode instead.
 
-**Restore order and the exits.** Freeze or IDLE first, then the restore: frames to one drive are taken in
-order, so a Leg's authority rises only once it is re-targeted to a stopping point. The freeze after a
+**Restore order and the exits.** Freeze or IDLE first, then the restore: the freeze frame (Set_Input_Pos, CAN
+ID 0x0C) and the IDLE frame (Set_Requested_State, 0x07) outrank Set_Limits (0x0F) on the bus, so they reach the
+drive first and a Leg's authority rises only once it is re-targeted to a stopping point. The same rule means the
+lowering may land up to one frame time (about 0.13 ms) after the Stow target. The freeze after a
 dropped Leg runs at the flight limit on purpose: that hold has flown twice at 20 A, five Legs carry more
 than one sixth each, and an 8 A hold of that case has never been tested. A dead bus gets no frame
 (I-FW-13); the lowered bit stays, the deferred stow lowers again and restores at its end, and ACTIVATE's
@@ -100,4 +108,25 @@ lands it rebases onto this: expect textual conflicts in `canbridge_config.h` (th
   tests/firmware/test_leg_deenergise_lint.py tests/firmware/test_config_drift.py tests/ros/test_config_identity.py
   tests/sim/test_logbook_index.py tests/sim/test_logbook_front_matter.py tests/sim/test_docs_links.py
   tests/sim/test_no_legacy_item_ids.py -q -p no:cacheprovider`: **127 passed in 429.06 s**.
-- Not run: the default gate and `--full` (left to the orchestrating session). Not flashed, not flown.
+- 2026-12-03, FW 55 bump (commit 24a6f8db): `pytest tests/firmware tests/teensy_link` + scoped ros/sim/mapkit set,
+  `-n 4 --dist loadfile -m "not nightly"`: 2018 passed, 4 skipped; `pio run -e teensy41` SUCCESS (compile only).
+- Audit fix (2026-12-03): the lowering sends min(shipped limit, Stow limit), never a raise; new native case
+  "I-FW-23: the lowering never raises a Leg whose shipped limit is already below the Stow limit".
+- Full gate: filled in at landing.
+- Not flashed, not flown.
+
+## Known limits (audit 2026-12-03)
+
+1. A host limit push (SET_VEL_CURR_LIMITS) that lands in the same sub-millisecond window as a descent's restore can
+   leave a Leg at 8 A until the next Activate, or at 20 A through the descent. The Activate backstop covers every
+   rise; rejecting that RPC during a descent is the follow-up.
+2. Neither the lowering nor the restore is read back, and a lowering that fails to send is silent: that descent
+   runs at 20 A as before FW 55.
+3. The deferred stow (after a CAN-bus loss) ends with a velocity step, not the 30 rev/s^2 ramp the 6 A budget was
+   derived for. Estimated overshoot is under 0.015 rev at 8 A, unmeasured; a bench-Leg deferred stow is the check.
+4. "The post-drop hold runs at the flight limit" holds from the tick the drop is detected; for up to about
+   100-200 ms before that the other Legs are at 8 A.
+5. Exits with no native test yet: the deferred stow's lowering and both `end_stow` restores, RETURN's dropped,
+   timed-out and bus-down exits, a failed restore and a failed lowering, ACTIVATE SETUP aborting on a failed
+   flight-limit send, and the RPC clamp's wire value.
+

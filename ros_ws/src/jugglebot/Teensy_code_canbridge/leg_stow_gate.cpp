@@ -301,7 +301,10 @@ static bool send_limits(uint8_t leg, float curr_a, uint8_t cls) {
 bool stow_limit_lower_tx(uint8_t leg) {
   if (leg >= NUM_LEGS || fault_can_bus_down()) return false;   // never a dead bus (I-FW-13)
   lim_mask_set(leg, true);                                      // before the frame: a restore can never miss it
-  return send_limits(leg, JBOp::STOW_LEG_CURR_LIMIT_A, TxCls::OTHER);
+  // Never RAISE a Leg's limit: an operator override already below the Stow limit stays.
+  const float shipped = axis_shipped_curr_limit(leg);
+  return send_limits(leg, shipped < JBOp::STOW_LEG_CURR_LIMIT_A ? shipped : JBOp::STOW_LEG_CURR_LIMIT_A,
+                     TxCls::OTHER);
 }
 
 void stow_limit_restore_tx(uint8_t legs) {
@@ -419,9 +422,10 @@ DescentStep stow_descent_step(uint8_t targets, uint8_t& done,
   for (uint8_t i = 0; i < NUM_LEGS; ++i)
     if ((live & (uint8_t)(1u << i)) && leg_dropped_out(i, now)) dropped |= (uint8_t)(1u << i);
   // I-FW-23: every end of the descent but BUS_DOWN restores the flight current limit
-  // of every target, after this tick's freeze or IDLE frames (frames to one drive
-  // are taken in order, so a frozen Leg is already re-targeted when its limit
-  // rises). The frozen Legs then hold with the authority FW 53 has flown.
+  // of every target, after this tick's freeze or IDLE frames (on the bus the freeze
+  // frame, Set_Input_Pos 0x0C, and the IDLE frame, Set_Requested_State 0x07, outrank
+  // Set_Limits 0x0F by CAN ID, so they reach the drive first and a frozen Leg is
+  // already re-targeted when its limit rises). The frozen Legs then hold with the authority FW 53 has flown.
   if (dropped) {
     freeze_live(live, dropped, seg_a, seg_b);
     stow_limit_restore_tx(targets);

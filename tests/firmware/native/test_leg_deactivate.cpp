@@ -1137,6 +1137,17 @@ TEST_CASE("I-FW-23: the restore puts back the operator's live override, not the 
   CHECK(stow_limit_wire_curr(0, 15.0f) == doctest::Approx(15.0f));
 }
 
+TEST_CASE("I-FW-23: the lowering never raises a Leg whose shipped limit is already below the Stow limit") {
+  full_reset(0x01, ST_CL, POSED);
+  cs_record_limits(true);
+  axes[0].curr_limit_A = 6.0f;   // an operator override below JBOp::STOW_LEG_CURR_LIMIT_A
+  REQUIRE(6.0f < JBOp::STOW_LEG_CURR_LIMIT_A);
+  run_to_monitor(0);
+  const int lim = first_limits(0);
+  REQUIRE(lim >= 0);
+  CHECK(limits_curr(cs_sent_at((size_t)lim)) == doctest::Approx(6.0f));
+}
+
 TEST_CASE("I-FW-23: a Leg dropping out mid-descent: the others are frozen, then every target restored") {
   full_reset(0x3F, ST_CL, POSED);
   cs_record_limits(true);
