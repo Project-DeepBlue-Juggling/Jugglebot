@@ -30,7 +30,7 @@ The late Fit is good: with the Cup exactly on the Fit, 8 of 21 would be inside 3
 
 **What the flights show.** A smooth horizontal acceleration of 30 to 270 mm/s^2 (median 180) with a consistent direction: the 22 lobs average (124, 44) mm/s^2 in the Mocap world frame, per-flight sd (120, 92).
 
-**Frame tilt.** The robot's own Throws of the same evening (37 Columns flights, same fitter) show a constant world-frame horizontal acceleration of (+9.5, +43.8) mm/s^2, sem (4.7, 5.7): 0.26 deg, steady across the two launches. That removes about 5 of the 51 mm on the lobs. A tilt of 1 deg is refuted. The configured gravity vector of the Fit (43, 83) is 33 to 39 mm/s^2 larger than the Columns flights show.
+**Frame tilt.** The robot's own Throws of the same evening (37 Columns flights, same fitter) show a constant world-frame horizontal acceleration of (+9.5, +43.8) mm/s^2, sem (4.7, 5.7): 0.26 deg, steady across the two launches. That removes about 5 of the 51 mm on the lobs. A tilt of 1 deg is refuted. The configured gravity vector (43, 83) was not in force: the launch logs show the Tracker running on the plumb line's vector, (12.5, 20.1) mm/s^2 on the human Throw launch, so the Fit's gravity direction needs no separate check (owner, 2026-12-04).
 
 **Vertical.** Both sets fit a vertical acceleration 0.7 to 1.1 % short of 9810 mm/s^2 at the textbook drag coefficient. A drag about 3.7 times the textbook value makes the Columns flights exactly 9810 and cuts the lobs' excess deceleration along their heading from -108 to -42 (sem 24) mm/s^2. A Mocap z-scale error fits equally well.
 
@@ -61,4 +61,4 @@ None to the robot. `tools/probes/human_catch_replay.py` now applies the executor
 - The late second re-aim: drop it, or fly the 0.43 s trial.
 - `landing_drag_k`: recommended to stay 0.
 - A spin trial at a Sitting (lobs without spin, lobs with heavy backspin, one ball without sand) would show whether the bend follows the spin.
-- Whether to re-measure the Fit's gravity vector against the Columns flights.
+- Decided 2026-12-04: the 0.43 s trial and the spin trial go on the next robot Sitting (IDEA-16); the gravity vector is the plumb line's and is not re-measured.
