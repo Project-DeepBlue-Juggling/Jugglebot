@@ -4,7 +4,7 @@ kind: bug
 title: 'Mid-air ball collisions end half of two-ball Columns Attempts at Apex 1.00: closest approach about 70 mm at Sep. 100, 125 and 135'
 status: in_progress
 created: '2026-11-06'
-updated: '2026-12-03T02:31:39Z'
+updated: '2026-12-03T02:44:56Z'
 owners: []
 priority: medium
 effort: l
@@ -55,14 +55,4 @@ At the Sitting of 2026-11-06 four of eight two-ball Columns Attempts (Apex 1.00,
 - 2026-12-02: Sitting of 2026-12-01 (flown 2026-12-02): the owner saw 4 mid-air collisions in 36 Attempts (about 1.0 per 100 Throws, the same rate as before). The /balls topic could not give the closest approach (ghost tracks at Hand height, the two tracks rarely in one message); separating a collision from a wild Throw needs the Mocap-rate tracks.
 - 2026-12-03: Bag analysis 2026-12-03 (Sitting of 2026-12-02): contacts happen where the rising ball passes the falling one, about 0.35 m below the Apex, when their sideways distance is 74 mm or less. The pass separation has a core sd of 21 to 22 mm per axis. About two thirds of its variance is the falling ball's launch velocity error (27 mm/s sd, white).
 - 2026-12-03: Same analysis: about 40 % of that launch error follows the Platform's measured velocity at release; a third or more of the pass variance is the rising ball's release offset (the Hand releases from where it caught). Core contact rate per pass: 0.53 % at Sep. 125, 0.13 % at 135, 0.009 % at 150. A different Apex for Ball 2 cannot remove the pass. Sitting section added: try Sep. 150.
-
-## Sitting
-
-- setup: level, armed, bb-fed
-- why: The bag analysis of 2026-12-02 puts the contact rate per pass at 0.53 % at Sep. 125 and 0.009 % at Sep. 150, from the measured scatter. The scatter may grow at 150 because the Platform travels further, so only flying it shows what the wider Separation buys.
-- do:
-  - Rehearse first, with the launch up and levelled: `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'columns,apex_m=0.95,separation_mm=150,dwell_s=0.27'}"`. It must answer accepted; if it does not, write down every refusal it lists and skip the flight.
-  - Fly fed two-ball Columns with Sep. 150, Apex 0.95, Dwell 0.27, Throws 21, for at least 10 Attempts, after the Sitting's Attempts at Sep. 125.
-- pass: a data row. The debrief compares completed Attempts and mid-air contacts per pass between Sep. 125 and Sep. 150, and reads the Leg accelerations and any LIMIT refusals at 150.
-- record: per Attempt, caught of thrown and whether you saw a mid-air contact; anything heard or seen at the Leg Base joints.
-- minutes: 15
+- 2026-12-03: Owner, 2026-12-03: a wider Separation is not the way; it raises the Leg acceleration and jerk asked for and will likely widen the spread. The direction is input shaping measured with the Platform IMU (IDEA-27), to remove the wobble at the end of Platform moves that gives the ball its sideways velocity at release. The Sep. 150 Sitting step is withdrawn.

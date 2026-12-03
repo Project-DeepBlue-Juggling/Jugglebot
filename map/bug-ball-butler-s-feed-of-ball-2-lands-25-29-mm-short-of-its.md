@@ -2,9 +2,9 @@
 id: BUG-160
 kind: bug
 title: Ball Butler's Feed of Ball 2 lands 25-29 mm short of its announced landing in Columns
-status: in_progress
+status: complete
 created: '2026-11-28'
-updated: '2026-12-03T01:39:52Z'
+updated: '2026-12-03T02:44:50Z'
 owners: []
 priority: high
 effort: s
@@ -22,11 +22,9 @@ links:
 - logbook/2026-12-01-sitting-debrief.md
 - logbook/2026-12-02-sitting-debrief.md
 - logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
+- logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
 parent: learner-generalisation
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-03'
-night_skip_note: 'Re-read after the 2026-12-02 Sitting: the loss clause needs the next flight''s measurement.'
 ---
 
 Ball Butler's Feed of Ball 2 in Columns lands about 25 to 29 mm short of the point it announced, so it arrives outward of Ball 2's Site, past the 10 mm outward Catch authority. The owner confirmed this matches what he sees and decided to trim it in software.
@@ -123,3 +121,4 @@ Ball Butler's Feed of Ball 2 in Columns lands about 25 to 29 mm short of the poi
 - 2026-12-02: Loss clause undecided (same Sitting): the notes call Attempt 5's Feed messy and say Attempt 6's hit the Platform, yet both landed 12 mm from the announcement, so Ball Butler's aim is not shown as their cause. Still needs the bag measurement at the Catch plane, and why a Feed 12 mm from its Site is lost at the Catch.
 - 2026-12-03: Flown at the Sitting of 2026-12-02, verdict unresolved: median Feed offset from Feed 4 on is 8.1 mm by the executor Fit against the Site (log) and 11.3 mm by the raw bag against Ball Butler's aim; a bag-against-Site measure does not exist. 2 or 3 of 25 Attempts lost to Ball 2's Feed, Attempts 12 to 14 in a row; launch 2: 6.3 mm, none lost.
 - 2026-12-03: Tool built 2026-12-03: tools/probes/feed_site_offset.py measures Ball 2's Feed from the bag against the schedule Site. On 2026-12-02: launch 1 median 9.5 mm with 2 of 22 Attempts lost to the Feed (two in a row), launch 2 median 5.8 mm with none lost. Whether 2 of 22 meets 'no more than 1 of 8' is the owner's reading.
+- 2026-12-03: Passed, owner reading 2026-12-03: 2 of 22 Attempts lost to the Feed meets 'no more than 1 of 8'. Sitting of 2026-12-02, measured from the bag against the schedule Site with tools/probes/feed_site_offset.py: median Feed offset 9.5 mm in launch 1 and 5.8 mm in launch 2, against the 10 mm bar.
