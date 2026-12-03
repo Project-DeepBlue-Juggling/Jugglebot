@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""FW 54 bench stall validation: 3 phases x 10 delays x plan-change {no, yes}, one verdict page.
+"""FW 56 (the stall work, formerly called FW 54) bench stall validation: 3 phases x 10 delays x plan-change {no, yes}, one verdict page.
 
 WHAT IT DOES
 ------------
-FW 54 / PROTOCOL 15 frames carry 7 Knots of which 4 are committed, so the can-bridge rides through a
+FW 56 / PROTOCOL 15 frames carry 7 Knots of which 4 are committed, so the can-bridge rides through a
 late frame; a frame too late still STOPs the Hand, the firmware sends a STOP_EVENT and the stream
 forwarder (stream_forwarder:=true) holds the stopped group so the Hand MAX_DEVIATION guard (2.5 rev)
 cannot latch.  Offline (stall_chain_probe, twin + host-compiled firmware) at 7/4: no STOP up to a
@@ -72,7 +72,7 @@ NK, CK = 7, 4
 T_KNOT = 0.025
 FRAME_PERIOD_MS = 25.0
 FAULT_MAX_MS = 300.0
-EXPECT_FW, EXPECT_PROTO = 54, 15
+EXPECT_FW, EXPECT_PROTO = 56, 15   # FW 56 = the stall work formerly called FW 54 (54 never flashed)
 START_REV = 0.3
 STROKE_LEAD_S = 0.6              # hold frames before the stroke's t=0
 BOUND_NO_STOP_ANY = 66           # D <= this: no STOP at any phase
@@ -297,7 +297,7 @@ def write_outputs(rows: List[dict], mode: str, out_dir: Optional[str] = None,
         for r in rows:
             w.writerow({k: r.get(k, "") for k in CSV_FIELDS})
     ok, lines = verdict(rows, unchanged_bound_ms)
-    text = ["FW 54 bench stall verdict (%s, %d cells): %s" % (mode, len(rows), "PASS" if ok else "FAIL")] + lines
+    text = ["FW 56 bench stall verdict (%s, %d cells): %s" % (mode, len(rows), "PASS" if ok else "FAIL")] + lines
     with open(base + ".txt", "w") as f:
         f.write("\n".join(text) + "\n")
     return base + ".csv", "\n".join(text), ok

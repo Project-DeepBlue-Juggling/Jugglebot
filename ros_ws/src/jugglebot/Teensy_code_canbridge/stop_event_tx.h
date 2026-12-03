@@ -1,4 +1,4 @@
-// stop_event_tx.h — FW 54 (U5, I-FW-22 proposed): the net task's STOP_EVENT
+// stop_event_tx.h — FW 56 (the stall work, formerly called FW 54) (U5, I-FW-22 proposed): the net task's STOP_EVENT
 // sender. Each pass pops every edge the interp ISR captured
 // (interp_stop_event_pop) and sends it at once, then again at +2 and +5 ms
 // with the SAME ev_seq, so one or two lost datagrams cost nothing and the host
@@ -36,7 +36,7 @@ struct StopEventTx {
     JbUdp::StopEventPayload p;
     while (pop(&p)) {
       if (n == STOP_EVENT_TX_SLOTS) {   // evict the oldest event: drop its repeats
-        // FW 54 audit fix 8: more than STOP_EVENT_TX_SLOTS pops in one pass (the
+        // FW 56 audit fix 8: more than STOP_EVENT_TX_SLOTS pops in one pass (the
         // ISR can preempt this loop) would evict an event popped in THIS pass, whose
         // first copy has not gone: send it now, so every edge leaves at least once.
         if (slot[0].sent == 0) {

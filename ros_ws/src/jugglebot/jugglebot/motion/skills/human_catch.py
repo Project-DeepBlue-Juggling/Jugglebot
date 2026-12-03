@@ -60,6 +60,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 import jugglebot.hardware_config as hw
+from jugglebot.motion.trajectory import tilt_geometry as tg
 
 # -- phases --------------------------------------------------------------
 
@@ -134,6 +135,134 @@ TO_RETURNING = 'RETURNING'
 TO_WAITING = 'WAITING'
 END_ATTEMPT = 'END_ATTEMPT'
 
+#: The executor's ``resend_pos_tol_mm`` default: a revision closer than this
+#: to the held aim is not a re-aim ask (:meth:`HumanCatchPolicy.reaim_declined`
+#: logs only real asks).
+REAIM_ASK_TOL_MM = 10.0
+
+
+def format_lob_line(key, outcome: str, *, lead_first_s=None, lead_plan_s=None,
+                    fit_err_plan_mm=None, aim_xy=None, reaims_installed=0,
+                    reaims_asked=0, arrival_deg=None, landing_xy=None) -> str:
+    """The one per-lob summary line at a human Throw's end (IDEA-16,
+    2026-12-01), ``HUMAN-CATCH-LOB id=<n> seq=<m> outcome=<CAUGHT|MISSED|
+    REFUSED_<code>|NOT_CONFIRMED> lead_first_s=.. lead_plan_s=..
+    fit_err_plan_mm=.. aim=(x,y) reaims=<installed>/<asked> arrival_deg=..
+    landing=(x,y)``.  A field whose value is None is left out."""
+    parts = ['HUMAN-CATCH-LOB id=%d seq=%d outcome=%s'
+             % (key[0], key[1], outcome)]
+    for name, val, fmt in (('lead_first_s', lead_first_s, '%.3f'),
+                           ('lead_plan_s', lead_plan_s, '%.3f'),
+                           ('fit_err_plan_mm', fit_err_plan_mm, '%.0f')):
+        if val is not None and math.isfinite(float(val)):
+            parts.append(('%s=' + fmt) % (name, float(val)))
+    if aim_xy is not None:
+        parts.append('aim=(%.0f,%.0f)' % (aim_xy[0], aim_xy[1]))
+    parts.append('reaims=%d/%d' % (int(reaims_installed), int(reaims_asked)))
+    if arrival_deg is not None and math.isfinite(float(arrival_deg)):
+        parts.append('arrival_deg=%.1f' % float(arrival_deg))
+    if landing_xy is not None:
+        parts.append('landing=(%.0f,%.0f)' % (landing_xy[0], landing_xy[1]))
+    return ' '.join(parts)
+
+
+def arrival_deg_from_vel(vel_mm_s) -> Optional[float]:
+    """The Ball's arrival angle off vertical (deg) from its landing velocity,
+    or None when the velocity is not a finite, non-zero 3-vector."""
+    try:
+        vx, vy, vz = (float(v) for v in vel_mm_s[:3])
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in (vx, vy, vz)) or vx == vy == vz == 0.0:
+        return None
+    return math.degrees(math.atan2(math.hypot(vx, vy), abs(vz)))
+
+
+# -- the Banking ladder (IDEA-32 / TKT-119) ---------------------------------
+
+#: The Banking ladder's rungs, as fractions of the policy's ``banking_scale``,
+#: tried IN ORDER on a refused Catch plan (owner ask, TKT-119, 2026-12-01):
+#: the full Banking, half of it, none.  ``segments.CatchTerminal
+#: .banking_scale`` carries a rung into the planner.
+BANKING_LADDER_RUNGS = (1.0, 0.5, 0.0)
+
+#: Refusals no Banking scale can change, so the walk stops at them: the aim's
+#: rest Site outside the box, a window or origin already too late (a later
+#: rung would only be later still), a malformed terminal, the service gone,
+#: a terminal field the wire cannot carry.
+LADDER_FINAL_CODES = frozenset((
+    'SETTLE_SITE', 'WINDOW_TOO_SHORT', 'ORIGIN_TOO_LATE', 'UNREACHABLE',
+    'SERVICE_UNAVAILABLE', 'SERVICE_TIMEOUT', 'SOLVER_UNAVAILABLE',
+    'SKIPPED_LATE', 'FIXED_TILT_NOT_ON_WIRE', 'BANKING_SCALE_NOT_ON_WIRE'))
+
+
+@dataclasses.dataclass(frozen=True)
+class LadderWalk:
+    """One walk of the Banking ladder (:func:`walk_banking_ladder`).
+
+    ``result`` is the planning rung's result, or the LAST rung's refusal when
+    none planned; ``scale`` the planning rung's Banking scale (None when none
+    planned); ``tried`` one ``(scale, code)`` per rung solved, in order."""
+
+    result: object
+    scale: Optional[float]
+    tried: Tuple[Tuple[float, str], ...]
+
+    @property
+    def planned(self) -> bool:
+        return self.scale is not None
+
+    @property
+    def rung(self) -> Optional[int]:
+        """The planning rung's index (0 = the first rung), or None."""
+        return len(self.tried) - 1 if self.planned else None
+
+
+def walk_banking_ladder(plan, rungs, accepted, code=None,
+                        final_codes=LADDER_FINAL_CODES) -> LadderWalk:
+    """Plan at each Banking scale of ``rungs`` in order and stop at the first
+    that ``accepted`` admits (TKT-119).
+
+    ``plan(scale)`` solves the Catch at that Banking scale and returns its
+    result (an ``executor.CheckResult``, an ``InstallResult``, ...);
+    ``accepted(result)`` says whether it plans; ``code(result)`` names it
+    for :attr:`LadderWalk.tried` (default: the result's ``code`` attribute,
+    ``'OK'`` when accepted).  A refusal whose code is in ``final_codes``
+    ends the walk there (:data:`LADDER_FINAL_CODES`: no Banking scale
+    changes it).  A one-rung ``rungs`` is the plain single solve,
+    so a policy with the ladder off calls ``plan`` exactly once.  PURE: no
+    clock; the caller times the solves."""
+    rungs = tuple(float(r) for r in rungs)
+    if not rungs:
+        raise ValueError('the Banking ladder needs at least one rung')
+    tried = []
+    result = None
+    for scale in rungs:
+        result = plan(scale)
+        ok = bool(accepted(result))
+        name = ('OK' if ok and code is None
+                else str(code(result) if code is not None
+                         else getattr(result, 'code', '?')))
+        tried.append((scale, name))
+        if ok:
+            return LadderWalk(result, scale, tuple(tried))
+        if name in final_codes:
+            break
+    return LadderWalk(result, None, tuple(tried))
+
+
+def format_banking_line(key, walk: LadderWalk) -> str:
+    """The one ``HUMAN-CATCH-BANKING`` line of a ladder walk, so a Sitting can
+    count the rungs: ``HUMAN-CATCH-BANKING id=<n> seq=<m> rung=<i>|NONE
+    scale=<s>|NONE tried=<s>:<code>,...``."""
+    tried = ','.join('%g:%s' % (s, c) for s, c in walk.tried)
+    if walk.planned:
+        head = 'rung=%d scale=%g' % (walk.rung, walk.scale)
+    else:
+        head = 'rung=NONE scale=NONE'
+    return 'HUMAN-CATCH-BANKING id=%d seq=%d %s tried=%s' % (
+        key[0], key[1], head, tried)
+
 # -- cup states (the I-POSS-1 seam's vocabulary) ----------------------------
 
 CUP_EMPTY = 'EMPTY'
@@ -185,6 +314,9 @@ class Decision:
     #: the clipped aim) and how far outside the box it was (mm); else None/0.
     fit_mm: Optional[Tuple[float, float, float]] = None
     outside_mm: float = 0.0
+    #: On PLAN: the raw Fit Landing the plan was made from, before the drag
+    #: correction and the edge aim (the lob summary line's plan Fit).
+    plan_fit_mm: Optional[Tuple[float, float, float]] = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -194,6 +326,24 @@ class Outcome:
     next: str            # TO_HOLDING | TO_RETURNING | TO_WAITING | END_ATTEMPT
     reason: str
     log: Optional[str] = None
+
+
+def held_tilt_rad(tilt_deg: float, az_deg: float) -> Tuple[float, float]:
+    """(rx, ry) rad of a held Tilt of ``tilt_deg`` off vertical whose Cup axis
+    leans TOWARD the azimuth ``az_deg`` (degrees, schedule frame, measured
+    from +x toward +y): ``tilt_to_receive`` of an arrival that travels AWAY
+    from ``az_deg``.  Clamped at ``tilt_geometry.MAX_TILT_DEG``; a zero or
+    negative angle is exactly ``(0.0, 0.0)``.  The sign convention is
+    tested against ``tilt_geometry.cup_axis``: the axis' xy points along
+    ``(cos az, sin az)``."""
+    a = math.radians(float(tilt_deg))
+    if a <= 0.0:
+        return (0.0, 0.0)
+    az = math.radians(float(az_deg) + 180.0)
+    v = np.array([math.sin(a) * math.cos(az), math.sin(a) * math.sin(az),
+                  -math.cos(a)])
+    rx, ry = tg.tilt_to_receive(v, max_tilt_deg=tg.MAX_TILT_DEG)
+    return (float(rx), float(ry))
 
 
 class HumanCatchPolicy:
@@ -265,6 +415,63 @@ class HumanCatchPolicy:
         in-reach lobs refused with the Fit 1 to 11 mm outside (replay, 7 to 9
         of 14 inside 35 mm).  0 turns the edge aim off.  NOT a widening of
         the box: the aim never leaves it.
+    :param landing_drag_k: the lob Fit's drag-like bias correction {s/s, i.e.
+        mm per (mm/s x s)}, applied to the Fit's Landing xy BEFORE the edge
+        aim, on the first plan and on every re-aim target:
+        ``landing_xy -= landing_drag_k * v_xy * lead`` (``v_xy`` the Fit's
+        lateral arrival velocity, ``lead`` = landing time less now), so the
+        aim moves back toward the thrower, short of the Fit, by an amount
+        that shrinks to 0 at touch-down.  Default 0.0 = the uncorrected Fit,
+        bit for bit.  Evidence (offline, 2026-12-01, IDEA-16,
+        report-human-catch.md section 1): non-final Fits at lead 0.55-0.66 s
+        against each Throw's final Fit, fitted on one set and scored on
+        another: k = 0.061 (Sitting 2026-11-30 goal 1) lifts goal 2's share
+        within 35 mm 27 -> 45 %, k = 0.052 (goal 2) lifts goal 1's 19 ->
+        81 %, and k 0.052-0.061 lifts the 2026-11-27 lob bag 77 -> 83 %; but
+        the same k LOWERS the 2026-11-20 lob bag 91 -> 75-76 % (in-sample k
+        there 0.013).  The fitted k spans 0.013-0.061 across three bags that
+        also differ in the Fit's ``gravity_world_xy_mmps2`` ((0, 0) on 11-20
+        and 11-27, (43, 83) on 11-30) and in the lob (lateral speed 625 vs
+        966 mm/s), so the default stays 0 until a rehearsal bag decides it.
+        Human Throws only: the Ball Butler and robot-Throw Fits never pass
+        through this policy.
+    :param reaim_min_lead_s: the shortest lead (landing time less now) at
+        which a re-aim is still ASKED (default 0.49 s; 0 = no lead rule).
+        Below it :meth:`reaim_declined` says LEAD and the node keeps the
+        Catch's committed aim.  Evidence (2026-11-30, IDEA-16): 9 re-aims
+        refused LIMIT_JERK (244k-437k against 200,000 mm/s^3) and 1
+        REPLAN_WINDOW, all asked at lead 0.48-0.51 s; the sim cliff is the
+        lead, not the size (a 5 mm re-aim at 0.45 s: 331k, 85k at 0.55 s;
+        the installed window is lead - 0.05 - 0.225 s).  Declining here asks
+        nothing the install gate would not refuse anyway; no limit changes.
+    :param max_reaims_per_throw: INSTALLED re-aims a Throw may have (default
+        1; the node also caps the executor's ``resend_max_per_catch`` at
+        ``min(resend_max, this)``).  The second re-aim was refused 3 of 3
+        times on 2026-11-30.  A large value restores the earlier behaviour.
+    :param banking_scale: the fraction of the planner's default Banking a
+        Catch plans with, in [0, 1] (IDEA-32, default 1.0 = today's level
+        Catch, bit for bit; 0.0 = no Banking, only the level pins move the
+        attitude).  On the InstallSegment wire since FEAT-74 P6 (node
+        parameter ``human_catch_banking_scale``, one fixed scale per goal,
+        owner decision 4 of 2026-12-01; the ladder below stays sim only).
+        Evidence (``sim/human_catch_gate.py``, 27 lobs of
+        2026-11-30, limits 600/5200/200000/4500): 1.0 plans 15 of the 17
+        reachable lobs, 0.0 plans 16, median peak Leg jerk 99k vs 75k.
+    :param tilt_deg: FEAT-74 P3: the held Tilt of the Attempt, degrees off
+        vertical, in ``[0, tilt_geometry.MAX_TILT_DEG]`` (default 0.0 = level,
+        today's Attempt bit for bit).  Acquired by the opening REST, kept by
+        every RETURN REST, held through every CATCH (``fixed_tilt``); it never
+        changes after a Fit (``plans/active/tilted-frame-cup-solver.md`` section 2).
+        Planner and nomination only: the node declares no parameter for it and
+        the wire carries ``fixed_tilt`` since FEAT-74 P6 (node parameter
+        ``human_catch_tilt_deg``).
+    :param tilt_az_deg: the azimuth (degrees, schedule frame, from +x toward
+        +y) the Cup axis leans TOWARD (default 36.0, the 2026-11-30 mean
+        arrival).  :meth:`held_tilt_rad` is the (rx, ry) the pair yields.
+    :param banking_ladder: on a refused Catch plan, re-plan at the lower
+        rungs of :data:`BANKING_LADDER_RUNGS` (times ``banking_scale``) and
+        take the first that plans (:meth:`banking_rungs`,
+        :func:`walk_banking_ladder`).  Default False = one solve, today.
     """
 
     #: Rule G: this Pattern writes no Memory row (no Throw, no row).
@@ -286,7 +493,14 @@ class HumanCatchPolicy:
                  n_throws: int = 0,
                  catch_plane_z_mm: float = 830.0,
                  workspace_half_mm: float = 150.0,
-                 edge_aim_mm: float = 35.0):
+                 edge_aim_mm: float = 35.0,
+                 landing_drag_k: float = 0.0,
+                 reaim_min_lead_s: float = 0.49,
+                 max_reaims_per_throw: int = 1,
+                 banking_scale: float = 1.0,
+                 banking_ladder: bool = False,
+                 tilt_deg: float = 0.0,
+                 tilt_az_deg: float = 36.0):
         self.home_xy_mm = np.asarray(home_xy_mm, dtype=float)[:2].copy()
         self.first_lead_s = float(first_lead_s)
         self.plan_lead_s = float(plan_lead_s)
@@ -309,6 +523,25 @@ class HumanCatchPolicy:
         if not self.workspace_half_mm > 0.0:
             raise ValueError('workspace_half_mm must be > 0')
         self.edge_aim_mm = float(edge_aim_mm)
+        self.landing_drag_k = float(landing_drag_k)
+        self.reaim_min_lead_s = float(reaim_min_lead_s)
+        self.max_reaims_per_throw = int(max_reaims_per_throw)
+        self.banking_scale = float(banking_scale)
+        if not (math.isfinite(self.banking_scale)
+                and 0.0 <= self.banking_scale <= 1.0):
+            raise ValueError('banking_scale must be in [0, 1], got %r'
+                             % (banking_scale,))
+        self.banking_ladder = bool(banking_ladder)
+        self.tilt_deg = float(tilt_deg)
+        if not (math.isfinite(self.tilt_deg)
+                and 0.0 <= self.tilt_deg <= float(tg.MAX_TILT_DEG)):
+            raise ValueError('tilt_deg must be in [0, %g] (the planner\'s '
+                             'MAX_TILT_DEG), got %r'
+                             % (tg.MAX_TILT_DEG, tilt_deg))
+        self.tilt_az_deg = float(tilt_az_deg)
+        if not math.isfinite(self.tilt_az_deg):
+            raise ValueError('tilt_az_deg must be finite, got %r'
+                             % (tilt_az_deg,))
         if np.any(np.abs(self.home_xy_mm) > self.workspace_half_mm):
             raise ValueError('home_xy_mm %r is outside the +-%.0f mm cup '
                              'workspace' % (tuple(self.home_xy_mm),
@@ -316,13 +549,15 @@ class HumanCatchPolicy:
         for name in ('first_lead_s', 'max_fit_age_s', 'assoc_radius_mm',
                      'reaim_authority_mm', 'wait_radius_mm',
                      'wait_deadband_mm', 'clear_s', 'return_s',
-                     'edge_aim_mm'):
+                     'edge_aim_mm', 'landing_drag_k', 'reaim_min_lead_s'):
             v = getattr(self, name)
             if not (math.isfinite(v) and v >= 0.0):
                 raise ValueError('%s must be finite and >= 0, got %r'
                                  % (name, v))
         if self.mean_n < 1:
             raise ValueError('mean_n must be >= 1, got %r' % (mean_n,))
+        if self.max_reaims_per_throw < 0:
+            raise ValueError('max_reaims_per_throw must be >= 0')
         if self.resend_max < 0 or self.n_throws < 0:
             raise ValueError('resend_max and n_throws must be >= 0')
         if not self.nominal_apex_m * 1000.0 > self._plane_z_mm:
@@ -343,6 +578,12 @@ class HumanCatchPolicy:
         self._empty_since_s: Optional[float] = None
         #: bounded: an until-Stop Attempt must not grow it without limit
         self.declines: 'collections.deque' = collections.deque(maxlen=256)
+        #: key -> re-asks the rule declined (:meth:`reaim_declined`) and the
+        #: lead at the key's first event (the lob summary line); both bounded
+        self.reaims_declined: 'collections.OrderedDict' = (
+            collections.OrderedDict())
+        self._first_lead: 'collections.OrderedDict' = (
+            collections.OrderedDict())
 
     # -- the rules ---------------------------------------------------------
 
@@ -370,6 +611,9 @@ class HumanCatchPolicy:
         xy = np.asarray(evt.landing_mm, dtype=float)[:2]
         dist = float(np.linalg.norm(xy - self.wait_xy_mm))
         lead = float(evt.landing_time_s) - now
+        self._first_lead.setdefault(evt.key, lead)
+        while len(self._first_lead) > 64:
+            self._first_lead.popitem(last=False)
         if dist > self.assoc_radius_mm:
             return self._decline(evt, NOT_AT_ROBOT, now, lead, dist,
                                  'Landing %.0f mm from the wait Site > %.0f '
@@ -429,6 +673,51 @@ class HumanCatchPolicy:
                 if first else None)
         return self._claim(evt, lead, dist)
 
+    def held_tilt_rad(self) -> Tuple[float, float]:
+        """The held Tilt as (rx, ry) rad in the schedule frame
+        (:func:`held_tilt_rad`); exactly ``(0.0, 0.0)`` when ``tilt_deg`` is 0."""
+        return held_tilt_rad(self.tilt_deg, self.tilt_az_deg)
+
+    @property
+    def tilted(self) -> bool:
+        """True when the Attempt holds a non-level Tilt."""
+        return self.tilt_deg > 0.0
+
+    def attitude_text(self) -> str:
+        """The goal-start line's attitude (FEAT-74 P6): the held Tilt, its
+        azimuth and the EFFECTIVE Banking, so a launch log proves what flew.
+        At a Tilt the Banking is off whatever ``banking_scale`` says
+        (``fixed_tilt`` holds the attitude; ``unified_cycle`` plans no
+        Banking under it)."""
+        if self.tilted:
+            rx, ry = self.held_tilt_rad()
+            return ('Tilt %.1f deg toward az %.0f deg (rx %+.4f, ry %+.4f '
+                    'rad), held through every CATCH; Banking off (a held '
+                    'Tilt has none; banking_scale %g not used)'
+                    % (self.tilt_deg, self.tilt_az_deg, rx, ry,
+                       self.banking_scale))
+        if self.banking_scale == 1.0:
+            banking = 'full Banking (scale 1)'
+        elif self.banking_scale == 0.0:
+            banking = 'Banking off (scale 0)'
+        else:
+            banking = 'Banking scale %g' % self.banking_scale
+        return 'Level (Tilt 0); %s' % banking
+
+    def banking_rungs(self) -> Tuple[float, ...]:
+        """The Banking scales a Catch plan tries, in order: just
+        ``(banking_scale,)`` with the ladder off; with it on,
+        :data:`BANKING_LADDER_RUNGS` times ``banking_scale``, duplicates
+        dropped (``banking_scale`` 0 is one rung either way)."""
+        if not self.banking_ladder:
+            return (self.banking_scale,)
+        out = []
+        for r in BANKING_LADDER_RUNGS:
+            v = float(r) * self.banking_scale
+            if v not in out:
+                out.append(v)
+        return tuple(out)
+
     def edge_aim(self, evt: HumanThrowEvt
                  ) -> Tuple[HumanThrowEvt, float, bool]:
         """THE edge-aim rule (owner, 2026-11-27): ``(aimed, outside_mm,
@@ -453,12 +742,74 @@ class HumanCatchPolicy:
             evt, landing_mm=(float(edge[0]), float(edge[1]), z)),
             outside, True)
 
-    def reaim_target(self, evt: HumanThrowEvt
+    def drag_corrected(self, evt: HumanThrowEvt, lead_s: float
+                       ) -> HumanThrowEvt:
+        """``evt`` with its Landing xy moved by ``-landing_drag_k * v_xy *
+        lead_s`` (``landing_drag_k``'s docstring); ``evt`` itself when the
+        coefficient is 0 or the lead is not positive.  Pure."""
+        lead = float(lead_s)
+        if self.landing_drag_k == 0.0 or not (math.isfinite(lead)
+                                              and lead > 0.0):
+            return evt
+        x, y, z = (float(v) for v in evt.landing_mm)
+        vx, vy = (float(v) for v in evt.landing_vel_mm_s[:2])
+        f = self.landing_drag_k * lead
+        return dataclasses.replace(evt, landing_mm=(x - f * vx, y - f * vy, z))
+
+    def lead_at_first_event(self, key) -> Optional[float]:
+        """The lead (landing time less now) at ``key``'s first event, or
+        None if it was never seen (or has been trimmed)."""
+        return self._first_lead.get(key)
+
+    def reaim_declined(self, evt: HumanThrowEvt, now_s: float,
+                       installed: int = 0, current: Optional[HumanThrowEvt]
+                       = None) -> Tuple[Optional[str], Optional[str]]:
+        """The re-aim rule (IDEA-16, 2026-12-01): ``(reason, log)`` -- the
+        reason is ``'COUNT'`` (``installed`` re-aims already reach
+        :attr:`max_reaims_per_throw`), ``'LEAD'`` (lead ``evt.landing_time_s
+        - now_s`` below :attr:`reaim_min_lead_s`) or None (ask as before).  A
+        declined ask is declined BEFORE the solve: the caller keeps the
+        Catch's committed aim (it does not call :meth:`reaim_target`), exactly
+        as a refused install leaves it.  The line, once per (key, reason), is
+        returned only when the ask is real: ``current`` (the aim the Catch
+        holds) is None or the revision differs from it by more than
+        :data:`REAIM_ASK_TOL_MM` on an axis, so the revisions that arrive
+        every Mocap frame after the window closes print nothing.  Pure apart
+        from the once-set and the per-key counter."""
+        lead = float(evt.landing_time_s) - float(now_s)
+        if int(installed) >= self.max_reaims_per_throw:
+            reason = 'COUNT'
+        elif lead < self.reaim_min_lead_s:
+            reason = 'LEAD'
+        else:
+            return None, None
+        if current is not None:
+            d = np.abs(np.asarray(evt.landing_mm, dtype=float)[:2]
+                       - np.asarray(current.landing_mm, dtype=float)[:2])
+            if float(np.max(d)) <= REAIM_ASK_TOL_MM:
+                return reason, None
+        if (evt.key, 'REAIM_' + reason) in self._logged:
+            return reason, None
+        self._logged.add((evt.key, 'REAIM_' + reason))
+        self.reaims_declined[evt.key] = self.reaims_declined.get(evt.key, 0) + 1
+        while len(self.reaims_declined) > 64:
+            self.reaims_declined.popitem(last=False)
+        return reason, (
+            'HUMAN-CATCH-REAIM-DECLINED %s id %d seq %d rev %d: lead %.3f s '
+            '(min %.3f s), installed %d of %d; the Catch keeps its committed '
+            'aim (logged once per Throw)'
+            % (reason, evt.key[0], evt.key[1], evt.revision, lead,
+               self.reaim_min_lead_s, int(installed),
+               self.max_reaims_per_throw))
+
+    def reaim_target(self, evt: HumanThrowEvt, now_s: float
                      ) -> Tuple[HumanThrowEvt, Optional[str]]:
         """A later revision of the CLAIMED key, as the live CATCH's re-aim
-        should see it: :meth:`edge_aim` applied (the same rule as the first
-        plan), and a log line the first time this key's re-aim target is
-        clipped (None otherwise; revisions arrive every Mocap frame)."""
+        should see it at ``now_s``: :meth:`drag_corrected` then
+        :meth:`edge_aim` applied (the same rules as the first plan), and a
+        log line the first time this key's re-aim target is clipped (None
+        otherwise; revisions arrive every Mocap frame)."""
+        evt = self.drag_corrected(evt, evt.landing_time_s - float(now_s))
         aimed, outside, clipped = self.edge_aim(evt)
         if not clipped or (evt.key, 'EDGE_REAIM') in self._logged:
             return aimed, None
@@ -476,9 +827,12 @@ class HumanCatchPolicy:
         self.claimed_key = evt.key
         self.claimed += 1
         self.phase = CATCHING
+        plan_fit = tuple(float(v) for v in evt.landing_mm)
+        evt = self.drag_corrected(evt, lead)
         aimed, outside, clipped = self.edge_aim(evt)
         if not clipped:
-            return Decision(PLAN, 'OK', evt.key, lead, dist, None, evt=evt)
+            return Decision(PLAN, 'OK', evt.key, lead, dist, None, evt=evt,
+                            plan_fit_mm=plan_fit)
         self.edge_aims += 1
         return Decision(
             PLAN, 'OK', evt.key, lead, dist,
@@ -489,7 +843,7 @@ class HumanCatchPolicy:
                 evt.landing_mm[1], outside, self.workspace_half_mm,
                 aimed.landing_mm[0], aimed.landing_mm[1])),
             evt=aimed, fit_mm=tuple(float(v) for v in evt.landing_mm),
-            outside_mm=outside)
+            outside_mm=outside, plan_fit_mm=plan_fit)
 
     def poll(self, now_s: float) -> Optional[Decision]:
         """The plan window for a held key, called every tick: None while

@@ -275,16 +275,18 @@ def end_line(label: str, end_code: str, end_message: str,
              shadow_landing_stop: bool = False,
              final_catch_unverifiable: bool = False,
              fed: bool = False,
-             missed_catches: int = 0) -> Tuple[str, str]:
+             missed_catches: int = 0,
+             human_tally: Optional[Tuple[int, int]] = None
+             ) -> Tuple[str, str]:
     """``(severity, text)`` for the attempt's last line.
 
     ``final_catch_unverifiable`` (BUG-67): the goal ended on a Stop and its
     final Catch was booked unverifiable; the line says so and the tally
     leaves that Catch out.
 
-    ``fed`` (BUG-77): the goal was entered by a Feed. The line then starts
+    ``fed`` (BUG-77): the goal opened as an Empty start (Ball Butler's Feed of Ball 1 first). The line then starts
     with the bare pattern (so ``<pattern> ENDED`` / ``<pattern> done`` finds
-    it) and carries `` · entered by a Feed`` at the very end, after the
+    it) and carries `` · Empty start`` at the very end, after the
     tally; the start line keeps its ``(reload)`` label.
 
     ``missed_catches`` (FEAT-48): the Throws lost to an EMPTY Cup
@@ -292,6 +294,13 @@ def end_line(label: str, end_code: str, end_message: str,
     takes). They have no ThrowReport, so they are added to the Throws figure
     only (caught unchanged) and the tally says so in a few words; zero leaves
     the text exactly as before.
+
+    ``human_tally`` (BUG-169): ``(human Throws claimed, caught)`` of a
+    ``human_catch`` goal. Its Throws are a person's and have no ThrowReport,
+    so the generic tally read ``0/0 caught`` ahead of the real ``human_catch
+    result:`` line; with this the figure is that goal's own ``C/N caught``
+    (same ``N/M caught`` shape the line parsers read). ``None`` leaves the
+    text exactly as before.
 
     INFO when it completed or the operator stopped it, ERROR when anything
     else ended it — with the reason in a few words (:func:`short_refusal`).
@@ -308,8 +317,11 @@ def end_line(label: str, end_code: str, end_message: str,
     # The Stop throw is not a catch attempt (ThrowReport.stop): the tally is
     # over the throws the cup was asked to catch.  The end code below still
     # rides beside it, so a run that ENDED on a real miss says so.
-    suffix = ' · entered by a Feed' if fed else ''
+    suffix = ' · Empty start' if fed else ''
     thrown, caught = summarise(reports, missed_catches)
+    if human_tally is not None:
+        thrown, caught = int(human_tally[0]), int(human_tally[1])
+        missed_catches = 0
     tally = '%d/%d caught' % (caught, thrown)
     lost = max(0, int(missed_catches))
     if lost:

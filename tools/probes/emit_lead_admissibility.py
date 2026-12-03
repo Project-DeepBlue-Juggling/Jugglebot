@@ -53,7 +53,7 @@ CONFIGS = {
     'columns': ['--planner-mode', 'pose'],
     'columns_turned45': ['--planner-mode', 'pose', '--angle-deg', '45'],
     'columns_turned90': ['--planner-mode', 'pose', '--angle-deg', '90'],
-    # the one-ball oval is entered by a Ball Butler reload (a fed entry)
+    # the one-ball oval is entered by a Ball Butler reload (an Empty start)
     'oval_1ball': ['--learn', '--pattern', 'oval_1ball',
                    '--separation-mm', '150', '--apex-m', '0.95',
                    '--dwell-s', '0.5', '--target-throws', '12'],

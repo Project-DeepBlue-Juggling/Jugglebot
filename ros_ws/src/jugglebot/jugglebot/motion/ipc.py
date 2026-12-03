@@ -221,7 +221,7 @@ def make_setpoint_command(ext_mm: list | tuple,
         ``HAS_SCHED``.
 
     cmd_deep_mm, vel_deep_mm_s : the DEEP knots u3..u[N-1] of a PROTOCOL 15
-        frame (FW 54), ``(N-3, 6)`` leg extensions (mm) and extension rates
+        frame (FW 56 (the stall work, formerly called FW 54)), ``(N-3, 6)`` leg extensions (mm) and extension rates
         (mm/s), one row per knot, same units and IK as ``cmd_next_mm`` /
         ``vel_next_mm_s``.  Absent on a 3-knot frame.
     hand_deep_rev, hand_deep_vel_rps : the hand's deep knots, ``(N-3,)`` each

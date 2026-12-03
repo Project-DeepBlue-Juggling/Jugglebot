@@ -1,6 +1,6 @@
 """The configured Setpoint frame depth, for the host's derived cover numbers.
 
-PROTOCOL 15 / FW 54: a frame carries ``frame_knots`` Knots (3..7) and the
+PROTOCOL 15 / FW 56 (the stall work, formerly called FW 54): a frame carries ``frame_knots`` Knots (3..7) and the
 firmware's cover is ``(frame_knots - 1)`` knot periods plus the group's grace.
 Everything on the host that used to say "2 knots x 25 ms" (the gap monitor's
 STOP cover, the STOP record's expiry, the bridge's verdict text) reads the depth

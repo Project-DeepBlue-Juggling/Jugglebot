@@ -1096,13 +1096,21 @@ def platform_fw_window_end(window_start_frame: int, total_frames: int) -> int:
 # Stow or the rig is the one-Leg bench; Leg CLOSED_LOOP and Leg SDO_WRITE are refused
 # while a Homing runs; Diagnostic flags bit4 LEG_HELD and bit5 RIG_BENCH (activate.py).
 # Behavioural only: no wire change, PROTOCOL_VERSION stays 14.
-# 53 -> 54 (2026-11-29, BUG-89 / FEAT-40 design A, units U2a/U2b/U4): deep Setpoint
-# frames. The Setpoint grows 240 -> 466 B (u3..u6, v3..v6, frame_knots,
+# 53 -> 55 (2026-12-03, FEAT-76, I-FW-23; the owner confirmed 8 A): every return to Stow
+# runs each Leg under the 8 A Stow current limit (stow_leg_curr_limit_a), restored on every
+# end of the descent and at every Activate. 54 is skipped on purpose: it names the unlanded
+# stream-delivery firmware (offline/stall-fw54-int). Behavioural only: no wire change,
+# PROTOCOL_VERSION stays 14.
+# 53 -> 54 (as built; renumbered 55 -> 56 below) (2026-11-29, BUG-89 / FEAT-40
+# design A, units U2a/U2b/U4): deep Setpoint frames. The Setpoint grows 240 -> 466 B (u3..u6, v3..v6, frame_knots,
 # committed_knots), PROTOCOL_VERSION 14 -> 15, so an FW <= 53 board and this host
 # are dark to each other by design. The pump sends 3/3 frames (the FW 53 frame) until
 # trajectory_op.frame_knots / committed_knots are raised; the board's own bytes for a
 # 3-knot frame play as FW 53 did.
-EXPECTED_BRIDGE_FW_VERSION = 54
+# 55 -> 56 (2026-12-03): the stall work formerly called "FW 54" above (deep frames,
+# STOP_EVENT, PROTOCOL_VERSION 14 -> 15), merged onto main's FW 55 Stow current limit.
+# The number 54 was never flashed and is skipped.
+EXPECTED_BRIDGE_FW_VERSION = 56
 
 # ── The Armed reconfiguration gate (can-bridge FW 52, BUG-99 D1) ─────────────
 # Twin of rpc.cpp refused_while_armed, the firmware's one enforcement point

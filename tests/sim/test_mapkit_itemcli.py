@@ -201,3 +201,19 @@ def test_show_and_items(tmp_path, capsys):
     assert [r["slug"] for r in items(status="complete")] == ["b2"]
     row = items(kind="bug", open=True)[0]
     assert row["priority"] == "high" and row["pathway"] == "p" and row["age_days"] >= 24
+
+
+def test_set_status_refuses_an_over_cap_note_even_without_commit(tmp_path):
+    _tree(tmp_path)
+    _item(tmp_path, "bug", "b")
+    before = (tmp_path / "map" / "bug-b.md").read_text()
+    with pytest.raises(itemcli.ItemCliError, match=r"note is \d+ characters \(cap 400\).*two notes"):
+        itemcli.set_status(str(tmp_path), "b", "in_progress", note="word " * 100, owner="al")
+    assert (tmp_path / "map" / "bug-b.md").read_text() == before
+
+
+def test_new_item_refuses_an_over_cap_paragraph(tmp_path):
+    _tree(tmp_path)
+    with pytest.raises(itemcli.ItemCliError, match=r"block of \d+ chars \(cap 500\).*break the paragraph"):
+        itemcli.new_item(str(tmp_path), "idea", "Long body", body="word " * 150)
+    itemcli.new_item(str(tmp_path), "idea", "Fine body", body="short\n\n" + "word " * 50)

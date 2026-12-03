@@ -50,7 +50,8 @@ import jugglebot.hardware_config as hw
 #: The session leg velocity and acceleration the status fixture below carries:
 #: the shipped launch defaults (the working point the nominations plan at).
 #: Read from the generated config, so a working-point move
-#: (350 / 5000 from 2026-10-04, 600 / 8000 since the P4 commit, 2026-11-03)
+#: (350 / 5000 from 2026-10-04, 600 / 8000 from the P4 commit, 2026-11-03,
+#: 600 / 5200 since 2026-11-29)
 #: needs no edit here.
 _SESSION_LEG_VEL_MMPS = hw.JB_TRAJ_LEG_VEL_LIMIT_MMPS
 _SESSION_LEG_ACC_MMPS2 = hw.JB_TRAJ_LEG_ACC_LIMIT_MMPS2
@@ -125,8 +126,8 @@ def _pose_at(x, y):
 
 
 def _status(**overrides):
-    """A `trajectory/status` message at the shipped launch defaults (600/8000/200000
-    since the P4 working point 2026-11-03) — the LIVE limits `_run_one_ball`
+    """A `trajectory/status` message at the shipped launch defaults (600/5200/200000
+    since 2026-11-29; 600/8000/200000 from the P4 working point 2026-11-03) — the LIVE limits `_run_one_ball`
     reads and the nomination plans at."""
     st = TrajectoryStatus()
     st.leg_vel_limit_mmps = _SESSION_LEG_VEL_MMPS
@@ -144,6 +145,11 @@ class _RecordingClient:
         self.calls = []
         self._response = response
         self._ready = ready
+        #: FEAT-74 P6: answer like a CURRENT trajectory_node -- an accepted
+        #: reply to a CATCH that set ``fixed_tilt_set`` / ``banking_scale_set``
+        #: names the decoded values (``segments.honoured_suffix``). False
+        #: emulates an emitter older than the interface.
+        self.honour_p6 = True
 
     def wait_for_service(self, timeout_sec=None):
         return self._ready
@@ -152,7 +158,14 @@ class _RecordingClient:
         self.calls.append(request)
         future = MockFuture()
         if self._response is not None:
-            future.set_result(self._response)
+            resp = self._response
+            if (self.honour_p6 and bool(getattr(resp, 'accepted', False))
+                    and (getattr(request, 'fixed_tilt_set', False)
+                         or getattr(request, 'banking_scale_set', False))):
+                import copy
+                from jugglebot import trajectory_node as _tn
+                resp = _tn.TrajectoryNode._honoured(request, copy.copy(resp))
+            future.set_result(resp)
         return future
 
 
@@ -597,15 +610,53 @@ def test_the_learner_lateral_authority_parameter_defaults_to_thirty():
     assert node.get_parameter('learner_lateral_authority_mm').value == 30.0
 
 
-def test_the_catch_outward_authority_parameter_defaults_to_ten_and_plumbs():
-    """2026-10-12: outward tracker re-aims are capped at 10 mm (replay: passes
-    with >= 2 % margin to 10 mm, refuses at the symmetric 20 mm); the helper
-    returns metres and floors a negative value at 0."""
+def test_the_catch_outward_authority_parameter_defaults_to_fifteen_and_plumbs():
+    """2026-10-12: outward tracker re-aims capped (then 10 mm); 15 mm since
+    2026-11-29 (owner, BUG-78: 15 flew 8 Attempts cleanly on 2026-11-28, 25
+    lifted Leg 1 off its Base joint). The helper returns metres, floors a
+    negative value at 0 and CLAMPS above the 15 mm bound with an ERROR, so
+    a launch override above it is never flown (every executor build and the
+    nomination figure read the helper)."""
+    from jugglebot.motion.skills import executor as ex
     node, _client = _node_with_client()
-    assert node.get_parameter('catch_outward_authority_mm').value == 10.0
-    assert node._catch_outward_authority_m() == pytest.approx(0.010)
+    assert ex.CATCH_OUTWARD_AUTHORITY_MAX_MM == 15.0
+    assert node.get_parameter('catch_outward_authority_mm').value == 15.0
+    assert node._catch_outward_authority_m() == pytest.approx(0.015)
     node._params['catch_outward_authority_mm'] = -5.0
     assert node._catch_outward_authority_m() == 0.0
+    for raw in (15.1, 25.0, float('inf'), float('nan')):
+        node._params['catch_outward_authority_mm'] = raw
+        assert node._catch_outward_authority_m() == pytest.approx(0.015), raw
+
+
+def test_setting_the_catch_outward_authority_above_fifteen_is_refused():
+    """BUG-78: ``ros2 param set ... catch_outward_authority_mm`` above 15 is
+    NOT applied and the reason names the bound; 15 and below pass."""
+    node, _client = _node_with_client()
+
+    def put(v):
+        return node._on_set_parameters(
+            [SimpleNamespace(name='catch_outward_authority_mm', value=v)])
+    for ok in (0.0, 10.0, 15.0):
+        assert put(ok).successful, ok
+    for bad in (15.1, 25.0, float('nan')):
+        res = put(bad)
+        assert not res.successful, bad
+        assert 'CATCH_OUTWARD_AUTHORITY_TOO_LARGE' in res.reason
+        assert '15 mm' in res.reason
+
+
+def test_setting_the_catch_outward_authority_to_a_non_number_is_refused():
+    """A string or bool value is refused with a reason, never raised inside
+    the callback, and the parameter is left unchanged."""
+    node, _client = _node_with_client()
+    before = node.get_parameter('catch_outward_authority_mm').value
+    for bad in ('abc', '10', True, False, b'10', None):
+        res = node._on_set_parameters(
+            [SimpleNamespace(name='catch_outward_authority_mm', value=bad)])
+        assert not res.successful, bad
+        assert 'CATCH_OUTWARD_AUTHORITY_TOO_LARGE' in res.reason
+    assert node.get_parameter('catch_outward_authority_mm').value == before
 
 
 def test_the_catch_inward_authority_parameter_defaults_to_35_and_plumbs():
@@ -706,7 +757,7 @@ def test_columns_feed_site_defaults_to_p1():
 
 def test_columns_feed_site_p2_restores_the_flown_layout(tmp_path):
     """`columns_feed_site='P2'` restores the OLD (2026-09-30..10-02) layout
-    -- A at P1, feed at P2 -- for an A/B comparison. Hop entry (the only
+    -- A at P1, feed at P2 -- for an A/B comparison. Holding start (the only
     entry): the bridge parks at the FEED site P2 and the aim is the
     un-walked feed site (+50, 0)."""
     node, _client = _node_with_client()
@@ -786,16 +837,16 @@ def test_columns_feed_bb_bias_mm_rejects_a_malformed_value():
 
 
 # ---------------------------------------------------------------------------
-# R5 sitting 6 prep (owner decision, 2026-10-05): the HOP ENTRY -- the only
+# R5 sitting 6 prep (owner decision, 2026-10-05): the Holding start -- the only
 # fed-columns entry. The pre-R5 'transit' entry and its `columns_entry`
 # parameter were retired 2026-10-14.
 
 def test_columns_entry_hop_bridge_rest_holds_at_the_feed_site(tmp_path):
-    """Hop entry, the SEATED-cup (Ball Butler feeds B) branch, default layout
+    """Holding start, the SEATED-cup (Ball Butler feeds B) branch, default layout
     (`columns_feed_site='P1'`: feed P1, A P2): the bridge REST parks at the
     FEED site, not ball A's own site, and Ball Butler's aim is the
     UN-walked feed site (the 10 mm walk toward A exists only to counter the
-    TRANSIT entry's catch reversal, which the hop entry never makes)."""
+    TRANSIT entry's catch reversal, which the Holding start never makes)."""
     node, _client = _node_with_client()
     _reload_ready(node)
     node._params['plant_id'] = 'test_columns_entry_hop_bridge'
@@ -810,7 +861,7 @@ def test_columns_entry_hop_bridge_rest_holds_at_the_feed_site(tmp_path):
 
 def test_columns_entry_hop_bb_request_aims_at_the_unwalked_feed_site_plus_bias(
         tmp_path):
-    """The cup-EMPTY Ball Butler path: under the hop entry the request
+    """The cup-EMPTY Ball Butler path: under the Holding start the request
     point is the UN-walked feed site (not walked toward A), with
     `columns_feed_bb_bias_mm` still applied on top exactly as under
     transit (`_fire_reload_throw` reads `ctx.aim_site` generically, with no
@@ -827,13 +878,13 @@ def test_columns_entry_hop_bb_request_aims_at_the_unwalked_feed_site_plus_bias(
     assert throw_req.target_point_global_mm.y == pytest.approx(float(aim[1]) - 25.0)
 
 
-def test_the_installed_fed_columns_schedule_marks_throw_0_as_the_hop_entry(
+def test_the_installed_fed_columns_schedule_marks_throw_0_as_the_holding_start(
         tmp_path):
-    """`_install_columns_schedule` must pass ``hop_entry=True`` to
-    `compile_columns` (its committed default is the parked, non-hop entry),
+    """`_install_columns_schedule` must pass ``holding_start=True`` to
+    `compile_columns` (its committed default is the parked, non-Holding start),
     or THROW 0 of the live fed schedule silently loses ``entry_hop``.
     2026-10-15: the transit retirement dropped the argument and the committed
-    default is the parked entry; this pins the live hop entry at the node,
+    default is the parked entry; this pins the live Holding start at the node,
     where the schedule-level tests cannot see it."""
     node, _client = _node_with_client()
     _columns_fed(node, tmp_path, plant_id='test_columns_installed_hop_flag')
@@ -3985,7 +4036,7 @@ class TestJuggleAction:
         assert node._reload_ctx.kind == 'columns'
         assert node._reload_ctx.phase == 'await_bb_idle'
         assert node._reload_ctx.aim_site.name == 'P1'
-        # Hop entry: un-walked feed site, and the bridge parks AT it.
+        # Holding start: un-walked feed site, and the bridge parks AT it.
         assert node._reload_ctx.aim_site.cup_mm[:2] == pytest.approx(
             [-50.0, 0.0])
         assert node._reload_ctx.site.name == 'P1'
@@ -4151,9 +4202,12 @@ class TestJuggleAction:
     # ── skills/attempt: the GUI's view of every goal, whatever sent it ──
 
     @staticmethod
-    def _attempt_events(node):
+    def _attempt_events(node, motion=False):
+        """The goal's skills/attempt events; ATTEMPT_MOTION only with
+        ``motion=True`` (its own tests below, test_motion_start_*)."""
         return [(m.name, m.message, {kv.key: kv.value for kv in m.values})
-                for m in node._attempt_pub.published]
+                for m in node._attempt_pub.published
+                if motion or m.name != sn.ATTEMPT_MOTION]
 
     @pytest.mark.parametrize('num_cycles, expected', [
         (0, str(sn._DEFAULT_N_THROWS)),   # 0 = the node's n_throws param
@@ -4881,7 +4935,7 @@ class TestOperatorLines:
                           'Ball Butler never became ready')
         assert errors == ['self_toss ENDED (ABORTED_BB_NOT_READY): '
                           'Ball Butler never became ready · 0/0 caught'
-                          ' · entered by a Feed']
+                          ' · Empty start']
 
     def test_a_fed_goals_end_line_is_searchable_by_pattern_and_a_plain_ones_has_no_suffix(self):
         # BUG-77: P2 L9214 printed "columns_turned (reload) ENDED" and a
@@ -4893,7 +4947,7 @@ class TestOperatorLines:
         node.get_logger().error = errors.append
         node._end_attempt('MISSED_CATCH', '')
         assert len(errors) == 1 and errors[0].startswith('columns_turned ENDED ')
-        assert errors[0].endswith(' · entered by a Feed')
+        assert errors[0].endswith(' · Empty start')
         node2, _c = _node_with_client()
         node2._attempt_label = 'columns_turned'
         node2._attempt_fed = False
@@ -4910,7 +4964,7 @@ class TestOperatorLines:
         node.get_logger().error = errors.append
         code = 'REJECTED_BB(BB calibration not yet received)'
         node._end_attempt(code, code)
-        assert errors == ['hop ENDED (%s) · 0/0 caught · entered by a Feed'
+        assert errors == ['hop ENDED (%s) · 0/0 caught · Empty start'
                           % (code,)]
 
     def test_a_fed_goals_executor_retire_end_line_carries_the_suffix(self):
@@ -4926,7 +4980,7 @@ class TestOperatorLines:
             end_kind='', schedule=SimpleNamespace(pattern='hop')))
         assert len(errors) == 1, errors
         assert errors[0].startswith('hop ENDED (MISSED_CATCH)'), errors
-        assert errors[0].endswith(' · entered by a Feed'), errors
+        assert errors[0].endswith(' · Empty start'), errors
 
     def test_end_label_cuts_only_a_real_reload_suffix(self):
         node, _client = _node_with_client()
@@ -5066,6 +5120,77 @@ def test_columns_bb_announcement_installs_the_fed_schedule(tmp_path):
     assert first.ball_id == 1
 
 
+def test_the_fed_catch_is_planned_on_the_announced_landing(tmp_path):
+    """BUG-160: Ball Butler's aim learner moves where BB AIMS, never what it
+    ANNOUNCES -- the announcement's landing_position is the uncorrected
+    target. This pins the other half: the fed Catch's landing prior is that
+    announced landing (through the same world -> schedule transform), so a
+    learner correction can never move the Catch."""
+    node, _client = _node_with_client()
+    _columns_bb_started(node, tmp_path)
+    aim = node._reload_ctx.aim_site.cup_mm
+    landing = (float(aim[0]) + 7.0, float(aim[1]) - 4.0, float(aim[2]))
+    ann = _bb_announcement(
+        target_id=node._robot_name, landing_mm=landing,
+        landing_vel_mm_s=(0.0, 0.0, -3000.0), throw_time_s=0.5,
+        landing_time_s=5.0)
+    want, _v = node._world_to_schedule(landing, (0.0, 0.0, -3000.0))
+    node._on_announcement(ann)
+    catches = [s for s in node._executor.schedule.skills if s.kind == sn.CATCH]
+    first = min(catches, key=lambda s: s.t_abs_s)
+    assert np.allclose(first.landing_prior.pos_mm, want)
+
+
+@pytest.mark.parametrize('status,bias,warned', [
+    ('ON g=0.3 cap=40 jugglebot=(+3.0,-1.0)/n4', [29.0, 25.0], True),
+    ('ON g=0.3 cap=40', [0.0, 0.0], False),
+    ('OFF', [29.0, 25.0], False),
+    ('', [29.0, 25.0], False),
+])
+def test_a_bb_bias_with_the_aim_learner_on_warns(status, bias, warned):
+    """BUG-160: `columns_feed_bb_bias_mm` must be [0, 0] while Ball Butler's
+    aim learner runs (two integrators on one Feed error): its latched status
+    reading ON with a non-zero bias WARNs, once per status message."""
+    from std_msgs.msg import String
+    node, _client = _node_with_client()
+    from rclpy.qos import DurabilityPolicy
+    sub = node._subscriptions['bb/aim_learner_status']
+    assert sub.qos.durability == DurabilityPolicy.TRANSIENT_LOCAL
+    node.set_parameters([_MockParameter(bias, name='columns_feed_bb_bias_mm')])
+    warns = []
+    node._logger.warn = lambda msg, **kw: warns.append(msg)
+    node._on_bb_aim_learner_status(String(data=status))
+    assert bool(warns) is warned
+    if warned:
+        assert warns == ["columns_feed_bb_bias_mm is [29.0, 25.0] while Ball Butler's "
+                         'aim learner is ON: both correct the same Feed error -- set '
+                         'it to [0, 0]']
+
+
+def test_the_feeds_bias_read_warns_once_per_goal_while_the_aim_learner_is_on(tmp_path):
+    """BUG-160 audit: the status is cached, and the Feed's own bias read
+    (`_fire_reload_throw`) WARNs when it is ON and the bias is non-zero --
+    once per goal, beside the WARN on the status's arrival."""
+    from std_msgs.msg import String
+    node, _client = _node_with_client()
+    node.set_parameters([_MockParameter([29.0, 25.0], name='columns_feed_bb_bias_mm')])
+    node._on_bb_aim_learner_status(String(data='ON g=0.3 cap=40'))
+    assert node._bb_aim_learner_on is True
+    warns = []
+    node._logger.warn = lambda msg, **kw: warns.append(msg)
+    _columns_bb_started(node, tmp_path)
+    feed = [m for m in warns if m.startswith('Feed aimed with columns_feed_bb_bias_mm')]
+    assert feed == ["Feed aimed with columns_feed_bb_bias_mm [29.0, 25.0] while Ball "
+                    "Butler's aim learner is ON: both correct the same Feed error -- "
+                    "set it to [0, 0]"]
+    node._warn_bias_with_aim_learner((29.0, 25.0))        # same goal: silent
+    assert len([m for m in warns if m.startswith('Feed aimed')]) == 1
+    node._on_bb_aim_learner_status(String(data='OFF'))
+    node._bb_bias_warned_this_goal = False                # a new goal
+    node._warn_bias_with_aim_learner((29.0, 25.0))        # learner OFF: silent
+    assert len([m for m in warns if m.startswith('Feed aimed')]) == 1
+
+
 def _announce_displaced_feed(node, dx_mm):
     """Announce a Ball Butler landing `dx_mm` in x from the feed site."""
     feed_site = node._reload_ctx.site     # hop: the bridge parks AT the feed site
@@ -5088,8 +5213,8 @@ def test_columns_bb_announcement_refuses_an_uncatchable_feed(tmp_path):
 
     Why not geometry: the old -80 mm pin ("refuses LIMIT_VEL") was measured
     2026-10-14 while the live call was silently compiling with the parked
-    entry (`hop_entry=False`). Probe 2026-10-15 under the real hop entry
-    (`hop_entry=True`; scratch pytest driving `_on_announcement` with
+    entry (`holding_start=False`). Probe 2026-10-15 under the real Holding start
+    (`holding_start=True`; scratch pytest driving `_on_announcement` with
     `landing_vel=(1058, 475, -5507)`, landing x offset from the feed site):
     -80, +60, +80, +100 mm SWAP (accepted); -100, -110, -120, -150, -200,
     -250, -300, -350, -400 and +200, +250, +300, +400 mm refuse
@@ -5125,7 +5250,7 @@ def test_columns_bb_announcement_refuses_a_feed_landing_far_outside_reach(
     (`plan_columns_first_cycle` -> `REJECTED_COLUMNS_FEED_UNCATCHABLE`):
     a landing 250 mm outward (-x, away from A's site) of the feed site.
     Pinned in the MIDDLE of the refusing region, not at a cliff: probe
-    2026-10-15 (hop entry, sweep in the docstring of `..._refuses_an_
+    2026-10-15 (Holding start, sweep in the docstring of `..._refuses_an_
     uncatchable_feed`) -- every offset from -100 to -400 mm refuses
     `REJECTED_CYCLE_INFEASIBLE(INFEASIBLE: QP infeasible: unbounded)`,
     while -80 mm still plans."""
@@ -8114,3 +8239,112 @@ def test_the_missed_ball_evidence_line_is_logged_at_info():
         'tracker last fit: NO FIT')
     assert not sn._tick_line_is_evidence('12.345 DISPATCH skill 7 CATCH')
     assert not sn._tick_line_is_evidence('12.345 END MISSED_CATCH skill 7')
+
+
+def test_human_catch_done_line_carries_the_human_tally_bug_169():
+    """A `human_catch` goal has no Feed ThrowReports: its done line used to
+    read `0/0 caught` ahead of the real `human_catch result:` line. It now
+    carries the goal's own human tally; other Patterns keep the generic one."""
+    node, _client = _node_with_client()
+    infos = []
+    node.get_logger().info = infos.append
+    node._attempt_label = 'human_catch'
+    node._goal_human_claimed, node._goal_human_caught = 15, 5
+    node._log_declined_end('')
+    node._attempt_label = 'columns'
+    node._log_declined_end('')
+    assert infos == ['human_catch done: 5/15 caught',
+                     'columns done: 0/0 caught'], infos
+
+
+def test_no_throw_is_announced_once_the_guard_latched_bug_167():
+    """BUG-167 (2026-11-30): an install planned before the Guard latch and
+    accepted after it was announced to the Tracker 107 ms after the latch; the
+    Hand was held and the release never happened. A fresh latched `fault_state`
+    (or a moved refusal counter) now suppresses the announcement and the
+    FlightLatch; without it the same install still announces."""
+    from jugglebot.motion.skills.segments import ThrowTerminal
+
+    def terminal():
+        return ThrowTerminal(site_mm=[0.0, 0.0, 860.0],
+                             target_mm=[0.0, 0.0, 830.0], flight_s=0.6,
+                             t_release_s=100.0)
+
+    node, _client = _node_with_client(
+        response=_response(t_event_mono=50.0, t_release_mono=0.0))
+    node._guard_fault_state = 'MAX_DEVIATION'
+    node._guard_fault_state_mono = time.perf_counter()
+    result = node._installer('THROW', terminal(), 100.0, ball_id=0)
+    assert result.accepted is True
+    assert node._announce_pub.published == []
+    assert 0 not in node._correlation
+
+    node, _client = _node_with_client(
+        response=_response(t_event_mono=50.0, t_release_mono=0.0))
+    node._installer('THROW', terminal(), 100.0, ball_id=0)
+    assert len(node._announce_pub.published) == 1
+
+
+# ── skills/attempt motion_start (Record each Attempt, 2026-12-01) ──────────
+
+def test_motion_start_is_published_once_at_the_prelevel_before_juggle_start(tmp_path):
+    node, _client = _node_with_client()
+    _freshen(node, pos_meas=sn.REST_HAND_REV, pos_cmd=sn.REST_HAND_REV)
+    _prelevel_ready(node)
+    with patch.object(sn, '_REPO_ROOT', str(tmp_path)):
+        assert node._juggle_goal(_self_toss_goal()) == sn.GoalResponse.ACCEPT
+    events = TestJuggleAction._attempt_events(node, motion=True)
+    assert [e[0] for e in events] == [sn.ATTEMPT_MOTION, sn.ATTEMPT_START]
+    assert events[0][2] == {'pattern': 'self_toss', 'via': 'prelevel'}
+    # The goal's later motion commands publish nothing more.
+    node._note_motion_start('REST')
+    assert len(TestJuggleAction._attempt_events(node, motion=True)) == 2
+
+
+def test_motion_start_is_silent_outside_an_attempt():
+    node, _client = _node_with_client()
+    node._note_motion_start('REST')
+    assert TestJuggleAction._attempt_events(node, motion=True) == []
+
+
+def test_a_refusal_after_the_goal_moved_says_moved():
+    node, _client = _node_with_client()
+
+    def body_that_moves_then_refuses(goal, pattern):
+        node._note_motion_start('prelevel')
+        return SimpleNamespace(success=False, message='refused: compile')
+
+    node._start_pattern_body = body_that_moves_then_refuses
+    assert node._juggle_goal(_self_toss_goal()) == sn.GoalResponse.REJECT
+    events = TestJuggleAction._attempt_events(node, motion=True)
+    assert [e[0] for e in events] == [sn.ATTEMPT_MOTION, sn.ATTEMPT_REFUSED]
+    assert events[1][2].get('moved') == '1'
+    assert node._motion_note is None
+
+
+def test_a_refusal_before_motion_does_not_say_moved():
+    node, _client = _node_with_client()
+    node._start_pattern_body = (
+        lambda goal, pattern: SimpleNamespace(success=False, message='refused: x'))
+    assert node._juggle_goal(_self_toss_goal()) == sn.GoalResponse.REJECT
+    [(name, _m, values)] = TestJuggleAction._attempt_events(node, motion=True)
+    assert name == sn.ATTEMPT_REFUSED and 'moved' not in values
+
+
+def test_a_stale_token_never_disarms_a_newer_goals_note():
+    node, _client = _node_with_client()
+    old = node._arm_motion_note('hop')
+    node._arm_motion_note('columns')
+    assert node._disarm_motion_note(old) is False
+    assert node._motion_note['pattern'] == 'columns'
+
+
+def test_attempt_end_clears_the_motion_note():
+    node, _client = _node_with_client()
+    node._arm_motion_note('columns')
+    node._publish_attempt_event(sn.ATTEMPT_END, 'COMPLETED', sn.DiagnosticStatus.OK,
+                                pattern='columns', outcome='COMPLETED')
+    assert node._motion_note is None and node._attempt_end_sent is True
+    node._note_motion_start('REST')
+    assert [e[0] for e in TestJuggleAction._attempt_events(node, motion=True)] == [
+        sn.ATTEMPT_END]

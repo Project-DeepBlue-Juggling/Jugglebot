@@ -2,9 +2,9 @@
 id: TKT-112
 kind: ticket
 title: 'BUG-150 held on night-shift/2026-11-28-BUG-150: apply the audit''s 2 small fixes and merge, merge as is in your Session, or drop?'
-status: open
+status: complete
 created: '2026-11-29'
-updated: '2026-11-28T18:31:19Z'
+updated: '2026-11-28T23:47:46Z'
 owners: []
 priority: medium
 effort: xs
@@ -36,3 +36,7 @@ BUG-150 is built as you asked in TKT-108. With no IMU capture selected, the ODri
 1: a merge the next night if the gate says MERGE. 2: your Session merges. 3: the Item reopens without a branch.
 
 Recommendation: 1, then look at a replay once with no capture selected. In replay the ODrive window is anchored to the playhead, so markers past it only show once the x range reaches past the playhead.
+
+## Answer
+
+Agreed. Go with Option 1

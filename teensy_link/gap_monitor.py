@@ -25,7 +25,7 @@ from typing import Deque, NamedTuple, Optional, Tuple
 from teensy_link.frame_depth import FRAME_KNOTS, KNOT_DT_MS, cover_span_ms
 
 # The firmware scheduler lane's cover: (frame_knots - 1) knots x 25 ms + the
-# group's grace. Since FW 54 / PROTOCOL 15 a frame carries ``frame_knots`` Knots
+# group's grace. Since FW 56 (the stall work, formerly called FW 54) / PROTOCOL 15 a frame carries ``frame_knots`` Knots
 # (``trajectory_op.frame_knots``, read by ``teensy_link.frame_depth``, default
 # 3 = the FW 53 two-knot, 50 ms cover), so the cover grows with the depth the
 # host sends. The grace is per group (canbridge_config.h SCHED_GRACE_LEG_S /
@@ -38,7 +38,7 @@ SCHED_GRACE_LEG_MS = 30.0    # FW 44 (owner, 2026-11-18; 20.0 through FW 43)
 SCHED_GRACE_HAND_MS = 20.0
 # FW 37 Hand C1 stop (fast upstroke): the Hand group's grace shrinks to
 # HAND_C1_STOP_GRACE_US (canbridge_config.h), so its deadline is the frame's
-# cover span + that grace (FW 54: the decision on the LAST span, at (N-1)T +
+# cover span + that grace (FW 56: the decision on the LAST span, at (N-1)T +
 # the grace). Mirror of the header constant; pinned against the header and the
 # twin (teensy_interp.py) by tests/teensy_link/test_gap_monitor.py.
 HAND_C1_STOP_GRACE_MS = 14.0

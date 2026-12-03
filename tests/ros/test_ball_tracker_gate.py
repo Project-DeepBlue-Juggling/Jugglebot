@@ -361,3 +361,4 @@ class TestConfigWiring:
         assert bare.excluded_label_prefixes == ()
         # No Ball Butler box either: callers opt in (BUG-92).
         assert bare.human_throw_exclusion_box is None
+        assert bare.human_throw_min_start_z_mm is None   # BUG-175: same opt-in

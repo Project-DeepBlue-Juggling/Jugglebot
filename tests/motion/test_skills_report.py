@@ -135,7 +135,7 @@ def test_end_lines_by_how_the_attempt_ended():
 def test_a_fed_goals_end_lines_lead_with_the_bare_pattern_and_say_the_feed_last():
     # BUG-77: the pattern's own name must be searchable on every end line.
     reports = [_r(throw_no=1, apex_m=0.9, caught=False)]
-    sfx = ' · entered by a Feed'
+    sfx = ' · Empty start'
     for code, msg, kind, head in (
             ('', '', '', 'columns_turned done: '),
             ('STOPPED', '', '', 'columns_turned stopped by the operator: '),
@@ -454,3 +454,16 @@ def test_the_ledger_scores_and_no_fit_add_up_to_the_ledger_throws():
     scores, no_fit = rp.record_landing_scores(reports, 'COMPLETED',
                                               missed_catches=2)
     assert (scores, no_fit) == ([5.0, 10.0], 1 + 2)
+
+
+def test_end_line_human_tally_replaces_the_feed_zero_bug_169():
+    # a human_catch goal has no ThrowReport: the done line carries the goal's
+    # own human tally in the same `N/M caught` shape the parsers read
+    _s, done = rp.end_line('human_catch', '', '', [], human_tally=(15, 5))
+    assert done == 'human_catch done: 5/15 caught'
+    _s, none = rp.end_line('human_catch', '', '', [])
+    assert none == 'human_catch done: 0/0 caught'      # default unchanged
+    # missed_catches never mixes into a human tally
+    _s, mixed = rp.end_line('human_catch', '', '', [], missed_catches=2,
+                            human_tally=(15, 7))
+    assert mixed == 'human_catch done: 7/15 caught'

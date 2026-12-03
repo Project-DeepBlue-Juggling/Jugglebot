@@ -99,7 +99,7 @@ sitting_limits = nm.sitting_limits
 
 def within_margin(report, limits: TrajectoryLimits) -> bool:
     return (report.peak_leg_vel_mmps <= ab.MARGIN_FRAC * limits.leg_vel_mmps
-            and report.peak_leg_acc_mmps2 <= ab.MARGIN_FRAC * limits.leg_acc_mmps2
+            and report.peak_leg_acc_mmps2 <= ab.MARGIN_FRAC_ACC * limits.leg_acc_mmps2
             and report.peak_leg_jerk_mmps3 <= ab.MARGIN_FRAC * limits.leg_jerk_mmps3)
 
 

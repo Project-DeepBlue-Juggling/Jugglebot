@@ -1,0 +1,69 @@
+---
+id: IDEA-32
+kind: idea
+title: 'Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate'
+status: in_progress
+created: '2026-12-01'
+updated: '2026-12-03T02:31:58Z'
+owners: []
+priority: low
+effort: s
+hardware: robot
+owner: decision
+radius: local
+area: skill-stack
+blocked_by: []
+links:
+- idea-jp-17-three-ball-cascade-with-the-owner-as-the-second-hand
+- logbook/2026-11-30-human-catch-fit-and-pretilt.md
+- logbook/2026-12-02-sitting-debrief.md
+- logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
+filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-03'
+night_skip_note: Not flown on 2026-12-02 (the Sitting stopped after launch 2); stays for the next sheet.
+---
+
+Side finding of the pre-tilt work, 2026-12-01. In sim/human_catch_gate.py a level Catch with banking off (--pretilt-deg 0.01 --catch-mode fixed) plans 16 of the 17 reachable lobs of 2026-11-30 at a median peak Leg jerk of 75k mm/s^3, against 15 lobs and 99k for today's level Catch, which leaves banking on (receive_tilt (0, 0)).
+
+Not verified on hardware: whether the banking helps the Ball seat. Sim only; the gate has no skid or bounce-out model.
+
+## Feasibility (2026-12-01)
+
+What it would take: a launch argument (or `receive_tilt` default) that turns banking off for the human Catch, then an A/B at the next IDEA-16 Sitting: level with banking against level without, same lobs. The sim side exists (`sim/human_catch_gate.py --pretilt-deg 0.01 --catch-mode fixed`). Effort s for the switch; the evidence needs a Sitting. Hardware: robot. Risk: the gate has no skid or bounce-out model, so whether banking helps the Ball seat is unknown and only the A/B shows it.
+
+## Sitting
+
+- setup: level, armed
+- why: owner decision of 2026-12-01: fly Banking full against Banking off on the level human Catch, to learn whether half a degree of Banking helps a Ball seat before any work on Banking's jerk budget. Banking costs about half the Leg jerk limit on every Catch.
+- do:
+  - Fly right after FEAT-74's level goal (Banking full, the default): that goal is this A/B's first arm, same standing place and lobs.
+  - Rehearse, nothing moves: `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'human_catch,banking_scale=0.0'}"`; the reply must read success: True.
+  - `ros2 param set /skill_node human_catch_banking_scale 0.0`, with `human_catch_tilt_deg` at 0.0.
+  - `ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_catch, num_cycles: 15}" --feedback`. The launch log's `HC-ATTITUDE` line must read "Level (Tilt 0); Banking off (scale 0)". Lob as in the first arm and count every lob.
+  - Restore: `ros2 param set /skill_node human_catch_banking_scale 1.0`.
+- pass: both goals end by themselves and both result lines are recorded. A data row: the debrief compares Catches, bounce-outs and peak Leg jerk between the two arms.
+- record: both result lines word for word, lobs thrown per goal, any Ball that landed in the Cup and bounced or skidded out, start and end clock times, the bag directory.
+- minutes: 10
+
+## Sitting result (2026-12-01 10:23)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-01-robot, step 36) [derived: Not flown: the Sitting stopped after launch 2 (step 16); steps 17 to 42 were not reached, so there is no evidence either way.]
+
+## Sitting result (2026-12-02)
+
+- verdict: data
+- notes (split into bullets):
+  - First attempt only had one ball caught. I think I wasn't standing in a good position. Second attempt had a ball jam under the hand (that was correctly detected). THird attempt also had a hand jam.
+  - (sheet 2026-12-02-robot, step 22) [derived: ~/.ros/log/2026-12-02-22-36-49-593560-jetson-3313562/launch.log: the Banking-off arm was three goals (lines 1785, 2431, 2828); two ended ABORTED_FAULT on Hand jams (2493, 3028), so they did not end by themselves. Banking full 5 of 15 Throws caught (5 of 11 flown Catches); Banking off 3 of 21 (3 of 10 flown).
+  - One LIMIT_JERK re-aim refusal (234910) in the full goal, none in the off goals.]
+
+## Progress
+
+- 2026-12-01: Cause found: Banking may spend half the Leg jerk limit, and lob 541 is refused at 264k of 200k mm/s^3 when Banking's peak lands on the move's own. Built, sim only: a Banking scale and a default-off ladder (1.0, 0.5, 0.0); the ladder plans 16 of 17. Not on the wire (BANKING_SCALE_NOT_ON_WIRE).
+- 2026-12-01: A retry does not fit live: the rungs must share the first plan's 150 ms solve budget and live solves take 40 to 130 ms. Owner decision open: a fixed scale chosen up front (one solve) or the rungs inside one solver request. Logbook 2026-12-01-human-catch-banking-ladder.
+- 2026-12-01: Owner, 2026-12-01: fly a fixed Banking scale as an A/B (full against off); a per-move jerk budget waits for its result. Built: node parameter human_catch_banking_scale (default 1.0) on the wire. The ladder stays sim only.
+- 2026-12-02: Not flown at the Sitting of 2026-12-01 (flown 2026-12-02): the Sitting stopped after launch 2, before the Human Catch steps. Verdict unresolved; stays for the next sheet.
+- 2026-12-03: Data from the Sitting of 2026-12-02: Banking full 5 of 11 flown Catches, Banking off 3 of 10. Two of the three Banking-off goals ended on Hand jams, so the arms are not comparable yet.
+- 2026-12-03: Bag analysis 2026-12-03: the Platform's tilt changed by less than 1 deg in both arms on 2026-12-02, so the Banking-full and Banking-off goals compared two flat Cups. The comparison has to be flown again once Banking is seen to move the Platform.

@@ -124,3 +124,61 @@ def test_a_goal_installs_the_rotating_schedule_and_the_start_line_names_the_step
         'columns_rotating', 6, 6, 10.0)
     assert [s_.name for s_ in pat.sites] == ['P2', 'P1']
     assert node._executor.schedule.skills[0].kind == 'REST'
+
+
+# ── BUG-168: the Cup is re-read just before the first Ball Butler Feed ──────
+
+def _delayed_cup(node, seated):
+    """Inject the ~10 s accept latency: the Cup changes while the Learner is
+    built (between the accept read and the Feed request)."""
+    from tests.ros.test_skill_node import _freshen
+    real = node._make_learner
+
+    def slow(*a, **kw):
+        out = real(*a, **kw)
+        _freshen(node, pos_meas=sn.REST_HAND_REV, pos_cmd=sn.REST_HAND_REV,
+                 seated=seated)
+        return out
+    return patch.object(node, '_make_learner', side_effect=slow)
+
+
+def test_holding_start_whose_ball_left_during_accept_is_refused_with_no_feed(
+        tmp_path):
+    from tests.ros.test_skill_node import _reload_ready
+    node, _ = _ready_node('bug168_gone', seated=True)
+    node._params['planner_mode'] = 'pose'
+    node._params['columns_step_deg'] = 10.0
+    reload_client, throw_client = _reload_ready(node)
+    with patch.object(sn, '_REPO_ROOT', str(tmp_path)), \
+            _delayed_cup(node, seated=False):
+        res = node._start_pattern(_rot_goal(num_cycles=6))
+    assert res.success is False
+    assert res.message.startswith('REJECTED_NO_BALL'), res.message
+    assert reload_client.calls == [] and throw_client.calls == []
+    assert node._executor is None and node._reload_ctx is None
+
+
+def test_reload_entry_whose_cup_filled_during_accept_is_refused_with_no_feed(
+        tmp_path):
+    from tests.ros.test_skill_node import _reload_ready
+    node, _ = _ready_node('bug168_filled', seated=False)
+    node._params['planner_mode'] = 'pose'
+    node._params['columns_step_deg'] = 10.0
+    reload_client, throw_client = _reload_ready(node)
+    with patch.object(sn, '_REPO_ROOT', str(tmp_path)), \
+            _delayed_cup(node, seated=True):
+        res = node._start_pattern(_rot_goal(num_cycles=6))
+    assert res.success is False
+    assert res.message.startswith('REJECTED_BALL_IN_HAND'), res.message
+    assert reload_client.calls == [] and throw_client.calls == []
+    assert node._executor is None
+
+
+def test_an_unchanged_cup_still_accepts_the_holding_start(tmp_path):
+    node, _ = _ready_node('bug168_same', seated=True)
+    node._params['planner_mode'] = 'pose'
+    node._params['columns_step_deg'] = 10.0
+    with patch.object(sn, '_REPO_ROOT', str(tmp_path)), \
+            _delayed_cup(node, seated=True):
+        res = node._start_pattern(_rot_goal(num_cycles=6))
+    assert res.success is True, res.message

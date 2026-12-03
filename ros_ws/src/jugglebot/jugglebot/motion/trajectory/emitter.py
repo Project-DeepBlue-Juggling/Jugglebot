@@ -78,7 +78,7 @@ off-knot sample stamped with no play-time authority of its own. Now
 samples ``plan.state_at`` at exactly the ``tau`` it is given — the lead and
 the epoch stamp are the caller's concern, not this one's.
 
-Frame depth (PROTOCOL 15 / FW 54, 2026-11-29)
+Frame depth (PROTOCOL 15 / FW 56 (the stall work, formerly called FW 54), 2026-11-29)
 ---------------------------------------------
 A frame carries ``frame_knots`` Knots (default 3, ``trajectory_op.frame_knots``),
 u0..u[N-1] at ``tau + k*dt``. Knots 3..N-1 are produced by exactly the Knot 0-2

@@ -46,10 +46,10 @@ bool udp_send_stream(uint8_t msg_type, const uint8_t* payload, uint16_t len);
 // Send a frame on the RPC port to the Jetson (RPC responses). Thread-safe.
 bool udp_send_rpc(uint8_t msg_type, const uint8_t* payload, uint16_t len);
 
-// FW 54 (U5): one datagram to the Jetson's PORT_EVENT (STOP_EVENT), own seq counter.
+// FW 56 (the stall work, formerly called FW 54) (U5): one datagram to the Jetson's PORT_EVENT (STOP_EVENT), own seq counter.
 bool udp_send_event(uint8_t msg_type, const uint8_t* payload, uint16_t len);
 
-// FW 54 (U5): the downlink sequence-hole count split per SOURCE PORT (one host
+// FW 56 (U5): the downlink sequence-hole count split per SOURCE PORT (one host
 // sender = one counter). The two most recently active ports, newest first, and
 // the holes counted on each (0 / 0 = no such port). UdpStats.seq_gaps is the sum
 // over every port. Net task.
@@ -60,7 +60,7 @@ struct UdpStats {
   uint32_t rx_frames;      // valid frames received
   uint32_t tx_frames;      // frames transmitted
   uint32_t crc_errors;     // frames dropped on CRC/magic/version/length
-  uint32_t seq_gaps;       // detected downlink sequence discontinuities, summed over source ports (FW 54)
+  uint32_t seq_gaps;       // detected downlink sequence discontinuities, summed over source ports (FW 56)
   uint32_t drain_cap_hits; // RX drain hit UDP_RX_DRAIN_BUDGET with a frame still queued
   uint32_t rx_setpoints;   // FW 40: valid SETPOINT datagrams dispatched (before the interp's seq/NaN guards)
 };

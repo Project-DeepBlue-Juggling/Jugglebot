@@ -12,7 +12,7 @@ knot 0's pose AND rate, so before the start time the emitter sent a held positio
 with that rate and the firmware's cubic Hermite rippled every Leg.
 
 MEASURED (2026-11-27, BUG-152; ``scratchpad out/jp11diag/probe_d.py``): the fed
-Columns hop entry's opening THROW at Sep. 125 / Apex 0.95 carried knot-0
+Columns Holding start's opening THROW at Sep. 125 / Apex 0.95 carried knot-0
 ``x -1.1305 mm/s`` and ``ry -0.01803 rad/s``; the sim gate's Leg mirror read
 1.20e-4 rev against its 1.0e-4 band.  Reproduced below with a cross-site LAUNCH
 from rest (``out/bug152/probe_min.py``, 2026-11-28, origin/main 47f85f31):

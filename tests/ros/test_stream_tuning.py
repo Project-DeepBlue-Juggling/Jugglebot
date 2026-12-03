@@ -1,4 +1,4 @@
-"""BUG-58 opt-in cures: gc_freeze and cpu_partition (both default OFF).
+"""BUG-58 cures: gc_freeze (launch default ON since 2026-12-01) and cpu_partition (default OFF).
 
 ROS 2 is mocked by tests/ros/conftest.py; the mock Node's declare_parameter
 returns the default, so a test turns a flag on by wrapping it with overrides.
@@ -177,7 +177,7 @@ def test_worker_class_stores_cpus():
 
 # ── launch ─────────────────────────────────────────────────────
 
-def test_launch_exposes_both_args_default_false_and_passes_through():
+def test_launch_exposes_both_args_gc_freeze_on_cpu_partition_off_and_passes_through():
     src = LAUNCH.read_text(encoding='utf-8')
     tree = ast.parse(src)
     defaults = {}
@@ -187,7 +187,8 @@ def test_launch_exposes_both_args_default_false_and_passes_through():
             for k in c.keywords:
                 if k.arg == 'default_value' and isinstance(k.value, ast.Constant):
                     defaults[c.args[0].value] = k.value.value
-    assert defaults['gc_freeze'] == 'false'
+    # gc_freeze is ON at launch since 2026-12-01 (owner); gc_freeze:=false turns it off
+    assert defaults['gc_freeze'] == 'true'
     assert defaults['cpu_partition'] == 'false'
     # the probe is ON at launch since 2026-11-04 (owner; BUG-58 waits for a
     # LANE_REFUSED caught with it running)
@@ -197,3 +198,178 @@ def test_launch_exposes_both_args_default_false_and_passes_through():
         assert src.count('\'%s\': PythonExpression' % flag) == 2, \
             'both trajectory_node and teensy_bridge_node get %s' % flag
         assert '%s_arg,' % flag in src
+
+
+# ── bridge_gil_switch_interval_ms (FEAT-72 arm C, default 0 = off) ──────
+
+class _SwitchSpy:
+    """Stands in for sys.setswitchinterval / sys.getswitchinterval."""
+
+    def __init__(self, start_s=0.005):
+        self.now_s = start_s
+        self.calls = []
+
+    def set(self, s):
+        self.calls.append(s)
+        self.now_s = s
+
+    def get(self):
+        return self.now_s
+
+
+def test_switch_interval_zero_calls_nothing():
+    spy = _SwitchSpy()
+    for off in (0, 0.0, '0'):
+        outcome, ms, _ = st.apply_switch_interval(off, spy.set, spy.get)
+        assert outcome == st.SWITCH_DEFAULT and ms == pytest.approx(5.0)
+    assert spy.calls == []
+
+
+@pytest.mark.parametrize('ms', [0.5, 1.0, 2.5, 5.0])
+def test_switch_interval_in_range_is_applied(ms):
+    spy = _SwitchSpy()
+    outcome, in_force, _ = st.apply_switch_interval(ms, spy.set, spy.get)
+    assert outcome == st.SWITCH_APPLIED
+    assert spy.calls == [pytest.approx(ms / 1e3)]
+    assert in_force == pytest.approx(ms)
+
+
+@pytest.mark.parametrize('ms', [0.49, 0.001, -1.0, 5.01, 50.0, float('nan'),
+                                float('inf'), None, 'fast'])
+def test_switch_interval_out_of_range_leaves_the_default(ms):
+    spy = _SwitchSpy()
+    outcome, in_force, text = st.apply_switch_interval(ms, spy.set, spy.get)
+    assert outcome == st.SWITCH_REJECTED and spy.calls == []
+    assert in_force == pytest.approx(5.0) and text
+
+
+def test_switch_interval_setter_raising_is_rejected():
+    def boom(_s):
+        raise ValueError('no')
+    outcome, in_force, text = st.apply_switch_interval(1.0, boom, lambda: 0.005)
+    assert outcome == st.SWITCH_REJECTED and in_force == pytest.approx(5.0)
+    assert 'ValueError' in text
+
+
+def test_switch_interval_real_round_trip():
+    import sys
+    saved = sys.getswitchinterval()
+    try:
+        outcome, in_force, _ = st.apply_switch_interval(1.0)
+        assert outcome == st.SWITCH_APPLIED
+        assert in_force == pytest.approx(1.0, rel=1e-6)
+        assert sys.getswitchinterval() == pytest.approx(0.001, rel=1e-6)
+    finally:
+        sys.setswitchinterval(saved)
+
+
+def test_bridge_switch_default_off_calls_nothing_and_adds_no_key():
+    from tests.ros._bridge_harness import _link_kv
+    spy = _SwitchSpy()
+    teensy, client, node = _build_paired_node(boot_state_read=False)
+    try:
+        node._apply_gil_switch_interval(spy.set, spy.get)
+        assert spy.calls == [] and node._gil_switch_ms is None
+        kv = _link_kv(node)
+        assert 'gil_switch_interval_ms' not in kv
+        assert float(kv['tick_wall_s']) > 1.6e9   # the stall-phase tick stamp, every arm
+    finally:
+        _teardown(teensy, client, node)
+
+
+def test_bridge_switch_on_applies_once_logs_and_reports(monkeypatch):
+    from jugglebot import teensy_bridge_node as tbn
+    from tests.ros._bridge_harness import _link_kv
+    _override(monkeypatch, tbn.Node, bridge_gil_switch_interval_ms=1.0)
+    spy = _SwitchSpy()
+    teensy, client, node = _build_paired_node(boot_state_read=False)
+    try:
+        assert spy.calls == [], 'nothing at construction: main() applies it'
+        seen = _record_log(monkeypatch, node)
+        node._apply_gil_switch_interval(spy.set, spy.get)
+        assert spy.calls == [pytest.approx(0.001)]
+        assert _link_kv(node)['gil_switch_interval_ms'] == '1.000'
+        assert [lv for lv, m in seen if 'bridge_gil_switch_interval_ms' in m] == ['info']
+    finally:
+        _teardown(teensy, client, node)
+
+
+def test_bridge_switch_out_of_range_errors_and_reports_the_default(monkeypatch):
+    from jugglebot import teensy_bridge_node as tbn
+    from tests.ros._bridge_harness import _link_kv
+    _override(monkeypatch, tbn.Node, bridge_gil_switch_interval_ms=0.1)
+    spy = _SwitchSpy()
+    teensy, client, node = _build_paired_node(boot_state_read=False)
+    try:
+        seen = _record_log(monkeypatch, node)
+        node._apply_gil_switch_interval(spy.set, spy.get)
+        assert spy.calls == []
+        assert _link_kv(node)['gil_switch_interval_ms'] == '5.000'
+        assert [lv for lv, m in seen if 'REJECTED' in m] == ['error']
+    finally:
+        _teardown(teensy, client, node)
+
+
+def _record_log(monkeypatch, node):
+    seen = []
+    lg = node.get_logger()
+    for lv in ('info', 'error'):
+        monkeypatch.setattr(lg, lv, lambda m, _lv=lv, **k: seen.append((_lv, m)))
+    return seen
+
+
+class _FakeBridge:
+    def __init__(self, order, interrupted=False):
+        self._order = order
+        self._boot_interrupted = interrupted
+
+    def _apply_gil_switch_interval(self):
+        self._order.append('switch')
+
+    def on_shutdown(self):
+        pass
+
+    def destroy_node(self):
+        pass
+
+
+@pytest.mark.parametrize('interrupted', [False, True])
+def test_bridge_main_applies_the_switch_before_the_executor(monkeypatch, interrupted):
+    from jugglebot import teensy_bridge_node as tbn
+    order = []
+
+    class Exe:
+        def __init__(self, *a, **k):
+            order.append('executor')
+
+        def add_node(self, n):
+            pass
+
+        def spin(self):
+            order.append('spin')
+
+        def shutdown(self):
+            pass
+    monkeypatch.setattr(tbn, 'TeensyBridgeNode', lambda: _FakeBridge(order, interrupted))
+    monkeypatch.setattr(tbn, 'MultiThreadedExecutor', Exe)
+    monkeypatch.setattr(tbn.rclpy, 'init', lambda args=None: None)
+    monkeypatch.setattr(tbn.rclpy, 'shutdown', lambda: None)
+    tbn.main()
+    assert order == ([] if interrupted else ['switch', 'executor', 'spin'])
+
+
+def test_launch_exposes_the_switch_default_zero_bridge_only():
+    src = LAUNCH.read_text(encoding='utf-8')
+    tree = ast.parse(src)
+    defaults = {}
+    for c in ast.walk(tree):
+        if (isinstance(c, ast.Call) and getattr(c.func, 'id', '')
+                == 'DeclareLaunchArgument' and c.args):
+            for k in c.keywords:
+                if k.arg == 'default_value' and isinstance(k.value, ast.Constant):
+                    defaults[c.args[0].value] = k.value.value
+    assert defaults['bridge_gil_switch_interval_ms'] == '0'
+    assert float(defaults['bridge_gil_switch_interval_ms']) == 0.0
+    # passed as a float (the stall_watchdog_timeout_s idiom), to the bridge only
+    assert src.count("'bridge_gil_switch_interval_ms': PythonExpression(") == 1
+    assert 'bridge_gil_switch_interval_ms_arg,' in src

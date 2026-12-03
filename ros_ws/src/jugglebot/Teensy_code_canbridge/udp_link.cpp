@@ -40,8 +40,8 @@ void udp_on_rpc_response(FrameHandler h)  { s_h_rpc_resp = h; }
 // ── Sequence counters + stats ─────────────────────────────────────────────────
 static uint16_t s_seq_stream_tx = 0;
 static uint16_t s_seq_rpc_tx = 0;
-static uint16_t s_seq_event_tx = 0;   // FW 54 (U5): STOP_EVENT has its own uplink sequence
-// FW 54 (U5): downlink sequence holes are counted PER SOURCE PORT. Until FW 53
+static uint16_t s_seq_event_tx = 0;   // FW 56 (the stall work, formerly called FW 54) (U5): STOP_EVENT has its own uplink sequence
+// FW 56 (U5): downlink sequence holes are counted PER SOURCE PORT. Until FW 53
 // one tracker spanned every datagram on the stream socket, which was right
 // while one host socket sent everything with one counter (teensy_link's client
 // numbers SETPOINT and HEARTBEAT_J2T from a single _tx_seq_stream). A second
@@ -161,7 +161,7 @@ static void drain_socket(EthernetUDP& sock, bool is_rpc) {
   uint8_t n = 0;
   for (; n < UDP_RX_DRAIN_BUDGET; ++n) {
     int len;
-    uint16_t src_port = 0;   // FW 54: the sender's port keys the downlink seq tracker
+    uint16_t src_port = 0;   // FW 56: the sender's port keys the downlink seq tracker
     {
       NetLock lk;
       len = sock.parsePacket();
@@ -277,7 +277,7 @@ bool udp_send_rpc(uint8_t msg_type, const uint8_t* payload, uint16_t len) {
   return send_to(s_rpc, JbUdp::PORT_RPC, msg_type, &s_seq_rpc_tx, payload, len);
 }
 
-// FW 54 (U5): STOP_EVENT to kJetsonIP:PORT_EVENT, from the stream socket (UDP
+// FW 56 (U5): STOP_EVENT to kJetsonIP:PORT_EVENT, from the stream socket (UDP
 // needs no socket per destination), on its own sequence counter.
 bool udp_send_event(uint8_t msg_type, const uint8_t* payload, uint16_t len) {
   return send_to(s_stream, JbUdp::PORT_EVENT, msg_type, &s_seq_event_tx, payload, len);

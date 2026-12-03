@@ -54,6 +54,34 @@ def _load_records_module():
 
 
 records = _load_records_module()
+_records_mtime = os.path.getmtime(_RECORDS_MODULE)
+
+
+def current_records():
+    """The records parser, re-executed whenever records.py changes on disk.
+
+    BUG-177: this process loads records.py BY PATH once and lives for days; the
+    Sitting of 2026-12-02 ran against a Nov 23 copy that predated the
+    ``columns_rotating`` Pattern, so the (current) ledger failed to parse as
+    "scores for unknown Pattern" and /api/records answered 500 for the whole
+    Sitting: no records, no total drop count. A parser edit is live on the next
+    request, with no restart."""
+    global records, _records_mtime
+    try:
+        mtime = os.path.getmtime(_RECORDS_MODULE)
+    except OSError:
+        return records
+    if mtime != _records_mtime:
+        _records_mtime = mtime           # one try per edit, not per request
+        old = sys.modules.get("jugglebot_records")
+        try:
+            records = _load_records_module()
+        except Exception:                # a half-written file: keep the old
+            if old is not None:
+                sys.modules["jugglebot_records"] = old
+    return records
+
+
 runtime_paths = _load_module_by_path("jugglebot_runtime_paths", _RUNTIME_PATHS_MODULE)
 
 
@@ -61,9 +89,10 @@ def records_payload(path):
     """(status, JSON body) for GET /api/records. A missing ledger is the
     empty one (every heading, no record); a malformed one is a 500 with the
     parse error, never a guess."""
+    rec = current_records()
     try:
-        return 200, records.to_json(records.load(path))
-    except records.RecordsFormatError as exc:
+        return 200, rec.to_json(rec.load(path))
+    except rec.RecordsFormatError as exc:
         return 500, {"error": "malformed records file: {}".format(exc)}
     except OSError as exc:
         return 500, {"error": "cannot read records file: {}".format(exc)}

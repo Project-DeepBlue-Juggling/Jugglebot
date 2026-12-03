@@ -51,6 +51,7 @@ repo-root / ``controller`` / ``sim`` imports.
 from __future__ import annotations
 
 import dataclasses
+import math
 
 import numpy as np
 
@@ -141,7 +142,10 @@ TILT_RATE_LIMIT_DEFAULT_RAD_S = 3.0
 #:      measured level-platform baseline on the WP3 demo cycle is 394 mm/s², ~8 %,
 #:      leaving the factor comfortable rather than tight).
 #:
-#: ``α_max = 0.5 · 5000 / 498.6 = 5.01 rad/s²`` (5.33 with the pre-2026-10-31 469.4 mm lever; the code constant :data:`TILT_ACCEL_LEVER_MM` is authoritative) — and the WP4 sweep confirms the
+#: ``α_max = 0.5 · 5200 / 494.7 = 5.26 rad/s²`` at the shipped leg acceleration
+#: limit (5200 mm/s² since 2026-11-29; it read 8.09 at the P4 8000 of 2026-11-03;
+#: the code constant :data:`TILT_ACCEL_LEVER_MM` is authoritative, 494.7 mm on
+#: 2026-11-29) — and the WP4 sweep confirms the
 #: derivation lands where the machine actually is: a banking schedule held near
 #: 5–7 rad/s² validates, one at 10 rad/s² does not.  Config-derived, not a
 #: literal, so a change to the leg limit or the platform radius ripples here.
@@ -326,6 +330,14 @@ class RealizeConfig:
     z_band_mm: float = Z_BAND_DEFAULT_MM
     #: Bank the cup into apparent gravity.  False = the constant/legacy tilts.
     banking_enabled: bool = True
+    #: The fraction of the banking prescription the schedule tracks, in
+    #: ``[0, 1]`` (IDEA-32, 2026-12-01): every SEATED knot's
+    #: ``tilt_to_receive(g - a_cup)`` is multiplied by it before the carry,
+    #: the pins and the accel / jerk widen loop, which run unchanged.  ``1.0``
+    #: (the default) is the full bank, bit for bit; ``0.0`` keeps the banking
+    #: branch (its seam-rate pin, I-PLAN-11) with a zero prescription, so only
+    #: the pins move the attitude.  Read only when :attr:`banking_enabled`.
+    banking_scale: float = 1.0
     #: From-vertical saturation for the banking tilt (deg).
     max_tilt_deg: float = tilt_geometry.MAX_TILT_DEG
     #: Tilt slew ceiling (rad/s), on the tilt VECTOR's 2-norm — never per axis;
@@ -803,10 +815,18 @@ def _banking_raw(acc: np.ndarray, cfg, start=None) -> np.ndarray:
     seated = (g + acc[:, 2]) >= floor
     carry = None if start is None else np.asarray(start, dtype=float)
     first_valid = -1
+    scale = float(getattr(cfg, 'banking_scale', 1.0))
+    if not (math.isfinite(scale) and 0.0 <= scale <= 1.0):
+        raise ValueError('banking_scale must be in [0, 1], got %r' % (scale,))
     for k in range(n):
         if seated[k]:
             raw[k] = tilt_geometry.tilt_to_receive(g_vec - acc[k],
                                                    max_tilt_deg=cfg.max_tilt_deg)
+            if scale != 1.0:
+                # IDEA-32: a partial bank. Scaled HERE, before the carry, so
+                # an unseated knot carries the scaled attitude and the seam
+                # pin ``start`` (never scaled) stays exact.
+                raw[k] = scale * raw[k]
             if first_valid < 0:
                 first_valid = k
             carry = raw[k]
@@ -1843,8 +1863,8 @@ def decompose(cup_plan, tilts, cfg=None, *,
     **``seed_at_rest`` — knot 0 is the seed's own rate (I-PLAN-17, BUG-152).**
     The finite-differenced terms above are a second-order ONE-SIDED stencil at
     knot 0, which answers the knots after it, not the state the plan was seeded
-    from.  When the caller seeds the plan from REST (a fresh origin: the hop
-    entry's opening THROW, a reload or Feed THROW, a fresh REST), the seed's
+    from.  When the caller seeds the plan from REST (a fresh origin: the Holding
+    start's opening THROW, a reload or Feed THROW, a fresh REST), the seed's
     rate is exactly zero, so ``seed_at_rest=True`` sets knot 0's tilt rate, the
     cup-axis rate it drives (the ``arm·axis_dot`` term in the xy and slider
     rates) and the z-float rate to zero: what is left at knot 0 is the cup

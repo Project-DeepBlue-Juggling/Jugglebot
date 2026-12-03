@@ -354,6 +354,24 @@ CUP_CONTACT_WINDOW_LEAD_S = float(hw.JB_TRAJ_CUP_CONTACT_WINDOW_LEAD_S)
 #: P1b).
 RESEND_PINNED_BUDGET_FLOOR_S = LEAD_S - WIRE_READ_KNOTS * float(hw.JB_TRAJ_KNOT_DT_S)
 
+#: The least time a SECOND re-aim of one CATCH (a re-solve asked after an
+#: earlier re-aim of the same catch was installed) must leave between its
+#: splice and the touch-down.  Below it the re-send is declined BEFORE the
+#: solve (``SECOND-WINDOW``, :meth:`SkillExecutor._resend_live_catch`).
+#: MEASURED (BUG-75, every launch log of 2026-11, 120 logs, 1,795 second
+#: re-solves; ``tools/probes/late_reaim/second_reaim_window.py``): with under
+#: 0.20 s left 18 were installed and 228 refused (INFEASIBLE,
+#: WINDOW_TOO_SHORT, LIMIT_JERK: the Hand is already moving on the first
+#: re-aim and has no runway to the contact floor); with 0.26 s or more,
+#: 1,227 installed and 48 refused.  A refused second re-aim leaves the Hand on the
+#: first one, exactly what this decline does, so the fence changes no flown
+#: trajectory except for the 7 % it turns away that would have installed;
+#: what it saves is a 40-130 ms solve that could only refuse, near a Catch.
+#: Owner decision 2026-11-29 (TKT-113 option 1).  FIRST re-aims are not
+#: fenced here: they keep CONTACT-WINDOW and MIN_WINDOW.  The BUMP route has
+#: its own freeze (:data:`bump.BUMP_FREEZE_LEAD_S`) and never reaches this.
+RESEND_SECOND_MIN_WINDOW_S = 0.20
+
 #: How long an UNDISPATCHED CATCH is willing to wait for its own ball to show
 #: up on the tracker before the attempt ends ``NO_LANDING`` (owner decision
 #: 2026-09-13, "wait for landing" -- a single-site self-toss's catch has no
@@ -422,9 +440,24 @@ AIM_SCHEDULE_LEARNED = 'schedule:learned'
 #: drift from it (``skill_node`` imports rclpy, so it cannot import this).
 LAUNCH_LATERAL_AUTHORITY_MM = {
     'learner_lateral_authority_mm': 30.0,
-    'catch_outward_authority_mm': 10.0,
+    'catch_outward_authority_mm': 15.0,
     'catch_inward_authority_mm': 35.0,
 }
+
+#: The largest ``catch_outward_authority_mm`` the robot may fly (mm); also the
+#: launch default above (owner decision 2026-11-29, BUG-78). Evidence, the
+#: Sittings of 2026-11-28: 15 mm flew 8 Columns Attempts cleanly (realized Leg
+#: acceleration at most 4394 mm/s^2); in the EVENING Sitting at 25 mm a late
+#: RESEND re-aim (21.5 mm outward, 0.567 s before contact) that passed every
+#: limit (5015 of 8000 mm/s^2) lifted Leg 1 off its Base joint. Nothing on the
+#: plan checks Leg tension or Base-joint load, so the outward authority itself
+#: is bounded. ``skill_node`` refuses a larger value three ways: a ``ros2 param
+#: set`` above it is not applied, the nomination (goal accept and
+#: ``skills/nominate``) refuses by name (:func:`nominate.outward_authority_
+#: refusal`), and the executor builds clamp to it with an ERROR (a launch
+#: override bypasses the set callback; an Attempt in progress is never ended
+#: over it). Raising it is an owner decision with flight evidence.
+CATCH_OUTWARD_AUTHORITY_MAX_MM = 15.0
 
 
 def _aim_dependent_refusal(code) -> bool:
@@ -1356,7 +1389,7 @@ class _PendingOutcome:
     #: caught, not missed, not counted -- while its landing is still the
     #: Throw's real flight and its learner row is written as usual.
     final_unverifiable: bool = False
-    #: A fed columns schedule's HOP ENTRY throw (owner decision, 2026-10-05,
+    #: A fed columns schedule's Holding start throw (owner decision, 2026-10-05,
     #: R5 sitting-6 prep — read straight off
     #: :attr:`~jugglebot.motion.skills.schedule.Skill.entry_hop` at
     #: registration, THROW only). Shares ``shadow_landing``'s command bypass
@@ -1369,7 +1402,7 @@ class _PendingOutcome:
     #: ball is caught in the ordinary way (it is not landing on a ball
     #: already held), so ``caught`` is read normally and the OUTCOME line is
     #: reported exactly like any other throw's, just tagged so an operator
-    #: can tell it was the hop entry.
+    #: can tell it was the Holding start.
     entry_hop: bool = False
     #: The Learner's :class:`~jugglebot.motion.skills.learner.ThrowContext`
     #: of this release (P1, 2026-11-06), as it was queried, with its
@@ -1717,6 +1750,76 @@ def _rest_seed(record: PlanRecord) -> uc.CycleState:
     return uc.CycleState.at_rest(
         record.plan.pose[-1], float(record.plan.hand_rev[-1]),
         levelling_correction=record.meta.levelling_correction)
+
+
+#: How close a fresh seed's pose must be to the record's terminal knot to be
+#: read as sitting ON it (mm and rad).  The live seed of a record that has
+#: ended is ``CyclePlan.state_at``'s terminal hold, ``final_pose`` itself, so
+#: the match is exact on the path :func:`_held_seed_frame` exists for; the
+#: bound only keeps a float round-trip from flipping it.
+SEED_ON_TERMINAL_TOL = 1e-9
+
+
+#: How far the live levelling frame may sit from the record's and still be
+#: read as the SAME levelling, differing only by the tilt map's gradient over
+#: the previous window's travel (about 1.4e-3 rad at the 0.09 deg seen in
+#: BUG-176).  A re-level or a ``level_trim_deg`` change moves the frame by
+#: 3e-3 to 12e-3 rad, and C-LEVEL-1 says the NEXT install takes it, so a
+#: larger difference keeps the live frame (and the pin refuses, as before).
+FRAME_INHERIT_TOL = 2e-3
+
+
+def _holds_attitude(kind: str, terminal) -> bool:
+    """A CATCH whose terminal holds a FIXED Tilt from the seed (I-LEVEL-3).
+
+    Only ``fixed_tilt`` (the tilted human Catch, where BUG-176 was seen).
+    The reload CATCH's ``hold_tilt`` (Ball Butler Feeds, the Columns lead-in)
+    holds an attitude too, but it has flown thousands of Catches on the live
+    lookup and none under this rule, so it keeps the live lookup until a
+    Sitting has flown it (audit 2026-12-03).
+    """
+    return kind == CATCH and getattr(terminal, 'fixed_tilt', None) is not None
+
+
+def _held_seed_frame(seed: uc.CycleState, record: Optional[PlanRecord],
+                     kind: str, terminal) -> uc.CycleState:
+    """``seed`` in the levelling frame its pose was COMMANDED in (I-LEVEL-3).
+
+    BUG-176 (Sitting 2026-12-02).  A fresh seed reaches this module two ways:
+    from the record's own terminal rest (:func:`_rest_seed`, the record's
+    recorded frame: the node passes no ``seed_rest`` while the record still
+    streams) or from the node's live read (``seed_rest``, once the record has
+    ended), whose frame the node re-keys on the seed's x/y through the tilt
+    map (``trajectory_node._cycle_start_state``).  Same pose, two frames: the
+    REST that put the machine there was planned in the frame keyed at ITS
+    seed, so the map's change across the REST's travel separates them.  A
+    ``human_catch`` Catch dispatched from WAITING (seconds after the pre-tilt
+    or return REST ended) took the second route, read the commanded attitude
+    through the wrong matrix and was refused ``TILT_PIN`` at 0.0614-0.0874 deg
+    against the 0.0573 deg seam tolerance; the same Catch dispatched while the
+    REST still streamed would have planned.
+
+    Only a fixed-Tilt window gets the fix: it holds ONE attitude from its
+    seed, so a frame step at the seam has nowhere to go, while every other
+    window re-pins knot 0 to the seed's float and slews its schedule from
+    there.  Every other window, and any seed that is not on the record's
+    terminal (the machine was moved by something else), is returned as is.
+    """
+    if record is None or not _holds_attitude(kind, terminal):
+        return seed
+    term = np.asarray(record.plan.pose[-1], dtype=float).reshape(6)
+    pose = np.asarray(seed.pose, dtype=float).reshape(6)
+    if not np.allclose(pose, term, rtol=0.0, atol=SEED_ON_TERMINAL_TOL):
+        return seed
+    rec_c, live_c = record.meta.levelling_correction, seed.levelling_correction
+    if (rec_c is None) != (live_c is None):
+        return seed
+    if rec_c is not None and not np.allclose(
+            np.asarray(live_c, dtype=float), np.asarray(rec_c, dtype=float),
+            rtol=0.0, atol=FRAME_INHERIT_TOL):
+        return seed                      # re-levelled since: C-LEVEL-1
+    return dataclasses.replace(
+        seed, levelling_correction=record.meta.levelling_correction)
 
 
 def _snap_to_release(meta: uc.CycleMeta, k_s: int,
@@ -2158,7 +2261,9 @@ def _segment_origin(record: Optional[PlanRecord],
                        None, True)
     if fresh:
         if seed_rest is not None:
-            seed = seed_rest
+            # I-LEVEL-3: a held Catch reads its seed in the frame the record
+            # commanded it in, whichever route the seed came by (BUG-176).
+            seed = _held_seed_frame(seed_rest, record, kind, terminal)
         elif record is not None:
             seed = _rest_seed(record)
         else:
@@ -2280,19 +2385,28 @@ def check_segment(record: Optional[PlanRecord],
             _terminal_on_segment_clock(kind, terminal, org.t_origin),
             cfg, limits, geom, warm_start=warm_start)
     except uc.CycleInfeasible as exc:
-        return CheckResult(False, exc.code, exc.outcome(),
-                           adm.margin(exc.report, gate_limits), 0.0)
+        m_exc = adm.margin(exc.report, gate_limits)
+        return CheckResult(
+            False, exc.code,
+            exc.outcome() + ('' if exc.report is None else (
+                adm.BINDING_TAG + adm.binding_detail(exc.report, gate_limits)
+                + ']')),
+            m_exc, 0.0)
     except ValueError as exc:
         return CheckResult(False, UNREACHABLE, str(exc), nan, 0.0)
     m = adm.margin(seg.meta.report, gate_limits)
+    # BUG-170: a margin refusal names its limiting quantity (log text only;
+    # nothing is computed on the passing path).
+    binding = ('' if not m < 0.0 else adm.BINDING_TAG + adm.binding_detail(
+        seg.meta.report, gate_limits) + ']')
     if org.fresh:
         origin = 'a fresh origin'
     else:
         origin = 'the splice at knot %d%s' % (
             org.k_s, ' (post-release)' if org.post_release else '')
     return CheckResult(True, 'OK',
-                       CHECK_OK_PREFIX + '%s from %s: margin %.3f' % (
-                           kind, origin, m),
+                       CHECK_OK_PREFIX + '%s from %s: margin %.3f%s' % (
+                           kind, origin, m, binding),
                        m, float(seg.meta.plan_wall_s))
 
 
@@ -2756,7 +2870,7 @@ class SkillExecutor:
     InstallSegment, the sim gate's ``check_segment`` twin). With a
     ``checker`` the command is the ONLINE one (:meth:`_resolve_catch_command`
     for a CATCH carrying a throw, :meth:`_resolve_throw_envelope` for a plain
-    THROW and the hop entry). No ``checker`` ⇒ no admissibility check at all:
+    THROW and the Holding start). No ``checker`` ⇒ no admissibility check at all:
     the command is the Learner's authority-clipped candidate (``y_d`` without
     a Learner), never clipped and never refused here -- the sim runs and the
     unit tests without a checker rely on it. (Until 2026-11-06, P3c, that
@@ -3196,7 +3310,7 @@ class SkillExecutor:
         segment shape was never measured for the Learner).
 
         ``entry_hop`` (owner decision, 2026-10-05, R5 sitting-6 prep): a fed
-        columns schedule's HOP ENTRY (THROW 0, released from the feed site)
+        columns schedule's Holding start (THROW 0, released from the feed site)
         gets the SAME bypass as
         ``shadow_landing`` for the SAME structural reason — this is a
         cross-site throw (the Learner's memory holds SAME-site throws), and a
@@ -3224,7 +3338,7 @@ class SkillExecutor:
         unclipped.
 
         **P3a online path (``self.checker`` set).** A
-        plain THROW and the hop entry (``online_release_mm`` = the release
+        plain THROW and the Holding start (``online_release_mm`` = the release
         the THROW terminal uses) get the ENVELOPE-only resolution
         (:meth:`_resolve_throw_envelope`). A CATCH's carried throw never reaches the online
         branch here: :meth:`_catch_terminal` fills the cache first
@@ -3537,8 +3651,8 @@ class SkillExecutor:
                            else ' passed m=%.3f' % (v.margin,))
         uxy = np.asarray(res.u[0], dtype=float).reshape(2)
         final = res.verdicts[-1] if res.how == 'stepped' else res.verdicts[1]
-        return (head + ' refused %s m=%.3f -> %s (%+.1f, %+.1f) mm apex %.3f '
-                'm=%.3f' % (v.code, v.margin,
+        return (head + ' refused %s m=%.3f%s -> %s (%+.1f, %+.1f) mm apex '
+                '%.3f m=%.3f' % (v.code, v.margin, adm._why(v),
                             'stepped to' if res.how == 'stepped'
                             else 'model command',
                             uxy[0] * 1e3, uxy[1] * 1e3, float(res.u[1]),
@@ -3546,7 +3660,7 @@ class SkillExecutor:
 
     def _resolve_throw_envelope(self, idx: int, release_mm, target_site,
                                 u_cand, u_model) -> Tuple[np.ndarray, float]:
-        """P3a, a plain THROW from rest and the hop entry: the ENVELOPE alone
+        """P3a, a plain THROW from rest and the Holding start: the ENVELOPE alone
         (closed form, no worker call -- the launch cell's leg margin is 1.0,
         and a solve before a fresh-origin THROW would shorten its launch
         window by the solve time). The candidate's Throw (``release_mm`` ->
@@ -3985,7 +4099,9 @@ class SkillExecutor:
                              t_land_s=float(landing.t_land_abs_s),
                              rest_site_mm=self._catch_rest_mm(skill, landing),
                              then_throw=then, hold_tilt=skill.hold_tilt,
-                             receive_tilt=skill.receive_tilt)
+                             receive_tilt=skill.receive_tilt,
+                             fixed_tilt=skill.fixed_tilt,
+                             banking_scale=float(skill.banking_scale))
 
     def _forward_model_xy(self, x, y_d_si,
                           ctx: Optional['lrn.ThrowContext'] = None):
@@ -4022,7 +4138,7 @@ class SkillExecutor:
 
     def _hop_command(self, idx: int, site, dy, apex, x,
                      ctx: Optional['lrn.ThrowContext'] = None):
-        """The hop entry's command: ``y_d`` plus the learner's P1 column
+        """The Holding start's command: ``y_d`` plus the learner's P1 column
         correction (read-only; see :meth:`_command_u`'s ``entry_hop`` note).
 
         Frame check (2026-10-11): ``dy`` is a landing offset relative to the
@@ -4509,7 +4625,9 @@ class SkillExecutor:
                              t_land_s=float(landing.t_land_abs_s),
                              rest_site_mm=rest_mm, then_throw=then_throw,
                              hold_tilt=skill.hold_tilt,
-                             receive_tilt=skill.receive_tilt)
+                             receive_tilt=skill.receive_tilt,
+                             fixed_tilt=skill.fixed_tilt,
+                             banking_scale=float(skill.banking_scale))
 
     def _rest_terminal(self, skill: Skill) -> RestTerminal:
         """A REST's terminal. ``rest_site_mm`` / ``tilt`` / ``holds_ball``
@@ -4740,13 +4858,13 @@ class SkillExecutor:
         ``y_d`` + that residual, not at ``y_d``. Sitting 7: P1 landed +27 mm toward P2
         (the learner's unclipped command was -24 mm, the then columns box
         allowed -4), every catch whose tracker fit never converged (28 in L2, every
-        hop-entry catch among them) stayed on the ``y_d`` prior, and every
+        Holding start catch among them) stayed on the ``y_d`` prior, and every
         landing < 30 mm off the aim was caught. The forward model is the same
         local fit that produced the command (``learner.predict``'s
         docstring), queried at the cached ``(x, u)`` of :attr:`_u_cache` --
         no new per-throw state, only the :attr:`_learned_u` flag -- with
         ``x[2:4]`` the LATEST release offset, as :meth:`_register_outcome`
-        writes the row. The hop entry borrowed the P1 learner (:meth:`_hop_
+        writes the row. The Holding start borrowed the P1 learner (:meth:`_hop_
         command`), so its catch asks the same model the same question.
 
         Position: the predicted landing offset about the TARGET's catch point
@@ -5305,6 +5423,8 @@ class SkillExecutor:
             lines.extend(self._advance_fault_settle(t_abs_s))
         if self.attempt_ended:
             lines.extend(self._advance_closing(t_abs_s))
+        if self.attempt_ended and self.observations is not None:
+            self._confirm_releases_after_end(t_abs_s)
         lines.extend(self._advance_outcomes(t_abs_s))
         return lines
 
@@ -5426,7 +5546,7 @@ class SkillExecutor:
         if ls.kind == REST:
             tilt = ls.rest_tilt
         elif ls.kind == CATCH and ls.then_throw is None:
-            tilt = ls.hold_tilt
+            tilt = ls.hold_tilt if ls.fixed_tilt is None else ls.fixed_tilt
         else:
             return
         if not self._tilted(tilt):
@@ -5442,6 +5562,21 @@ class SkillExecutor:
                 continue
             break
         if cand < 0:
+            if ls.kind == CATCH and not any(
+                    sk.kind == REST and not self._tilted(sk.rest_tilt)
+                    for sk in skills[last + 1:]):
+                # A held-attitude CATCH with no level REST after it in this
+                # Schedule (a human_catch per-Throw Schedule holds one
+                # skill): nothing here can level it. Said once, so the
+                # no-op is visible; the caller owns the level exit
+                # (human_catch: SkillNode._hc_close, I-PLAN-19).
+                self._notice(
+                    'INFO',
+                    'END %s left the platform tilted %.1f deg (skill %d '
+                    'CATCH) and this schedule holds no level REST after it: '
+                    'no closing decay from the executor'
+                    % (self.end_code or 'ATTEMPT_ENDED', math.degrees(
+                        math.hypot(float(tilt[0]), float(tilt[1]))), last))
             return
         catch_idx = -1
         for k in range(cand - 1, -1, -1):
@@ -5839,7 +5974,7 @@ class SkillExecutor:
             # own (`ThenThrow` carries only `shadow_landing` —
             # `compile_columns` never folds THROW 0 into a catch: nothing
             # precedes it to fold with, it is always the schedule's first
-            # skill): a hop-entry THROW is always registered as a standalone
+            # skill): a Holding start THROW is always registered as a standalone
             # THROW skill, never through this branch.
             entry_hop = False
         else:
@@ -6844,6 +6979,50 @@ class SkillExecutor:
         self._pending_catches = remaining
         return lines
 
+    def _look_for_release(self, pend: _PendingOutcome, t_abs_s: float,
+                          lines: List[str]) -> None:
+        """One tick of release evidence for ``pend`` (sets ``seated_seen`` /
+        ``release_confirmed``); the rules are
+        :meth:`_advance_release_evidence`'s docstring. Factored out so the
+        same evidence keeps being read AFTER the attempt has ended
+        (:meth:`_confirm_releases_after_end`, BUG-167)."""
+        if self.observer is not None:
+            ev = self.observer(pend.ball_id, t_abs_s)
+            if (ev == bp.EVIDENCE_SEATED
+                    and t_abs_s <= pend.t_release_s + RELEASE_SEAT_EPS_S):
+                pend.seated_seen = True
+            elif ev == bp.EVIDENCE_EMPTY:
+                if t_abs_s < pend.t_release_s:
+                    pend.seated_seen = False
+                elif pend.seated_seen:
+                    pend.release_confirmed = True
+        if (not pend.release_confirmed and self.tracker is not None
+                and t_abs_s >= pend.t_release_s):
+            landing = self.tracker(pend.ball_id)
+            if (landing is not None
+                    and bool(getattr(landing, 'from_fit', False))):
+                # The association gate subsumes the old RELEASE_FIT_TOL_S
+                # check: after release, inside the landing-time band, inside
+                # the identity bound.
+                landing, _refusal = self._release_landing(
+                    pend, landing, lines, band_cap_s=RELEASE_FIT_TOL_S)
+                if landing is not None:
+                    pend.release_confirmed = True
+
+    def _confirm_releases_after_end(self, t_abs_s: float) -> None:
+        """BUG-167: keep reading release evidence for the pending rows once
+        the attempt has ended. :meth:`_advance_release_evidence` stops with
+        the attempt, so a Throw dispatched before a LANE_REFUSED / fault end
+        but scheduled to release after it (the Hand held, nothing thrown)
+        never confirmed, yet its row still finalised and read the cup, which
+        still holds the previous ball, as a Catch. This only ever SETS
+        ``release_confirmed`` (never aborts, never drops): the verdict is in
+        :meth:`_finalise_outcome`."""
+        scratch: List[str] = []
+        for pend in self._pending_outcomes:
+            if not pend.release_confirmed:
+                self._look_for_release(pend, t_abs_s, scratch)
+
     def _advance_release_evidence(self, t_abs_s: float) -> List[str]:
         """Confirm every accepted release actually left the hand (PORT@R3,
         INVARIANTS.md § 8 ``ABORTED_NO_RELEASE``) -- called each tick from
@@ -6889,30 +7068,7 @@ class SkillExecutor:
         remaining = []
         for pend in self._pending_outcomes:
             if not pend.release_confirmed:
-                if self.observer is not None:
-                    ev = self.observer(pend.ball_id, t_abs_s)
-                    if (ev == bp.EVIDENCE_SEATED
-                            and t_abs_s <= pend.t_release_s
-                                       + RELEASE_SEAT_EPS_S):
-                        pend.seated_seen = True
-                    elif ev == bp.EVIDENCE_EMPTY:
-                        if t_abs_s < pend.t_release_s:
-                            pend.seated_seen = False
-                        elif pend.seated_seen:
-                            pend.release_confirmed = True
-                if (not pend.release_confirmed and self.tracker is not None
-                        and t_abs_s >= pend.t_release_s):
-                    landing = self.tracker(pend.ball_id)
-                    if (landing is not None
-                            and bool(getattr(landing, 'from_fit', False))):
-                        # The association gate subsumes the old
-                        # RELEASE_FIT_TOL_S check: after release, inside
-                        # the landing-time band, inside the identity bound.
-                        landing, _refusal = self._release_landing(
-                            pend, landing, lines,
-                            band_cap_s=RELEASE_FIT_TOL_S)
-                        if landing is not None:
-                            pend.release_confirmed = True
+                self._look_for_release(pend, t_abs_s, lines)
             if (not pend.release_confirmed
                     and t_abs_s >= pend.t_release_s + RELEASE_GRACE_S):
                 survivor = self._survivor_catch(pend.ball_id)
@@ -7513,6 +7669,16 @@ class SkillExecutor:
         memory.Experience`, or drop it — a blind flight teaches the memory
         nothing (plan § 2.5 step 6)."""
         u_apex = float(pend.u[2])
+        if (self.attempt_ended and self.observations is not None
+                and not pend.release_confirmed and pend.best_landing is None):
+            # BUG-167: the attempt ended before this Throw released and
+            # nothing shows it flew (no cup EMPTY after SEATED, no fitted
+            # landing): it never left the Hand. Not a Throw -- no report (so
+            # no Catch, no drop, no ledger row), no Memory row.
+            return ['%.3f OUTCOME %s: throw %d/%d never released (the '
+                    'attempt ended first) -- not counted, no row'
+                    % (finalise_at, ball_label(pend.ball_id), pend.throw_no,
+                       self.n_throws)]
         self._last_flight[pend.ball_id] = pend
         if pend.best_landing is None:
             if pend.rejected_reason:
@@ -7633,7 +7799,7 @@ class SkillExecutor:
                  % (pend.t_seat_s - float(pend.t_land_scheduled_s)))
         shadow = (' (Stop: landed on the held ball, by design; not counted)'
                   if pend.shadow_landing else '')
-        hop = ' (hop entry, no learner row)' if pend.entry_hop else ''
+        hop = ' (Holding start, no learner row)' if pend.entry_hop else ''
         if self._row_unverified(pend):
             caught = 'unverifiable'
             shadow = (' (the goal ended on a Stop; final Catch unverifiable, '
@@ -7709,7 +7875,11 @@ class SkillExecutor:
         to the cliff (it would be refused ``SPLICE_TOO_LATE`` and spend the catch's
         only re-aim).  After the snap band the raw path is unchanged.
 
-        Six fences, one physical fact each (the sixth, 2026-09-20: a refused
+        A seventh, 2026-11-29 (BUG-75): a SECOND re-aim with under
+        :data:`RESEND_SECOND_MIN_WINDOW_S` left after its splice is declined
+        before the solve (``SECOND-WINDOW``, non-terminal).
+
+        The six older fences, one physical fact each (the sixth, 2026-09-20: a refused
         re-solve ends re-aiming for that catch -- see the refused branch). Two are TIMING and unchanged
         since 2026-09-12: nothing is re-sent inside :attr:`catch_freeze_s` of
         touch-down (the hand is already decelerating into the ball and a
@@ -7808,6 +7978,17 @@ class SkillExecutor:
         if t_s >= float(clamped.t_land_abs_s) - CUP_CONTACT_WINDOW_LEAD_S:
             return clamp_lines + self._resend_declined(
                 t_abs_s, idx, 'CONTACT-WINDOW', moved_mm, moved_s, dir_xy)
+        # SECOND-WINDOW (non-terminal, BUG-75): a re-aim asked after one was
+        # already installed for this catch, with under
+        # RESEND_SECOND_MIN_WINDOW_S between its splice and the touch-down,
+        # was refused 228 times in 246 in the 2026-11 logs.  Decline it
+        # before the solve; the Hand stays on the installed re-aim, as it
+        # does after a refusal.  No cap count, no installer call.
+        if (self._resend_counts.get(idx, 0) >= 1
+                and float(clamped.t_land_abs_s) - t_s
+                < RESEND_SECOND_MIN_WINDOW_S - 1e-12):
+            return clamp_lines + self._resend_declined(
+                t_abs_s, idx, 'SECOND-WINDOW', moved_mm, moved_s, dir_xy)
         # PINNED-BUDGET (non-terminal): a SNAPPED re-send splices at the
         # release knot, so its solve budget is the time left to the cliff
         # (the last instant an install still beats the wire to that knot),

@@ -1,14 +1,14 @@
-# FW 54 bench B1 — flash the bridge, stall the Hand stream on the BENCH rig, read the verdict
+# FW 56 (the stall work, formerly called FW 54) bench B1 — flash the bridge, stall the Hand stream on the BENCH rig, read the verdict
 
-FW 54 / PROTOCOL 15: each 40 Hz Setpoint frame carries 7 Knots (25 ms apart), 4 committed, so the
+FW 56 / PROTOCOL 15: each 40 Hz Setpoint frame carries 7 Knots (25 ms apart), 4 committed, so the
 firmware rides through a late frame; a frame too late still stops the Hand, the firmware sends a
 STOP_EVENT and the stream forwarder (`stream_forwarder:=true`) holds the stopped group so the Hand
 MAX_DEVIATION guard (2.5 rev) cannot latch. Offline numbers (twin + host-compiled firmware): no STOP
 to a predicted 68 ms for any install timing, to 143 ms with the plan unchanged (first stops 98-100 ms
 changed, 144-146 ms unchanged), worst guard deviation 0.24 rev with the hold. **This sitting makes the
-bench confirm them before the robot flies FW 54.** Entry:
+bench confirm them before the robot flies FW 56.** Entry:
 `logbook/2026-11-29-fw54-deep-frames-stop-event-and-forwarder-hold.md`. The branch is held (main's host
-expects FW 53 / PROTOCOL 14, this branch's host FW 54 / 15): host and firmware change together.
+expects FW 55 / PROTOCOL 14 since 2026-12-03, this branch's host FW 56 / 15): host and firmware change together.
 
 **Standing rules.** One bridge board serves the bench AND the robot: the bench is the ONLY rig this
 sheet touches; never flash the bench-sysid firmware to the robot; the bench Hand has a SHORTER stroke
@@ -19,7 +19,7 @@ with this framing, that is load-bearing signal, say so.
 
 ## 0. Prerequisites (before anything is powered)
 
-1. `git status -sb` clean in the held branch's checkout (`offline/stall-fw54-int` or its merge).
+1. `git status -sb` clean in the held branch's checkout (`offline/stall-fw56-int`, the 2026-12-03 merge of `offline/stall-fw54-int` with main's FW 55, or a later merge).
 2. `python config/generate_config.py` with `frame_knots: 7` and `committed_knots: 4` in
    `config/hardware_config.yaml` (defaults are 3 / 3), regenerated files staged.
 3. `cd ros_ws && colcon build --packages-select jugglebot_interfaces jugglebot && source install/setup.zsh`
@@ -49,7 +49,7 @@ R1 table does not predict is a FAIL.
 | 1 | Find the TOP STOP: Hand de-energised, slide the carriage to the top stop by hand, read the encoder (`/robot_state` or the console `hand7` line). Record `T` rev. | Bench span shorter than the robot's 10.81 rev. Use `--top-stop T` everywhere below. |
 | 2 | `cd ~/Desktop/Jugglebot/ros_ws/src/jugglebot/Teensy_code_canbridge` (the held branch's checkout) | |
 | 3 | `pio run -e teensy41 -t upload` (bare, no compound line; the only USB Teensy is the bridge; NEVER the bench-sysid image) | Upload completes. |
-| 4 | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true stream_forwarder_fault_injection:=bench-only-i-understand bench_stream_probe:=true` (motor power OFF); `timeout 5 ros2 topic echo /link_status \| head -120` | `bridge_fw_version: 54 (proto 15)`, `BRIDGE_FW_CHECK: OK`, `rig_bench: 1`, `fwd_fault_injection: 1`, `fwd_event_socket: 1`, `fault_state` NONE. Fresh WARN `FAULT INJECTION ARMED` in the log. |
+| 4 | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true stream_forwarder_fault_injection:=bench-only-i-understand bench_stream_probe:=true` (motor power OFF); `timeout 5 ros2 topic echo /link_status \| head -120` | `bridge_fw_version: 56 (proto 15)`, `BRIDGE_FW_CHECK: OK`, `rig_bench: 1`, `fwd_fault_injection: 1`, `fwd_event_socket: 1`, `fault_state` NONE. Fresh WARN `FAULT INJECTION ARMED` in the log. |
 
 ## 3. Bench rows (motor power ON, `rig_bench: 1`, Hand homed by step 0)
 
@@ -90,8 +90,8 @@ any MAX_DEVIATION latch or `fault_state` != NONE; any Hand current above the cap
 the top stop `T` (the CSV `stop_final_p`; the probe aborts the run on it); a Hand that does not
 hold after a STOP_EVENT. A Hand fault does not clear its homed flag: re-home after any MISSING_ESTIMATE.
 
-**Rollback to FW 53 (main):** launch DOWN, then
+**Rollback to FW 55 (main):** launch DOWN, then
 `cd /home/jetson/Desktop/Jugglebot && git status -sb && git rev-parse --short HEAD` (main, clean), then
 `cd ros_ws/src/jugglebot/Teensy_code_canbridge`, then `pio run -e teensy41 -t upload` (bare). Main's host
-(`colcon build` there) expects FW 53 / PROTOCOL 14; the bench-held branch's host expects 54 / 15, so a
-mismatched pair is DARK (`link=NO_HEARTBEAT`, not a cable fault). Receipt: `bridge_fw_version: 53 (proto 14)`.
+(`colcon build` there) expects FW 55 / PROTOCOL 14; the bench-held branch's host expects 56 / 15, so a
+mismatched pair is DARK (`link=NO_HEARTBEAT`, not a cable fault). Receipt: `bridge_fw_version: 55 (proto 14)`.

@@ -1,4 +1,4 @@
-"""Host decode of the can-bridge STOP_EVENT (FW 54, U5; proposed I-FW-22).
+"""Host decode of the can-bridge STOP_EVENT (FW 56 (the stall work, formerly called FW 54), U5; proposed I-FW-22).
 
 The firmware sends one STOP_EVENT per lane-group edge (a STOP entry, the first
 refusal of a stop, a resume, the I-FW-20 tentative-refusal stop, the FW 52

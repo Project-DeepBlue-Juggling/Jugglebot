@@ -1,0 +1,313 @@
+closed:
+  at: 2026-11-30 22:03
+  items:
+  - BUG-122
+  - BUG-160
+  - BUG-163
+  - BUG-75
+  - BUG-78
+  - FEAT-27
+  - FEAT-69
+  - IDEA-12
+  - IDEA-16
+confirmed:
+  at: 2026-11-30 22:03
+  changed:
+  - FEAT-27
+  - FEAT-69
+derived:
+  9:
+    BUG-122:
+      by: sitting-debrief 2026-11-30
+      criterion: after the clear the robot enters Homing (not Idle) and `/robot_state`
+        shows `is_homed` false until that Homing finishes.
+      evidence: launch log 2026-11-30-19-41-31 line 718 homed flag cleared 19:43:44.8,
+        lines 765-769 FAULT, BOOT, HOMING with no IDLE between, line 788 seven axes
+        homed in 2.3 s; bag 2026-11-30_19-41-31 /robot_state is_homed False from 19:43:44.820
+        (93 ms after the fault) to 19:43:55.507. The same path repeated at the Stow
+        reboot (lines 979-1028).
+      verdict: pass
+  10:
+    FEAT-69:
+      by: sitting-debrief 2026-11-30
+      criterion: the cycle completes with `legs_held` none and `rig_bench` 0; every
+        Leg confirms Closed-loop in under 190 ms; every Leg rests above -0.11 rev;
+        `disarm_reason` reads 0 after an ordinary Idle; `/reboot_odrives` is refused
+        while posed and accepted at Stow.
+      evidence: 'Owner flipped the derived verdict to pass at the confirmation (the
+        owner accepts the 166 ms upper bound for the unmeasurable 190 ms clause).
+        Every clause but the 190 ms one is met: bag 2026-11-30_19-41-31 /link_status
+        legs_held none and rig_bench 0 in every sample; Legs rest at -0.0677 to -0.0996
+        rev; disarm_reason 0 throughout; launch log line 610 reboot_odrives REFUSED
+        at the Active pose, line 935 OK at Stow. The engage time cannot be measured:
+        no Closed-loop command timestamp in bag or log and heartbeats arrive every
+        99 ms; the only bound is 166 ms at most from the bridge''s activate log line.
+        Same gap as 2026-11-27.'
+      verdict: pass
+  19:
+    BUG-163:
+      by: sitting-debrief 2026-11-30
+      criterion: no planned Leg acceleration above 5200 mm/s^2 at any installed Catch
+        (read from the launch log) and no Leg base joint moves.
+      evidence: 'Log clause met: step 19 planned Leg acceleration at most 4758 mm/s^2
+        over 185 installed Catches (launch log 2026-11-30-19-47-17 line 5088); launch
+        3 at most 4815 mm/s^2; over-limit asks were refused, not installed. The joint
+        clause has no record for step 19, and in launch 3 Attempt 3 (same code, same
+        15 mm authority) the owner saw Leg 2 almost separate with planned acceleration
+        only 3 to 6 points above the other Attempts (Leg 2 peak 13.8 A). The 5200
+        bar does not separate that Attempt from the rest.'
+      verdict: inconclusive
+    BUG-78:
+      by: sitting-debrief 2026-11-30
+      criterion: 'no Leg base joint moves and no Attempt ends on a Leg guard latch;
+        the debrief reads the realized Leg acceleration per Catch (bar: no planned
+        Leg acceleration above 5200 mm/s^2 per installed Catch) and the Platform tilt
+        (none above 3.5 deg).'
+      evidence: 'launch log 2026-11-30-19-47-17 lines 1423-5117: no Guard latch in
+        the eight Attempts; 185 installed Catches, planned Leg acceleration at most
+        4758 mm/s^2 (91.5 % of 5200, line 5088). Two clauses cannot be judged: the
+        Platform tilt reads 10.7 to 10.9 deg in every Attempt because of the planned
+        10 deg receive hold, so the 3.5 deg bar fails by design, and no Base joint
+        observation was recorded for this step. Flown without BUG-160''s refit: 4
+        of 8 Attempts were lost to Ball 2''s Feed.'
+      verdict: inconclusive
+  20:
+    FEAT-27:
+      by: sitting-debrief 2026-11-30
+      criterion: the launch reads the plumb line within 0.5 mrad of the 2026-11-29
+        bag's (13.3, 19.0) mm/s^2 and the Tracker applies it after the accept call.
+        With the vector on, Catches are no worse than with it off and re-aims per
+        Catch are no higher.
+      evidence: 'Owner flipped the derived verdict to pass at the confirmation (the
+        owner treats the 0.03 mrad and 0.06 re-aim misses as noise). Launch 2 read
+        (7.2, 17.4), 0.64 mrad off, and the accepted (8.2, 17.8) is 0.53 mrad off,
+        against a 0.5 band (launch log 2026-11-30-19-47-17 lines 219, 362); the offline
+        tool on launch 1''s bag reads (6.8, 17.1), 0.69 mrad off. The Tracker applied
+        the vector at the accept (line 363). Vector on (step 19): 79 of 81 Catches,
+        1.04 installed re-aims per Catch. Vector off (step 20): 44 of 49, 0.98. Catches
+        are not worse with it on; re-aims are 0.06 higher. Both misses are marginal
+        and the arms are confounded (8 against 3 Attempts, Feed misses, one LANE_REFUSED).'
+      verdict: pass
+  23:
+    BUG-75:
+      by: sitting-debrief 2026-11-30
+      criterion: at least one `RESEND-SKIPPED SECOND-WINDOW` line, the probe's two
+        "declined by the fence" counts for the day are both 0 (or only asks within
+        1 ms of 0.200 s, the log's rounding), and no MISSED Catch follows a SECOND-WINDOW
+        line.
+      evidence: 'Clauses 1 and 2 met: 18 SECOND-WINDOW lines on launch 2; tools/probes/late_reaim/second_reaim_window.py
+        --since 2026-11-30 reports declined by the fence 0 installed, 0 refused. Clause
+        3 fails literally: 3 of the 18 fenced Catches were then missed (launch log
+        2026-11-30-19-47-17 lines 12442/12459, 13429/13464, 17370/17405). At step
+        23 Attempt 3 the missed Catch followed a Throw 176 mm off its landing, with
+        a fenced ask of 16.8 mm, so the fence did not cause it.'
+      verdict: fail
+  26:
+    IDEA-12:
+      by: sitting-debrief 2026-11-30
+      criterion: at 10 deg per Beat, one Attempt with 36 consecutive Catches (one
+        full turn of the pair) and no install refusal.
+      evidence: 'launch log 2026-11-30-19-47-17 lines 14210-15657: three Attempts
+        at 10 deg per Beat, 7 of 8 (MISSED_CATCH Ball 2), 9 of 9 and 21 of 21 (both
+        LANE_REFUSED after a Hand cover lapse; the last 2 and 3 counted Catches never
+        flew). Longest run about 18 Catches against 36. Five Catch re-aim installs
+        refused (lines 14432, 14500, 15277, 15429, 15450). At 5 deg per Beat the best
+        was 26 of 27; at 20 deg, 10 of 12.'
+      verdict: fail
+  29:
+    IDEA-16:
+      by: sitting-debrief 2026-11-30
+      criterion: 'the goal''s result line reads "human_catch result: C of 15 human
+        Throws caught" with C at least 10, and the debrief''s replay of the bag finds
+        no Catch planned on a phantom.'
+      evidence: 'launch log 2026-11-30-19-47-17 (lines 17779-19147 and the result
+        lines after each done line): goal 1 ''5 of 15 human Throws caught, 0 missed,
+        10 not confirmed'', goal 2 ''7 of 15 caught, 7 missed, 1 not confirmed'';
+        C is 5 and 7. Goal 1: 10 lobs refused SETTLE_SITE (landing 0.20 to 0.46 m
+        out, outside the 0.150 m box), all 5 aimed lobs Caught. Goal 2: 14 aimed,
+        7 Caught. No phantom: all 30 claimed lobs are real flights in bag 2026-11-30_19-47-17.'
+      verdict: fail
+  37:
+    BUG-160:
+      by: sitting-debrief 2026-11-30
+      criterion: median |dx| of Ball 2's Feed at the Catch plane, measured from the
+        bag against the schedule Site (not against the Cup, which follows the ball),
+        is 10 mm or less, and no more than 1 of 6 Attempts is lost to Ball 2's Feed.
+      evidence: 'bag 2026-11-30_20-26-48, aim correction off: Ball 2 Feed dx -11.2,
+        -11.7, -17.4, -27.2, -21.5, -23.9 mm, median |dx| 19.5 mm against 10; 0 of
+        6 Attempts lost to the Feed. With the old correction on (step 19, bag 2026-11-30_19-47-17):
+        median |dx| 38.1 mm and 4 of 8 Attempts lost to the Feed. The old table makes
+        the shortfall worse; without it the Feed is still about 20 mm short.'
+      verdict: fail
+schema: 2
+steps:
+  1:
+    comments: ''
+    saved_at: 2026-11-30 19:41
+    status: done
+  2:
+    comments: ''
+    saved_at: 2026-11-30 19:41
+    status: done
+  3:
+    comments: ''
+    saved_at: 2026-11-30 19:41
+    status: done
+  4:
+    comments: ''
+    saved_at: 2026-11-30 19:42
+    status: done
+  5:
+    comments: ''
+    saved_at: 2026-11-30 19:43
+    status: done
+  6:
+    comments: ''
+    saved_at: 2026-11-30 19:43
+    status: done
+  7:
+    comments: ''
+    saved_at: 2026-11-30 19:43
+    status: done
+  8:
+    comments: ''
+    saved_at: 2026-11-30 19:43
+    status: done
+  11:
+    comments: ''
+    saved_at: 2026-11-30 19:45
+    status: done
+  12:
+    comments: This was taking too long to run and I need to continue with the Sitting.
+      Run this as part of the debrief.
+    saved_at: 2026-11-30 19:46
+    status: skipped
+  13:
+    comments: ''
+    saved_at: 2026-11-30 19:48
+    status: done
+  14:
+    comments: ''
+    saved_at: 2026-11-30 19:48
+    status: done
+  15:
+    comments: ''
+    saved_at: 2026-11-30 19:48
+    status: done
+  16:
+    comments: ''
+    saved_at: 2026-11-30 19:51
+    status: done
+  17:
+    comments: ''
+    saved_at: 2026-11-30 19:51
+    status: done
+  18:
+    comments: ''
+    saved_at: 2026-11-30 19:51
+    status: done
+  19:
+    comments: 'Attempts: 1 - Beautiful 2 - Ball2 collided with the Platform, messing
+      up its catch (and throw) 3 - Same as attempt 2 4 - Ended with a mid-air collision
+      5 - Same as attempt 2 6 - Same as attempt 2 7 - Really clean. Very nice Ball2
+      feed 8 - Clean finish'
+    saved_at: 2026-11-30 19:59
+    status: done
+  21:
+    comments: ''
+    saved_at: 2026-11-30 20:03
+    status: done
+  22:
+    comments: 'Ran a normal columns as well, just as a comparison. Went quite well!
+      For the turned columns, I ran five Attempts: 1 - I think this was a ball-ball
+      collision 2 - Collision with the top of the Platform 3 - Same as 2 4 - Ball-ball
+      collision 5 - Same as 2 Most Ball1 feeds were really smooth.'
+    saved_at: 2026-11-30 20:08
+    status: done
+  24:
+    comments: ''
+    saved_at: 2026-11-30 20:11
+    status: done
+  25:
+    comments: 'Attempts: 1 - Went really well! Ball-ball collision ended the attempt
+      2 - Decent. Mis-catch ended the attempt'
+    saved_at: 2026-11-30 20:14
+    status: done
+  27:
+    comments: 'Attempts: 1 - Went quite well! Ball-ball ended the attempt 2 - Bit
+      messy. Not exactly sure what ended it. 3 - Ball-ball collision.'
+    saved_at: 2026-11-30 20:21
+    status: done
+  28:
+    comments: ''
+    saved_at: 2026-11-30 20:21
+    status: done
+  30:
+    comments: ''
+    saved_at: 2026-11-30 20:26
+    status: done
+  31:
+    comments: ''
+    saved_at: 2026-11-30 20:26
+    status: done
+  32:
+    comments: ''
+    saved_at: 2026-11-30 20:27
+    status: done
+  33:
+    comments: ''
+    saved_at: 2026-11-30 20:27
+    status: done
+  34:
+    comments: ''
+    saved_at: 2026-11-30 20:27
+    status: done
+  35:
+    comments: ''
+    saved_at: 2026-11-30 20:28
+    status: done
+  36:
+    comments: ''
+    saved_at: 2026-11-30 20:28
+    status: done
+  38:
+    comments: ''
+    saved_at: 2026-11-30 20:34
+    status: done
+verdicts:
+  9:
+    BUG-122:
+      notes: As expected! 'Clear Errors' wasn't necessary; they auto-cleared with
+        the re-homing
+      saved_at: 2026-11-30 19:44
+  10:
+    FEAT-69:
+      notes: ODrives rebooted as expected!
+      saved_at: 2026-11-30 19:45
+  20:
+    FEAT-27:
+      notes: Observationally, this is definitely quite a bit worse than the Step 19
+        Attempts. Seemed much more aggressive and jerky, and the catches seemed less
+        smooth.
+      saved_at: 2026-11-30 20:02
+  23:
+    BUG-75:
+      notes: 1 - Ball-ball collision and a ball jammed under the hand 2 - Seemed a
+        little wobbly, Ended by a messy (uncatchable) throw 3 - Ball-ball collision
+      saved_at: 2026-11-30 20:11
+  26:
+    IDEA-12:
+      notes: 'Attempts: 1 - Ball-ball collision ended it pretty quickly 2 - LANE_REFUSED
+        3 - MAX_DEVIATION then LANE_REFUSED'
+      saved_at: 2026-11-30 20:17
+  29:
+    IDEA-16:
+      notes: Started around 20:21. Went quite well! When the Platform starts tilting
+        to receive the balls, this will be really good!
+      saved_at: 2026-11-30 20:26
+  37:
+    BUG-160:
+      notes: 'Attempts: 1 - ended quickly with NO_ADMISSIBLE_COMMAND 2 - Clean completion
+        3 - Made it through to completion, but Leg2 almost separated a few times 4
+        - Clean completion 5 - Same as attempt 1 6 - Clean completion'
+      saved_at: 2026-11-30 20:34

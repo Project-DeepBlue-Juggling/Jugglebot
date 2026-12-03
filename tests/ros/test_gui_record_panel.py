@@ -241,7 +241,8 @@ def test_index_mounts_the_panel_as_the_command_banners_left_end():
     assert overlay < panel < buttons < html.index('<div id="replay-lobby"')
     # nothing but comments/whitespace between the overlay's open tag and the panel: it is the first child
     assert re.sub(r"<!--.*?-->", "", html[overlay + len('<div id="command-overlay">'):panel], flags=re.S).strip() == ""
-    for el_id in ("camera-rec-btn", "camera-rec-dot", "camera-rec-elapsed", "camera-rec-warn", "camera-rec-status"):
+    for el_id in ("camera-rec-btn", "camera-rec-dot", "camera-rec-elapsed", "camera-rec-warn", "camera-rec-status",
+                  "camera-auto-label", "camera-auto-toggle"):
         assert 'id="%s"' % el_id in html, el_id
     assert re.search(r'<button class="cmd-btn[^"]*" id="camera-rec-btn"', html)
     # commands.js fills the group (the overlay is only its fallback for the node harness)
@@ -276,3 +277,43 @@ def test_panel_and_buttons_hide_in_replay_and_while_disconnected():
     lobby = _src("js/replay/ui/lobby.js")
     assert "overlay.classList.toggle('replay-lobby-on', showLobby)" in lobby
     assert "overlay.classList.toggle('replay-active', active)" in lobby
+
+
+# ── Record each Attempt (2026-12-01) ─────────────────────────────────────────
+
+@needs_node
+def test_auto_toggle_core(out):
+    a = out["auto"]
+    assert a["reduce"]["enabled"] is True and a["reduce"]["state"] == "ACTIVE" and a["reduce"]["attempt"] == "columns"
+    v = a["view"]
+    assert v["on"]["checked"] is True and v["on"]["enabled"] is True and "columns" in v["on"]["title"]
+    assert "2.0 s" in v["on"]["title"]
+    assert v["off"]["checked"] is False and v["off"]["enabled"] is True
+    for k in ("stale", "none", "ros_down", "fenced"):      # only a fresh node report sets the box
+        assert v[k]["checked"] is False and v[k]["enabled"] is False, k
+    assert v["pending"]["checked"] is True and v["pending"]["enabled"] is False
+    assert v["warned"]["warning"] == "check the GPI is EDGE" and v["warned"]["title"] == "check the GPI is EDGE"
+    assert a["warnings_with_auto"] == ["check the GPI is EDGE"]
+
+
+@needs_node
+def test_auto_toggle_glue_shows_the_nodes_truth(out):
+    a = out["auto"]
+    assert a["glue_off"]["checked"] is False and a["glue_off"]["disabled"] is False
+    assert a["glue_pending"]["disabled"] is True
+    assert a["glue_call"] == [{"name": "camera/auto_record_attempts", "type": "std_srvs/srv/SetBool",
+                               "req": {"data": True}}]
+    assert a["glue_before_echo"]["checked"] is False
+    assert a["glue_on"]["checked"] is True
+    w = a["glue_warned"]
+    assert w["checked"] is False and w["warnCls"] is True and "EDGE" in w["title"]
+    assert w["glyphHidden"] is False and "EDGE" in w["glyphTitle"]
+    assert a["glue_blank"]["checked"] is False and a["glue_blank"]["disabled"] is True
+    assert a["fenced_calls"] == 0 and a["glue_fenced"]["disabled"] is True
+
+
+def test_main_subscribes_the_auto_record_status():
+    main = _src("js/main.js")
+    assert ("ros.subscribe('camera/auto_record', 'diagnostic_msgs/msg/DiagnosticStatus', "
+            "cameraPanelOnAutoStatus, 0);") in main
+    assert "'camera/auto_record'" in main.split("GUI_SUBSCRIBED_TOPICS", 1)[1]

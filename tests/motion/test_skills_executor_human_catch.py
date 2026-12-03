@@ -197,7 +197,7 @@ def _all_other_compiles():
                  if p == sc.COLUMNS_ROTATING else {})
         out.append((p, nm.compile_schedule(
             nm.NominationConfig(p, 0.9, 100.0, 0.27, **extra))))
-    out.append(('columns hop entry', nm.compile_schedule(
+    out.append(('columns Holding start', nm.compile_schedule(
         nm.NominationConfig('columns', 0.9, 100.0, 0.27, entry='hop'))))
     site = st.columns_sites(150.0)[0]
     one = sc.OneBallPattern(sites=(site,), apex_m=1.0, dwell_s=0.27,
@@ -345,3 +345,27 @@ def test_the_human_flag_follows_the_pattern_not_the_prior():
     (pend,) = x._pending_catches
     assert pend.is_human is True and pend.is_feed is False
     assert pend.target_xy_mm is None         # no Ball Butler aim to score
+
+
+# ── I-PLAN-9 with a held-attitude human CATCH (FEAT-74 P4) ───────────────────
+def test_a_held_catch_with_no_level_rest_after_it_says_the_decay_no_ops():
+    """`_plan_closing` cannot level a ``fixed_tilt`` CATCH whose Schedule
+    holds no level REST after it (a human_catch per-Throw Schedule holds one
+    skill): it plans nothing, as before, and now says so once. The level
+    CATCH says nothing (no Tilt to leave)."""
+    tilt = (0.05, -0.03)
+    for fixed, said in ((tilt, 1), (None, 0)):
+        sch = sc.compile_human_catch(_landing_mm(), ARRIVAL_VEL,
+                                     T_NOW + LEAD_S, T_NOW, LOOKAHEAD_S,
+                                     fixed_tilt=fixed)
+        x, inst = _executor(sch, _live(0))
+        _run(x, sch.skills[0].dispatch_s(), sch.skills[0].dispatch_s() + 0.05)
+        assert len(inst.calls) == 1
+        x.attempt_ended, x.end_code = True, 'STOPPED'
+        _run(x, T_NOW + LEAD_S, T_NOW + LEAD_S + 1.5)
+        assert x.closing_due_s() is None and len(inst.calls) == 1
+        notes = [t for _s, t in x.notices if 'no closing decay' in t]
+        assert len(notes) == said
+        if said:
+            assert 'tilted 3.3 deg (skill 0 CATCH)' in notes[0]
+            assert notes[0].startswith('END STOPPED')

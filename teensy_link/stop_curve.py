@@ -1,6 +1,6 @@
 """The can-bridge scheduler's stop-curve and resume-test math: the ONE Python implementation.
 
-The scheduled lanes of ``leg_interp.cpp`` (FW 22 onward, FW 54 deep frames) stop a lane group on
+The scheduled lanes of ``leg_interp.cpp`` (FW 22 onward, FW 56 (the stall work, formerly called FW 54) deep frames) stop a lane group on
 a C2 quintic (:func:`stop_eval`, duration by :func:`stop_duration`) or, for the Hand moving up
 fast, on the C1 stop (:func:`hand_c1_stop_eval`), and accept a frame out of a stop only when it
 passes the RESUME tolerances (:func:`resume_ok`).  Two consumers need that math bit for bit:
@@ -118,7 +118,7 @@ _SEG32 = _f32(SEGMENT_T_S)
 
 
 def play_eval_n(t0_us, P, V, nk, i, s_max, now_us):
-    """FW 54: an nk-knot frame's (nk-1)T cover at ``now_us`` for axis ``i``.  Span k
+    """FW 56: an nk-knot frame's (nk-1)T cover at ``now_us`` for axis ``i``.  Span k
     is Hermite(P[k],V[k],P[k+1],V[k+1]) over [kT,(k+1)T); only the LAST span
     continues into the grace (s capped at ``s_max``).  leg_interp.cpp play_eval."""
     t = (now_us - t0_us) * 1e-6

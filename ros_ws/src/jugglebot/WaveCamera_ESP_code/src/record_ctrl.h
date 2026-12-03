@@ -16,7 +16,7 @@
 
 namespace record_ctrl {
 
-void begin();  // sets level mode; CAN owns GPI2 from boot
+void begin();  // sets edge mode (s5.6); CAN owns GPI2 from boot
 void poll(int64_t now_us);
 
 void on_edge(const EdgeEvent& ev);   // GPIO26 and GPIO27 edges

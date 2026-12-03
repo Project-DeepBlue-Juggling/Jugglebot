@@ -60,7 +60,7 @@ const Command COMMANDS[] = {
     {"ctl console|can", "hand GPI2 to the console (only from IDLE; rec/lat then work) or back to CAN"},
     {"events on|off", "print every CAN frame sent/received as hex (CAN lines; t_us = rx stamp / tx attempt)"},
     {"sim intent on|off", "BENCH ONLY: inject a local 5 Hz desired=1 intent (needs arm); off = intent stops"},
-    {"rec mode edge|level", "declare the camera's GPI mode (level at boot); rec/lat need `ctl console` first"},
+    {"rec mode edge|level", "declare the camera's GPI mode (edge at boot, the camera's default); rec/lat need `ctl console` first"},
     {"rec toggle", "edge mode: 20 ms low pulse on GPI2; >= 500 ms high enforced (stretched)"},
     {"rec start|stop", "level mode: hold GPI2 low / release; >= 500 ms per state (stretched)"},
     {"rec assume idle|recording", "resync the firmware's guess of the camera's record state"},

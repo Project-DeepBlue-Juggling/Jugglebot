@@ -163,6 +163,7 @@ namespace JBOp {
   constexpr float TARGET_REACHED_POS_TOL_REV = 0.01f;
   constexpr float TARGET_REACHED_VEL_TOL_RPS = 0.1f;
   constexpr float GENTLE_MOVE_VEL_LIMIT_RPS = 2.5f;
+  constexpr float STOW_LEG_CURR_LIMIT_A = 8.0f;
   constexpr float ENCODER_SEARCH_TIMEOUT_S = 3.0f;
   constexpr float GENTLE_MOVE_TIMEOUT_S = 10.0f;
   constexpr float SHUTDOWN_STOW_TIMEOUT_S = 15.0f;
@@ -178,7 +179,7 @@ namespace JBOp {
 
 namespace TrajOp {
   constexpr float LEG_VEL_LIMIT_MMPS = 600.0f;
-  constexpr float LEG_ACC_LIMIT_MMPS2 = 8000.0f;
+  constexpr float LEG_ACC_LIMIT_MMPS2 = 5200.0f;
   constexpr float LEG_JERK_LIMIT_MMPS3 = 200000.0f;
   constexpr float LEG_VEL_CEILING_MMPS = 5000.0f;
   constexpr float LEG_ACC_CEILING_MMPS2 = 10000.0f;
@@ -332,6 +333,7 @@ namespace Tracking {
   constexpr float HUMAN_THROW_EXCLUSION_X_MAX_MM = -690.0f;
   constexpr float HUMAN_THROW_EXCLUSION_Z_MIN_MM = 1625.0f;
   constexpr float HUMAN_THROW_EXCLUSION_Z_MAX_MM = 1901.0f;
+  constexpr float HUMAN_THROW_MIN_START_Z_MM = 150.0f;
   constexpr uint32_t FLIGHT_FIT_MIN_SAMPLES = 12u;
   constexpr float FLIGHT_FIT_RESIDUAL_MM = 12.0f;
   constexpr float FLIGHT_FIT_FREEZE_ABOVE_PLANE_MM = 250.0f;

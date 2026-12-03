@@ -171,7 +171,7 @@ def cover_end_stop(opt, sp1, args):
 
 
 def tentative_stop(sc, P0, V0, P1, V1, s):
-    """FW 54 I-FW-20 tentative-refusal stop (leg_interp.cpp sched_apply + the audit fix 1 rule) for
+    """FW 56 (the stall work, formerly called FW 54) I-FW-20 tentative-refusal stop (leg_interp.cpp sched_apply + the audit fix 1 rule) for
     the Hand playing the span (P0, V0)->(P1, V1) as its frame's LAST span, refused at span phase s
     (s >= 1: the grace, the continued cubic).  Past the C1 decision (s >= HAND_C1_S): the stop
     exhaustion takes (C1 at exactly the decision instant if fast up there, else C2 from the refusing
@@ -256,7 +256,7 @@ def main():
                          'cover end before the fast-up check and the stop (FW 37: 6)')
     ap.add_argument('apex', nargs='*', type=float, default=[0.95, 1.05, 1.2, 1.42])
     ap.add_argument('--tentative', action='store_true',
-                    help='FW 54 I-FW-20 tentative-refusal stops sampled at 1 ms across every span '
+                    help='FW 56 I-FW-20 tentative-refusal stops sampled at 1 ms across every span '
                          'and grace of the stroke (exact firmware curves; ignores --option)')
     args = ap.parse_args()
     if args.tentative:

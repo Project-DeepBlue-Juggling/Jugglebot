@@ -51,7 +51,7 @@ using namespace arduino;
 #include "version_check.h"       // Get_Version sweep + version cache
 #include "gpio_poll.h"           // hand ball-present sensor poll (hand ODrive G02)
 #include "profiling.h"           // Profiling/instrumentation
-#include "stop_event_tx.h"       // FW 54 STOP_EVENT sender (I-FW-22, proposed)
+#include "stop_event_tx.h"       // FW 56 (the stall work, formerly called FW 54) STOP_EVENT sender (I-FW-22, proposed)
 
 using namespace CanBridge;
 
@@ -254,7 +254,7 @@ static void send_heartbeat_t2j() {
 //  TASKS
 // ─────────────────────────────────────────────────────────────────────────────
 
-// FW 54 (U5, I-FW-22 proposed): the STOP_EVENT sender. task_net owns it alone.
+// FW 56 (U5, I-FW-22 proposed): the STOP_EVENT sender. task_net owns it alone.
 static StopEventTx s_stop_ev_tx;
 static bool stop_event_send(JbUdp::StopEventPayload* p) {
   uint16_t ports[2];
@@ -269,7 +269,7 @@ static bool stop_event_send(JbUdp::StopEventPayload* p) {
 static void task_net(void*) {
   TickType_t last = xTaskGetTickCount();
   for (;;) {
-    // FW 54: edges FIRST, so an edge the ISR took since the last pass leaves
+    // FW 56: edges FIRST, so an edge the ISR took since the last pass leaves
     // within one 1 ms period (and its repeats at +2 / +5 ms) ahead of any RX work.
     s_stop_ev_tx.service(micros64(), interp_stop_event_pop, stop_event_send);
     udp_link_service();
@@ -466,7 +466,7 @@ static void task_diag(void*) {
       }
       const UdpStats s = udp_link_stats();
       uint16_t gp[2]; uint32_t gg[2];
-      udp_dn_seq_ports(gp, gg);   // FW 54: the split per source port (a racy read of u16/u32 words: console only)
+      udp_dn_seq_ports(gp, gg);   // FW 56: the split per source port (a racy read of u16/u32 words: console only)
       // Appended after heap= so the existing parsers (canhub_tier2_hw_validation.py) still match.
       Serial.printf("[diag] link=%u fault=%u rx=%lu tx=%lu crc_err=%lu seq_gaps=%lu drain_cap=%lu synced=%d heap=%u seq_ports=%u:%lu,%u:%lu stop_ev_ovf=%lu\n",
                     link_state(), fault_state(), (unsigned long)s.rx_frames,

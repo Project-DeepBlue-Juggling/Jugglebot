@@ -38,7 +38,7 @@ Behaviour
   the safe state; no other is invented here).
 * Parent death -> exit (PR_SET_PDEATHSIG + EOF on the control socket).
 
-FW 54 hold (U7, I-STREAM-2 proposed; the rules are :mod:`teensy_link.stream_hold`'s docstring)
+FW 56 (the stall work, formerly called FW 54) hold (U7, I-STREAM-2 proposed; the rules are :mod:`teensy_link.stream_hold`'s docstring)
 ---------------------------------------------------------------------------------------------
 * A UDP socket bound to the can-bridge's PORT_EVENT (``--event-port``; 0 = none) is polled with
   the SUB.  **R1:** on every wake the event socket is drained completely and every STOP_EVENT
@@ -254,7 +254,7 @@ class StreamForwarder:
         self._poller = zmq.Poller()
         self._poller.register(self._sub, zmq.POLLIN)
         self._poller.register(self._ctl.fileno(), zmq.POLLIN)
-        # FW 54: the firmware event socket (PORT_EVENT), polled with the SUB (R1: read first).
+        # FW 56: the firmware event socket (PORT_EVENT), polled with the SUB (R1: read first).
         self._ev: Optional[socket.socket] = None
         self.event_bind_error: Optional[str] = None
         if event_addr is not None:
@@ -678,7 +678,7 @@ class ForwarderProcess:
             argv += ['--stall-file', stall_file]
         if not pdeathsig:
             argv.append('--no-pdeathsig')
-        if event_addr is not None:          # the FW 54 event socket (PORT_EVENT) the child binds
+        if event_addr is not None:          # the FW 56 event socket (PORT_EVENT) the child binds
             argv += ['--event-host', str(event_addr[0]), '--event-port', str(int(event_addr[1]))]
         self.argv = list(argv) + list(extra_args)
         argv += list(extra_args)

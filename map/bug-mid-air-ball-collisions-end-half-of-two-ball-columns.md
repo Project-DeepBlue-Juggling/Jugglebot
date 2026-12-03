@@ -4,7 +4,7 @@ kind: bug
 title: 'Mid-air ball collisions end half of two-ball Columns Attempts at Apex 1.00: closest approach about 70 mm at Sep. 100, 125 and 135'
 status: in_progress
 created: '2026-11-06'
-updated: '2026-11-28T14:24:33Z'
+updated: '2026-12-03T02:31:39Z'
 owners: []
 priority: medium
 effort: l
@@ -20,10 +20,12 @@ links:
 - logbook/2026-11-06-sitting-debrief-3.md
 - logbook/2026-11-18-sitting-debrief.md
 - logbook/2026-11-20-sitting-debrief.md
+- logbook/2026-11-30-sitting-debrief.md
+- logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-11-26'
-night_skip_note: 'Position-fit read 2026-11-25: 2 confirmed contacts in 195 events; next data comes from a Columns Sitting.'
+night_skip_on: '2026-12-03'
+night_skip_note: 'Re-read after the 2026-12-02 Sitting: closest approach needs flight with tracking that resolves both Balls.'
 ---
 
 At the Sitting of 2026-11-06 four of eight two-ball Columns Attempts (Apex 1.00, Dwell 0.27) ended on a mid-air collision between the two balls; a fifth early end is unclassified. Collisions are now the main Attempt killer for Columns.
@@ -49,3 +51,18 @@ At the Sitting of 2026-11-06 four of eight two-ball Columns Attempts (Apex 1.00,
 - 2026-11-20: Sitting of 2026-11-20: closest pair distance 74-78 mm (one Ball diameter) in 6 of 18 Columns Attempts, 1.15-1.25 s before a lost landing in 3, but Kalman-velocity kinks only 17-77 mm/s; a graze is possible, not shown. The position-fit kink read was not run.
 - 2026-11-25: position-fit kink read, 5 bags, 195 pair events within 110 mm: 2 confirmed contacts (2026-11-20 13-48-32 Attempt 1, 74 mm, 174 and 281 mm/s; 2026-11-18 highlow Attempt 8, 75 mm) and 1 probable; noise floor 71 mm/s; 114 events unreadable. The Mocap marker sits about 30 mm off the ball centre, so clearances carry that error. Collisions stay a minor Attempt killer.
 - 2026-11-29: 2026-11-28 evening: five mid-air collisions in 16 Columns Attempts (step 7 Attempt 5; step 9 Attempts 2, 3, 4, 8), cause undetermined. The Feed trim is ruled out for the Feed's own flight window: the closest marker pair was 102 mm or more in all 16 Attempts
+- 2026-11-30: Sitting of 2026-11-30: 5 collision candidates among 22 missed-Catch ends in launch 2 (marker pair within 71 to 78 mm for 7 to 14 frames), 1 probable (step 19 Attempt 4, also the owner's call). The kink read was not run on them.
+- 2026-12-02: Sitting of 2026-12-01 (flown 2026-12-02): the owner saw 4 mid-air collisions in 36 Attempts (about 1.0 per 100 Throws, the same rate as before). The /balls topic could not give the closest approach (ghost tracks at Hand height, the two tracks rarely in one message); separating a collision from a wild Throw needs the Mocap-rate tracks.
+- 2026-12-03: Bag analysis 2026-12-03 (Sitting of 2026-12-02): contacts happen where the rising ball passes the falling one, about 0.35 m below the Apex, when their sideways distance is 74 mm or less. The pass separation has a core sd of 21 to 22 mm per axis. About two thirds of its variance is the falling ball's launch velocity error (27 mm/s sd, white).
+- 2026-12-03: Same analysis: about 40 % of that launch error follows the Platform's measured velocity at release; a third or more of the pass variance is the rising ball's release offset (the Hand releases from where it caught). Core contact rate per pass: 0.53 % at Sep. 125, 0.13 % at 135, 0.009 % at 150. A different Apex for Ball 2 cannot remove the pass. Sitting section added: try Sep. 150.
+
+## Sitting
+
+- setup: level, armed, bb-fed
+- why: The bag analysis of 2026-12-02 puts the contact rate per pass at 0.53 % at Sep. 125 and 0.009 % at Sep. 150, from the measured scatter. The scatter may grow at 150 because the Platform travels further, so only flying it shows what the wider Separation buys.
+- do:
+  - Rehearse first, with the launch up and levelled: `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'columns,apex_m=0.95,separation_mm=150,dwell_s=0.27'}"`. It must answer accepted; if it does not, write down every refusal it lists and skip the flight.
+  - Fly fed two-ball Columns with Sep. 150, Apex 0.95, Dwell 0.27, Throws 21, for at least 10 Attempts, after the Sitting's Attempts at Sep. 125.
+- pass: a data row. The debrief compares completed Attempts and mid-air contacts per pass between Sep. 125 and Sep. 150, and reads the Leg accelerations and any LIMIT refusals at 150.
+- record: per Attempt, caught of thrown and whether you saw a mid-air contact; anything heard or seen at the Leg Base joints.
+- minutes: 15

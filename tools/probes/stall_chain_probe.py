@@ -7,7 +7,7 @@ runs out of cover (50 ms + 20 ms grace; a C1 stop at 64 ms when the Hand moves u
 Hand MAX_DEVIATION guard (2.5 rev) reads the newest REFUSED frame's u0 against the held encoder -> the
 10 Hz fault task latches an E-STOP.  No host hold lands within ~60-100 ms of the STOP = a lost Attempt.
 
-FW 54 (PROTOCOL 15): a frame carries N = `nk` (3..7) Knots 25 ms apart, the first C = `ck` committed;
+FW 56 (the stall work, formerly called FW 54) (PROTOCOL 15): a frame carries N = `nk` (3..7) Knots 25 ms apart, the first C = `ck` committed;
 exhaustion is (N-1)T + grace, a successor inside (C-1)T + grace of the playing frame's stamp is
 promoted as before, one past it must pass the RESUME tolerances or the Hand stops at once (an
 "immediate" stop, Result.immediate).  N/C default to 3/3, which is FW 53's behaviour bit for bit.
@@ -18,7 +18,7 @@ first C Knots seen at the install are immutable; frames already stamped keep the
 Two back ends replay the SAME event schedule (build_events) and report the same fields (`Result`):
 
   * run_twin   - the Python twin (tools/probes/teensy_link_profiling/hermite_xref/teensy_interp.py),
-                 which since FW 54 carries the 10 Hz fault-task latch (`fault_task_step`) and the 30 ms
+                 which since FW 56 carries the 10 Hz fault-task latch (`fault_task_step`) and the 30 ms
                  encoder-freshness gate (HAND_DEV_FRESH_S) itself;
   * run_native - the REAL leg_interp.cpp + fault_machine.cpp host-compiled behind the fake HAL
                  (tests/firmware/native/stall_chain.cpp, built by tests/firmware/native/build.py) on one
@@ -333,7 +333,7 @@ def run(j: int, delay_ms: float, lead: int = 0, off_us: int = 0, drain: str = "n
 # ── closed loop: the forwarder's hold logic (teensy_link.stream_hold, U7 / I-STREAM-2) vs the twin ──
 # The forwarder receives emitter frame k at its stamp + FWD_RX_US (lead 0) and its sends reach the lane
 # LINK_US later, so a frame on time reaches the lane at stamp + L0, as above.  The twin's lane-group
-# edges become STOP_EVENT records (the FW 54 net task's edge detector) delivered EV_US after the ISR
+# edges become STOP_EVENT records (the FW 56 net task's edge detector) delivered EV_US after the ISR
 # tick, with copies at +2 and +5 ms (all three dropped when `lose_events`).
 FWD_RX_US = 1_000
 LINK_US = 1_000
@@ -375,7 +375,7 @@ def _sp_from_frame(stamp, P, V, nk, ck):
 
 
 class _EdgeDetector:
-    """The FW 54 net task's per-group edge detector, on the twin's lane state after each tick."""
+    """The FW 56 net task's per-group edge detector, on the twin's lane state after each tick."""
 
     def __init__(self, it):
         self.it = it

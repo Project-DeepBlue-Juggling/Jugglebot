@@ -90,7 +90,7 @@ from teensy_link.stop_curve import (  # noqa: E402,F401
     SCHED_STOP_BISECT_ITERS, SCHED_STOP_REL_EPS,
     span_eval, _f32, _SEG32, play_eval_n, stop_peaks, stop_feasible, stop_duration, stop_eval,
     hand_c1_stop_eval, hand_c1_stop_duration)
-import struct        # float32 rounding of the span test (FW 54 play_eval_n)
+import struct        # float32 rounding of the span test (FW 56 (the stall work, formerly called FW 54) play_eval_n)
 
 NUM_LEGS = 6
 NUM_AXES = 7
@@ -156,13 +156,13 @@ SCHED_EXHAUST_HAND_US = SCHED_COVER_US + SCHED_GRACE_HAND_US   # 70 ms
 SCHED_S_MAX_LEG = 1.0 + SCHED_GRACE_LEG_S / SEGMENT_T_S
 SCHED_S_MAX_HAND = 1.0 + SCHED_GRACE_HAND_S / SEGMENT_T_S
 HAND_C1_DECIDE_US = SCHED_COVER_US + HAND_C1_STOP_GRACE_US
-# FW 54 (PROTOCOL 15): a Setpoint frame carries frame_knots = N in [3, 7] Knots, the
+# FW 56 (PROTOCOL 15): a Setpoint frame carries frame_knots = N in [3, 7] Knots, the
 # first committed_knots = C in [2, N] committed (canbridge_config.h SCHED_*_FRAME_KNOTS).
 # The *_US constants above are the 3-knot (FW 53) values; the nk-parameterised
 # functions below shift them by (nk-3) spans and read these module constants, so a
 # test that patches a 3-knot constant still moves every 3-knot instant.
 SCHED_MIN_COMMITTED_KNOTS = 2
-# FW 54 audit fix 3 (canbridge_config.h SCHED_COMMITTED_KNOTS_ACCEPT_MAX): a frame whose committed
+# FW 56 audit fix 3 (canbridge_config.h SCHED_COMMITTED_KNOTS_ACCEPT_MAX): a frame whose committed
 # count exceeds this is dropped whole at ingest (C bounds the untested-promotion window).
 SCHED_COMMITTED_KNOTS_ACCEPT_MAX = 4
 # FW 27 HAND_DEV_FRESH_US: an exceed tick counts toward the MAX_DEVIATION latch only on an
@@ -189,7 +189,7 @@ LEGACY_REC_MAX_AGE_US = 4 * 2000
 
 def sched_exhaust_us(first_or_axis, nk=SCHED_MIN_FRAME_KNOTS):
     """The group's cover + grace (leg_interp.cpp sched_exhaust_us): the Hand group
-    owns HAND_AXIS and up.  FW 54: the playing frame's own cover, (nk-1)T + grace."""
+    owns HAND_AXIS and up.  FW 56: the playing frame's own cover, (nk-1)T + grace."""
     base = SCHED_EXHAUST_HAND_US if first_or_axis >= HAND_AXIS else SCHED_EXHAUST_LEG_US
     return base + (nk - SCHED_MIN_FRAME_KNOTS) * SCHED_SEG_US
 
@@ -200,7 +200,7 @@ def sched_cover_us(nk=SCHED_MIN_FRAME_KNOTS):
 
 
 def sched_committed_end_us(first_or_axis, ck):
-    """FW 54 (I-FW-20): the end of the committed region plus the group's grace,
+    """FW 56 (I-FW-20): the end of the committed region plus the group's grace,
     (ck-1)T + grace (leg_interp.cpp sched_committed_end_us)."""
     base = SCHED_GRACE_HAND_US if first_or_axis >= HAND_AXIS else SCHED_GRACE_LEG_US
     return (ck - 1) * SCHED_SEG_US + base
@@ -253,7 +253,7 @@ class SchedGroup:
         self.stop_D = 0.0
         self.c1_stop = False                 # FW 37 hand C1 stop (BUG-55)
         z = [0.0] * NUM_AXES
-        # the playing frame's knots (FW 54: up to 7; knot k of axis i is P[k][i] / V[k][i])
+        # the playing frame's knots (FW 56: up to 7; knot k of axis i is P[k][i] / V[k][i])
         self.P = [list(z) for _ in range(SCHED_MAX_FRAME_KNOTS)]
         self.V = [list(z) for _ in range(SCHED_MAX_FRAME_KNOTS)]
         self.nk = SCHED_MIN_FRAME_KNOTS      # the playing frame's frame_knots / committed_knots
@@ -262,8 +262,8 @@ class SchedGroup:
         self.hand_ff_gain = 0.0
         self.dp_max = self.dv_max = self.da_max = 0.0
         self.promo_over = 0
-        self.promo_step = 0                  # FW 54 (F2): PLAY promotions accepted beyond the RESUME tolerances
-        self.tent_refused = 0                # FW 54 (I-FW-20): refused in the tentative region
+        self.promo_step = 0                  # FW 56 (F2): PLAY promotions accepted beyond the RESUME tolerances
+        self.tent_refused = 0                # FW 56 (I-FW-20): refused in the tentative region
 
 
 class TeensyLegInterp:
@@ -386,8 +386,8 @@ class TeensyLegInterp:
         self.sched_stale = self.sched_stops = self.sched_stop_capped = 0
         self.sched_hand_c1_stops = 0
         self.sched_refused = self.sched_resumes = self.sched_slew_rearms = 0
-        self.sched_depth_drops = 0       # FW 54: frames dropped whole at ingest (bad depth / non-finite deep knot)
-        # FW 54 (I-FW-21): the leg MAX_DEVIATION reference (interp_base_pos): follows the playing frame
+        self.sched_depth_drops = 0       # FW 56: frames dropped whole at ingest (bad depth / non-finite deep knot)
+        # FW 56 (I-FW-21): the leg MAX_DEVIATION reference (interp_base_pos): follows the playing frame
         # with a lag of one span; base_pos stays the promoted u0 (what the legacy ladder reads).
         self.leg_guard_ref = [0.0] * NUM_LEGS
         self.cmd_acc = [0.0] * NUM_LEGS
@@ -910,7 +910,7 @@ class TeensyLegInterp:
         or ``'future'`` (refused).  ``full`` = HAS_U1|HAS_U2|HAS_V1|HAS_V2 all set;
         ``wall_offset_us`` = the bridge's wall − mono offset.
 
-        FW 54 (PROTOCOL 15): ``frame_knots`` N in [3, 7] and ``committed_knots`` C in [2, N]
+        FW 56 (PROTOCOL 15): ``frame_knots`` N in [3, 7] and ``committed_knots`` C in [2, N]
         are mandatory on the wire (here defaulting to 3/3, FW 53's frame).  Knots 3..N-1 come
         in ``knots_u`` / ``knots_v``: lists of N-3 7-wide lists.  An out-of-range depth, a deep
         frame without the full knot set, a committed count above SCHED_COMMITTED_KNOTS_ACCEPT_MAX,
@@ -1016,7 +1016,7 @@ class TeensyLegInterp:
         return g.ep[i], 0.0, 0.0
 
     def _leg_guard_ref_follow(self, g, now_us):
-        """FW 54 (I-FW-21): while span k of the playing frame plays the leg guard reference is
+        """FW 56 (I-FW-21): while span k of the playing frame plays the leg guard reference is
         knot max(k-1, 0) -- u0 through spans 0-1, so every 3-knot frame keeps FW 53's u0."""
         r = sched_guard_ref_knot(g.nk, now_us - g.t0_us)
         for i in range(NUM_LEGS):
@@ -1025,7 +1025,7 @@ class TeensyLegInterp:
     def _sched_advance(self, g, now_us):
         # FW 37 (BUG-55): the hand group whose continued LAST span, at cover end +
         # HAND_C1_STOP_GRACE_US, moves up faster than the threshold enters the C1
-        # stop there from the continued state (leg_interp.cpp).  FW 54: the playing
+        # stop there from the continued state (leg_interp.cpp).  FW 56: the playing
         # frame's own cover, and only the last span is judged.
         L = g.nk - 2
         if g.first == 0 and g.phase == SCHED_PLAY:
@@ -1036,7 +1036,7 @@ class TeensyLegInterp:
             self._hand_c1_enter(g)
             self.sched_stops += 1
             self.sched_hand_c1_stops += 1
-        exhaust_us = sched_exhaust_us(g.first, g.nk)   # FW 44 grace; FW 54: this frame's cover
+        exhaust_us = sched_exhaust_us(g.first, g.nk)   # FW 44 grace; FW 56: this frame's cover
         if g.phase == SCHED_PLAY and (now_us - g.t0_us) >= exhaust_us:
             for i in range(g.first, g.last):
                 g.ep[i], g.ev[i], g.ea[i] = span_eval(g.P[L][i], g.V[L][i], g.P[L + 1][i],
@@ -1084,7 +1084,7 @@ class TeensyLegInterp:
         g.phase = SCHED_STOP
 
     def _sched_stop_now(self, g, t_e, allow_c1=True):
-        """FW 54 (I-FW-20): stop the PLAYING group at once from its own state at ``t_e`` -- the
+        """FW 56 (I-FW-20): stop the PLAYING group at once from its own state at ``t_e`` -- the
         Hand's C1 stop when every hand axis there moves up faster than the C1 threshold, else the
         C2 stop (leg_interp.cpp sched_stop_now).  Not an exhaustion: sched_stops does not move.
         ``allow_c1`` False forces the C2 stop (audit fix 1: past the C1 decision instant)."""
@@ -1149,7 +1149,7 @@ class TeensyLegInterp:
         if g.active and not g.restart:
             # Handover instant: a playing group whose cover ended inside this tick
             # has not been advanced yet (promotion runs first) -- compare at the
-            # cover end (leg_interp.cpp sched_apply t_cmp).  FW 54: the PLAYING
+            # cover end (leg_interp.cpp sched_apply t_cmp).  FW 56: the PLAYING
             # frame's own cover.
             exhaust_us = sched_exhaust_us(g.first, g.nk)
             t_cmp = (g.t0_us + exhaust_us
@@ -1165,7 +1165,7 @@ class TeensyLegInterp:
                 da = max(da, abs(an - ao))
             over = dp > g.tol[0] or dv > g.tol[1] or da > g.tol[2]
             resume_ok = dp <= g.rtol[0] and dv <= g.rtol[1] and da <= g.rtol[2]
-            # FW 54 (I-FW-20) PROMOTION RULE: inside the playing frame's committed region plus
+            # FW 56 (I-FW-20) PROMOTION RULE: inside the playing frame's committed region plus
             # grace a successor is promoted as FW 53 promotes one; from (ck-1)T + grace on (the
             # tentative spans and the final grace) it must pass the RESUME test, else the group
             # stops at once and latches with the refusal semantics.  ck == nk never enters.

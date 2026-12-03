@@ -168,7 +168,7 @@ def metrics(r, L):
              close=None if r.catch_closing_ratio is None else round(r.catch_closing_ratio, 2),
              reasons=[str(x)[:160] for x in list(r.reasons)[:2]])
     fr = (('v', r.peak_leg_vel_mmps / (ab.MARGIN_FRAC * L.leg_vel_mmps)),
-          ('a', r.peak_leg_acc_mmps2 / (ab.MARGIN_FRAC * L.leg_acc_mmps2)),
+          ('a', r.peak_leg_acc_mmps2 / (ab.MARGIN_FRAC_ACC * L.leg_acc_mmps2)),
           ('j', r.peak_leg_jerk_mmps3 / (ab.MARGIN_FRAC * L.leg_jerk_mmps3)),
           ('h', r.peak_hand_acc_rps2 / L.hand_acc_limit_rps2))
     m['bind'] = ' '.join('%s%+.0f' % (k, 100.0 * (x - 1.0)) for k, x in fr)

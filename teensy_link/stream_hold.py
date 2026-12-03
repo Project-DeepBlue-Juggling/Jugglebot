@@ -7,10 +7,10 @@ and the stopped group is held at the final position until the arm edge.
 Why. When the firmware STOPs a lane group it refuses every discontinuous frame, and while latched
 the Hand MAX_DEVIATION guard (2.5 rev) reads the newest REFUSED frame's u0 against the held
 encoder.  A host that keeps streaming the moving plan fills that band in 64-88 ms at ~59 rev/s and
-the 10 Hz fault task latches an E-STOP.  FW 54 reports every STOP / refusal / resume edge on
+the 10 Hz fault task latches an E-STOP.  FW 56 (the stall work, formerly called FW 54) reports every STOP / refusal / resume edge on
 PORT_EVENT within 2 ms (:mod:`teensy_link.stop_event`); this module decides, per outgoing frame,
 what the forwarder sends.  It is pure (injected wall clock, no sockets) so the same object runs in
-the forwarder process and, in-process, against the FW 54 twin (``tools/probes/stall_chain_probe.py``
+the forwarder process and, in-process, against the FW 56 twin (``tools/probes/stall_chain_probe.py``
 ``run_closed_loop``; ``tests/teensy_link/test_stream_forwarder_hold.py``).
 
 Rules (design_stream_contract B.2):

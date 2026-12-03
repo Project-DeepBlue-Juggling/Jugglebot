@@ -993,7 +993,7 @@ class SetpointPump:
             flags |= FLAG_HAS_SCHED
             t_origin_us_out = int(round(knot_epoch_us_val))
 
-        # ── Frame depth + deep knots u3..u[N-1] (PROTOCOL 15 / FW 54) ─────────
+        # ── Frame depth + deep knots u3..u[N-1] (PROTOCOL 15 / FW 56 (the stall work, formerly called FW 54)) ─────────
         # Depth keys absent = the FW 53 frame, 3 knots all committed. The
         # emitter sends them only for another depth, and BOTH or neither: a
         # lone key is an incoherent producer, a loud reject. The deep knots are

@@ -114,8 +114,9 @@ namespace TxCls {
   constexpr uint8_t SAFETY   = 3u;  // fault machine, CLEAR_ERRORS/REBOOT, platform relay ops
   constexpr uint8_t TIMESYNC = 4u;  // the 100 Hz 0x7DD beacon fan-out
   constexpr uint8_t OTHER    = 5u;  // today EXACTLY the three cold-start move ladders
-                                    // (leg_homing / leg_activate / leg_deactivate), which
-                                    // reach the bus through the bool wrapper's default
+                                    // (leg_homing / leg_activate / leg_deactivate) and
+                                    // the deferred stow's Stow current limit (I-FW-23),
+                                    // which reach the bus through the bool wrapper's default
   constexpr uint8_t COUNT    = 6u;
 }
 

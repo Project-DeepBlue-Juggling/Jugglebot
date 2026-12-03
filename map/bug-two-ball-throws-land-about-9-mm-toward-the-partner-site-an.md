@@ -4,7 +4,7 @@ kind: bug
 title: 'Two-ball Throws land about 9 mm toward the partner Site: an arrival transient the plant model has no term for'
 status: inbox
 created: '2026-11-06'
-updated: '2026-11-10T12:43:06Z'
+updated: '2026-12-03T02:31:45Z'
 owners: []
 priority: high
 effort: m
@@ -19,6 +19,7 @@ links:
 - plans/archived/learner-generalisation.md
 - logbook/2026-11-06-sitting-debrief-2.md
 - logbook/2026-11-10-sitting-debrief.md
+- logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
 parent: learner-generalisation
 filed_by: claude
 night_skip: owner-session
@@ -62,3 +63,4 @@ Flown 2026-11-07 and taken off the Runbook by the owner until it is redesigned: 
 - 2026-11-06: 2026-11-06: owner decision on carry-ring-zvd section 8: the ZVD rows stay off on Columns until BUG-72 has a bound. This row's own goals (Apex 0.93, Dwell 0.27 and 0.32) are RING refused with the rows on anyway, so the suppress-at-source branch needs both a bound and a window that holds the rows.
 - 2026-11-08: Failed at the Sitting of 2026-11-07: Dwell 0.32 and 0.30 each separated Legs 1 and 2 in their first Attempt; later Attempts refused the Segment after Ball 2's first Throw (Feed aim clamped -30 mm). No answer: pull n 34/5/4. Row off the Runbook until redesigned (owner): 'inside what has flown' compared nominal with live peaks, and no plan peak separates the events.
 - 2026-11-10: Debrief 2026-11-10, offline from the default Memory (caught free_cup rows, y - u in the pair frame): inward toward the partner 8.7, 12.7, 14.8 mm at 0, 45, 90 deg (n 2268, 102, 127), tangential -3.2, -2.2, +2.7 mm. The pull turns with the pair, as the arrival transient predicts; answers PWAY-2 P2(b).
+- 2026-12-03: Bag analysis 2026-12-03: confirmed for the velocity half and asymmetric. The ball leaves 36 mm/s toward the partner at the -62.5 mm Site and 13 mm/s at +62.5, with the Platform still moving 91 mm/s beyond its command at release. The learner absorbs the mean (about -36 mm of command) and adds 3 % or less of the variance.

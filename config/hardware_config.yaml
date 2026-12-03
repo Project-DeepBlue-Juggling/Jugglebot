@@ -712,7 +712,7 @@ jugglebot_odrive_defaults:
                                          # 2026-11-03, with ODrive current_hard_max 20 -> 30, the
                                          # fault trip, NVM only): a 10 A margin to the trip, as the
                                          # Hand's 70/80; ~102 N string tension per leg at 20 A.
-                                         # Rides the two-ball-oval P4 working point (600/8000).
+                                         # Rides the two-ball-oval P4 working point (600/8000; acc 5200 since 2026-11-29).
                                          # History: 10.0 -> 15.0 (owner decision, 2026-10-06): legs 1 and 2 carry every x transit and
                                          # touch the 10 A clamp ~1% of transit time (peak 10.3 A,
                                          # p95 6-7 A); when the clamp binds the position loop has
@@ -860,6 +860,17 @@ jugglebot_operational:
   target_reached_pos_tol_rev: 0.01       # Position tolerance for target-reached check {rev}
   target_reached_vel_tol_rps: 0.1        # Velocity tolerance for target-reached check {rev/s}
   gentle_move_vel_limit_rps: 2.5         # Velocity limit during gentle moves {rev/s}
+  stow_leg_curr_limit_a: 8.0             # Per-Leg ODrive current limit during every return-to-Stow descent {A}
+                                         # (FEAT-76, I-FW-23; OWNER DECISION, 8 A confirmed 2026-12-03). The can-bridge
+                                         # puts it on the wire (Set_Limits, as Homing does) just before a Leg's Stow
+                                         # target and restores the flight limit (leg_curr_limit_a, or the live
+                                         # SET_VEL_CURR_LIMITS override) at every end of the descent. 8 A = Homing's
+                                         # wire limit (leg_current_limit_a 5 + leg_current_headroom_a 3), the force
+                                         # the stops already take at every Homing (~41 N string tension against
+                                         # ~102 N at 20 A). Healthy Stows peak at 4.4 A |Iq setpoint| (nine Stows,
+                                         # 2026-12-02 bags, two from tilted poses); static holds 0.2-2.6 A. A
+                                         # limit below the static hold drops the Platform: never lower than ~6 A
+                                         # without a Sitting that measures the Stow from the largest Tilt flown.
   encoder_search_timeout_s: 3.0          # Timeout for encoder search phases {s}
   gentle_move_timeout_s: 10.0            # Timeout for gentle-move trajectory completion {s}
   shutdown_stow_timeout_s: 15.0          # Maximum time for shutdown stow attempt {s}
@@ -906,19 +917,33 @@ trajectory_op:
   # 0.95 m, separation 125 mm, dwell 0.27 s) was swept at on 2026-10-04 and flown
   # at through sittings 3 and 4 (tests/hardware/session_skills_r5_sitting3.md
   # onward), and the admissible box carries the limits it was swept under
-  # (motion/skills/admissible.py check_limits): every pattern was refused at
+  # (then motion/skills/admissible.py check_limits): every pattern was refused at
   # launch until the operator ramped to it by hand, and R5 sitting 5 lost its
-  # first three launches to exactly that (logbook 2026-10-05). The launch default
-  # and the committed box now agree by construction —
-  # tests/motion/test_skills_admissible.py pins the box's limits to these
-  # values, so moving either alone fails the suite. Changing this point means a
-  # re-sweep (tools/admissible_sweep.py, BLAS one thread; one full round plus a
-  # byte-for-byte spot check, owner 2026-11-03) in the same commit.
+  # first three launches to exactly that (logbook 2026-10-05).
   # P4 working point (2026-11-03, plans/active/two-ball-oval.md P4): 350/5000/200000 ->
   # 600/8000/200000 and the acceleration ceiling 5000 -> 10000. The box was re-swept
   # as one full round plus a byte-for-byte spot check (owner, 2026-11-03).
+  # NO RE-SWEEP is needed on a limit change any more: the admissible box, its
+  # sweep (tools/admissible_sweep.py) and its limits pin were retired 2026-11-06
+  # (P3c, logbook/2026-11-06-learner-generalisation-p3c-box-retirement.md). A goal
+  # is now nominated at the LIVE Sitting limits (skill_node._nomination_limits ->
+  # nominate.sitting_limits) and every command is checked at them
+  # (admissible.check_segment), so moving these values re-judges every Pattern
+  # at the next goal. Re-run the nomination margins per Pattern instead.
+  # ACCELERATION 8000 -> 5200 (owner decision 2026-11-29, BUG-78): on 2026-11-28 a
+  # Catch re-aim planned at about 5230 mm/s^2 lifted Leg 1 off its Base joint and a
+  # near miss planned about 5750; none of the 379 Catches of that morning's two
+  # Sittings planned above 4700. Nothing on the plan checks Leg tension or Base-joint
+  # load, so the acceleration limit itself is lowered. 5000 was measured to end 3 of 5
+  # seeds of the 74-Throw Columns sim gate on LIMIT_ACC, so the owner accepted the
+  # smaller margin of 5200. At 5200 every flown Pattern still nominates (Columns
+  # 0.95/125/0.27 worst margin 0.150, columns_turned 0.026). Velocity 600, jerk 200000,
+  # the ceilings and the Leg current limits are unchanged. The Banking tilt-acceleration
+  # cap is derived from this value (cup_realize.TILT_ACCEL_LIMIT_DEFAULT_RAD_S2, 8.09 ->
+  # 5.26 rad/s^2 at the shipped value; unified_cycle.build_realize_config re-derives
+  # it from the live Sitting limit).
   leg_vel_limit_mmps: 600.0        # Session leg velocity limit {mm/s} at launch (set_limits to change)
-  leg_acc_limit_mmps2: 8000.0      # Session leg acceleration limit {mm/s^2} at launch
+  leg_acc_limit_mmps2: 5200.0      # Session leg acceleration limit {mm/s^2} at launch (8000 -> 5200, 2026-11-29)
   leg_jerk_limit_mmps3: 200000.0   # Session leg jerk limit {mm/s^3} at launch — the binding constraint
   # Ceilings OPENED 280/4000/200000 → 5000/5000/200000 (2026-07-16, operator decision):
   # they are now ADMINISTRATIVE clamps, deliberately ABOVE both the drive-trackable
@@ -976,7 +1001,7 @@ trajectory_op:
                                    # The planner's wire horizon `schedule.WIRE_READ_KNOTS = 3 + emit_lead_knots` derives from it, so every splice
                                    # lead moves one knot and every solve budget is unchanged (I-WIRE-7). Cost: each re-aim fence closes one knot
                                    # earlier, and a seed-at-now install (hold, stop, descent) reaches the wire one knot later.
-  frame_knots: 3                   # Knots per Setpoint frame {knots}, 3..7 (PROTOCOL 15 / FW 54 deep frames): the emitter samples u0..u[N-1] and the pump
+  frame_knots: 3                   # Knots per Setpoint frame {knots}, 3..7 (PROTOCOL 15 / FW 56 (the stall work, formerly called FW 54) deep frames): the emitter samples u0..u[N-1] and the pump
                                    # stamps frame_knots on the wire. The firmware's cover is (N-1) knots + the group grace, so N=3 is the FW 53 two-knot cover
                                    # (80 ms legs / 70 ms Hand) and N=7 six knots (the BUG-89 stall design). DEFAULT 3: the flip to 7 is a Sitting decision,
                                    # and the planner's wire horizon follows committed_knots, not this (tentative Knots are not a horizon).
@@ -1780,6 +1805,21 @@ ball_tracking:
   human_throw_exclusion_x_max_mm: -690.0    # {mm}
   human_throw_exclusion_z_min_mm: 1625.0    # {mm}
   human_throw_exclusion_z_max_mm: 1901.0    # {mm}
+  # Height floor (BUG-175): a human-Throw candidate whose FIRST marker sample is
+  # below this z never starts a track, so a Ball resting on the robot Base or a
+  # marker on the floor can no longer spawn `human_throw` tracks. Human-Throw
+  # path ONLY, same place and same rule as the exclusion box above: announced
+  # (Ball Butler) Balls, Catch confirmation, the Cup and Platform (Stow Platform
+  # about z 580 mm, Active pose about 750 mm, Cup 830 mm, all well above this)
+  # and trapped-Ball detection never pass through the human-Throw detector.
+  # Mocap (world) frame, the tracker's own, mm. Value from data (logbook
+  # 2026-12-03-human-throw-height-floor): the 52 low tracks of the 2026-12-02
+  # goal all started at z -75..+10, the 2026-09-15 floor marker at 95, while
+  # the lowest detected human lob start in the 2026-11-02 and 2026-12-02 bags
+  # is 187 (the 12-02 ones are 1035-1352). The owner's 300 would also work for
+  # 12-02 but drops 7 of 92 detected 2026-11-02 lobs (starts 187-270). Read
+  # once at node start-up. To disable, set it to a very negative value.
+  human_throw_min_start_z_mm: 150.0         # {mm}
   # Gravity-fixed batch landing fit (2026-09-17) — see
   # `tracking/flight_fit.py`. The tracker's KF-extrapolated `landing_time`
   # runs 0.06-0.20 s LATE and grows later through the descent (measured

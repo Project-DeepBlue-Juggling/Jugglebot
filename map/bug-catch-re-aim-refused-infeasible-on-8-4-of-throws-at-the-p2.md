@@ -2,9 +2,9 @@
 id: BUG-75
 kind: bug
 title: Catch re-aim refused INFEASIBLE on 8.4 % of Throws at the P2 Sitting, 15 of 69 on the turned pair
-status: backlog
+status: in_progress
 created: '2026-11-06'
-updated: '2026-11-27T04:12:00Z'
+updated: '2026-11-30T11:05:25Z'
 owners: []
 priority: medium
 effort: s
@@ -16,11 +16,12 @@ area: skill-stack
 blocked_by: []
 links:
 - logbook/2026-11-06-sitting-debrief-2.md
+- logbook/2026-11-29-second-reaim-window-fence.md
+- logbook/2026-11-30-sitting-debrief.md
 filed_by: claude
-night_skip: input-decision
+night_skip: sitting
 night_skip_on: '2026-11-29'
-night_skip_note: Closes the Item with the log evidence, or builds the pre-solve decline with a replay and holds it for a Sitting, as you choose.
-night_skip_input: 'Pick 1-3 in TKT-110: close BUG-75 as accepted, decline doomed second re-aims before the solve, or measure the wasted solve at a Sitting first.'
+night_skip_note: The SECOND-WINDOW fence is on main; its Sitting section asks for turned Columns at 90 and 45 deg after a colcon build.
 ---
 
 `RESEND-REFUSED INFEASIBLE ... QP infeasible: unbounded dual step` on 29 of 346 Throws at the Sitting of 2026-11-06 15:53, against 2.3 % at the 13:19 Sitting and 0 to 0.4 % in the endurance logs the same afternoon.
@@ -207,6 +208,35 @@ The 2026-11-27 Sitting logged the direction: second re-aims mostly take back noi
 3. Raise the BUMP-LAUNCH bound (a safety bound: your Session).
 4. A second re-aim only above about 20 mm and not reversing the first.
 
+## Fix (2026-11-29)
+
+From TKT-113, option 1. A second re-aim with under 0.20 s between its splice and the asked touch-down is declined before the solve (`RESEND-SKIPPED SECOND-WINDOW`, invariant I-CATCH-9). First re-aims and the BUMP route are unchanged.
+
+- Replay over the 120 launch logs of November: it declines 228 of the 430 refused second re-solves and 18 of the 1,365 installed ones.
+- By Pattern, refused solves removed: turned Columns 115 of 173, high-low Columns 52 of 69, Columns 50 of 142.
+- The counts in TKT-113 (237 and 23, and its per-Pattern table) were a first cut; these are the replay script's.
+- On main, not yet built into the robot's install and not flown.
+
+## Sitting
+
+- setup: level, armed, bb-fed
+- why: BUG-75's SECOND-WINDOW fence (I-CATCH-9, on main since 2026-11-29) declines a late second re-aim before the solve; confirm on the robot that it fires where the refusals were and costs no Catch. Needs a `colcon build` of main first.
+- do:
+  - Mocap on the robot base and Ball Butler's Base markers. GUI: Juggle panel `Columns — turned`, Angle 90, Apex 0.95, Sep. 125, Dwell 0.27, Throws 21, 3 Attempts.
+  - The same at Angle 45, 2 Attempts.
+  - Afterwards `ros2 param set /skill_node columns_angle_deg 0`.
+  - After the Sitting: `python tools/probes/late_reaim/second_reaim_window.py --since <date>` and `grep -c "RESEND-SKIPPED SECOND-WINDOW" <launch.log>`.
+- pass: at least one `RESEND-SKIPPED SECOND-WINDOW` line, the probe's two "declined by the fence" counts for the day are both 0 (or only asks within 1 ms of 0.200 s, the log's rounding), and no Catch is MISSED because its second re-aim was fenced: a MISSED Catch after a SECOND-WINDOW line counts only if its Throw's landing error is within the fenced ask plus the Catch authority (reworded 2026-11-30).
+- record: Catches of Throws per Attempt; the count of SECOND-WINDOW lines; the probe's table for the day; every RESEND-REFUSED line that is a second re-aim, with its code.
+- minutes: 20
+
+## Sitting result (2026-11-30 22:03)
+
+- verdict: fail
+- notes (split into bullets):
+  - 1 - Ball-ball collision and a ball jammed under the hand 2 - Seemed a little wobbly, Ended by a messy (uncatchable) throw 3 - Ball-ball collision (sheet 2026-11-30-robot, step 23) [derived: Clauses 1 and 2 met: 18 SECOND-WINDOW lines on launch 2; tools/probes/late_reaim/second_reaim_window.py --since 2026-11-30 reports declined by the fence 0 installed, 0 refused.
+  - Clause 3 fails literally: 3 of the 18 fenced Catches were then missed (launch log 2026-11-30-19-47-17 lines 12442/12459, 13429/13464, 17370/17405). At step 23 Attempt 3 the missed Catch followed a Throw 176 mm off its landing, with a fenced ask of 16.8 mm, so the fence did not cause it.]
+
 ## Progress
 
 - 2026-11-08: Night Shift 2026-11-08: the turned pair's first ask is not later; it asks twice more often, at no measurable cost (detail below)
@@ -225,3 +255,7 @@ The 2026-11-27 Sitting logged the direction: second re-aims mostly take back noi
 - 2026-11-26: Owner decision: no change to second re-aims for now. Read the logged direction from the next Sitting's launch log first, then choose between the bump for second re-aims, no second re-aim, or a new launch bound.
 - 2026-11-27: Sitting 2026-11-27, first logged re-aim directions (638 lines, sign checked against the code): on the oval a second re-aim reversed the first in 54 of 75 Catches, taking back about 22 % of it; Columns 21 of 37. Second re-aims partly undo noise in the first, they do not chase fresh noise. Refusals: oval 16 SPLICE_TOO_LATE, 2 INFEASIBLE; Columns 3 LIMIT_JERK, 1 REPLAN_WINDOW.
 - 2026-11-27: Columns re-aims go through the BUMP path, whose declined lines carry no direction (29 SPLICE_TOO_LATE, 20 BUMP-WINDOW, 15 BUMP-LAUNCH declines on 2026-11-27). One missed Catch (14:02:50) was a 60 mm Throw error whose bump was declined at the launch bound (61.4 against 50 mm/s).
+- 2026-11-29: Owner asked on TKT-110 to send no second re-aim if the evidence agrees. It does not: over November's 120 launch logs 1,365 second re-aims were installed by re-solve and 430 refused, and 237 of the refused had under 0.20 s left after the splice (23 installed there). Nothing built; options in TKT-113.
+- 2026-11-29: TKT-113 answered (option 1): a second re-aim with under 0.20 s left after its splice is now declined before the solve (SECOND-WINDOW, I-CATCH-9). Replay on November's logs: 228 of 430 refused solves removed, 18 of 1,365 installed given up. On main; waits on a colcon build and the Sitting section above (detail below).
+- 2026-11-30: Failed at the Sitting of 2026-11-30 on the literal third clause: 18 SECOND-WINDOW lines, the probe's declined-by-the-fence counts 0 and 0, but 3 fenced Catches were then missed, one after a Throw 176 mm off its landing. Refused re-aims (38 in the launch, 3 to 15 mm each) never decided an end. Turned Columns: 0 of 5 Attempts completed at 90 deg, 0 of 3 at 45 deg.
+- 2026-11-30: The third clause should be reworded to misses the fence caused.

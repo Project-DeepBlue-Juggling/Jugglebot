@@ -19,7 +19,7 @@
 
 #include <cstdint>
 #include "canbridge_config.h"   // NUM_LEGS/NUM_AXES + the hand-lane guard constants
-#include "udp_protocol.h"      // JbUdp::StopEventPayload (FW 54 STOP_EVENT ring)
+#include "udp_protocol.h"      // JbUdp::StopEventPayload (FW 56 (the stall work, formerly called FW 54) STOP_EVENT ring)
                                 // (can_buses.h pulls the same header for BUS_PARTNER_STALENESS_US)
 
 namespace CanBridge {
@@ -219,8 +219,8 @@ uint8_t  interp_sched_phase(uint8_t group);
 bool     interp_sched_hold_latched();            // either group refusing a discontinuous resume
 void     interp_sched_promo_max(uint8_t group, float* dp, float* dv, float* da);   // session max
 uint32_t interp_sched_promo_over(uint8_t group);
-uint32_t interp_sched_promo_step(uint8_t group);     // FW 54 (F2): PLAY promotions accepted beyond the RESUME tolerances (cumulative; console only)
-uint32_t interp_sched_tent_refused(uint8_t group);   // FW 54 (I-FW-20): tentative-region refusals (cumulative; subset of interp_sched_refused)
+uint32_t interp_sched_promo_step(uint8_t group);     // FW 56 (F2): PLAY promotions accepted beyond the RESUME tolerances (cumulative; console only)
+uint32_t interp_sched_tent_refused(uint8_t group);   // FW 56 (I-FW-20): tentative-region refusals (cumulative; subset of interp_sched_refused)
 uint32_t interp_sched_frames();      // accepted as scheduled (cumulative)
 uint32_t interp_sp_seq_drops();      // FW 40: setpoints dropped by the monotonic-seq guard (cumulative)
 uint32_t interp_sp_no_hand();        // FW 40: setpoints parsed with HAS_HAND clear (cumulative)
@@ -264,7 +264,7 @@ struct InterpStopRecord {
 };
 // Copy the group's latest record (PRIMASK) and mark it uplinked. Heartbeat task.
 void interp_stop_record_take(uint8_t group, InterpStopRecord* out);
-// FW 54 (U5, I-FW-22 proposed): the STOP_EVENT edge ring. The interp ISR
+// FW 56 (U5, I-FW-22 proposed): the STOP_EVENT edge ring. The interp ISR
 // captures each lane-group STOP / refusal / resume edge (with the stop curve
 // evaluated at its duration); the net task pops the oldest one (false = none)
 // as a complete StopEventPayload with repeat = 0, tx_mono_us = 0 and the link

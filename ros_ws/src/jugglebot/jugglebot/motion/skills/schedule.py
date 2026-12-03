@@ -23,7 +23,7 @@ from jugglebot.motion.skills.sites import (CATCH_CUP_Z_MM,
                                            ORBIT_ODD_THROW_COUNT,
                                            REST_CUP_Z_MM, REST_HAND_REV,
                                            ROTATING_APEX_PAIR_UNEQUAL,
-                                           ROTATING_NEEDS_HOP_ENTRY,
+                                           ROTATING_NEEDS_HOLDING_START,
                                            ROTATING_PHANTOM_REFUSED,
                                            ROTATING_WITH_ORBIT, Site,
                                            check_rotating_step,
@@ -65,7 +65,7 @@ if EMIT_LEAD_KNOTS not in (0, 1):
 
 #: ``trajectory_op.committed_knots`` (C): the leading Knots of every Setpoint
 #: frame the planner guarantees never to change once the frame is published
-#: (INVARIANTS I-WIRE-8 proposed; FW 54 accepts a late successor without a
+#: (INVARIANTS I-WIRE-8 proposed; FW 56 (the stall work, formerly called FW 54) accepts a late successor without a
 #: continuity test while the playing frame is inside its committed cover, so a
 #: committed Knot an install changed would be played and then stepped off).
 #: Read ONCE, here, from the generated constant the emitter also stamps on the
@@ -104,7 +104,7 @@ if COMMITTED_KNOTS < 3:
 # literal ("the bridge's 2-knot u1/u2 lookahead + 1 knot of install flight"),
 # so at the default C = 3 every constant below is bit-identical.  The frame's
 # TENTATIVE Knots (C..N-1) and the frame depth N are NOT a horizon: an install
-# may change them (FW 54 resume-tests a promotion there).  The emitter's
+# may change them (FW 56 resume-tests a promotion there).  The emitter's
 # handoff release (``_emit_once``: ``tau > (N-1)*dt``) is not an install
 # horizon either: it only decides when the StreamHandoff view is dropped, and
 # holding it past ``(C-1)*dt`` keeps it at least as long as any committed Knot
@@ -636,6 +636,22 @@ class Skill:
     #: ``landing_prior=feed``). ``None`` (every other CATCH) keeps the
     #: auto-banked receive tilt. Mutually exclusive with ``hold_tilt``.
     receive_tilt: Optional[Tuple[float, float]] = None
+    #: CATCH only: the attitude (rx, ry) rad this standalone catch holds
+    #: CONSTANT from its seed through its rest terminal while the cup
+    #: translates freely — passed to ``segments.CatchTerminal.fixed_tilt``
+    #: unchanged (``unified_cycle.CycleGoals.fixed_tilt`` has the reason).
+    #: ``compile_human_catch(fixed_tilt=...)`` is the one caller (the
+    #: human_catch pre-tilt, IDEA-16); ``None`` changes nothing. Excludes
+    #: ``hold_tilt``, ``receive_tilt`` and ``then_throw``.
+    fixed_tilt: Optional[Tuple[float, float]] = None
+    #: CATCH only: the fraction of the default Banking this standalone catch
+    #: plans with, in ``[0, 1]`` -- passed to
+    #: ``segments.CatchTerminal.banking_scale`` unchanged (IDEA-32; FEAT-74 P6
+    #: put it on the wire). ``compile_human_catch(banking_scale=...)`` is the
+    #: one caller; ``1.0`` (the default) changes nothing. Excludes
+    #: ``then_throw``; inert under ``fixed_tilt`` (a held attitude has no
+    #: Banking).
+    banking_scale: float = 1.0
     #: REST only: the attitude (rx, ry) rad this REST ENDS at — passed to
     #: ``segments.RestTerminal.tilt`` unchanged.  ``None`` (every pre-R4 REST)
     #: is the level rest.
@@ -663,7 +679,7 @@ class Skill:
     #: schedule — nothing is held, so the last throw is an ordinary throw at
     #: its own site).
     shadow_landing: bool = False
-    #: THROW only: True for a fed columns schedule's HOP ENTRY (owner
+    #: THROW only: True for a fed columns schedule's Holding start (owner
     #: decision, 2026-10-05, R5 sitting 6 prep — ``scratchpad/s6/design.md``
     #: Decision 1): THROW 0 released from the FEED site (``sites[1]``) with
     #: ``target=sites[0]`` — a cross-site throw into the schedule's own
@@ -679,7 +695,7 @@ class Skill:
     #: mechanism ``shadow_landing`` uses, but none of its other semantics
     #: (this throw's ``caught`` reads normally; it is not landing on a ball
     #: already at rest). ``False`` (every throw before this decision, and
-    #: every throw but THROW 0 under a hop-entry schedule).
+    #: every throw but THROW 0 under a Holding start schedule).
     entry_hop: bool = False
     #: Seconds between this skill's DISPATCH and its splice base
     #: (``t_abs_s - window_s``).  :func:`compile_columns` sets it per skill;
@@ -739,6 +755,21 @@ class Skill:
                 'give hold_tilt OR receive_tilt, not both (see '
                 'unified_cycle.CycleGoals.receive_tilt for why the two are '
                 'mutually exclusive)')
+        if self.fixed_tilt is not None and (
+                self.kind != CATCH or self.hold_tilt is not None
+                or self.receive_tilt is not None
+                or self.then_throw is not None):
+            raise ValueError('fixed_tilt is a standalone CATCH\'s whole '
+                             'attitude: it excludes hold_tilt, receive_tilt '
+                             'and then_throw (kind=%r)' % (self.kind,))
+        scale = float(self.banking_scale)
+        if not (np.isfinite(scale) and 0.0 <= scale <= 1.0):
+            raise ValueError('banking_scale must be in [0, 1], got %r'
+                             % (self.banking_scale,))
+        if scale != 1.0 and (self.kind != CATCH
+                             or self.then_throw is not None):
+            raise ValueError('banking_scale is a standalone CATCH field: it '
+                             'excludes then_throw (kind=%r)' % (self.kind,))
         if self.rest_tilt is not None and self.kind != REST:
             raise ValueError('only a REST may carry rest_tilt (kind=%r)'
                               % (self.kind,))
@@ -923,7 +954,7 @@ BEAT_CARRIED_NOT_SUPPORTED = 'BEAT_CARRIED_NOT_SUPPORTED'
 #: :func:`columns_change` asked for a Throw it cannot change (see there).
 BEAT_CHANGE_RANGE = 'BEAT_CHANGE_RANGE'
 #: A stream whose structure the compiler does not build (ball order, Sites,
-#: hop entry, the Stop's target, an empty stream).
+#: Holding start, the Stop's target, an empty stream).
 BEAT_STREAM_INVALID = 'BEAT_STREAM_INVALID'
 #: :meth:`Schedule.with_events` on a Schedule with no :class:`BeatSource`.
 BEAT_NOT_SUPPORTED = 'BEAT_NOT_SUPPORTED'
@@ -993,7 +1024,7 @@ class BeatSource:
     phantom_balls: Tuple[int, ...]
     t0_abs_s: Optional[float]
     feed: Optional[LandingPrior]
-    hop_entry: bool
+    holding_start: bool
     inflight: Optional[BeatEvent] = None
     #: The Schedule label a non-Columns stream compiles under
     #: (:data:`CENTRE_ORBIT`); ``None`` = Columns' own (``'columns'`` /
@@ -1077,7 +1108,7 @@ class Schedule:
                              rest_tail_s=src.rest_tail_s,
                              phantom_balls=src.phantom_balls,
                              t0_abs_s=src.t0_abs_s, feed=src.feed,
-                             hop_entry=src.hop_entry, inflight=src.inflight,
+                             holding_start=src.holding_start, inflight=src.inflight,
                              label=src.label)
 
     def dwell_for(self, ball_id: int) -> float:
@@ -1342,7 +1373,7 @@ def schedule_has_shadow_landing(schedule: Schedule) -> bool:
                for sk in schedule.skills)
 
 
-def _check_clock(name: str, t0_abs_s, feed, hop_entry: bool) -> None:
+def _check_clock(name: str, t0_abs_s, feed, holding_start: bool) -> None:
     """The clock-argument refusals :func:`compile_columns` has always made
     (``name`` = the compiler the caller called)."""
     if (t0_abs_s is None) == (feed is None):
@@ -1351,9 +1382,9 @@ def _check_clock(name: str, t0_abs_s, feed, hop_entry: bool) -> None:
             'instant) or feed (R5: ball B\'s observed arrival, from which '
             't0 is derived) — got t0_abs_s=%r feed=%r'
             % (name, t0_abs_s, feed))
-    if hop_entry and feed is None:
+    if holding_start and feed is None:
         raise ValueError(
-            "hop_entry=True requires feed (a free-t0_abs_s schedule has no "
+            "holding_start=True requires feed (a free-t0_abs_s schedule has no "
             "real feed ball to park THROW 0 for)")
 
 
@@ -1389,7 +1420,7 @@ def _is_rotating(pattern: Pattern) -> bool:
 
 
 def columns_events(pattern: Pattern,
-                   hop_entry: bool = False) -> Tuple[BeatEvent, ...]:
+                   holding_start: bool = False) -> Tuple[BeatEvent, ...]:
     """Columns' beat stream: one :class:`BeatEvent` per Throw of
     :func:`compile_columns` (D-P4-1).
 
@@ -1399,7 +1430,7 @@ def columns_events(pattern: Pattern,
     (:func:`columns_ball_timing`: the high ball keeps the commanded Dwell).
     The one-ball PARITY RULE is applied here (a phantom pattern may get one
     more Throw, :func:`compile_columns`); the Stop (last Throw, ``n >= 2``)
-    is caught at the OTHER Site, ``sites[n % 2]``; under the hop entry Throw
+    is caught at the OTHER Site, ``sites[n % 2]``; under the Holding start Throw
     0 is released from ``sites[1]``.  Raises today's pattern-level
     ValueErrors with their exact messages (no transit, high-low no transit,
     ``n_throws < 1``).
@@ -1416,18 +1447,18 @@ def columns_events(pattern: Pattern,
         n += 1
     sites2 = (pattern.sites[0], pattern.sites[1])
     if pattern.orbit_sites is not None:
-        return _cycle_events(pattern, n, timing, hop_entry,
+        return _cycle_events(pattern, n, timing, holding_start,
                              ((pattern.sites[0],), tuple(pattern.orbit_sites)))
     if _is_rotating(pattern):
-        if not hop_entry:
+        if not holding_start:
             raise ValueError(
-                '%s: rotating Columns starts only by the hop entry (Throw 0 '
+                '%s: rotating Columns starts only by the Holding start (Throw 0 '
                 'leaves the Feed Site %s for S(2)); a t0 start would leave '
                 '%s, a Site no ball is caught at'
-                % (ROTATING_NEEDS_HOP_ENTRY, pattern.sites[1].name,
+                % (ROTATING_NEEDS_HOLDING_START, pattern.sites[1].name,
                    pattern.sites[0].name))
         st = rotating_sites(sites2, pattern.step_deg, n)
-        return _cycle_events(pattern, n, timing, hop_entry,
+        return _cycle_events(pattern, n, timing, holding_start,
                              (st[0::2], st[1::2]))
     events = []
     for i in range(n):
@@ -1437,9 +1468,9 @@ def columns_events(pattern: Pattern,
         # at the OTHER site, where the second-to-last ball is caught and held
         # (`sites2[n % 2]`); `n == 1` has no such ball and stays a self-toss.
         is_stop_throw = (i == n - 1 and n >= 2)
-        # The hop entry (owner decision, 2026-10-05): THROW 0 only, released
+        # The Holding start (owner decision, 2026-10-05): THROW 0 only, released
         # from the FEED site; it still lands at its own site.
-        is_hop_throw = (hop_entry and i == 0)
+        is_hop_throw = (holding_start and i == 0)
         events.append(BeatEvent(
             throw_site=sites2[1] if is_hop_throw else site_i,
             catch_site=sites2[n % 2] if is_stop_throw else site_i,
@@ -1449,7 +1480,7 @@ def columns_events(pattern: Pattern,
 
 
 def _cycle_events(pattern: Pattern, n: int, timing: ColumnsTiming,
-                  hop_entry: bool,
+                  holding_start: bool,
                   cycles: Tuple[Tuple[Site, ...], Tuple[Site, ...]]
                   ) -> Tuple[BeatEvent, ...]:
     """A two-ball stream in which each ball walks its own Site list
@@ -1461,7 +1492,7 @@ def _cycle_events(pattern: Pattern, n: int, timing: ColumnsTiming,
     at ``cycles[b][j % m]`` -- where its previous one landed, or its first Site
     for ``j = 0`` -- and aimed at ``cycles[b][(j + 1) % m]``.  The Stop (last
     Throw, ``n >= 2``) lands where Throw ``n - 2``'s ball is held, as
-    Columns' does.  Under the hop entry Throw 0 is released from the Feed Site
+    Columns' does.  Under the Holding start Throw 0 is released from the Feed Site
     ``sites[1]`` and lands at ball A's first aim.  Timing is Columns' (one
     Apex, one Dwell; :class:`Pattern` refuses a second Apex or a phantom).
 
@@ -1475,7 +1506,7 @@ def _cycle_events(pattern: Pattern, n: int, timing: ColumnsTiming,
         m = len(cyc)
         j = i // 2
         throw_site, catch_site = cyc[j % m], cyc[(j + 1) % m]
-        if hop_entry and i == 0:
+        if holding_start and i == 0:
             throw_site = pattern.sites[1]
         if i == n - 1 and n >= 2:
             catch_site = events[n - 2].catch_site
@@ -1498,9 +1529,9 @@ def _columns_inflight(pattern: Pattern) -> BeatEvent:
 
 def compile_columns(pattern: Pattern, t0_abs_s: Optional[float] = None,
                     feed: Optional[LandingPrior] = None,
-                    hop_entry: bool = False) -> Schedule:
+                    holding_start: bool = False) -> Schedule:
     """The columns pattern's schedule (plan § 1.2 / § 2.4):
-    ``compile_beats(columns_events(pattern, hop_entry), ...)`` (P4, D-P4-1).
+    ``compile_beats(columns_events(pattern, holding_start), ...)`` (P4, D-P4-1).
     The compiler itself -- the timing rule, the fold, the leads, the
     dispatch order, the wall-clock shift -- is :func:`compile_beats`'s
     docstring; what is Columns' own is here.
@@ -1611,7 +1642,7 @@ def compile_columns(pattern: Pattern, t0_abs_s: Optional[float] = None,
     buys nothing when the ball is landing on a ball already at rest — see
     ``executor.SkillExecutor._command_u``.
 
-    **The HOP ENTRY (owner decision, 2026-10-05, R5 sitting-6 prep —
+    **The Holding start (owner decision, 2026-10-05, R5 sitting-6 prep —
     every fed schedule).** The pre-R5 fed entry parked
     ball A at ``sites[0]`` and throws it there (THROW 0, a self-toss) while
     ball B is still falling toward ``sites[1]`` — so the cup has to TRANSIT
@@ -1619,17 +1650,17 @@ def compile_columns(pattern: Pattern, t0_abs_s: Optional[float] = None,
     arriving against the feed ball's own velocity rather than parked and
     waiting (measured, bag 2026-10-05_16-42-57: 13/21 ``columns_1ball_fed``
     runs never even reached the feed catch window, and the 6 that did caught
-    0/6 clean). Under the hop entry, ball A is instead held at the FEED site
+    0/6 clean). Under the Holding start, ball A is instead held at the FEED site
     (``sites[1]``) through the opening REST and THROW 0 releases it FROM
     THERE, cross-site, at ``target=sites[0]`` — same apex, same flight time,
     same ``t0`` as the self-toss it replaces (only the release ``site``
     changes; the catch that follows it, and everything else in the
     schedule, keeps landing at ``sites[0]`` exactly as before). The cup is
     therefore already parked at ``sites[1]`` and simply stays there for the
-    feed catch, instead of arriving mid-transit. ``hop_entry=True`` requires
+    feed catch, instead of arriving mid-transit. ``holding_start=True`` requires
     ``feed is not None`` — a free-``t0_abs_s`` schedule has no real feed
     ball to park for, so there is nothing for the hop to buy — and raises
-    ``ValueError`` otherwise. The default ``hop_entry=False`` is NOT a
+    ``ValueError`` otherwise. The default ``holding_start=False`` is NOT a
     selectable "entry": it is the plain self-toss THROW 0 that the
     free-``t0_abs_s`` compiles and ``columns_1ball``'s phantom-fed tail
     (:func:`compile_reload_columns`/:func:`compile_rest_columns`, which feed
@@ -1637,9 +1668,9 @@ def compile_columns(pattern: Pattern, t0_abs_s: Optional[float] = None,
     always used. The feed CATCH keeps ``receive_tilt=(0.0,
     0.0)`` unchanged (the level-pinned touch-down attitude, independent of
     which entry parked the cup there). THROW 0 carries
-    :attr:`Skill.entry_hop` under the hop entry (see that attribute for the
+    :attr:`Skill.entry_hop` under the Holding start (see that attribute for the
     executor-side bypass). The 'transit' entry (pre-R5
-    self-toss) was retired as a ``skill_node`` choice 2026-10-14 after the hop entry met the R5 gate at
+    self-toss) was retired as a ``skill_node`` choice 2026-10-14 after the Holding start met the R5 gate at
     sitting 8; ``columns_entry`` no longer exists.
 
     **High-low Columns (JP-9, ``pattern.apex_m_ball_b`` set and different
@@ -1664,12 +1695,12 @@ def compile_columns(pattern: Pattern, t0_abs_s: Optional[float] = None,
     """
     # The clock refusals come first, before any pattern refusal (the order
     # `compile_columns` has always raised in).
-    _check_clock('compile_columns', t0_abs_s, feed, hop_entry)
-    events = columns_events(pattern, hop_entry=hop_entry)
+    _check_clock('compile_columns', t0_abs_s, feed, holding_start)
+    events = columns_events(pattern, holding_start=holding_start)
     return compile_beats(events, launch_s=pattern.launch_s,
                          rest_tail_s=pattern.rest_tail_s,
                          phantom_balls=pattern.phantom_balls,
-                         t0_abs_s=t0_abs_s, feed=feed, hop_entry=hop_entry,
+                         t0_abs_s=t0_abs_s, feed=feed, holding_start=holding_start,
                          inflight=_columns_inflight(pattern),
                          label=(CENTRE_ORBIT if pattern.orbit_sites is not None
                                 else COLUMNS_ROTATING if _is_rotating(pattern)
@@ -1890,7 +1921,7 @@ def _check_next_beat(events, bt: _BeatTimes, i: int) -> None:
                float(ev.dwell_s), dec.detail))
 
 
-def _validate_stream(events, pre, hop_entry: bool) -> None:
+def _validate_stream(events, pre, holding_start: bool) -> None:
     """The stream structure :func:`compile_beats` builds (BEAT_STREAM_INVALID /
     BEAT_CARRIED_NOT_SUPPORTED)."""
     n = len(events)
@@ -1920,12 +1951,12 @@ def _validate_stream(events, pre, hop_entry: bool) -> None:
         raise ValueError('%s: inflight must be ball 1, got %d'
                          % (BEAT_STREAM_INVALID, int(pre.ball_id)))
     cross0 = not _same_site(events[0].throw_site, events[0].catch_site)
-    if cross0 != bool(hop_entry):
+    if cross0 != bool(holding_start):
         raise ValueError(
-            '%s: Throw 0 is released at %s and caught at %s, but hop_entry=%r '
-            '(a cross-site launch is the hop entry and only it)'
+            '%s: Throw 0 is released at %s and caught at %s, but holding_start=%r '
+            '(a cross-site launch is the Holding start and only it)'
             % (BEAT_STREAM_INVALID, events[0].throw_site.name,
-               events[0].catch_site.name, hop_entry))
+               events[0].catch_site.name, holding_start))
     if n >= 2 and not _same_site(events[-1].catch_site,
                                  events[-2].catch_site):
         raise ValueError(
@@ -1972,14 +2003,14 @@ def compile_beats(events, *, launch_s: float, rest_tail_s: float,
                   phantom_balls: Tuple[int, ...] = (),
                   t0_abs_s: Optional[float] = None,
                   feed: Optional[LandingPrior] = None,
-                  hop_entry: bool = False,
+                  holding_start: bool = False,
                   inflight: Optional[BeatEvent] = None,
                   label: Optional[str] = None) -> Schedule:
     """The Schedule of a beat stream (P4, D-P4-1): one :class:`BeatEvent`
     per Throw, the last one the Stop.  :func:`compile_columns` is
     ``compile_beats(columns_events(pattern), ...)``.
 
-    ``t0_abs_s`` / ``feed`` / ``hop_entry`` are :func:`compile_columns`'s
+    ``t0_abs_s`` / ``feed`` / ``holding_start`` are :func:`compile_columns`'s
     (exactly one of the first two; ``feed`` sets ``t0 = feed.t_land_abs_s -
     tau_1``).  ``inflight`` is the Throw that put ball 1 in the air before
     ``t0`` (None = derived from event 1; a one-Throw stream must give it).
@@ -2000,7 +2031,7 @@ def compile_beats(events, *, launch_s: float, rest_tail_s: float,
     are the OPENING pair's.
 
     **The Stop** (last event, ``n >= 2``) carries ``shadow_landing`` and must
-    land where the previous Throw's ball is held.  Under ``hop_entry`` THROW
+    land where the previous Throw's ball is held.  Under ``holding_start`` THROW
     0 carries ``entry_hop`` (its release Site differs from its catch Site).
     Refused by name: ``release_kind='carried'``
     (``BEAT_CARRIED_NOT_SUPPORTED``) and any other structure this compiler
@@ -2042,17 +2073,17 @@ def compile_beats(events, *, launch_s: float, rest_tail_s: float,
     :data:`HANDOFF_LEAD_S` (:func:`_assign_leads`) and spends the
     :data:`HANDOFF_LEAD_EXTRA_KNOTS` extra knots on the solve rather than on moving the seam.
     """
-    _check_clock('compile_beats', t0_abs_s, feed, hop_entry)
+    _check_clock('compile_beats', t0_abs_s, feed, holding_start)
     events = tuple(events)
     if not events:
         raise ValueError('%s: an empty stream has no Throw'
                          % (BEAT_STREAM_INVALID,))
     source = BeatSource(events=events, launch_s=launch_s,
                         rest_tail_s=rest_tail_s, phantom_balls=phantom_balls,
-                        t0_abs_s=t0_abs_s, feed=feed, hop_entry=hop_entry,
+                        t0_abs_s=t0_abs_s, feed=feed, holding_start=holding_start,
                         inflight=inflight, label=label)
     pre, timing, dwell_cmd = _opening(events, inflight)
-    _validate_stream(events, pre, hop_entry)
+    _validate_stream(events, pre, holding_start)
     # One Site object per place, so the fold's identity test (`other.site is
     # sk.site`) cannot miss two equal Sites built apart.
     canon = []
@@ -2123,7 +2154,7 @@ def compile_beats(events, *, launch_s: float, rest_tail_s: float,
         # The Stop (D2): the LAST throw (n >= 2) carries shadow_landing; its
         # cross-site target is the stream's (`columns_events`).
         is_stop_throw = (i == n - 1 and n >= 2)
-        is_hop_throw = (hop_entry and i == 0)
+        is_hop_throw = (holding_start and i == 0)
         skills.append(Skill(kind=THROW, ball_id=ball_i, site=throw_sites[i],
                             t_abs_s=bt.t_r[i], window_s=window,
                             y_d=(np.zeros(2), float(ev.apex_m)),
@@ -2134,7 +2165,7 @@ def compile_beats(events, *, launch_s: float, rest_tail_s: float,
             if bt.window_legacy[i]:
                 _check_window('CATCH %d' % i, bt.windows[i])
             # `site=target`, not the release site: the catch sits where the
-            # ball actually LANDS (they differ for the hop entry's THROW 0).
+            # ball actually LANDS (they differ for the Holding start's THROW 0).
             skills.append(Skill(kind=CATCH, ball_id=ball_i,
                                 site=catch_sites[i], t_abs_s=bt.t_c[i],
                                 window_s=bt.windows[i]))
@@ -2833,7 +2864,9 @@ RELOAD_CATCH_WINDOW_S = 0.5
 
 
 def compile_reload_wait(site: Site, floor_lift_s: float,
-                        t0_abs_s: float, holds_ball: bool = False) -> Schedule:
+                        t0_abs_s: float, holds_ball: bool = False,
+                        rest_tilt=None, level_target: bool = False
+                        ) -> Schedule:
     """The R4 reload's OPENING REST bridge (owner decision D4, brief step
     1a) — installed BEFORE Ball Butler is even asked to reload, because the
     receive tilt :func:`compile_reload` needs is not known until BB's
@@ -2860,14 +2893,33 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
     like self-toss's opening REST) while ball B's feed is still awaited, so
     the bridge must say so, or the executor's own "what does this REST
     carry" bookkeeping would read the cup as empty while a ball sits in it.
+
+    ``rest_tilt`` (FEAT-74 P3, ``human_catch``'s held Tilt): a non-level (rx, ry)
+    rad is the attitude this REST ENDS at (``Skill.rest_tilt``).  ``None`` or
+    ``(0, 0)`` is the level REST above, bit for bit.  The CALLER sizes the
+    period (at least :data:`PRETILT_S` to acquire a Tilt).
+
+    ``level_target`` (FEAT-74 P6 follow-up, I-PLAN-19): the REST ends at an
+    EXPLICIT level attitude ``(0.0, 0.0)`` (``rest_tilt`` must be None or
+    level), so the planner slews to level with the smoothstep (``rest_slew``)
+    as Columns' DECAY REST does, rather than taking the untargeted ramp. The
+    closing level REST of a tilted human_catch Attempt is the one caller.
     """
     t0_rel = 0.0
     period = float(floor_lift_s)
     _check_window('the reload bridge REST (hand return to rest while BB is '
                  'asked to reload)', period)
+    tilt = (None if rest_tilt is None or not np.hypot(
+        float(rest_tilt[0]), float(rest_tilt[1])) > 0.0
+        else (float(rest_tilt[0]), float(rest_tilt[1])))
+    if level_target:
+        if tilt is not None:
+            raise ValueError('level_target excludes a non-level rest_tilt %r'
+                             % (rest_tilt,))
+        tilt = (0.0, 0.0)
     skills = [Skill(kind=REST, ball_id=0, site=site,
                     t_abs_s=t0_rel + period, window_s=period,
-                    holds_ball=bool(holds_ball))]
+                    holds_ball=bool(holds_ball), rest_tilt=tilt)]
     skills = _assign_leads(skills)
     t0 = float(t0_abs_s)
     skills = [_shifted(s, t0) for s in skills]
@@ -2877,7 +2929,9 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
 
 
 def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
-                        t_now_s: float, dispatch_lead_s: float) -> Schedule:
+                        t_now_s: float, dispatch_lead_s: float,
+                        fixed_tilt=None, banking_scale: float = 1.0
+                        ) -> Schedule:
     """The per-Throw Schedule of the ``human_catch`` Pattern (PWAY-11 P2,
     ``design-human-catch.md`` section 2.1): ONE level CATCH at a human
     Throw's predicted Landing, planned from the REST the machine is holding at
@@ -2914,6 +2968,17 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
     feed CATCH's rule), so a lob's lateral arrival velocity never banks the
     Platform; ``ball_id=0`` carries no Memory row (no Throw follows).
 
+    ``fixed_tilt`` (the pre-tilt, IDEA-16): a non-level (rx, ry) rad makes
+    the CATCH hold that attitude CONSTANT from the pre-tilted wait REST
+    through its rest terminal (``Skill.fixed_tilt``, instead of the level
+    ``receive_tilt`` pin), the cup translating freely; the seed must rest at
+    it.  ``None`` or ``(0, 0)`` is the level Catch above, bit for bit.
+
+    ``banking_scale`` (IDEA-32, FEAT-74 P6): the fraction of the default
+    Banking the CATCH plans with, ``Skill.banking_scale`` unchanged; ``1.0``
+    is the Catch above bit for bit, ``0.0`` Banking off. Inert under a
+    non-level ``fixed_tilt`` (the held attitude has no Banking).
+
     **The CATCH's verdict window opens at ``t_now_s``**
     (``Skill.catch_open_abs_s``, schedule clock 0.0 before the shift): this
     Schedule holds no release, so the MISSED_CATCH rule's usual anchor (the
@@ -2945,13 +3010,18 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
     window = t_rel - lookahead - LEAD_S
     _check_window('the human_catch CATCH (event + dispatch look-ahead + '
                   'install lead to touch-down)', window)
+    fixed = (None if fixed_tilt is None
+             else (float(fixed_tilt[0]), float(fixed_tilt[1])))
+    tilted = fixed is not None and bool(np.hypot(*fixed) > 0.0)
     site = Site(name='HC', cup_mm=np.array([landing[0], landing[1],
                                             CATCH_CUP_Z_MM]))
     skills = [Skill(kind=CATCH, ball_id=0, site=site, t_abs_s=t_rel,
                     window_s=window,
                     landing_prior=LandingPrior(pos_mm=landing, vel_mm_s=vel,
                                                t_land_abs_s=t_land),
-                    receive_tilt=(0.0, 0.0),
+                    receive_tilt=None if tilted else (0.0, 0.0),
+                    fixed_tilt=fixed if tilted else None,
+                    banking_scale=float(banking_scale),
                     catch_open_abs_s=0.0)]
     skills = _assign_leads(skills)
     skills = [_shifted(s, t_now) for s in skills]
