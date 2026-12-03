@@ -1,4 +1,4 @@
-# FW 56 (the stall work, formerly called FW 54) bench B1 — flash the bridge, stall the Hand stream on the BENCH rig, read the verdict
+# FW 56 bench B1 (the stall work, called FW 54 before 2026-12-03) — flash the bridge, stall the Hand stream on the BENCH rig, read the verdict
 
 FW 56 / PROTOCOL 15: each 40 Hz Setpoint frame carries 7 Knots (25 ms apart), 4 committed, so the
 firmware rides through a late frame; a frame too late still stops the Hand, the firmware sends a
@@ -26,6 +26,8 @@ with this framing, that is load-bearing signal, say so.
    (inside `bash -c` use `setup.bash`). The fault hook adds NO interface: `/fwd_fault_delay` is a
    `jugglebot_interfaces/srv/SetFloat`, `data` = delay in ms (<= 300).
 4. `bash -c 'source tools/lib/live_session.sh && live_session; echo rc=$?'` is `rc=1` (no live session).
+5. The board is expected to be on **FW 55 / PROTOCOL 14** (main's Stow-current-limit image, flashed 2026-12-03),
+   not FW 53. Confirm it in step 2 before flashing; a board on anything else is a surprise, so stop and ask the owner.
 
 ## 1. Dress rehearsal (nothing powered; launch down for the offline rows)
 
@@ -47,7 +49,7 @@ R1 table does not predict is a FAIL.
 |---|---|---|
 | 0 | HOME the bench Hand, launch DOWN, ODrive USB to the Jetson through the isolator, Cup empty, E-stop button in hand: `python tests/hardware/bench_hand_frame_bench.py home` (the script the bench-hand Sittings use: drives DOWN at 3 rev/s, stops on the bottom stop, sets the reference, ends IDLE). E-stop if it moves up. | Ends IDLE on the bottom stop reading -0.10 rev (`python tests/hardware/bench_hand_frame_bench.py status`). `/hand_move_to` has no homed gate, so this row is the only thing that makes 0.30 rev mean 0.30 rev. Home again after ANY drive restart (power cycle or save): a restart loses the reference and latches the bridge CAN_BUS_DOWN, which step 3 (the flash) clears. |
 | 1 | Find the TOP STOP: Hand de-energised, slide the carriage to the top stop by hand, read the encoder (`/robot_state` or the console `hand7` line). Record `T` rev. | Bench span shorter than the robot's 10.81 rev. Use `--top-stop T` everywhere below. |
-| 2 | `cd ~/Desktop/Jugglebot/ros_ws/src/jugglebot/Teensy_code_canbridge` (the held branch's checkout) | |
+| 2 | Read the image on the board BEFORE flashing (launch DOWN, nothing else on the UDP link): `python tools/teensy_link_bridge.py --duration 15`, then `cd ~/Desktop/Jugglebot/ros_ws/src/jugglebot/Teensy_code_canbridge` (the held branch's checkout) | The BridgeIdentity reads fw_version=55, protocol_version=14 (the pre-flash image). Anything else: stop and ask. |
 | 3 | `pio run -e teensy41 -t upload` (bare, no compound line; the only USB Teensy is the bridge; NEVER the bench-sysid image) | Upload completes. |
 | 4 | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true stream_forwarder_fault_injection:=bench-only-i-understand bench_stream_probe:=true` (motor power OFF); `timeout 5 ros2 topic echo /link_status \| head -120` | `bridge_fw_version: 56 (proto 15)`, `BRIDGE_FW_CHECK: OK`, `rig_bench: 1`, `fwd_fault_injection: 1`, `fwd_event_socket: 1`, `fault_state` NONE. Fresh WARN `FAULT INJECTION ARMED` in the log. |
 
@@ -89,6 +91,12 @@ bag id, `T`, the bridge console, and the first-STOP table beside the R1 predicti
 any MAX_DEVIATION latch or `fault_state` != NONE; any Hand current above the cap; any STOP that ends past
 the top stop `T` (the CSV `stop_final_p`; the probe aborts the run on it); a Hand that does not
 hold after a STOP_EVENT. A Hand fault does not clear its homed flag: re-home after any MISSING_ESTIMATE.
+
+**Not exercised here: the return to Stow.** FW 56 carries main's FW 55 Stow current limit (I-FW-23, 8 A per Leg,
+FEAT-76), but that limit acts on Legs and the bench rig has only the Hand (no Legs, no Platform), so this sheet
+cannot return anything to Stow. The Stow limit's Stows are unflown on FW 55 as well; the first robot Sitting on FW 56
+(PS7) must include a Stow and confirm it still runs under 8 A (BridgeIdentity 56 / 15) and read the Leg
+current in the bag, before any claim that FW 56 keeps FW 55's behaviour.
 
 **Rollback to FW 55 (main):** launch DOWN, then
 `cd /home/jetson/Desktop/Jugglebot && git status -sb && git rev-parse --short HEAD` (main, clean), then

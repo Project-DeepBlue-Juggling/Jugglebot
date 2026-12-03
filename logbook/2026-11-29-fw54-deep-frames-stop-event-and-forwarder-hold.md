@@ -57,6 +57,8 @@ reproduction on the real firmware and the three-layer design. This entry records
 that design, what changed from the plan while building it, and what is still open. The code is on the held branch
 `offline/stall-fw54-int`, not on main. Files named below that exist only there are in code font, not links.
 
+> **Renumbered 2026-12-03.** The stall image this entry calls "FW 54" was never flashed. Main took FW 55 (the Stow current limit, FEAT-76) first, so the stall work was merged over it on `offline/stall-fw56-int` and is now **FW 56 / PROTOCOL 15**. Read "FW 54" below as that image; the text is otherwise as written on 2026-11-29. Its host and bench runbook now expect FW 56 and roll back to FW 55 (main).
+
 ## Summary
 
 FW 54 / PROTOCOL 15 takes the Setpoint from 240 to 466 bytes: 7 Knots 25 ms apart, with `frame_knots` and

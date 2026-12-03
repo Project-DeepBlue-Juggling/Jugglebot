@@ -41,6 +41,8 @@ tags:
 
 # Bridge-stall chain and the stream delivery contract
 
+> **Renumbered 2026-12-03.** The stall image this entry calls "FW 54" was never flashed. Main took FW 55 (the Stow current limit, FEAT-76) first, so the stall work was merged over it on `offline/stall-fw56-int` and is now **FW 56 / PROTOCOL 15**. Read "FW 54" below as that image; the text is otherwise as written on 2026-11-29. Its host and bench runbook now expect FW 56 and roll back to FW 55 (main).
+
 ## Summary
 
 About 1 in 10 two-ball Attempts since 2026-11-18 ends in a Hand MAX_DEVIATION latch. In 15 of the 17 Hand

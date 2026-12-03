@@ -96,6 +96,8 @@ PROTOCOL unchanged (14), I-FW-23. The owner confirmed 8 A and authorised the fla
 lands it rebases onto this: expect textual conflicts in `canbridge_config.h` (the version and its history line),
 `rpc_args.py` (the expected version), the INVARIANTS.md rows and `logbook/INDEX.md` (regenerate).
 
+Update, 2026-12-03 (later): the stall work was merged over this image and renumbered **FW 56 / PROTOCOL 15** on `offline/stall-fw56-int` (held, not flashed); "FW 54" above is that work under its former name, and 54 is skipped.
+
 ## Verification
 
 - 2026-12-03, native drivers built and run directly from `tests/firmware/native/build.py`'s object and link lists

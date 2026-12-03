@@ -2295,8 +2295,8 @@ class TeensyBridgeNode(Node):
             # False (default): the arm is REFUSED while the forwarder has no event socket (PORT_EVENT
             # could not be bound), because without STOP_EVENTs the hold runs on the exhaustion
             # prediction alone. True: that is a deliberate A/B or flight choice, the refusal becomes a
-            # WARN. NOTE: FW 53 never sends events at all, so with FW 53 the socket is irrelevant,
-            # but this PROTOCOL 15 host cannot talk to FW 53 anyway (PROTOCOL 14 vs 15 mismatch).
+            # WARN. NOTE: FW 53 and FW 55 never send events at all, so on them the socket is irrelevant,
+            # but this PROTOCOL 15 host cannot talk to them anyway (PROTOCOL 14 vs 15 mismatch).
             self.declare_parameter('stream_forwarder_allow_no_events', False)
             # BENCH ONLY (FW 56 stall validation, tests/hardware/session_fw54_bench_b1.md).
             # '' (default) = off: the forwarder is spawned WITHOUT --allow-fault-injection and
