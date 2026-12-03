@@ -34,6 +34,8 @@ The late Fit is good: with the Cup exactly on the Fit, 8 of 21 would be inside 3
 
 **Vertical.** Both sets fit a vertical acceleration 0.7 to 1.1 % short of 9810 mm/s^2 at the textbook drag coefficient. A drag about 3.7 times the textbook value makes the Columns flights exactly 9810 and cuts the lobs' excess deceleration along their heading from -108 to -42 (sem 24) mm/s^2. A Mocap z-scale error fits equally well.
 
+**Ball still in the hand (owner's question, 2026-12-04).** Refuted for the Fit. In 22 of 22 lobs the Fit the robot aimed with holds no sample from before release: `_detect_parabolic` promotes a track only after 3 samples within 3000 mm/s^2 of free fall, and the Fit starts a median 32 ms after release (12 to 75). Refitting with only samples at least 20 ms after release leaves the median error at 50.8 mm (per lob at most 1.9 mm of change). The track, not the Fit, starts 60 to 225 ms before release.
+
 ## Discussion
 
 Three hypotheses were withdrawn.
