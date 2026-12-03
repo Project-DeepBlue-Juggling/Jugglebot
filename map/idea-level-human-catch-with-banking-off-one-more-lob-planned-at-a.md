@@ -4,7 +4,7 @@ kind: idea
 title: 'Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate'
 status: in_progress
 created: '2026-12-01'
-updated: '2026-12-02T21:31:08Z'
+updated: '2026-12-03T02:31:58Z'
 owners: []
 priority: low
 effort: s
@@ -17,6 +17,7 @@ links:
 - idea-jp-17-three-ball-cascade-with-the-owner-as-the-second-hand
 - logbook/2026-11-30-human-catch-fit-and-pretilt.md
 - logbook/2026-12-02-sitting-debrief.md
+- logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-12-03'
@@ -65,3 +66,4 @@ What it would take: a launch argument (or `receive_tilt` default) that turns ban
 - 2026-12-01: Owner, 2026-12-01: fly a fixed Banking scale as an A/B (full against off); a per-move jerk budget waits for its result. Built: node parameter human_catch_banking_scale (default 1.0) on the wire. The ladder stays sim only.
 - 2026-12-02: Not flown at the Sitting of 2026-12-01 (flown 2026-12-02): the Sitting stopped after launch 2, before the Human Catch steps. Verdict unresolved; stays for the next sheet.
 - 2026-12-03: Data from the Sitting of 2026-12-02: Banking full 5 of 11 flown Catches, Banking off 3 of 10. Two of the three Banking-off goals ended on Hand jams, so the arms are not comparable yet.
+- 2026-12-03: Bag analysis 2026-12-03: the Platform's tilt changed by less than 1 deg in both arms on 2026-12-02, so the Banking-full and Banking-off goals compared two flat Cups. The comparison has to be flown again once Banking is seen to move the Platform.

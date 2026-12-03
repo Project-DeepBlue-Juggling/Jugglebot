@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-02T21:31:02Z'
+updated: '2026-12-03T02:34:03Z'
 owners: []
 priority: medium
 effort: xl
@@ -22,6 +22,7 @@ links:
 - logbook/2026-11-30-human-catch-fit-and-pretilt.md
 - logbook/2026-11-30-human-catch-reaim-rule.md
 - logbook/2026-12-02-sitting-debrief.md
+- logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 night_skip: sitting
 night_skip_on: '2026-12-03'
@@ -191,3 +192,5 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-01: Owner confirmed 2026-12-01: 0.49 s as the starting minimum re-aim lead; revisit from the HUMAN-CATCH-LOB lines after the next human Throw run.
 - 2026-12-02: Not flown at the Sitting of 2026-12-01 (flown 2026-12-02): the Sitting stopped after launch 2, before the Human Catch steps. Verdict unresolved; stays for the next sheet.
 - 2026-12-03: Failed at the Sitting of 2026-12-02: 5 of 15 human Throws caught. 4 were out of reach (outside the 150 mm box); 6 were aimed within 10 mm of the last Fit and the ball was not kept.
+- 2026-12-03: Bag analysis 2026-12-03: the 6 aimed Catches were lost because the Fit was 49 to 74 mm off the true crossing; the Cup was within about 9 mm of its aim. Human lobs are not clean parabolas (a fit to the early flight misses by a median 51 mm; horizontal speed falls about 7 %); drag explains at most 5 mm. All 4 Catches under a 35 mm true miss were kept; 4 of 17 between 35 and 80 mm.
+- 2026-12-03: Same analysis: Fits made under 0.3 s before landing were right to 10 to 28 mm, but the re-aim was declined (minimum lead 0.49 s). Owner decisions are listed in the logbook entry: a late second re-aim, a flight-bending term in the Fit, landing_drag_k 0.055, a wider Cup mouth. Without code: flat lobs, no side-spin, from straight behind the x axis.
