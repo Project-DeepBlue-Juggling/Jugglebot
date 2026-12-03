@@ -4,7 +4,7 @@ kind: feature
 title: Bench-validate FW 54 with injected delivery stalls on the bench Hand
 status: inbox
 created: '2026-11-29'
-updated: '2026-11-29T09:14:31Z'
+updated: '2026-12-03T05:52:36Z'
 owners: []
 priority: high
 effort: m
@@ -40,3 +40,7 @@ Everything is on the held branch `offline/stall-fw54-int` (on origin since 2026-
 - pass: no STOP for an injected delay up to 66 ms at any phase; no STOP up to 136 ms at peak upward speed and 140 ms elsewhere with the plan unchanged; in every cell no MAX_DEVIATION latch and no Fault, the hold begins within 25 ms of the STOP event, and the Hand recovers by disarm and re-arm with no CLEAR_ERRORS.
 - record: the probe CSV and verdict under temp/probes; the FW 54 identity line; the measured top stop; `fwd_lat_min_ms`, `fwd_lat_p50_ms` and `fwd_lat_max_ms`; the STOP event latency from the `firmware STOP_EVENT` lines; the smallest delay that stopped the Hand at each phase, with and without a plan change.
 - minutes: 90
+
+## Progress
+
+- 2026-12-03: 2026-12-03: the stall work is merged over FW 55 on branch offline/stall-fw56-int (tip c86f26fb); it now builds FW 56, protocol 15, and the bench probe expects 56. Use that branch, not offline/stall-fw54-int. Full gate on it 2026-12-03: 12797 passed, 54 skipped, 1 xfailed; serial 18 passed. Not flashed; the bench verdict is still open, and the bench run should include a Stow.
