@@ -496,7 +496,7 @@ def test_first_changed_skill_is_the_one_carrying_throw_j(ckw, j):
     """THE PREFIX PROPERTY the executor relies on: for a change at Throw j
     (2 <= j <= n - 1) Skills 0 .. j - 1 compile field-identical and Skill j
     -- the CATCH that carries Throw j -- is the first that differs.  Pinned
-    at a fed, hop-entry wall-clock Schedule through with_events."""
+    at a fed, Holding start wall-clock Schedule through with_events."""
     pat = _pattern(n=12, apex=1.0, dwell=0.27)
     sched = sc.compile_columns(pat, feed=_feed(pat), hop_entry=True)
     new = sched.with_events(sc.columns_change(sched.source.events, j, **ckw))

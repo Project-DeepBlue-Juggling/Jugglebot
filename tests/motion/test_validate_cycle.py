@@ -1917,7 +1917,7 @@ def test_the_production_default_carry_reads_the_holdless_seating(monkeypatch, ge
 @_release_step_off
 def _hop_entry_skill2_plan():
     """The class window of the 2026-10-19 15:23 refusals, re-built offline: the
-    columns hop-entry fed schedule's skill-2 CATCH (Ball 1 at the far site P1,
+    columns Holding start fed schedule's skill-2 CATCH (Ball 1 at the far site P1,
     reached by the transit from the feed site), planned from skill 1's (the BB
     feed catch, A1's arrival) release state with the bag's refused command's
     landing offset (+7.6, -4.9) mm.  Construction = ``test_skills_executor``'s
@@ -2069,7 +2069,7 @@ def _hand_rebuilt(plan, hv):
     """``plan`` with its hand channel replaced by velocity ``hv`` (one value per
     knot) and the matching trapezoid-integrated position, so ``hand_at`` at
     touch-down reads ~``hv`` - a HAND-BUILT CyclePlan (pose / contact window /
-    catch evidence are the real hop-entry skill-2 plan's), because the planner
+    catch evidence are the real Holding start skill-2 plan's), because the planner
     never emits a catch whose hand does not brake."""
     hv = np.asarray(hv, dtype=float)
     rev = np.concatenate(([0.0], np.cumsum(0.5 * (hv[1:] + hv[:-1]) * plan.dt)))
@@ -2080,7 +2080,7 @@ def _hand_rebuilt(plan, hv):
 
 def test_a_hand_that_never_brakes_is_judged_from_touch_down_plus_one(geom):
     """The exemption is for BRAKING only (owner, 2026-10-19).  Hand-built from the
-    real hop-entry skill-2 plan (``_hand_rebuilt``: only the hand channel is
+    real Holding start skill-2 plan (``_hand_rebuilt``: only the hand channel is
     replaced).  After touch-down the stroke speed is
 
     * CONSTANT (-20 rev/s), or
@@ -2120,7 +2120,7 @@ def test_a_hand_that_never_brakes_is_judged_from_touch_down_plus_one(geom):
 
 def test_a_braking_knot_below_the_floor_is_still_refused_though_its_cone_is_exempt(geom):
     """The 0.30 g floor keeps its ORIGINAL span (owner, 2026-10-19: the decision
-    was about the cone).  Hand-built from the real hop-entry skill-2 plan (stroke
+    was about the cone).  Hand-built from the real Holding start skill-2 plan (stroke
     end 19, braking knots 12-18) with a 10 mm pose-z spike at knot 14, a BRAKING
     knot: the centred a_z+g there is far under 0.30 g, so ``_cup_seating_check``
     names ``CUP_SEATING_FLOOR`` at a braking knot, while the (wild) cone reading
@@ -2301,7 +2301,7 @@ def test_batched_cup_geometry_is_the_planners_own():
 # HAND_STROKE at the hop-start CATCH — Sitting 2026-11-01 (I-PLAN-15)
 #
 # 9 installs refused HAND_STROKE at -0.000 .. -0.004 rev, every one the
-# hop-entry skill-2 CATCH at t = 0.488 s, the exact middle of a 25 ms span.
+# Holding start skill-2 CATCH at t = 0.488 s, the exact middle of a 25 ms span.
 # The cup QP boxed the slider at its KNOTS only; the catch-to-throw reversal
 # rides the box floor (band floor + 2 mm inset = 0.0614 rev) and the cubic
 # between two floor knots dips ~a·dt²/8 under them.  Fixed twice over: the
@@ -2321,7 +2321,7 @@ def test_the_planner_bounds_the_same_samples_the_gate_checks():
 
 @_release_step_off
 def _hop_entry_skill2_pose_plan():
-    """The 2026-11-01 refused window, rebuilt offline: the columns hop-entry fed
+    """The 2026-11-01 refused window, rebuilt offline: the columns Holding start fed
     schedule's skill-2 CATCH under the SHIPPED ``pose`` planner at the Sitting's
     operating point (apex 0.95 m, separation 125 mm, dwell 0.27 s, 350/5000/
     200000 + hand 3900).  Same construction as :func:`_hop_entry_skill2_plan`

@@ -284,9 +284,9 @@ def end_line(label: str, end_code: str, end_message: str,
     final Catch was booked unverifiable; the line says so and the tally
     leaves that Catch out.
 
-    ``fed`` (BUG-77): the goal was entered by a Feed. The line then starts
+    ``fed`` (BUG-77): the goal opened as an Empty start (Ball Butler's Feed of Ball 1 first). The line then starts
     with the bare pattern (so ``<pattern> ENDED`` / ``<pattern> done`` finds
-    it) and carries `` · entered by a Feed`` at the very end, after the
+    it) and carries `` · Empty start`` at the very end, after the
     tally; the start line keeps its ``(reload)`` label.
 
     ``missed_catches`` (FEAT-48): the Throws lost to an EMPTY Cup
@@ -317,7 +317,7 @@ def end_line(label: str, end_code: str, end_message: str,
     # The Stop throw is not a catch attempt (ThrowReport.stop): the tally is
     # over the throws the cup was asked to catch.  The end code below still
     # rides beside it, so a run that ENDED on a real miss says so.
-    suffix = ' · entered by a Feed' if fed else ''
+    suffix = ' · Empty start' if fed else ''
     thrown, caught = summarise(reports, missed_catches)
     if human_tally is not None:
         thrown, caught = int(human_tally[0]), int(human_tally[1])

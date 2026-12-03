@@ -51,7 +51,7 @@ Accepted bends (``logbook/2026-11-06-learner-generalisation-p3b-nomination-check
    configuration viable (the refusal that forced it stands).
 3. **Rung-identical refusals share a line** (same Segment, code, leg and
    margin to 1e-3): ``rungs -20/+0/+10 %``.
-4. **Stop and hop-entry Throws fly at the nominal flight on every rung**: the
+4. **Stop and Holding start Throws fly at the nominal flight on every rung**: the
    executor sends ``u = y_d`` for a ``shadow_landing`` / ``entry_hop`` Throw,
    so the rung never moves them.
 5. **Envelope on carried Throws too**, not only on THROW Skills (the P3a
@@ -465,7 +465,7 @@ def build_pattern(config: NominationConfig, n_throws: Optional[int] = None):
         if n_throws is None:
             n = min(int(config.n_throws), span) if config.n_throws else span
         # The Feed Site is ALWAYS P1 (S(1) = P1, Ball Butler's lane and the
-        # hop entry are Columns' own); `columns_feed_site` is not read.
+        # Holding start are Columns' own); `columns_feed_site` is not read.
         sites = st.columns_sites(config.separation_mm)
         feed_site, a_site = sites[0], sites[1]
         return sc.Pattern(sites=(a_site, feed_site), apex_m=config.apex_m,
@@ -623,7 +623,7 @@ def _commanded_target_mm(target_site, y_d) -> np.ndarray:
 
 
 def _cmd_frac(flight_frac: float, bypass: bool) -> float:
-    """Bend 4: a Stop / hop-entry Throw bypasses the Learner (``u = y_d``,
+    """Bend 4: a Stop / Holding start Throw bypasses the Learner (``u = y_d``,
     executor ``_command_u``), so its commanded flight never moves with a rung."""
     return 0.0 if bypass else float(flight_frac)
 
@@ -988,7 +988,7 @@ def _proxy_release(src, limits, geom, cfg, counter):
 
 def _learner_shift(shifts, target_site, bypass: bool) -> np.ndarray:
     """The Learner's worst-case shift of a Throw's commanded landing (zero for
-    the nominal walk and for a Stop / hop-entry Throw, which bypass it)."""
+    the nominal walk and for a Stop / Holding start Throw, which bypass it)."""
     if shifts is None or bypass:
         return np.zeros(3)
     return shifts.learner_mm(target_site)

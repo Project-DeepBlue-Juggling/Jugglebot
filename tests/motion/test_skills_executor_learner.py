@@ -13,7 +13,7 @@ What is pinned here (unit L3 of the P1 design):
 * the MODEL command reaches ``admissible.resolve_command``: a candidate the
   REAL planner refuses at the old working point (350 / 5000 / 200000 / 4500)
   resolves toward the model command's apex, not toward ``y_d``'s;
-* the hop entry commands the model command and writes no row;
+* the Holding start commands the model command and writes no row;
 * the v2 ``Experience`` written at finalise carries the context's fields.
 
 The old ``command(x, y_d)`` duck type is pinned by the unchanged fakes in

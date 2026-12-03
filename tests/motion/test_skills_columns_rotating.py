@@ -73,7 +73,7 @@ def test_the_first_five_throws_at_ten_degrees_per_beat():
     sched = _compile(_pattern(10.0, n=8))
     th = _throws(sched)
     assert [b for b, _, _ in th] == [0, 1, 0, 1, 0, 1, 0, 1]
-    # Throw 0 is the hop entry: leaves the Feed Site P1 (-62.5, 0), aimed S(2)
+    # Throw 0 is the Holding start: leaves the Feed Site P1 (-62.5, 0), aimed S(2)
     assert th[0][1].name == 'P1'
     assert np.allclose(_xy(th[0][1]), [-R, 0.0])
     for k in range(1, 5):

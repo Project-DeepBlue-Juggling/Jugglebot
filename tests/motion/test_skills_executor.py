@@ -2637,13 +2637,13 @@ def test_a_shadow_landing_throw_still_bypasses_the_learner(sites):
 
 
 def test_an_entry_hop_throw_writes_no_memory_row_but_reports_normally(sites):
-    """The hop entry's THROW 0 shares `shadow_landing`'s NO-MEMORY-ROW
+    """The Holding start's THROW 0 shares `shadow_landing`'s NO-MEMORY-ROW
     treatment (a cross-site throw from the feed site would pool with that
     site's vertical column throws in the learner's memory and corrupt
     both) but NONE of its possession-latch override: this ball is caught
     in the ordinary way, so `caught` reads normally and the OUTCOME line
     is reported exactly like any other throw's, just tagged so an operator
-    can tell it was the hop entry."""
+    can tell it was the Holding start."""
     p1, p2 = sites
     t_release = ROS_T0
     t_land = t_release + FLIGHT_S
@@ -2680,7 +2680,7 @@ def test_an_entry_hop_throw_writes_no_memory_row_but_reports_normally(sites):
     assert experiences == []
     outcome = [ln for ln in lines if 'OUTCOME' in ln][0]
     assert 'caught=True' in outcome
-    assert 'hop entry' in outcome
+    assert 'Holding start' in outcome
 
 
 # ── one sensor, one row per tick (2026-09-16, the audit on the R2/R3 columns
@@ -5471,7 +5471,7 @@ def test_plan_columns_first_cycle_refuses_a_feed_displaced_toward_the_far_site(
 
 
 def test_plan_columns_first_cycle_accepts_the_hop_entry(limits, geom, sites):
-    """The hop entry (owner decision, 2026-10-05, R5 sitting-6 prep): THROW
+    """The Holding start (owner decision, 2026-10-05, R5 sitting-6 prep): THROW
     0 releases cross-site, from the feed site (P2) where the bridge REST now
     parks ball A, straight into the level-pinned feed CATCH at the SAME
     site -- no transit needed at all, so this plans at least as cleanly as
@@ -5502,7 +5502,7 @@ def test_plan_columns_first_cycle_needs_a_throw_and_a_feed_catch(sites):
 # Brief H (2026-10-11, bag 2026-10-11_11-27-53): a receive_tilt-pinned catch
 # only matches the arrival along the cup axis now (`unified_cycle.
 # _events_for`) -- before the fix the matched-velocity TARGET stayed the
-# raw arrival, so a level-pinned hop-entry feed catch still chased a hard
+# raw arrival, so a level-pinned Holding start feed catch still chased a hard
 # sideways arrival with the platform (89% of the jerk cap, ~4 Hz ring).
 # Mirrors `plan_columns_first_cycle`'s own construction exactly (same
 # THROW/CATCH terminal builders, same `_terminal_on_segment_clock` origin),
@@ -5515,7 +5515,7 @@ _A1_ARRIVAL_MM_S = np.array([1279.0, 545.0, -3280.0])
 
 @pytest.fixture(scope='module')
 def a1_hop_fed_catch(limits_r5, sites_r5, geom):
-    """The hop-entry feed CATCH for A1's arrival -- apex 0.90 m, dwell
+    """The Holding start feed CATCH for A1's arrival -- apex 0.90 m, dwell
     ``R5_DWELL_S``, separation ``R5_SEPARATION_MM``, the R5 catch-high
     sitting limits (``limits_r5``) -- matching ``f_matrix.txt``'s FIX=1
     VEL=1279,545,-3280 LAND=0,0 row (scratchpad, Brief H) exactly."""
@@ -5566,7 +5566,7 @@ def test_a_level_pinned_hop_fed_catch_matches_a1s_arrival_axially_not_laterally(
     at the pre-fix commit) A1's arrival read cup |dxy| touchdown->release
     10.71 mm and |vxy| at touchdown 320.97 mm/s -- within rounding of the
     offline ``f_matrix.txt`` FIX=0 VEL=1279,545,-3280 LAND=0,0 row (10.32 mm
-    / 321 mm/s, a slightly different hop-entry construction) -- the legs
+    / 321 mm/s, a slightly different Holding start construction) -- the legs
     chasing a 23-26 deg sideways arrival. After: 0.215 mm / 9.52 mm/s.
     Projecting the matched-velocity TARGET onto the pinned cup axis
     (``tg.cup_axis(rx, ry)``, in ``unified_cycle._events_for``) collapses

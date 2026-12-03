@@ -135,7 +135,7 @@ def test_end_lines_by_how_the_attempt_ended():
 def test_a_fed_goals_end_lines_lead_with_the_bare_pattern_and_say_the_feed_last():
     # BUG-77: the pattern's own name must be searchable on every end line.
     reports = [_r(throw_no=1, apex_m=0.9, caught=False)]
-    sfx = ' · entered by a Feed'
+    sfx = ' · Empty start'
     for code, msg, kind, head in (
             ('', '', '', 'columns_turned done: '),
             ('STOPPED', '', '', 'columns_turned stopped by the operator: '),

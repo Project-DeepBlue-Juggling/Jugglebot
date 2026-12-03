@@ -692,7 +692,7 @@ def test_columns_attempt_with_feed_pins_the_touchdown_level_and_carries_the_land
 
     R5 sitting 2 (2026-10-02): a FEED trial swaps which site holds A and
     which is fed (``run_columns_attempt``'s own docstring) -- site 0 is
-    the feed site, site 1 holds A, and under the hop entry the feed's
+    the feed site, site 1 holds A, and under the Holding start the feed's
     target is the UN-walked feed site 0 itself."""
     calls = []
     real_compile = sk.compile_columns
@@ -703,7 +703,7 @@ def test_columns_attempt_with_feed_pins_the_touchdown_level_and_carries_the_land
         return sched
 
     monkeypatch.setattr(sg.sk, 'compile_columns', spy)
-    # Hop entry (the only entry since 'transit' was retired 2026-10-14): the
+    # Holding start (the only entry since 'transit' was retired 2026-10-14): the
     # feed aim is the UN-walked feed site (the `feed_aim_toward_a_mm` walk
     # was a transit-only mechanism).
     cfg = SelfTossGateConfig(pattern='columns', target_throws=2,
@@ -744,8 +744,8 @@ def test_columns_feed_ball_1_arrives_at_the_requested_speed_and_angle():
     spawn_ball``, ball 1) forward-integrated through gravity for this
     pattern's own flight time lands within 2 % of the requested speed and
     0.5 deg of the requested angle off vertical, at the feed site's aim
-    point (R5 sitting 2, 2026-10-02: site 0, un-walked under the hop
-    entry -- not site 1's catch plane, which is now where A rests) -- checked with :func:`ballistics_bc.position_at`/
+    point (R5 sitting 2, 2026-10-02: site 0, un-walked under the Holding
+    start -- not site 1's catch plane, which is now where A rests) -- checked with :func:`ballistics_bc.position_at`/
     ``velocity_at`` rather than running the schedule through MuJoCo (the
     module docstring's own noise policy is ``bb_throw_noise_frac=0.0`` by
     default, so this is an exact check, not a statistical one)."""

@@ -1389,7 +1389,7 @@ class _PendingOutcome:
     #: caught, not missed, not counted -- while its landing is still the
     #: Throw's real flight and its learner row is written as usual.
     final_unverifiable: bool = False
-    #: A fed columns schedule's HOP ENTRY throw (owner decision, 2026-10-05,
+    #: A fed columns schedule's Holding start throw (owner decision, 2026-10-05,
     #: R5 sitting-6 prep — read straight off
     #: :attr:`~jugglebot.motion.skills.schedule.Skill.entry_hop` at
     #: registration, THROW only). Shares ``shadow_landing``'s command bypass
@@ -1402,7 +1402,7 @@ class _PendingOutcome:
     #: ball is caught in the ordinary way (it is not landing on a ball
     #: already held), so ``caught`` is read normally and the OUTCOME line is
     #: reported exactly like any other throw's, just tagged so an operator
-    #: can tell it was the hop entry.
+    #: can tell it was the Holding start.
     entry_hop: bool = False
     #: The Learner's :class:`~jugglebot.motion.skills.learner.ThrowContext`
     #: of this release (P1, 2026-11-06), as it was queried, with its
@@ -2870,7 +2870,7 @@ class SkillExecutor:
     InstallSegment, the sim gate's ``check_segment`` twin). With a
     ``checker`` the command is the ONLINE one (:meth:`_resolve_catch_command`
     for a CATCH carrying a throw, :meth:`_resolve_throw_envelope` for a plain
-    THROW and the hop entry). No ``checker`` ⇒ no admissibility check at all:
+    THROW and the Holding start). No ``checker`` ⇒ no admissibility check at all:
     the command is the Learner's authority-clipped candidate (``y_d`` without
     a Learner), never clipped and never refused here -- the sim runs and the
     unit tests without a checker rely on it. (Until 2026-11-06, P3c, that
@@ -3310,7 +3310,7 @@ class SkillExecutor:
         segment shape was never measured for the Learner).
 
         ``entry_hop`` (owner decision, 2026-10-05, R5 sitting-6 prep): a fed
-        columns schedule's HOP ENTRY (THROW 0, released from the feed site)
+        columns schedule's Holding start (THROW 0, released from the feed site)
         gets the SAME bypass as
         ``shadow_landing`` for the SAME structural reason — this is a
         cross-site throw (the Learner's memory holds SAME-site throws), and a
@@ -3338,7 +3338,7 @@ class SkillExecutor:
         unclipped.
 
         **P3a online path (``self.checker`` set).** A
-        plain THROW and the hop entry (``online_release_mm`` = the release
+        plain THROW and the Holding start (``online_release_mm`` = the release
         the THROW terminal uses) get the ENVELOPE-only resolution
         (:meth:`_resolve_throw_envelope`). A CATCH's carried throw never reaches the online
         branch here: :meth:`_catch_terminal` fills the cache first
@@ -3660,7 +3660,7 @@ class SkillExecutor:
 
     def _resolve_throw_envelope(self, idx: int, release_mm, target_site,
                                 u_cand, u_model) -> Tuple[np.ndarray, float]:
-        """P3a, a plain THROW from rest and the hop entry: the ENVELOPE alone
+        """P3a, a plain THROW from rest and the Holding start: the ENVELOPE alone
         (closed form, no worker call -- the launch cell's leg margin is 1.0,
         and a solve before a fresh-origin THROW would shorten its launch
         window by the solve time). The candidate's Throw (``release_mm`` ->
@@ -4138,7 +4138,7 @@ class SkillExecutor:
 
     def _hop_command(self, idx: int, site, dy, apex, x,
                      ctx: Optional['lrn.ThrowContext'] = None):
-        """The hop entry's command: ``y_d`` plus the learner's P1 column
+        """The Holding start's command: ``y_d`` plus the learner's P1 column
         correction (read-only; see :meth:`_command_u`'s ``entry_hop`` note).
 
         Frame check (2026-10-11): ``dy`` is a landing offset relative to the
@@ -4858,13 +4858,13 @@ class SkillExecutor:
         ``y_d`` + that residual, not at ``y_d``. Sitting 7: P1 landed +27 mm toward P2
         (the learner's unclipped command was -24 mm, the then columns box
         allowed -4), every catch whose tracker fit never converged (28 in L2, every
-        hop-entry catch among them) stayed on the ``y_d`` prior, and every
+        Holding start catch among them) stayed on the ``y_d`` prior, and every
         landing < 30 mm off the aim was caught. The forward model is the same
         local fit that produced the command (``learner.predict``'s
         docstring), queried at the cached ``(x, u)`` of :attr:`_u_cache` --
         no new per-throw state, only the :attr:`_learned_u` flag -- with
         ``x[2:4]`` the LATEST release offset, as :meth:`_register_outcome`
-        writes the row. The hop entry borrowed the P1 learner (:meth:`_hop_
+        writes the row. The Holding start borrowed the P1 learner (:meth:`_hop_
         command`), so its catch asks the same model the same question.
 
         Position: the predicted landing offset about the TARGET's catch point
@@ -5974,7 +5974,7 @@ class SkillExecutor:
             # own (`ThenThrow` carries only `shadow_landing` —
             # `compile_columns` never folds THROW 0 into a catch: nothing
             # precedes it to fold with, it is always the schedule's first
-            # skill): a hop-entry THROW is always registered as a standalone
+            # skill): a Holding start THROW is always registered as a standalone
             # THROW skill, never through this branch.
             entry_hop = False
         else:
@@ -7799,7 +7799,7 @@ class SkillExecutor:
                  % (pend.t_seat_s - float(pend.t_land_scheduled_s)))
         shadow = (' (Stop: landed on the held ball, by design; not counted)'
                   if pend.shadow_landing else '')
-        hop = ' (hop entry, no learner row)' if pend.entry_hop else ''
+        hop = ' (Holding start, no learner row)' if pend.entry_hop else ''
         if self._row_unverified(pend):
             caught = 'unverifiable'
             shadow = (' (the goal ended on a Stop; final Catch unverifiable, '

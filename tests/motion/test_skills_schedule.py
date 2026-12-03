@@ -746,7 +746,7 @@ def test_compile_columns_without_feed_no_skill_carries_receive_tilt(cols):
 
 
 # ---------------------------------------------------------------------------
-# R5 sitting 6 prep (owner decision, 2026-10-05): the HOP ENTRY --
+# R5 sitting 6 prep (owner decision, 2026-10-05): the Holding start --
 # `compile_columns(..., hop_entry=True)`. `scratchpad/s6/design.md` Decision 1.
 # The `entry='transit'` selector was retired 2026-10-14; `hop_entry=False` is
 # just the plain self-toss THROW 0 (the free-`t0_abs_s` / one-ball shape).

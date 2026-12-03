@@ -256,9 +256,9 @@ def rotating_sites(pair: Tuple[Site, Site], step_deg: float,
     polar angle ``phi1 + (k - 1) * (step + 180) deg`` and radius ``r`` (half
     the pair separation): the pair turns ``step`` per Beat and the two balls
     stay on opposite sides.  ``S(1)`` is exactly ``sites[1]`` (the Feed Site at
-    pair angle 0, Ball Butler's lane and the hop entry are Columns' own) and
+    pair angle 0, Ball Butler's lane and the Holding start are Columns' own) and
     ``S(0)`` is exactly ``sites[0]`` (the unrotated partner Site; under the
-    hop entry Throw 0 leaves ``sites[1]``, so ``S(0)`` is never a Catch Site).
+    Holding start Throw 0 leaves ``sites[1]``, so ``S(0)`` is never a Catch Site).
     Chord of a Throw ``S(k) -> S(k + 2)``: ``2 r sin(step)``; transit
     ``S(k) -> S(k + 1)``: ``2 r cos(step / 2)``.  Names are unique per Site
     (``R<k>@<angle>``): the executor keys its outward unit and the stand-in on

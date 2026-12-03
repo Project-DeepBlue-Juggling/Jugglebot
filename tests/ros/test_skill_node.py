@@ -757,7 +757,7 @@ def test_columns_feed_site_defaults_to_p1():
 
 def test_columns_feed_site_p2_restores_the_flown_layout(tmp_path):
     """`columns_feed_site='P2'` restores the OLD (2026-09-30..10-02) layout
-    -- A at P1, feed at P2 -- for an A/B comparison. Hop entry (the only
+    -- A at P1, feed at P2 -- for an A/B comparison. Holding start (the only
     entry): the bridge parks at the FEED site P2 and the aim is the
     un-walked feed site (+50, 0)."""
     node, _client = _node_with_client()
@@ -837,16 +837,16 @@ def test_columns_feed_bb_bias_mm_rejects_a_malformed_value():
 
 
 # ---------------------------------------------------------------------------
-# R5 sitting 6 prep (owner decision, 2026-10-05): the HOP ENTRY -- the only
+# R5 sitting 6 prep (owner decision, 2026-10-05): the Holding start -- the only
 # fed-columns entry. The pre-R5 'transit' entry and its `columns_entry`
 # parameter were retired 2026-10-14.
 
 def test_columns_entry_hop_bridge_rest_holds_at_the_feed_site(tmp_path):
-    """Hop entry, the SEATED-cup (Ball Butler feeds B) branch, default layout
+    """Holding start, the SEATED-cup (Ball Butler feeds B) branch, default layout
     (`columns_feed_site='P1'`: feed P1, A P2): the bridge REST parks at the
     FEED site, not ball A's own site, and Ball Butler's aim is the
     UN-walked feed site (the 10 mm walk toward A exists only to counter the
-    TRANSIT entry's catch reversal, which the hop entry never makes)."""
+    TRANSIT entry's catch reversal, which the Holding start never makes)."""
     node, _client = _node_with_client()
     _reload_ready(node)
     node._params['plant_id'] = 'test_columns_entry_hop_bridge'
@@ -861,7 +861,7 @@ def test_columns_entry_hop_bridge_rest_holds_at_the_feed_site(tmp_path):
 
 def test_columns_entry_hop_bb_request_aims_at_the_unwalked_feed_site_plus_bias(
         tmp_path):
-    """The cup-EMPTY Ball Butler path: under the hop entry the request
+    """The cup-EMPTY Ball Butler path: under the Holding start the request
     point is the UN-walked feed site (not walked toward A), with
     `columns_feed_bb_bias_mm` still applied on top exactly as under
     transit (`_fire_reload_throw` reads `ctx.aim_site` generically, with no
@@ -881,10 +881,10 @@ def test_columns_entry_hop_bb_request_aims_at_the_unwalked_feed_site_plus_bias(
 def test_the_installed_fed_columns_schedule_marks_throw_0_as_the_hop_entry(
         tmp_path):
     """`_install_columns_schedule` must pass ``hop_entry=True`` to
-    `compile_columns` (its committed default is the parked, non-hop entry),
+    `compile_columns` (its committed default is the parked, non-Holding start),
     or THROW 0 of the live fed schedule silently loses ``entry_hop``.
     2026-10-15: the transit retirement dropped the argument and the committed
-    default is the parked entry; this pins the live hop entry at the node,
+    default is the parked entry; this pins the live Holding start at the node,
     where the schedule-level tests cannot see it."""
     node, _client = _node_with_client()
     _columns_fed(node, tmp_path, plant_id='test_columns_installed_hop_flag')
@@ -3965,7 +3965,7 @@ class TestJuggleAction:
         assert node._reload_ctx.kind == 'columns'
         assert node._reload_ctx.phase == 'await_bb_idle'
         assert node._reload_ctx.aim_site.name == 'P1'
-        # Hop entry: un-walked feed site, and the bridge parks AT it.
+        # Holding start: un-walked feed site, and the bridge parks AT it.
         assert node._reload_ctx.aim_site.cup_mm[:2] == pytest.approx(
             [-50.0, 0.0])
         assert node._reload_ctx.site.name == 'P1'
@@ -4864,7 +4864,7 @@ class TestOperatorLines:
                           'Ball Butler never became ready')
         assert errors == ['self_toss ENDED (ABORTED_BB_NOT_READY): '
                           'Ball Butler never became ready · 0/0 caught'
-                          ' · entered by a Feed']
+                          ' · Empty start']
 
     def test_a_fed_goals_end_line_is_searchable_by_pattern_and_a_plain_ones_has_no_suffix(self):
         # BUG-77: P2 L9214 printed "columns_turned (reload) ENDED" and a
@@ -4876,7 +4876,7 @@ class TestOperatorLines:
         node.get_logger().error = errors.append
         node._end_attempt('MISSED_CATCH', '')
         assert len(errors) == 1 and errors[0].startswith('columns_turned ENDED ')
-        assert errors[0].endswith(' · entered by a Feed')
+        assert errors[0].endswith(' · Empty start')
         node2, _c = _node_with_client()
         node2._attempt_label = 'columns_turned'
         node2._attempt_fed = False
@@ -4893,7 +4893,7 @@ class TestOperatorLines:
         node.get_logger().error = errors.append
         code = 'REJECTED_BB(BB calibration not yet received)'
         node._end_attempt(code, code)
-        assert errors == ['hop ENDED (%s) · 0/0 caught · entered by a Feed'
+        assert errors == ['hop ENDED (%s) · 0/0 caught · Empty start'
                           % (code,)]
 
     def test_a_fed_goals_executor_retire_end_line_carries_the_suffix(self):
@@ -4909,7 +4909,7 @@ class TestOperatorLines:
             end_kind='', schedule=SimpleNamespace(pattern='hop')))
         assert len(errors) == 1, errors
         assert errors[0].startswith('hop ENDED (MISSED_CATCH)'), errors
-        assert errors[0].endswith(' · entered by a Feed'), errors
+        assert errors[0].endswith(' · Empty start'), errors
 
     def test_end_label_cuts_only_a_real_reload_suffix(self):
         node, _client = _node_with_client()
@@ -5142,7 +5142,7 @@ def test_columns_bb_announcement_refuses_an_uncatchable_feed(tmp_path):
 
     Why not geometry: the old -80 mm pin ("refuses LIMIT_VEL") was measured
     2026-10-14 while the live call was silently compiling with the parked
-    entry (`hop_entry=False`). Probe 2026-10-15 under the real hop entry
+    entry (`hop_entry=False`). Probe 2026-10-15 under the real Holding start
     (`hop_entry=True`; scratch pytest driving `_on_announcement` with
     `landing_vel=(1058, 475, -5507)`, landing x offset from the feed site):
     -80, +60, +80, +100 mm SWAP (accepted); -100, -110, -120, -150, -200,
@@ -5179,7 +5179,7 @@ def test_columns_bb_announcement_refuses_a_feed_landing_far_outside_reach(
     (`plan_columns_first_cycle` -> `REJECTED_COLUMNS_FEED_UNCATCHABLE`):
     a landing 250 mm outward (-x, away from A's site) of the feed site.
     Pinned in the MIDDLE of the refusing region, not at a cliff: probe
-    2026-10-15 (hop entry, sweep in the docstring of `..._refuses_an_
+    2026-10-15 (Holding start, sweep in the docstring of `..._refuses_an_
     uncatchable_feed`) -- every offset from -100 to -400 mm refuses
     `REJECTED_CYCLE_INFEASIBLE(INFEASIBLE: QP infeasible: unbounded)`,
     while -80 mm still plans."""
