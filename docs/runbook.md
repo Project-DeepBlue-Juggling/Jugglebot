@@ -6,7 +6,7 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (26 Items, 770 min)
+## Robot  (27 Items, 775 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
@@ -27,6 +27,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | BUG-144 Juggle action feedback and status topics are in the bag record list but have never been recorded | 5 | level, armed, bridge-cycled | `night-shift/2026-11-26-BUG-144` | - |
 | BUG-146 Aimed Throw from a level rest is refused HAND_LIMIT_C2 past about 6.3 deg of release tilt | 15 | level, armed, bb-fed | `night-shift/2026-11-28-BUG-146` | - |
 | BUG-175 Human-Throw detection has no height floor: a ball resting on the robot Base and slow low tracks hold a goal waiting | 5 | level, armed | - | - |
+| BUG-178 Columns Attempts with a Holding start complete far less often than those with an Empty start | 5 | level, armed, bb-fed | - | - |
 | BUG-75 Catch re-aim refused INFEASIBLE on 8.4 % of Throws at the P2 Sitting, 15 of 69 on the turned pair | 20 | level, armed, bb-fed | - | - |
 | BUG-95 A long REST can be refused SPLICE_TOO_LATE: the fresh decision and the Knot choice use different leads | 35 | level, bb-fed | - | - |
 | FEAT-49 Arm a power capture with the fault trigger on the robot Hand to catch a BUG-57 fault | 60 | armed | - | - |

@@ -4,7 +4,7 @@ kind: bug
 title: 'A Catch re-aim that passes every Leg limit can lift a Leg off the Base: the gate checks along-Leg motion, not the load at the Base joint'
 status: in_progress
 created: '2026-11-29'
-updated: '2026-12-02T21:32:11Z'
+updated: '2026-12-03T01:40:04Z'
 owners:
 - night-shift
 priority: high
@@ -20,6 +20,7 @@ links:
 - logbook/2026-11-28-sitting-debrief-evening.md
 - logbook/2026-11-30-sitting-debrief.md
 - logbook/2026-12-02-sitting-debrief.md
+- logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
 parent: learner-generalisation
 filed_by: claude
 ---
@@ -93,3 +94,4 @@ A Catch re-aim installed late can lift a Leg off its Base joint although it pass
 - 2026-11-30: Flown at the Sitting of 2026-11-30 on main, verdict unresolved: planned Leg acceleration at most 4758 mm/s^2 (step 19) and 4815 (launch 3), yet in launch 3 Attempt 3 the owner saw Leg 2 almost separate (Leg 2 peak 13.8 A, 14 outward-clamped re-aims).
 - 2026-11-30: The 5200 bar does not separate that Attempt from the others, which supports this Item's point that the gate needs the Base joint load. The held branch was not flown.
 - 2026-12-03: Failed at the Sitting of 2026-12-02: no Base joint moved in launch 1 (owner), but in launch 2 Attempt 6 Leg 1 lifted off its Base on a Catch re-aim installed at 5034 mm/s^2 (96.8 % of the limit). No installed Catch was above 5200.
+- 2026-12-03: Tilt tool, 2026-12-03: at the Leg 1 lift of 2026-12-02 the Mocap Platform pose departs from the pose the Leg encoders imply by 1.17 and 1.63 deg over two Catches, from the re-aim install on (launch median 0.22 deg, 99th percentile 0.75). A 1.0 deg threshold also flags 2 or 3 unexplained Catches per launch: a flag, not a detector.

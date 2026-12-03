@@ -4,7 +4,7 @@ kind: feature
 title: Stow after a Leg fault runs under a per-Leg current limit, so a Leg with a lost encoder reference cannot drive hard into its end stop
 status: in_progress
 created: '2026-12-03'
-updated: '2026-12-02T23:30:54Z'
+updated: '2026-12-03T01:39:27Z'
 owners: []
 priority: high
 effort: m
@@ -15,6 +15,7 @@ area: can-bridge
 blocked_by: []
 links:
 - map/bug-leg-0-tripped-spinout-detected-at-its-20-a-current-clamp.md
+- logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
 filed_by: claude
 ---
 
@@ -48,3 +49,4 @@ It is firmware, so it needs a flash: can-bridge FW 55 (54 is left by name to the
 - 2026-12-03: Built 2026-12-03 on offline/feat76-stow-current-limit (I-FW-23, 8 A proposed). Held: needs the 8 A number confirmed by the owner, a rebase onto FW 54, a flash as FW 55 and its Sitting check.
 - 2026-12-03: The owner confirmed 8 A and authorised the flash. Prepared as can-bridge FW 55 on offline/feat76-fw55 (54 is left to the unlanded stream-delivery firmware); the Sitting check waits on the flash and a launch log showing the bridge at FW 55.
 - 2026-12-03: Audit 2026-12-03: nothing blocks the flash. Follow-ups: reject a host limit push during a descent, count failed lowerings, native tests for the deferred stow and the RETURN exits, a bench-Leg deferred stow (its stop is a velocity step).
+- 2026-12-03: Flashed 2026-12-03 12:38 as can-bridge FW 55 (main 5fec16a1). Receipt: the BridgeIdentity frame read fw_version=53 before and fw_version=55, protocol_version=14 after. Full gate green on the FW 55 tree. Waits on its Sitting check; no FW 55 Stow has been flown.

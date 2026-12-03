@@ -4,7 +4,7 @@ kind: bug
 title: Ball Butler's Feed of Ball 2 lands 25-29 mm short of its announced landing in Columns
 status: in_progress
 created: '2026-11-28'
-updated: '2026-12-02T21:30:56Z'
+updated: '2026-12-03T01:39:52Z'
 owners: []
 priority: high
 effort: s
@@ -21,6 +21,7 @@ links:
 - logbook/2026-11-30-bb-aim-learner.md
 - logbook/2026-12-01-sitting-debrief.md
 - logbook/2026-12-02-sitting-debrief.md
+- logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
 parent: learner-generalisation
 filed_by: claude
 night_skip: sitting
@@ -59,7 +60,7 @@ Ball Butler's Feed of Ball 2 in Columns lands about 25 to 29 mm short of the poi
   - Fly 8 Columns Attempts (Sep. 125, Apex 0.95, Dwell 0.27, Throws 21) at the default Catch outward authority. After each Feed the launch log prints a `BB aim learner` line with where the Feed landed and the new correction.
   - A WARN `correction at the 40 mm cap` or `consecutive OUTLIERs` means the learner hit its cap or reset itself to zero: note the time and fly on; if it comes again in the next Attempt, stop this row and check Ball Butler.
 - pass: from the fourth Feed of the launch on, median |dx| of Ball 2's Feed at the Catch plane, measured from the bag against the schedule Site (not against the Cup, which follows the ball), is 10 mm or less, and no more than 1 of 8 Attempts is lost to Ball 2's Feed.
-- record: the end code and caught of thrown per Attempt, where Ball 2's Feed landed in the Cup by eye, and any cap or OUTLIER WARN with its time. The `BB aim learner` lines are in the launch log.
+- record: the end code and caught of thrown per Attempt, where Ball 2's Feed landed in the Cup by eye, and any cap or OUTLIER WARN with its time. The `BB aim learner` lines are in the launch log. The debrief measures the offsets with `python tools/probes/feed_site_offset.py <bag> <launch.log>`.
 - minutes: 20
 
 ## Sitting result (2026-11-28)
@@ -121,3 +122,4 @@ Ball Butler's Feed of Ball 2 in Columns lands about 25 to 29 mm short of the poi
 - 2026-12-02: Sitting 2026-12-01 (flown 12-02), aim learner's first flight, inconclusive: Ball 2's Feed from the fourth Feed on landed a median 7.0 mm in |dx| from the announced Site (radial 13.5 mm, n=17; 19.5 to 38 mm on 11-30), no cap or OUTLIER WARN in 60 Feeds. The figure is the learner's own Fit, not a bag sample at the Catch plane.
 - 2026-12-02: Loss clause undecided (same Sitting): the notes call Attempt 5's Feed messy and say Attempt 6's hit the Platform, yet both landed 12 mm from the announcement, so Ball Butler's aim is not shown as their cause. Still needs the bag measurement at the Catch plane, and why a Feed 12 mm from its Site is lost at the Catch.
 - 2026-12-03: Flown at the Sitting of 2026-12-02, verdict unresolved: median Feed offset from Feed 4 on is 8.1 mm by the executor Fit against the Site (log) and 11.3 mm by the raw bag against Ball Butler's aim; a bag-against-Site measure does not exist. 2 or 3 of 25 Attempts lost to Ball 2's Feed, Attempts 12 to 14 in a row; launch 2: 6.3 mm, none lost.
+- 2026-12-03: Tool built 2026-12-03: tools/probes/feed_site_offset.py measures Ball 2's Feed from the bag against the schedule Site. On 2026-12-02: launch 1 median 9.5 mm with 2 of 22 Attempts lost to the Feed (two in a row), launch 2 median 5.8 mm with none lost. Whether 2 of 22 meets 'no more than 1 of 8' is the owner's reading.
