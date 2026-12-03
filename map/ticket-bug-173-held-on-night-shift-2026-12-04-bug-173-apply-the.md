@@ -2,9 +2,9 @@
 id: TKT-123
 kind: ticket
 title: 'BUG-173 held on night-shift/2026-12-04-BUG-173: apply the audit''s per-bit edge fix, leave it as is for the Sitting, or drop?'
-status: open
+status: complete
 created: '2026-12-04'
-updated: '2026-12-03T16:47:22Z'
+updated: '2026-12-03T22:05:27Z'
 owners: []
 priority: medium
 effort: xs
@@ -37,3 +37,7 @@ BUG-173 is built on night-shift/2026-12-04-BUG-173 from your TKT-121 answer (opt
 1 or 2: the branch is ready for the Sitting in its `## Sitting` section, which `/sitting-debrief` merges on a pass. 3: the Item reopens without a branch.
 
 Recommendation: 1. It is a few lines in one function, and it also closes the existing Leg case, where a drive reboot during a latched MISSING_ESTIMATE would go unseen.
+
+## Answer
+
+Go with Option 1
