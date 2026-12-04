@@ -75,6 +75,33 @@ def test_watch_hand_spinout_is_a_loss_once_per_edge():
     assert ev_leg is not None and 'SPINOUT' not in ev_leg.reason
 
 
+def test_watch_edge_is_per_bit():
+    """TKT-123 (BUG-173 audit): the edge is taken per bit, so a bit that rises
+    while another watched bit is still latched is its own event, and the reason
+    names only the bit that rose. Before, the edge was on all bits together and
+    the later bit gave no event."""
+    w = ReferenceLossWatch()
+    sp, me, init = (odrive.ERR_SPINOUT_DETECTED, odrive.ERR_MISSING_ESTIMATE,
+                    odrive.ERR_INITIALIZING)
+    # Hand: SPINOUT latched in the sticky disarm_reason, then MISSING_ESTIMATE rises.
+    assert w.observe(HAND, 0, sp) is not None
+    ev = w.observe(HAND, 0, sp | me)
+    assert ev is not None and ev.axis == HAND
+    assert 'MISSING_ESTIMATE (disarm)' in ev.reason and 'SPINOUT' not in ev.reason
+    assert w.observe(HAND, 0, sp | me) is None                # both latched: level
+    # One bit falls while the other stays: no event; it rising again is one.
+    assert w.observe(HAND, 0, sp) is None
+    ev2 = w.observe(HAND, 0, sp | me)
+    assert ev2 is not None and ev2.seq == ev.seq + 1
+    # Leg: a drive reboot during a latched MISSING_ESTIMATE (the case on main
+    # before BUG-173) is an event naming only the reboot.
+    assert w.observe(LEG_2, 0, me) is not None
+    ev3 = w.observe(LEG_2, init, me)
+    assert ev3 is not None and ev3.reason == 'drive reboot (INITIALIZING)'
+    # A Leg's SPINOUT rising beside a latched MISSING_ESTIMATE is still not watched.
+    assert w.observe(LEG_2, init, me | sp) is None
+
+
 def test_watch_home_answers_only_earlier_events():
     w = ReferenceLossWatch()
     w.arm(w.observe(HAND, 0, odrive.ERR_MISSING_ESTIMATE))
@@ -201,6 +228,31 @@ def test_hand_spinout_clears():
         cleared = [e for e in errors if e.startswith('homed flag cleared')]
         assert len(cleared) == 1
         assert 'hand' in cleared[0] and 'SPINOUT_DETECTED' in cleared[0]
+    finally:
+        _teardown(teensy, client, node)
+
+
+def test_hand_missing_estimate_behind_a_latched_spinout_clears_again():
+    """TKT-123: the Hand's SPINOUT clears is_homed; a Homing that did not clear
+    errors sets it true again with the SPINOUT still latched; a MISSING_ESTIMATE
+    rising then must clear it a second time (the all-bits edge missed it)."""
+    teensy, client, node = _build_paired_node()
+    try:
+        _homed(node)
+        writes = _record_writes(teensy)
+        errors = _errors(node)
+        _diag(node, HAND, disarm=odrive.ERR_SPINOUT_DETECTED)
+        assert _wait_until(lambda: len(writes) == 1, timeout=3.0)
+        _wait_idle(node)
+        _homed(node)                       # re-homed, SPINOUT still in disarm_reason
+        _diag(node, HAND, disarm=odrive.ERR_SPINOUT_DETECTED)
+        assert node._cold_start_state.is_homed is True
+        _diag(node, HAND, disarm=odrive.ERR_SPINOUT_DETECTED | odrive.ERR_MISSING_ESTIMATE)
+        assert node._cold_start_state.is_homed is False
+        assert _wait_until(lambda: len(writes) == 2, timeout=3.0)
+        _wait_idle(node)
+        cleared = [e for e in errors if e.startswith('homed flag cleared')]
+        assert len(cleared) == 2 and 'MISSING_ESTIMATE' in cleared[1]
     finally:
         _teardown(teensy, client, node)
 

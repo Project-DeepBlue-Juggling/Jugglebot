@@ -4,7 +4,7 @@ kind: bug
 title: A Hand SPINOUT_DETECTED leaves the Hand homed, so nothing forces a re-home after it strikes the top stop
 status: complete
 created: '2026-12-02'
-updated: '2026-12-03T16:47:07Z'
+updated: '2026-12-04T15:48:48Z'
 owners: []
 priority: medium
 effort: s
@@ -19,6 +19,7 @@ links:
 - bug-hand-spinout-at-the-throw-peak-after-a-setpoint-12-6-ms-late
 - bug-hand-drive-missing-estimate-at-rest-lost-exactly-five-turns
 - logbook/2026-12-04-hand-spinout-clears-homed.md
+- logbook/2026-12-05-reference-loss-per-bit-edge.md
 filed_by: claude
 ---
 
@@ -42,6 +43,8 @@ Recommendation: 1. The cost is one Homing, which the operator chose anyway three
 ## Fix (2026-12-04)
 
 Built on the owner's TKT-121 answer (option 1): `reference_loss.py` counts a Hand SPINOUT_DETECTED as a reference loss, so the bridge clears `is_homed` and the FAULT exit homes (all seven axes). Legs unchanged. Held for a Sitting: it changes the recovery path. Logbook: `logbook/2026-12-04-hand-spinout-clears-homed.md`.
+
+On the owner's TKT-123 answer (option 1, 2026-12-05) the watch takes its edge per bit, so a MISSING_ESTIMATE rising behind a latched SPINOUT (and a Leg reboot behind a latched MISSING_ESTIMATE) is its own event. Logbook: `logbook/2026-12-05-reference-loss-per-bit-edge.md`.
 
 ## Sitting
 

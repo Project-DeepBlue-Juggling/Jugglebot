@@ -39,8 +39,12 @@ Butler drives carry their own calibration, not the robot's Homing.
 
 Edge, not level: ``disarm_reason`` is sticky until CLEAR_ERRORS and INITIALIZING
 persists while the bus is down, so a level trigger would re-fire every frame.
-The first frame seen for an axis counts as an edge when a bit is set (a loss
-that predates this process is still a loss).
+The edge is taken per bit (TKT-123): a bit that rises while another watched bit
+is still latched on the same axis is its own event (a MISSING_ESTIMATE after a
+latched Hand SPINOUT, a drive reboot during a latched MISSING_ESTIMATE). The
+event's reason names only the bits that rose. The first frame seen for an axis
+counts as an edge when a bit is set (a loss that predates this process is still
+a loss).
 """
 from __future__ import annotations
 
@@ -67,14 +71,15 @@ class ReferenceLossEvent(NamedTuple):
     seq: int         # monotonically increasing event number
 
 
-def _reason(active: int, disarm: int, bits: int) -> str:
+def _reason(disarm: int, rising: int) -> str:
+    """Name the bits in ``rising`` (already masked to the axis's watched bits)."""
     parts = []
-    if (active | disarm) & odrive.ERR_MISSING_ESTIMATE:
+    if rising & odrive.ERR_MISSING_ESTIMATE:
         where = 'disarm' if disarm & odrive.ERR_MISSING_ESTIMATE else 'active'
         parts.append(f'MISSING_ESTIMATE ({where})')
-    if (active | disarm) & odrive.ERR_INITIALIZING:
+    if rising & odrive.ERR_INITIALIZING:
         parts.append('drive reboot (INITIALIZING)')
-    if bits & (active | disarm) & odrive.ERR_SPINOUT_DETECTED:
+    if rising & odrive.ERR_SPINOUT_DETECTED:
         parts.append('SPINOUT_DETECTED')
     return ', '.join(parts)
 
@@ -84,7 +89,7 @@ class ReferenceLossWatch:
     caller holds its own lock around every call."""
 
     def __init__(self) -> None:
-        self._prev: Dict[int, bool] = {}
+        self._prev: Dict[int, int] = {}   # axis -> watched bits set last frame
         self._seq = 0
         self._pending: Optional[ReferenceLossEvent] = None
 
@@ -101,21 +106,22 @@ class ReferenceLossWatch:
 
     def observe(self, axis: int, active_errors: int,
                 disarm_reason: int) -> Optional[ReferenceLossEvent]:
-        """Feed one Diagnostic frame. Returns an event on a rising edge of a
-        reference-loss bit on a homed axis, else None. Does NOT arm the latch:
+        """Feed one Diagnostic frame. Returns an event when any reference-loss
+        bit rises on a homed axis (per bit: another bit already latched does not
+        mask it), else None. Does NOT arm the latch:
         the caller decides (via :meth:`arm`) whether the robot was homed."""
         axis = int(axis)
         if axis < 0 or axis > HOMED_AXIS_MAX:
             return None
         active, disarm = int(active_errors), int(disarm_reason)
         bits = HAND_REFERENCE_LOSS_BITS if axis == HAND_AXIS else REFERENCE_LOSS_BITS
-        now = bool((active | disarm) & bits)
-        was = self._prev.get(axis, False)
+        now = (active | disarm) & bits
+        rising = now & ~self._prev.get(axis, 0)
         self._prev[axis] = now
-        if not now or was:
+        if not rising:
             return None
         self._seq += 1
-        return ReferenceLossEvent(axis, _reason(active, disarm, bits), self._seq)
+        return ReferenceLossEvent(axis, _reason(disarm, rising), self._seq)
 
     def arm(self, event: ReferenceLossEvent) -> None:
         """Remember that ``is_homed`` must be cleared because of ``event``."""
