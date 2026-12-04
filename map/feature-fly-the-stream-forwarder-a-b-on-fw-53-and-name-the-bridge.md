@@ -4,7 +4,7 @@ kind: feature
 title: Fly the stream forwarder A/B on FW 53 and name the bridge stall
 status: in_progress
 created: '2026-11-29'
-updated: '2026-12-02T21:31:52Z'
+updated: '2026-12-03T22:27:44Z'
 owners: []
 priority: high
 effort: s
@@ -71,3 +71,4 @@ Expected with the forwarder on, on FW 53: the firmware sequence-gap count climbs
 - 2026-12-02: Owner 2026-12-02: bridge_merge_timers becomes the launch default. Sitting section rewritten: a baseline on the new default, then arm B, then arm C. The stall watchdog was capturing stacks on every stall after its 200-report cap in both arms (fixed 2026-12-02), so later arms are not load-matched to A and D.
 - 2026-12-03: Arm B passed at the Sitting of 2026-12-02: one forwarder stall of 21.7 ms against 39 bridge stalls above 30 ms in arm A; lane refusals 0 of 25 against 2 of 26. With the forwarder on, the bridge's whole-process watchdog still caught 19 stalls of 31 to 60 ms, none followed by a STOP.
 - 2026-12-03: Owner, 2026-12-03: keep the forwarder default off; fly one more arm B launch and one forwarder fault path at the next Sitting (Sitting section rewritten).
+- 2026-12-04: Sheet 2026-12-04-robot leaves out this Item's Soft E-stop step: the GUI has no control that raises a Soft E-stop (the Guard raises it), so the step cannot be done as written. The owner is asked which operator action should stand for it.

@@ -202,7 +202,8 @@ _CHECK_NOT_EVALUATED_CODES = frozenset((
     # Origin refusals that are timing or shape faults, not verdicts on the
     # command: the check could not be posed, so the refusal names them
     # instead of blaming the command.
-    ex.WINDOW_TOO_SHORT, MAGAZINE_NEEDS_REST, ex.MAGAZINE_NOT_CHECKABLE))
+    ex.WINDOW_TOO_SHORT, MAGAZINE_NEEDS_REST, ex.MAGAZINE_NOT_CHECKABLE,
+    ex.RELEASE_SHAPE_MIXED))
 
 #: SkillExecutor.tick cadence. The plan's dispatch-lead arithmetic
 #: (`schedule._MIN_WINDOW_S`, `executor.LEAD_KNOTS`) is quantised to the 40 Hz

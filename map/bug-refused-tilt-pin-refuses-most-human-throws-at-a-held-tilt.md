@@ -18,6 +18,9 @@ links:
 - map/feature-a-cup-solver-in-the-tilted-frame-so-a-human-throw-can-be.md
 - logbook/2026-12-03-tilt-pin-seed-mismatch.md
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-04'
+night_skip_note: Fixed offline 2026-12-03 (a fixed-Tilt Catch takes the record's frame); only its Sitting check (no TILT_PIN refusal) remains.
 ---
 
 Sitting of 2026-12-02, launch 3: in three tilted human_catch goals the Catch was refused REFUSED_TILT_PIN (seed attitude off the held receive attitude, unified_cycle.py near line 2583) on 7 of 10, 6 of 6 and 9 of 15 Throws, gap 0.061 to 0.087 deg over a 0.0573 deg (0.001 rad) tolerance. It began before the Leg 0 fault of that launch. This is why the owner saw no attempt to catch in the 8 deg goal (0 of 15). Why the seed gap varies per goal is not known.

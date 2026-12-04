@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-03T13:15:57Z'
+updated: '2026-12-03T22:01:01Z'
 owners: []
 priority: medium
 effort: xl
@@ -118,10 +118,12 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
   - `ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_catch, num_cycles: 15}" --feedback`
   - From where you stood on 2026-11-30, lob one Ball at the Cup, Apex about 1.8 m or more, one Ball in the air at a time. After a Catch take the Ball out of the Cup by hand; after a miss pick it up. Wait until the Platform is back at rest before the next lob. Count every lob.
   - The goal ends by itself after 15 planned Throws; Ctrl-C on the goal stops it early. If the Platform moves in a way you do not expect, press the E-stop button.
+  - Later re-aim trial (owner, 2026-12-04). `ros2 param set /skill_node human_catch_reaim_min_lead_s 0.43`, then send the same goal again and lob 15 more, the same way. Afterwards `ros2 param set /skill_node human_catch_reaim_min_lead_s 0.49`.
+  - Spin trial (owner, 2026-12-04). Send the same goal once more. Lob 8 Balls with as little spin as you can, then 8 with heavy backspin, and say or note the clock time where you change over. If you have a Ball without sand, add 4 lobs with it at the end.
   - `ros2 param set /ball_tracker_node detect_human_throws false`
 - pass: the goal's result line reads "human_catch result: C of 15 human Throws caught" with C at least 10, and the debrief's replay of the bag finds no Catch planned on a phantom.
-- record: the result line word for word, the number of lobs you threw, where you stood, the start and end clock times, and the bag directory.
-- minutes: 20
+- record: the result line word for word, the number of lobs you threw, where you stood, the start and end clock times, and the bag directory. For the re-aim trial, its result line (the debrief counts the re-aims installed and refused between 0.43 and 0.49 s of lead from the log). For the spin trial, the clock time of each change of throw and which Ball had no sand (the debrief compares the sideways acceleration of the flights between the groups).
+- minutes: 40
 
 ## Sitting result (2026-11-13 13:12)
 
@@ -197,3 +199,4 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-03: Same analysis: Fits made under 0.3 s before landing were right to 10 to 28 mm, but the re-aim was declined (minimum lead 0.49 s). Owner decisions are listed in the logbook entry: a late second re-aim, a flight-bending term in the Fit, landing_drag_k 0.055, a wider Cup mouth. Without code: flat lobs, no side-spin, from straight behind the x axis.
 - 2026-12-04: Replay 2026-12-04 of the 21 aimed Catches of 2026-12-02 through the real planner: a re-aim at 0.30 s of lead cannot be built (it takes effect 0.225 s after it is asked; fences at 0.35 and 0.425 s). Inside the limits a later re-aim gains one aim inside 35 mm (4 against 3); 6 of 8 late re-aims are refused on Leg jerk. landing_drag_k 0.055 gains nothing (7 aims better, 10 worse).
 - 2026-12-04: Same work: the bend in the lobs is not a sand wobble at 2 Hz or above (residual 0.2 mm, no periodic line) and not a frame tilt (Columns flights show 0.26 deg). It is a smooth sideways acceleration, median 180 mm/s^2, that the early flight cannot identify. Open owner choices: a trial at reaim_min_lead_s 0.43, a spin trial, re-measuring the Fit's gravity vector.
+- 2026-12-04: Owner 2026-12-04: the later re-aim trial (human_catch_reaim_min_lead_s 0.43) and a spin trial (no spin, heavy backspin, a Ball without sand) are added to the Sitting section. The gravity vector needs no check: the Tracker ran on the plumb line's (12.5, 20.1) mm/s^2 on 2026-12-02.

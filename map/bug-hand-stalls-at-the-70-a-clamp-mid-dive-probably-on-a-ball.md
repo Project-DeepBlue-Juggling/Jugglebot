@@ -23,8 +23,8 @@ links:
 - logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
 filed_by: jugglebot-b1
 night_skip: sitting
-night_skip_on: '2026-12-03'
-night_skip_note: 'Re-read after the 2026-12-02 Sitting: no trapped-Ball evidence either way; needs a flight.'
+night_skip_on: '2026-12-04'
+night_skip_note: The 2026-12-02 bag scans confirm a ball under the Hand at the 70 A stalls; no offline fix is named, the next checks fly.
 ---
 
 Four times in the captures, the Hand stopped dead mid-dive and pressed down at the 70 A clamp for about 100 ms, with no fault. The owner believes a Ball was stuck under the Hand at the 2026-11-07 event, though not with certainty. For the three stalls of 2026-11-13 the cause is confirmed (see Progress): a Ball trapped under the Hand, seen in raw mocap markers and in the replay. The four earlier events remain unmeasured.
