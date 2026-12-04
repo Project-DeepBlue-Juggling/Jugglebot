@@ -18,8 +18,8 @@ links:
 - logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-04'
-night_skip_note: Flashed as FW 55 on 2026-12-03; no FW 55 Stow has been flown, which is its Sitting check.
+night_skip_on: '2026-12-05'
+night_skip_note: 'On the 2026-12-04-robot Sitting sheet: FW 55 is flashed; the first FW 55 Stow after a Leg fault is its check.'
 ---
 
 Owner ask at the debrief of the Sitting of 2026-12-02. At 22:52 Leg 0 disarmed CURRENT_LIMIT_VIOLATION (34.1 A measured against a 20 A setpoint) after its position estimate froze mid-move.

@@ -17,6 +17,9 @@ links:
 - 2026-12-04-release-shape-parameter
 parent: learner-generalisation
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-05'
+night_skip_note: Code merged 2026-12-04 (release_acc_step); the step/continuous A/B is flight-only. Its Sitting section is written.
 ---
 
 Does the Hand's release shape change launch scatter? A retrospective bag study found vertical launch scatter about doubled after the stepped release (C-HAND-5) landed on 2026-11-02, but heavily confounded. This is the controlled A/B: step (default) against continuous, interleaved in one Sitting. The shape is the `trajectory_node` parameter `release_acc_step` (logbook 2026-12-04-release-shape-parameter).

@@ -26,8 +26,8 @@ links:
 - logbook/2026-12-04-human-throw-late-re-aim-drag-and-flight-bend.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 night_skip: sitting
-night_skip_on: '2026-12-03'
-night_skip_note: Not flown on 2026-12-02 (the Sitting stopped after launch 2); stays for the next sheet.
+night_skip_on: '2026-12-05'
+night_skip_note: On the 2026-12-04-robot Sitting sheet (later re-aim and spin trials); waits for the flight.
 ---
 
 Owner 2026-10-30: a plain three-ball cascade, every throw at an equal Apex and timing, the Platform held tilted toward the owner the whole Attempt, catch and throw sites free.
