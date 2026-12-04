@@ -699,7 +699,7 @@ def generate_launch_description():
         # overrides it live; [0.0, 0.0] turns it off for an A/B.
         parameters=[{'pre_release_hold_s': pre_release_hold_s,
                      'release_acc_step': PythonExpression(
-                         ["'", release_acc_step, "' == 'true'"]),
+                         ["'", release_acc_step, "'.lower() == 'true'"]),
                      'level_trim_deg': [0.0945, 0.3678],
                      'gc_probe': PythonExpression(["'", gc_probe, "' == 'true'"]),
                      'gc_freeze': PythonExpression(["'", gc_freeze, "' == 'true'"]),

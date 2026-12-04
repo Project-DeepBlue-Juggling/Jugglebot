@@ -2978,3 +2978,22 @@ def test_after_a_levelled_rise_the_hold_is_level_and_go_home_is_a_no_op(levelled
         assert moved < 1e-5, moved
     else:
         assert 0.02 < moved < 0.03, moved
+
+
+def test_a_segment_refusal_log_line_names_the_live_release_shape(monkeypatch):
+    """FEAT-77: the refusal's DEBUG line carries ``release_acc_step=<bool>``
+    (log line only: skill_node parses the returned message)."""
+    node = _node()
+    lines = []
+    monkeypatch.setattr(
+        node, 'get_logger',
+        lambda: types.SimpleNamespace(debug=lines.append))
+    for shape in (True, False):
+        node._segment_cfg = node._segment_cfg._replace(release_acc_step=shape) \
+            if hasattr(node._segment_cfg, '_replace') else \
+            __import__('dataclasses').replace(
+                node._segment_cfg, release_acc_step=shape)
+        resp = types.SimpleNamespace()
+        node._reject_segment(resp, 'LIMIT_ACC', 'boom', time.perf_counter())
+        assert resp.message == 'boom'          # returned text unchanged
+        assert lines[-1].endswith('release_acc_step=%s' % shape)

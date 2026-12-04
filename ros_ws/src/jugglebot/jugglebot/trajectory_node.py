@@ -4757,9 +4757,14 @@ class TrajectoryNode(Node):
         # skill_node, the only caller, reports every refusal it gets -- as a
         # refused re-aim on its throw line, or as the attempt's END line --
         # so this is the record's copy, not a second screen line.
-        self.get_logger().debug('install_segment refused: %s%s'
+        # The live release shape rides on the log line, NOT in `message`:
+        # skill_node parses refusal messages (endswith / startswith / binding).
+        # An operator in the continuous arm reads it here to see a nomination
+        # planned with the step was refused (FEAT-77).
+        self.get_logger().debug('install_segment refused: %s%s release_acc_step=%s'
                                 % (message,
-                                   (' [%s]' % (timing,)) if timing else ''))
+                                   (' [%s]' % (timing,)) if timing else '',
+                                   bool(self._segment_cfg.release_acc_step)))
         return response
 
     @staticmethod
