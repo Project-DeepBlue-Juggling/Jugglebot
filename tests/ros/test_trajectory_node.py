@@ -202,6 +202,76 @@ def test_hold_set_live_refused_while_a_cycle_plan_is_streaming():
     assert node._segment_cfg.pre_release_hold_s == 0.1
 
 
+def test_the_release_shape_is_a_parameter_defaulting_to_the_stepped_release():
+    """``release_acc_step`` (C-HAND-5 A/B, 2026-12-04) reaches the
+    SegmentConfig every install plans with; default = the module constant
+    (the stepped release, production since 2026-11-02)."""
+    from jugglebot.motion import unified_cycle as uc
+    node = _node()
+    assert node._params['release_acc_step'] is uc.RELEASE_ACC_STEP is True
+    assert node._segment_cfg.release_acc_step is True
+
+
+def test_the_release_shape_launch_string_override_is_parsed(monkeypatch):
+    orig = TrajectoryNode.declare_parameter
+
+    def _declare(self, name, default_value):
+        if name == 'release_acc_step':
+            default_value = 'false'
+        return orig(self, name, default_value)
+
+    monkeypatch.setattr(TrajectoryNode, 'declare_parameter', _declare)
+    assert _node()._segment_cfg.release_acc_step is False
+
+
+def test_the_release_shape_round_trips_live_between_goals():
+    """``ros2 param set /trajectory_node release_acc_step false`` reaches the
+    NEXT install's SegmentConfig and back; a non-bool is refused, old kept;
+    the other knobs are untouched."""
+    from tests.ros.conftest import _MockParameter
+    node = _node()
+    hold, mode = node._segment_cfg.pre_release_hold_s, node._segment_cfg.planner_mode
+    assert node.set_parameters(
+        [_MockParameter(False, name='release_acc_step')])[0].successful
+    assert node._segment_cfg.release_acc_step is False
+    res = node.set_parameters([_MockParameter(0.5, name='release_acc_step')])
+    assert not res[0].successful
+    assert node._segment_cfg.release_acc_step is False
+    assert node.set_parameters(
+        [_MockParameter(True, name='release_acc_step')])[0].successful
+    assert node._segment_cfg.release_acc_step is True
+    assert node._segment_cfg.pre_release_hold_s == hold
+    assert node._segment_cfg.planner_mode == mode
+
+
+def test_the_release_shape_change_is_refused_while_a_goal_is_live():
+    """C-HAND-5's latch, the node half: no change while a solve is in flight
+    or a cycle plan still streams (the hold's own fence)."""
+    import time as _t
+    from jugglebot.trajectory_node import CyclePlan
+    from tests.ros.conftest import _MockParameter
+    node = _node()
+    node._solves_in_flight = 1
+    res = node.set_parameters([_MockParameter(False, name='release_acc_step')])
+    assert not res[0].successful and 'solve is in flight' in res[0].reason
+    assert node._segment_cfg.release_acc_step is True
+    # Re-setting the value in force is not a change.
+    assert node.set_parameters(
+        [_MockParameter(True, name='release_acc_step')])[0].successful
+    node._solves_in_flight = 0
+    plan = CyclePlan.__new__(CyclePlan)
+    plan.total_duration = 5.0
+    node._active_plan = plan
+    node._plan_t0 = _t.perf_counter()
+    res = node.set_parameters([_MockParameter(False, name='release_acc_step')])
+    assert not res[0].successful and 'goal is active' in res[0].reason
+    assert node._segment_cfg.release_acc_step is True
+    node._plan_t0 = _t.perf_counter() - 10.0   # plan has run out: between goals
+    assert node.set_parameters(
+        [_MockParameter(False, name='release_acc_step')])[0].successful
+    assert node._segment_cfg.release_acc_step is False
+
+
 def test_hold_set_live_out_of_range_and_non_number_refused():
     from tests.ros.conftest import _MockParameter
     node = _node()

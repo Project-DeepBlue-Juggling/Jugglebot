@@ -1047,8 +1047,19 @@ class TrajectoryNode(Node):
         if _planner_mode not in uc.PLANNER_MODES:
             raise ValueError('planner_mode must be one of %r, got %r'
                              % (uc.PLANNER_MODES, _planner_mode))
+        # The Hand's release shape (C-HAND-5), a parameter so a Sitting can
+        # A/B it (2026-12-04): true = the stepped release (default, production
+        # since 2026-11-02), false = the continuous release flown through
+        # 2026-11-01. Live-settable between goals only, like the hold above.
+        self.declare_parameter('release_acc_step', bool(uc.RELEASE_ACC_STEP))
+        _release_acc_step = self._release_acc_step_value(
+            self.get_parameter('release_acc_step').value)
+        if _release_acc_step is None:
+            raise ValueError('release_acc_step must be a bool, got %r'
+                             % (self.get_parameter('release_acc_step').value,))
         self._segment_cfg = sk_seg.SegmentConfig(
-            pre_release_hold_s=_pre_hold_s, planner_mode=_planner_mode)
+            pre_release_hold_s=_pre_hold_s, planner_mode=_planner_mode,
+            release_acc_step=_release_acc_step)
         self.get_logger().info(
             'wire budget: emit_lead_knots=%d WIRE_READ_KNOTS=%d LEAD_KNOTS=%d '
             'HANDOFF_LEAD_KNOTS=%d FRESH_THROW_LEAD_KNOTS=%d '
@@ -1060,10 +1071,11 @@ class TrajectoryNode(Node):
                sk_exec.FRESH_REST_REBASE_S))
         self.get_logger().info(
             'segment config: pre_release_hold_s=%.3f s, post_release_hold_s='
-            '%.3f s, planner_mode default=%s'
+            '%.3f s, planner_mode default=%s, release_acc_step=%s'
             % (self._segment_cfg.pre_release_hold_s,
                self._segment_cfg.post_release_hold_s,
-               self._segment_cfg.planner_mode))
+               self._segment_cfg.planner_mode,
+               self._segment_cfg.release_acc_step))
         # Live, so a sitting A/Bs the hold between attempts without a relaunch
         # (`ros2 param set /trajectory_node pre_release_hold_s 0.0`). Safe
         # mid-chain: the swap only reaches the NEXT install_segment, and each
@@ -1345,7 +1357,8 @@ class TrajectoryNode(Node):
             f" · pre/post-release hold "
             f"{self._segment_cfg.pre_release_hold_s:.3f}/"
             f"{self._segment_cfg.post_release_hold_s:.3f} s"
-            f" · planner_mode default {self._segment_cfg.planner_mode}")
+            f" · planner_mode default {self._segment_cfg.planner_mode}"
+            f" · release_acc_step {self._segment_cfg.release_acc_step}")
         self.get_logger().debug(
             f"trajectory_node up: stream modes={sorted(self._stream_modes)}, "
             f"go_home={self._go_home_duration_s}s")
@@ -4283,6 +4296,47 @@ class TrajectoryNode(Node):
             return 'a goal is active (cycle plan still streaming)'
         return ''
 
+    @staticmethod
+    def _release_acc_step_value(value):
+        """``value`` as the release shape's bool, else ``None``. A launch
+        override can arrive as the string ``'true'``/``'false'``."""
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.strip().lower() in ('true', 'false'):
+            return value.strip().lower() == 'true'
+        return None
+
+    def _apply_release_acc_step_param(self, value):
+        """Validate + apply a live ``release_acc_step`` (C-HAND-5's release
+        shape). Refused while a goal is active or a solve is in flight
+        (:meth:`_hold_change_blocker`, the hold's own fence): a release's
+        launch rows and its brake tail must be planned with one shape, and the
+        executor refuses a splice that would mix them
+        (``executor.release_shape_splice_refusal``). ``None`` when applied,
+        else the refusal."""
+        step = self._release_acc_step_value(value)
+        if step is None:
+            return SetParametersResult(
+                successful=False,
+                reason='release_acc_step must be a bool, got %r' % (value,))
+        if step != self._segment_cfg.release_acc_step:
+            blocker = self._hold_change_blocker()
+            if blocker:
+                self.get_logger().warning(
+                    'REFUSED release_acc_step=%s: %s (set it between goals)'
+                    % (step, blocker))
+                return SetParametersResult(
+                    successful=False,
+                    reason='release_acc_step cannot change while %s; '
+                           'set it between goals' % blocker)
+        self._segment_cfg = dataclasses.replace(
+            self._segment_cfg, release_acc_step=step)
+        self.get_logger().info(
+            'segment config: release_acc_step=%s (%s release; live set; '
+            'applies from the next install)'
+            % (step, 'stepped' if step else 'continuous'))
+        return None
+
     def _on_set_parameters(self, params):
         """Validate + apply a live ``pre_release_hold_s`` (range [0, 0.25] s,
         the same fence as startup); an invalid value is REFUSED and the old
@@ -4296,6 +4350,11 @@ class TrajectoryNode(Node):
         for param in params:
             if param.name == 'level_trim_deg':
                 self._apply_level_trim_param(param.value)
+                continue
+            if param.name == 'release_acc_step':
+                refused = self._apply_release_acc_step_param(param.value)
+                if refused is not None:
+                    return refused
                 continue
             if param.name != 'pre_release_hold_s':
                 continue

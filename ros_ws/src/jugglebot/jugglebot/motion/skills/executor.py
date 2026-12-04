@@ -111,6 +111,10 @@ ORIGIN_TOO_LATE = 'ORIGIN_TOO_LATE'
 REBASE_DISCONTINUOUS = 'REBASE_DISCONTINUOUS'
 #: The window from the splice knot to the skill's event is shorter than a plan.
 WINDOW_TOO_SHORT = 'WINDOW_TOO_SHORT'
+#: C-HAND-5 (2026-12-04): a splice whose segment would plan at one release
+#: shape into a live plan holding a release of the other shape
+#: (:func:`release_shape_splice_refusal`).
+RELEASE_SHAPE_MIXED = 'RELEASE_SHAPE_MIXED'
 #: :func:`check_segment` refuses a MAGAZINE by name (P3a): the magazine throw
 #: is formulaic from a stopped machine, has no gate margin to report and no
 #: Learner command to check.
@@ -2235,6 +2239,40 @@ def _magazine_splice_refusal(record: Optional[PlanRecord], kind: str,
     return None
 
 
+def release_shape_splice_refusal(record: Optional[PlanRecord], fresh: bool,
+                                 cfg: Optional[SegmentConfig]
+                                 ) -> Optional[Tuple[str, str]]:
+    """``(RELEASE_SHAPE_MIXED, message)`` when a splice would mix release
+    shapes, else ``None`` -- THE enforcement point of C-HAND-5's latch.
+
+    A release's launch rows and the brake tail after it must be planned with
+    ONE shape: the stepped release (C-HAND-5) hands the next window a brake
+    seed and that window a lowered box top (C-HAND-6), the continuous one
+    hands on ``g`` and no margin.  The live plan's releases record the shape
+    they were planned with (``ReleaseMark.brake_accel_mm_s2`` set = stepped),
+    so a splice into a record holding a release of the OTHER shape than the
+    one ``cfg`` plans with is refused: the live segment runs on to its rest
+    terminal.  A fresh origin plans from rest and mixes nothing.  The node
+    refuses a live ``release_acc_step`` change while a plan streams; this
+    closes the gap that fence leaves (a change landing between a solve's
+    return and its install)."""
+    if fresh or record is None:
+        return None
+    step = sg.release_acc_step_of(cfg)
+    for mark in getattr(record.meta, 'releases', ()) or ():
+        if (mark.brake_accel_mm_s2 is not None) != step:
+            return (RELEASE_SHAPE_MIXED,
+                    'the installed %s plan holds a %s release at %.3f s and '
+                    'this segment would plan %s; a splice never mixes release '
+                    'shapes (C-HAND-5) -- change release_acc_step between '
+                    'Attempts'
+                    % (record.meta.kind,
+                       'stepped' if mark.brake_accel_mm_s2 is not None
+                       else 'continuous', float(mark.t_s),
+                       'stepped' if step else 'continuous'))
+    return None
+
+
 def _segment_origin(record: Optional[PlanRecord],
                     seed_rest: Optional[uc.CycleState], kind: str, terminal,
                     t_now_s: float, lead_s: float, fresh: bool,
@@ -2373,6 +2411,8 @@ def check_segment(record: Optional[PlanRecord],
         fresh = install_is_fresh(record, kind, terminal, t_now_s, lead_s)
         refusal = _magazine_splice_refusal(record, kind, t_now_s, lead_s,
                                            fresh)
+        if refusal is None:
+            refusal = release_shape_splice_refusal(record, fresh, cfg)
         if refusal is not None:
             return CheckResult(False, refusal[0], refusal[1], nan, 0.0)
         org = _segment_origin(record, seed_rest, kind, terminal, t_now_s,
@@ -2586,6 +2626,8 @@ def install_segment(record: Optional[PlanRecord],
         fresh = install_is_fresh(record, kind, terminal, t_now_s, lead_s)
         refusal = _magazine_splice_refusal(record, kind, t_now_s, lead_s,
                                            fresh)
+        if refusal is None:
+            refusal = release_shape_splice_refusal(record, fresh, cfg)
         if refusal is not None:
             return record, InstallResult(
                 False, refusal[0], refusal[1], 0.0), None
