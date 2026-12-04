@@ -4,7 +4,7 @@ kind: bug
 title: A Hand SPINOUT_DETECTED leaves the Hand homed, so nothing forces a re-home after it strikes the top stop
 status: in_progress
 created: '2026-12-02'
-updated: '2026-12-03T16:47:07Z'
+updated: '2026-12-04T16:15:52Z'
 owners:
 - night-shift
 priority: medium
@@ -58,3 +58,4 @@ Built on the owner's TKT-121 answer (option 1): `reference_loss.py` counts a Han
 ## Progress
 
 - 2026-12-04: Night Shift 2026-12-04: held on night-shift/2026-12-04-BUG-173: built TKT-121 option 1, suite green; 1 audit finding open (per-bit edge), (c) robot; unblocked by TKT answer and a Sitting
+- 2026-12-05: Night Shift 2026-12-05: held on night-shift/2026-12-04-BUG-173: per-bit edge built on TKT-123 option 1, suite green, 0 findings open, (c) robot; unblocked by a Sitting pass
