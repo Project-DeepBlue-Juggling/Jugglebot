@@ -13,7 +13,8 @@ per loss, and remembers that a clear is owed until a write of ``is_homed=False``
 lands (or a Homing that started after the event has written its result). The
 bridge node does the I/O.
 
-What counts as a loss (a rising edge, per axis, of either bit in EITHER mask):
+What counts as a loss (a rising edge, per axis and per bit, of any watched bit in
+EITHER mask):
 
 * ``MISSING_ESTIMATE`` -- the drive has no position estimate; when it comes back
   it may be re-seeded in a different frame (the 2026-11-20 five-turn jump).
