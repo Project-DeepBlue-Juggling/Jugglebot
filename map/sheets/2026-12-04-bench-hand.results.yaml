@@ -1,0 +1,225 @@
+closed:
+  at: 2026-12-05 13:06
+  items:
+  - BUG-41
+  - FEAT-73
+confirmed:
+  at: 2026-12-05 13:06
+  changed: []
+derived:
+  12:
+    FEAT-73:
+      by: sitting-debrief 2026-12-05
+      criterion: no STOP for an injected delay up to 66 ms at any phase; no STOP up
+        to 136 ms at peak upward speed and 140 ms elsewhere with the plan unchanged;
+        in every cell no MAX_DEVIATION latch and no Fault, the hold begins within
+        25 ms of the STOP event, and the Hand recovers by disarm and re-arm with no
+        CLEAR_ERRORS.
+      evidence: 'Step 12 was skipped and not flown. The reduced grid (step 11) aborted
+        at its first cell three times, arm refused (no setpoint frame on :5557 within
+        0.5 s): temp/probes/fw54_bench_stall_bench_20261205_114914.csv, _114956.csv,
+        _115002.csv; launch log ~/.ros/log/2026-12-05-11-45-34-587965-jetson-1411522/launch.log
+        lines 321, 369, 379. No bench cell ran.'
+      verdict: inconclusive
+  17:
+    BUG-41:
+      by: sitting-debrief 2026-12-05
+      criterion: 'per run, up-stroke peak iq minus the up-going friction offset is
+        linear in acceleration: the three c1 values agree within 15 % and the fit
+        residual stays under 1.5 A. Verdict `pass` if ball-free c1 falls in 0.0035
+        to 0.0070 A per rev/s2 and the up-going offset in 1.0 to 2.5 A; outside that
+        the Item stays open with the model to re-identify.'
+      evidence: Step 17 was skipped and not flown. Step 16's stroke_cut command was
+        refused before the Hand bring-up (--stroke-peak-vel 21 below the stage's minimum
+        of 57), and the step 15 triangle captures hold no current column (temp/logs/hand_stream_triangle_20261205_115434.csv,
+        _115531.csv).
+      verdict: inconclusive
+schema: 2
+steps:
+  1:
+    comments: ''
+    saved_at: '2026-12-05 11:38:21'
+    status: done
+  2:
+    comments: ''
+    saved_at: '2026-12-05 11:38:54'
+    status: done
+  3:
+    comments: 'That line wasn''t printed: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (sitting/fw56-bench-2026-12-04) $ python tools/teensy_link_bridge.py --duration
+      15 [11:38:52] 11:39:04.082 INFO root: teensy_link_bridge MVP — peer=192.168.42.2
+      ports stream=5005 rpc=5006 11:39:04.083 INFO teensy_link.client: RPC RX kernel
+      timestamping armed (SO_TIMESTAMPNS=35); awaiting first-packet confirmation 11:39:04.084
+      INFO teensy_link.client: TeensyLinkClient started: peer=(''192.168.42.2'', 5005)
+      stream_bind=0.0.0.0:5005 rpc_bind=0.0.0.0:5006 11:39:04.248 INFO teensy_link.client:
+      RPC RX kernel timestamping CONFIRMED on first packet — TIME_OF_DAY stamps use
+      the (t2+t3)/2 midpoint 11:39:06.086 INFO root: [summary] tx=20 rx=977 crc_err=0
+      decode_err=977 tod_calls=0 last_t2j=never 11:39:08.089 INFO root: [summary]
+      tx=40 rx=1960 crc_err=0 decode_err=1960 tod_calls=0 last_t2j=never 11:39:10.089
+      INFO root: [summary] tx=60 rx=2937 crc_err=0 decode_err=2937 tod_calls=0 last_t2j=never
+      11:39:12.091 INFO root: [summary] tx=80 rx=3914 crc_err=0 decode_err=3914 tod_calls=0
+      last_t2j=never 11:39:14.094 INFO root: [summary] tx=100 rx=4893 crc_err=0 decode_err=4893
+      tod_calls=0 last_t2j=never 11:39:16.096 INFO root: [summary] tx=120 rx=5871
+      crc_err=0 decode_err=5871 tod_calls=0 last_t2j=never 11:39:18.097 INFO root:
+      [summary] tx=140 rx=6848 crc_err=0 decode_err=6848 tod_calls=0 last_t2j=never
+      11:39:20.099 INFO root: [summary] tx=160 rx=7831 crc_err=0 decode_err=7831 tod_calls=0
+      last_t2j=never 11:39:20.108 INFO root: final: tx=160 rx=7836 crc_err=0 tod_calls=0
+      "'
+    saved_at: '2026-12-05 11:39:56'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-05 11:40:09'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-05 11:41:08'
+    status: done
+  6:
+    comments: 'Here''s the output: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (sitting/fw56-bench-2026-12-04) $ python tools/probes/fw54_bench_stall.py --dry-run
+      --top-stop $T [11:41:02] stroke: 0.30 -> 9.45 rev (top stop 10.45), peak 40.0
+      rev/s, 1.80 s; phases {''peak-up'': 0.57, ''slow-top'': 0.764, ''down'': 1.069}
+      preflight on the synthetic good kv: clean stream_forwarder: scheduling class
+      FIFO20 (pid 1405729) wire check: 96 datagrams, max gap 186 ms for a 120 ms request,
+      forwarder fault_delays=1 refused=0 -> ok FW 56 bench stall verdict (dryrun,
+      60 cells): FAIL PASS no STOP for D <= 66 ms at any phase FAIL no STOP for D
+      <= 140 ms with no plan change <- peak-up/D140/nochg; down/D140/nochg FAIL no
+      MAX_DEVIATION latch and no FAULT in ANY cell <- peak-up/D140/nochg; peak-up/D140/chg;
+      peak-up/D160/nochg; peak-up/D160/chg; down/D140/nochg; down/D140/chg PASS hold
+      started within one frame period (25 ms) of every STOP event PASS recovery by
+      disarm/re-arm alone (no CLEAR_ERRORS) in every cell first STOP delay (ms) per
+      phase / plan change [offline: 98-100 changed, 144-146 unchanged]: peak-up nochg
+      140 peak-up chg 140 slow-top nochg 160 slow-top chg 140 down nochg 140 down
+      chg 140 worst guard deviation 0.524 rev (offline worst with hold: 0.24; guard
+      2.5) -> /home/jetson/Desktop/Jugglebot/temp/probes/fw54_bench_stall_dryrun_20261205_114121.csv
+      "'
+    saved_at: '2026-12-05 11:41:48'
+    status: done
+  7:
+    comments: ''
+    saved_at: '2026-12-05 11:43:16'
+    status: done
+  8:
+    comments: 'Here''s the 8c output: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (sitting/fw56-bench-2026-12-04) $ timeout 5 ros2 topic echo /link_status | grep
+      -A1 -E "fwd_fault_injection|bridge_fw_version" | head -8 [11:43:05] [1] 1409339
+      exit 124 timeout 5 ros2 topic echo /link_status | 1409340 terminated grep --color=auto
+      --exclude-dir={.bzr,CVS,.git,.hg,.svn,.idea,.tox,.venv,venv | 1409341 terminated
+      head -8 " 8d prints 0'
+    saved_at: '2026-12-05 11:45:13'
+    status: done
+  9:
+    comments: '9b has a broken pipe: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (sitting/fw56-bench-2026-12-04) $ timeout 5 ros2 topic echo /link_status | head
+      -120 [11:45:44] level: "\0" name: teensy/link message: OK hardware_id: can_bridge_teensy
+      values: - key: bridge_link value: UP - key: teensy_link value: UP - key: fault_state
+      value: NONE - key: mpc_active value: ''0'' - key: bridge_link_lost value: ''0''
+      - key: bridge_stow_pending value: ''0'' - key: cold_start_is_homed value: ''0''
+      - key: cold_start_authoritative value: ''0'' - key: robot_state_stale_skips
+      value: ''3'' - key: platform_fw_version value: unknown - key: odrive_fw_versions
+      value: 0:? 1:? 2:? 3:? 4:? 5:? 6:0.6.11-0 - key: bb_odrive_fw_versions value:
+      7:? 8:? - key: bb_fw_version value: unknown (no Ball Butler heartbeat) - key:
+      bb_uptime_s value: absent - key: bb_rx_ring_depth_min value: absent - key: bb_rx_ring_depth_max
+      value: absent - key: bb_rx_ring_leak_max value: absent - key: bb_rx_fifo_overflows
+      value: absent - key: bb_status_age_s value: absent - key: hand_jam value: IDLE
+      - key: hand_ball_sensor value: empty miss=255 raw=0x00000004 - key: can3_errors
+      value: flt=0 sust=0 tec=0 rec=0 tecInc=0 recInc=0 ack=0 crc=0 form=0 stuff=0
+      bit0=0 bit1=0 txctx=0 rxctx=0 gated=0 - key: bridge_tx_diag value: defer jb=0
+      bb=0 cone=0 txq jb=0 bb=0 cone=0 - key: leg_clamp_diag value: clamp 0 0 0 0
+      0 0 | stale 0 0 0 0 0 0 - key: legs_held value: none - key: rig_bench value:
+      ''1'' - key: bridge_fw_version value: 56 (proto 15) - key: install_skew value:
+      ''0'' - key: install_skew_detail value: running /home/jetson/Desktop/Jugglebot/ros_ws/install/jugglebot/lib/python3.8/site-packages/jugglebot/teensy_bridge_node.py
+      matc... - key: latency_monitor value: OK - key: tod_stamp_mode value: kernel-midpoint
+      - key: tod_implausible_rx_stamps value: ''0'' - key: setpoints_sent value: ''0''
+      - key: setpoints_rejected value: ''0'' - key: setpoints_coalesced value: ''0''
+      - key: torque_ff_enabled value: ''1'' - key: torque_ff_ramp value: ''0.000''
+      - key: setpoints_without_ff value: ''0'' - key: hand_torque_ff_gain_requested
+      value: ''0.7000'' - key: hand_torque_ff_gain_effective value: ''0.7000'' - key:
+      heartbeat_age_ms value: ''8'' - key: rx_frames value: ''7593'' - key: tx_frames
+      value: ''252'' - key: crc_errors value: ''0'' - key: decode_errors value: ''0''
+      - key: seq_gaps value: ''0'' - key: stream_forwarder value: ''1'' - key: fwd_alive
+      value: ''1'' - key: fwd_pid value: ''1411738'' - key: fwd_sched value: FIFO20
+      - key: fwd_seq value: ''0'' - key: fwd_enabled value: ''0'' - key: fwd_drops_total
+      value: ''0'' - key: fwd_rejected_total value: ''0'' - key: fwd_send_errors_total
+      value: ''0'' - key: fwd_loop_gap_max_ms value: ''0.0'' - key: fwd_fwd_gap_max_ms
+      value: ''0.0'' - key: fwd_lat_min_ms Traceback (most recent call last): File
+      "/opt/ros/foxy/bin/ros2", line 11, in <module> load_entry_point(''ros2cli==0.9.13'',
+      ''console_scripts'', ''ros2'')() File "/opt/ros/foxy/lib/python3.8/site-packages/ros2cli/cli.py",
+      line 67, in main rc = extension.main(parser=parser, args=args) File "/opt/ros/foxy/lib/python3.8/site-packages/ros2topic/command/topic.py",
+      line 41, in main return extension.main(args=args) File "/opt/ros/foxy/lib/python3.8/site-packages/ros2topic/verb/echo.py",
+      line 71, in main return main(args) File "/opt/ros/foxy/lib/python3.8/site-packages/ros2topic/verb/echo.py",
+      line 93, in main subscriber( File "/opt/ros/foxy/lib/python3.8/site-packages/ros2topic/verb/echo.py",
+      line 108, in subscriber rclpy.spin(node) File "/opt/ros/foxy/lib/python3.8/site-packages/rclpy/__init__.py",
+      line 191, in spin executor.spin_once() File "/opt/ros/foxy/lib/python3.8/site-packages/rclpy/executors.py",
+      line 719, in spin_once raise handler.exception() File "/opt/ros/foxy/lib/python3.8/site-packages/rclpy/task.py",
+      line 239, in __call__ self._handler.send(None) File "/opt/ros/foxy/lib/python3.8/site-packages/rclpy/executors.py",
+      line 429, in handler await call_coroutine(entity, arg) File "/opt/ros/foxy/lib/python3.8/site-packages/rclpy/executors.py",
+      line 354, in _execute_subscription await await_or_execute(sub.callback, msg)
+      File "/opt/ros/foxy/lib/python3.8/site-packages/rclpy/executors.py", line 118,
+      in await_or_execute return callback(*args) File "/opt/ros/foxy/lib/python3.8/site-packages/ros2topic/verb/echo.py",
+      line 114, in cb print( BrokenPipeError: [Errno 32] Broken pipe " 9c and 9d are
+      good'
+    saved_at: '2026-12-05 11:48:35'
+    status: done
+  10:
+    comments: ''
+    saved_at: '2026-12-05 11:48:59'
+    status: done
+  11:
+    comments: 'No luck. Here''s what I get: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (sitting/fw56-bench-2026-12-04) $ python tools/probes/fw54_bench_stall.py --top-stop
+      $T --grid reduced | tee ~/Desktop/Jugglebot/temp/logs/fw54_b1_reduced.txt; echo
+      probe exit ${pipestatus[1]} stroke: 0.30 -> 9.45 rev (top stop 10.45), peak
+      40.0 rev/s, accel 800, 1.80 s; phases {''peak-up'': 0.57, ''slow-top'': 0.764,
+      ''down'': 1.069} peak-up D= 30 nochg stop=0 latch=0 fault=0 rearm=1 arm refused:
+      no setpoint frame on :5557 within 0.5 s — is trajectory_node running and streaming?
+      ABORT CRITERION: stopping the run (see note / latch / fault) FW 56 bench stall
+      verdict (bench, 1 cells): PASS PASS no STOP for D <= 66 ms at any phase PASS
+      no STOP for D <= 140 ms with no plan change PASS no MAX_DEVIATION latch and
+      no FAULT in ANY cell PASS hold started within one frame period (25 ms) of every
+      STOP event PASS recovery by disarm/re-arm alone (no CLEAR_ERRORS) in every cell
+      first STOP delay (ms) per phase / plan change [offline: 98-100 changed, 144-146
+      unchanged]: -> /home/jetson/Desktop/Jugglebot/temp/probes/fw54_bench_stall_bench_20261205_115002.csv
+      probe exit 2 " And in the Lauch console: "setpoint output DISARMED"'
+    saved_at: '2026-12-05 11:58:27'
+    status: problem
+  12:
+    comments: ''
+    saved_at: '2026-12-05 11:50:58'
+    status: skipped
+  13:
+    comments: ''
+    saved_at: '2026-12-05 11:51:17'
+    status: done
+  14:
+    comments: ''
+    saved_at: '2026-12-05 11:53:34'
+    status: done
+  15:
+    comments: '15d at: csv: /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_triangle_20261205_115434.csv
+      cachediag csv: /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_triangle_20261205_115434_cachediag.csv
+      15e at: csv: /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_triangle_20261205_115531.csv
+      cachediag csv: /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_triangle_20261205_115531_cachediag.csv
+      Both worked fine as far as I could see'
+    saved_at: '2026-12-05 11:56:11'
+    status: done
+  16:
+    comments: 'I get this ABORT error: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (main) $ python tests/hardware/hand_stream_bench.py --stage stroke_cut --close-loop
+      --top-stop $T --stroke-accel 500 --stroke-peak-vel 21 --repeat 5 hand baseline:
+      pos=+0.4525 rev axis_state=? active_errors=? fault=NONE waiting for the bridge
+      TimeOfDay sync (up to 35 s) ABORT: stroke_cut refused from the baseline +0.4526
+      rev (before the hand bring-up; nothing was commanded): • --stroke-peak-vel 21.0
+      must exceed --cut-at-vel 55.0 by >= 5 rev/s "'
+    saved_at: '2026-12-05 11:58:25'
+    status: problem
+  17:
+    comments: ''
+    saved_at: '2026-12-05 11:58:11'
+    status: skipped
+  18:
+    comments: ''
+    saved_at: '2026-12-05 11:58:33'
+    status: done
+verdicts: {}

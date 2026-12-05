@@ -24,14 +24,14 @@ detectors run concurrently.
 
 | Guard | Timeout | Effect |
 |---|---|---|
-| Setpoint staleness | 250 ms (`SETPOINT_STALENESS_US`) | **Latches** guard E-STOP (`SETPOINT_STALE`) |
+| Setpoint staleness | 250 ms (`SETPOINT_STALENESS_US`), checked by the 10 Hz fault task: a latch is guaranteed from 250 ms plus one task period (350 ms) | **Latches** guard E-STOP (`SETPOINT_STALE`) |
 | Motor (encoder) feedback staleness | 150 ms (`MOTOR_FB_STALENESS_US`) | Suppresses output only — deliberately **not** latched, "recoverable" |
 | CAN3 leg liveness (bus-down detector; ANY frame kind counts — a heartbeat dropout alone is report-only via `HB_STALE_MASK`, FW 23) | 2.0 s (`CAN_AXIS_SILENCE_TIMEOUT_US`) | `CAN_BUS_DOWN`, arms the deferred-stow latch |
 | Jetson↔Teensy UDP link | 500 ms (10 Hz heartbeat × 5 missed, `JETSON_LINK_TIMEOUT_US`) | `LINK_LOST`, output disabled (not latched) |
 | Bus-partner presence (anti-bus-off) | 5.0 s (`BUS_PARTNER_STALENESS_US`) | Withholds *all* TX on that bus pre-emptively — never transmit into a bus with no recently-seen partner |
 | Reboot-in-progress suppression | 6.0 s (`REBOOT_WATCHDOG_SUPPRESS_US`) | Prevents a deliberate `REBOOT_ODRIVES` RPC's silence window from being misread as a real CAN loss |
 
-Before the 250 ms MPC-staleness E-STOP actually latches, the interpolator's
+Before the MPC-staleness E-STOP actually latches (250 ms stale, latched at the next 10 Hz fault-task tick, so guaranteed by 350 ms), the interpolator's
 own extrapolation ladder already softens the command: Taylor extrapolation
 for the first 50 ms of silence, then a velocity ramp to zero over the next
 60 ms — so a brief MPC hiccup decays smoothly rather than jerking the leg,
@@ -76,7 +76,7 @@ Priority when multiple conditions are true simultaneously (highest wins):
 
 | Condition | Threshold | Latches? | Clears via |
 |---|---|---|---|
-| MPC setpoint stale | 250 ms | **Yes** | Explicit `CLEAR_ERRORS` RPC only |
+| MPC setpoint stale | 250 ms (guaranteed latch from 350 ms: 10 Hz fault task) | **Yes** | Explicit `CLEAR_ERRORS` RPC only |
 | Motor overspeed (measured, not commanded) | 16.5 rev/s (`MAX_MOTOR_VEL_RPS` = 110% of the 15.0 rev/s trap-vel limit) | **Yes** | Explicit `CLEAR_ERRORS` RPC only |
 | Max deviation (commanded `u0` vs. encoder) | 1.0 rev (`MAX_DEVIATION_REV`; raised 0.5 → 1.0 on 2026-07-16 after legitimate tracking lag latched it at vel = 200 mm/s — see the logbook entry of that date) | **Yes** | Explicit `CLEAR_ERRORS` RPC only |
 | Active ODrive error (any of 7 axes, legs **and** hand) | — | Self-clears if the axis reports clean; one auto soft-reset attempt (`MAX_SOFT_RESET_ATTEMPTS = 1`); once that budget is spent, requires `CLEAR_ERRORS` | |

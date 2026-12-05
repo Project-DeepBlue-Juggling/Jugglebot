@@ -92,6 +92,40 @@ def effective_limit_rev(top_stop):
     return min(float(top_stop), HAND_CLIP_REV)
 
 
+def stroke_cut_defaults(cut_mode, peak_vel, cut_at_vel):
+    """Resolve the unset ``--stroke-peak-vel`` / ``--cut-at-vel`` exactly as
+    the CLI does (slow: peak 40, cut 0.9 x peak; else peak 70, cut 55).
+    PURE. Returns (peak_vel, cut_at_vel)."""
+    if peak_vel is None:
+        peak_vel = SLOW_PEAK_DEFAULT if cut_mode == "slow" else 70.0
+    if cut_at_vel is None:
+        cut_at_vel = 0.9 * peak_vel if cut_mode == "slow" else 55.0
+    return peak_vel, cut_at_vel
+
+
+def plan_from_args(args, start):
+    """The ONE args -> plan path: main(), --validate-only and the Sitting
+    command test all go through it. ``args`` carries cut_mode, stroke_top,
+    stroke_peak_vel, cut_at_vel, stroke_accel, top_stop. PURE (no link, no
+    socket). Returns the plan; raises StrokeCutRefusal listing EVERY reason
+    (including a bad --stroke-accel / --top-stop)."""
+    peak, cut = stroke_cut_defaults(args.cut_mode, args.stroke_peak_vel,
+                                    args.cut_at_vel)
+    why_acc = stroke_accel_refusal(args.stroke_accel)
+    try:
+        limit = effective_limit_rev(args.top_stop)
+    except ValueError as e:
+        raise StrokeCutRefusal([str(e)] + ([why_acc] if why_acc else []))
+    try:
+        plan = plan_stroke_cut(start, args.stroke_top, args.cut_mode, peak,
+                               cut, args.stroke_accel, limit)
+    except StrokeCutRefusal as e:
+        raise StrokeCutRefusal(list(e.reasons) + ([why_acc] if why_acc else []))
+    if why_acc:
+        raise StrokeCutRefusal([why_acc])
+    return plan
+
+
 def wait_for_flag(read_flags, mask, timeout_s, on_wait=None, clock=None,
                   sleep=None, poll_s=0.1):
     """Poll ``read_flags()`` (an int or None) until ``flags & mask`` is set,
@@ -419,7 +453,9 @@ def plan_stroke_cut(start, top, mode='upstroke', peak_vel=70.0, cut_at_vel=55.0,
                            f"clearly on one side of the {C1_MIN_UP_VEL:.0f} rev/s gate")
         if peak_vel < cut_at_vel + 5.0:
             reasons.append(f"--stroke-peak-vel {peak_vel:.1f} must exceed "
-                           f"--cut-at-vel {cut_at_vel:.1f} by >= 5 rev/s")
+                           f"--cut-at-vel {cut_at_vel:.1f} by >= 5 rev/s "
+                           f"(upstroke mode needs --stroke-peak-vel >= "
+                           f"{cut_at_vel + 5.0:.0f} with this cut)")
     if start < 0.0:
         reasons.append(f"hand start {start:+.3f} rev below 0")
     if top > limit_rev - BENCH_OVERSHOOT_REV:

@@ -346,6 +346,21 @@ def generate_launch_description():
     # Pre-release platform hold (R4, 2026-09-29): seconds before every release
     # that the platform stops translating. Default 0 since 2026-10-31 (no hold);
     # 0.1 re-flies the hold for an A/B sitting.
+    # The Hand's release shape (C-HAND-5, 2026-12-04): true = the stepped
+    # release (the launch default 2026-11-02 to 2026-12-05), false = the
+    # continuous release (flown through 2026-11-01, and the launch default
+    # again since 2026-12-05 by owner decision after the FEAT-77 A/B). The
+    # node's own parameter default and unified_cycle.RELEASE_ACC_STEP stay
+    # true; this argument is what the robot flies. `ros2 param set
+    # /trajectory_node release_acc_step true` switches it live between goals.
+    release_acc_step = LaunchConfiguration('release_acc_step')
+    release_acc_step_arg = DeclareLaunchArgument(
+        'release_acc_step',
+        default_value='false',   # NOT unified_cycle.RELEASE_ACC_STEP (true)
+        description='trajectory_node: the Hand release shape. false = '
+                    'continuous (default since 2026-12-05, FEAT-77); true = '
+                    'stepped (the default 2026-11-02 to 2026-12-05).',
+    )
     pre_release_hold_s = LaunchConfiguration('pre_release_hold_s')
     pre_release_hold_s_arg = DeclareLaunchArgument(
         'pre_release_hold_s',
@@ -499,13 +514,14 @@ def generate_launch_description():
                     'logs an ERROR and keeps the default. 0 (default) = off, unchanged.')
     bridge_merge_timers = LaunchConfiguration('bridge_merge_timers')
     bridge_merge_timers_arg = DeclareLaunchArgument(
-        'bridge_merge_timers', default_value='false',
+        'bridge_merge_timers', default_value='true',
         description='FEAT-72 arm D (BUG-58): true -> teensy_bridge_node merges its '
                     'static default-group timers per period into one executor timer '
                     'each (100 / 10 / 1 Hz), callbacks in their unmerged order, so a 10 Hz '
                     'or 1 Hz instant wakes the executor once instead of several times. '
-                    'One INFO line names the merge. false (default) = one timer per '
-                    'callback, unchanged.')
+                    'One INFO line names the merge. true is the default since 2026-12-02 '
+                    '(owner; Sitting 2026-12-02 arm D against arm A). '
+                    'bridge_merge_timers:=false = one timer per callback.')
     cpu_partition = LaunchConfiguration('cpu_partition')
     cpu_partition_arg = DeclareLaunchArgument(
         'cpu_partition', default_value='false',
@@ -685,6 +701,8 @@ def generate_launch_description():
         # with it applied (sitting 7b, n=22). `ros2 param set` still
         # overrides it live; [0.0, 0.0] turns it off for an A/B.
         parameters=[{'pre_release_hold_s': pre_release_hold_s,
+                     'release_acc_step': PythonExpression(
+                         ["'", release_acc_step, "'.lower() == 'true'"]),
                      'level_trim_deg': [0.0945, 0.3678],
                      'gc_probe': PythonExpression(["'", gc_probe, "' == 'true'"]),
                      'gc_freeze': PythonExpression(["'", gc_freeze, "' == 'true'"]),
@@ -1096,6 +1114,7 @@ def generate_launch_description():
         apply_aim_correction_arg,
         bb_aim_learner_arg,
         pre_release_hold_s_arg,
+        release_acc_step_arg,
         teensy_ip_arg,
         enable_setpoint_output_arg,
         record_each_attempt_arg,
@@ -1107,7 +1126,7 @@ def generate_launch_description():
         gc_freeze_arg,      # BUG-58 gc_freeze (default ON since 2026-12-01)
         stream_forwarder_arg,  # I-STREAM-3 / U6b (default off)
         bridge_gil_switch_interval_ms_arg,  # FEAT-72 arm C (default 0 = off)
-        bridge_merge_timers_arg,  # FEAT-72 arm D (default false = off)
+        bridge_merge_timers_arg,  # FEAT-72 arm D (default ON since 2026-12-02)
         cpu_partition_arg,
         hand_capture_arg,  # TEMPORARY (BUG-57 diagnostic capture)
         shm_clean_arg,     # BUG-129 experiment

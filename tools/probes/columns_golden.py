@@ -280,12 +280,12 @@ def compile_case(inp) -> sc.Schedule:
     if clock == 't0_wall':
         return sc.compile_columns(pattern, t0_abs_s=_T0_WALL)
     if clock == 't0_hop':
-        return sc.compile_columns(pattern, t0_abs_s=_T0_WALL, hop_entry=True)
+        return sc.compile_columns(pattern, t0_abs_s=_T0_WALL, holding_start=True)
     if clock == 'feed':
         return sc.compile_columns(pattern, feed=_feed(pattern))
     if clock == 'feed_hop':
         return sc.compile_columns(pattern, feed=_feed(pattern),
-                                  hop_entry=True)
+                                  holding_start=True)
     if clock == 'both':
         return sc.compile_columns(pattern, t0_abs_s=_T0_WALL,
                                   feed=_feed(pattern))

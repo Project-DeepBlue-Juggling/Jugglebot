@@ -358,6 +358,12 @@ def test_the_bump_history_records_what_this_version_carries():
                    'requires_platform_at_stow', 'EXPECTED_BRIDGE_FW_VERSION 53',
                    'PROTOCOL_VERSION stays 14'):
         assert needle in m53.group(1), (needle, m53.group(1))
+    # FW 55 — FEAT-76, I-FW-23, the Stow current limit.  54 is the unlanded stream-delivery firmware.
+    m55 = re.search(r'^// 53→55:(.*)$', text, re.M)
+    assert m55 is not None, "FW 55 history line missing"
+    for needle in ('FEAT-76', 'I-FW-23', 'STOW_LEG_CURR_LIMIT_A', '8 A', 'leg_stow_gate',
+                   'PROTOCOL_VERSION stays 14'):
+        assert needle in m55.group(1), (needle, m55.group(1))
 
 
 def test_the_version_this_release_pins_is_actually_uplinked():

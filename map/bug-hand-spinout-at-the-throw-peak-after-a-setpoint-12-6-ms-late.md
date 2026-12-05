@@ -4,7 +4,7 @@ kind: bug
 title: Hand SPINOUT at the Throw peak after a setpoint 12.6 ms late (2026-11-18)
 status: in_progress
 created: '2026-11-18'
-updated: '2026-11-25T04:58:09Z'
+updated: '2026-12-01T23:29:33Z'
 owners: []
 priority: high
 effort: m
@@ -17,10 +17,11 @@ blocked_by: []
 links:
 - logbook/2026-11-18-sitting-debrief.md
 - logbook/2026-11-20-sitting-debrief.md
+- logbook/2026-12-01-sitting-debrief.md
 filed_by: sitting-debrief 2026-11-18
 night_skip: sitting
-night_skip_on: '2026-11-26'
-night_skip_note: A day Session built the lead-1 arm (branch sitting/emit-lead-1); the paired A/B is its Sitting section.
+night_skip_on: '2026-12-03'
+night_skip_note: 'Re-read after the 2026-12-02 Sitting: the 500 Hz replay needs the Hand captures in the live checkout; the rest needs flight.'
 ---
 
 Sitting of 2026-11-18, launch 1, first Columns Attempt, 10:41:49.256 (temp/logs/launch_2026-11-18_1.log lines 545-575; temp/hand_capture/hand_capture_20261118_103811.csv). Related: BUG-57, FEAT-49, BUG-89. The owner reports nothing physical changed on the Hand since 2026-11-13.
@@ -87,3 +88,5 @@ Not checked: which tick promoted the frame; the Hand's physical response in any 
 - 2026-11-25: 500 Hz replay (tools/probes/hand_late_knot_replay.py) confirms both SPINOUTs: a late release-knot frame let the firmware extend the accelerating cubic, then its promotion stepped the velocity command by 34 to 40 rev/s (2026-11-18) and 18 to 38 rev/s (2026-11-20). They are the only 2 of 209 replayed drops at a release knot above 90 rev/s. Emit lead 1 removes both steps.
 - 2026-11-25: emit lead 1 designed and phase 1 landed: the planner's wire horizon is 3 + emit_lead_knots, the fresh-REST rebase threshold is the onset budget minus (lead + 1) knots (50 ms at lead 1, not 100), and the stall fence stays 37.5 ms. The configured lead is still 0 and every constant is identical. Next: a lead-1 test tier, the cost measurement, then seeding holds at the wire horizon.
 - 2026-11-25: lead-1 arm built as branch sitting/emit-lead-1 (pushed, never merged): 975 planner and node tests and the five-configuration sim gate pass at the configured lead 1. The Sitting section is now the paired A/B (main at lead 0 against the branch at lead 1), owner decision 2026-11-25.
+- 2026-12-02: Sitting 2026-12-01 (flown 12-02): 4 Hand SPINOUT_DETECTED in 375 Throws (0 in 1392 before). All four in the brake right after a release, overshooting to 10.52 to 10.80 rev (clip 10.501) at -35 to -58 A, each after a 21 to 53 ms bridge stall in the 60 ms before the release peak (about 5 % of clean Throws have one).
+- 2026-12-02: Same Sitting: BUG-57's torque loss cannot be separated without the 500 Hz replay (hand_late_knot_replay.py on hand_capture_20261202_082641.csv and _084323.csv, not yet run). Both arms ran the 30 ms stall watchdog, which captured stacks on every stall (fixed 12-02), so the stall and SPINOUT rates may be inflated.

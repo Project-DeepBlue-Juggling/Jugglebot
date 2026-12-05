@@ -1,7 +1,7 @@
 """Nomination-time admissibility check (learner-generalisation P3b, owner D8).
 
 A NOMINATION answers, before anything moves: "can this Pattern configuration
-be flown at these Sitting limits with the 10 % margin?"  :func:`nominate`
+be flown at these Sitting limits with the margin (10 % on Leg velocity and jerk, 6 % on Leg acceleration)?"  :func:`nominate`
 builds the same ``Pattern`` / ``OneBallPattern`` skill_node builds
 (:func:`build_pattern`), compiles a SHORT Schedule from it with a dummy ``t0``,
 and plans EVERY nominal Segment (``schedule.nominal_segments``) with the REAL
@@ -17,7 +17,8 @@ configuration on the operator's own grid (:data:`SEARCH_STEPS` steps of
 :data:`APEX_STEP_M` / :data:`SEPARATION_STEP_MM` / :data:`DWELL_STEP_S`).
 
 A verdict's ``margin`` is ``admissible.margin`` (headroom against
-``MARGIN_FRAC`` x the leg limits); on a Throw or a carried Throw the planned
+``MARGIN_FRAC`` x the leg velocity and jerk limits and ``MARGIN_FRAC_ACC`` x
+the leg acceleration limit); on a Throw or a carried Throw the planned
 takeoff is also judged by ``throw_envelope.evaluate`` (C-HAND-3).
 
 What a nomination does NOT see
@@ -50,7 +51,7 @@ Accepted bends (``logbook/2026-11-06-learner-generalisation-p3b-nomination-check
    configuration viable (the refusal that forced it stands).
 3. **Rung-identical refusals share a line** (same Segment, code, leg and
    margin to 1e-3): ``rungs -20/+0/+10 %``.
-4. **Stop and hop-entry Throws fly at the nominal flight on every rung**: the
+4. **Stop and Holding start Throws fly at the nominal flight on every rung**: the
    executor sends ``u = y_d`` for a ``shadow_landing`` / ``entry_hop`` Throw,
    so the rung never moves them.
 5. **Envelope on carried Throws too**, not only on THROW Skills (the P3a
@@ -248,7 +249,7 @@ class NominationConfig:
     #: only (:func:`landing_offset_refusal`, :func:`build_pattern`).
     landing_offset_mm: Tuple[float, float] = (0.0, 0.0)
     #: 't0': compile with a dummy t0 (the design).  'hop': what skill_node
-    #: dispatches for a FED Columns (``compile_columns(feed=..., hop_entry=
+    #: dispatches for a FED Columns (``compile_columns(feed=..., holding_start=
     #: True)``) with a VERTICAL identity feed at the fed Site.
     entry: str = 't0'
     #: ``polygon_walk`` only (JP-5): the Site count N (skill_node param
@@ -282,6 +283,14 @@ class NominationConfig:
     #: the node's ``human_catch_banking_scale``; 1.0 = today.  Inert at a
     #: Tilt.  Appended last.
     hc_banking_scale: float = 1.0
+    #: FEAT-77: the Hand's release shape (C-HAND-5), the value
+    #: ``trajectory_node``'s ``release_acc_step`` parameter plans with (skill_node
+    #: latches it off ``trajectory/status`` at goal accept,
+    #: ``SkillNode._release_acc_step``).  ``None`` = the module default
+    #: (``unified_cycle.RELEASE_ACC_STEP``, read at plan time), today's
+    #: nomination.  Part of :meth:`key`, so the cache never serves a report
+    #: walked at the other shape.  Appended last.
+    release_acc_step: Optional[bool] = None
 
     def key(self) -> tuple:
         return dataclasses.astuple(self)
@@ -464,7 +473,7 @@ def build_pattern(config: NominationConfig, n_throws: Optional[int] = None):
         if n_throws is None:
             n = min(int(config.n_throws), span) if config.n_throws else span
         # The Feed Site is ALWAYS P1 (S(1) = P1, Ball Butler's lane and the
-        # hop entry are Columns' own); `columns_feed_site` is not read.
+        # Holding start are Columns' own); `columns_feed_site` is not read.
         sites = st.columns_sites(config.separation_mm)
         feed_site, a_site = sites[0], sites[1]
         return sc.Pattern(sites=(a_site, feed_site), apex_m=config.apex_m,
@@ -543,15 +552,30 @@ def compile_schedule(config: NominationConfig, t0: float = DUMMY_T0_S):
                 vel_mm_s=np.asarray(bal.arrival_velocity(lv, tm.flights[1]),
                                     dtype=float),
                 t_land_abs_s=float(t0) + tm.transits[1])
-            return sc.compile_columns(pat, feed=feed, hop_entry=True)
+            return sc.compile_columns(pat, feed=feed, holding_start=True)
         return sc.compile_columns(pat, t0_abs_s=t0)
     return sc.compile_one_ball(pat, t0)
 
 
 def segment_config(config: NominationConfig) -> sg.SegmentConfig:
-    """The planner config: ``carry_zvd`` exists only in the pose planner."""
+    """The planner config: ``carry_zvd`` exists only in the pose planner; the
+    release shape is the config's (``None`` = the module default, as
+    ``trajectory_node`` resolves it: ``segments.release_acc_step_of``)."""
     zvd = bool(config.carry_zvd) and config.planner_mode == 'pose'
-    return sg.SegmentConfig(planner_mode=config.planner_mode, carry_zvd=zvd)
+    return sg.SegmentConfig(planner_mode=config.planner_mode, carry_zvd=zvd,
+                            release_acc_step=config.release_acc_step)
+
+
+def release_shape_text(config: NominationConfig) -> str:
+    """``', continuous release (release_acc_step=false)'`` (or the step's
+    twin) when ``config`` plans with the NON-default release shape, else
+    ``''``: the nomination's text names the shape only off the default, so
+    a default Attempt's messages are unchanged."""
+    step = sg.release_acc_step_of(segment_config(config))
+    if step == bool(uc.RELEASE_ACC_STEP):
+        return ''
+    return (', %s release (release_acc_step=%s)'
+            % ('step' if step else 'continuous', 'true' if step else 'false'))
 
 
 # ── the walker ───────────────────────────────────────────────────────────────
@@ -609,11 +633,9 @@ def _binding(report, limits):
     """``(binding limit name, (vel, acc, jerk) peaks)`` or ``(None, None)``."""
     if report is None:
         return None, None
-    f = adm.MARGIN_FRAC
-    peaks = (float(report.peak_leg_vel_mmps), float(report.peak_leg_acc_mmps2),
-             float(report.peak_leg_jerk_mmps3))
-    lims = (limits.leg_vel_mmps, limits.leg_acc_mmps2, limits.leg_jerk_mmps3)
-    head = [(f * L - p) / (f * L) for p, L in zip(peaks, lims)]
+    cells = adm.margin_cells(report, limits)
+    peaks = tuple(float(c[1]) for c in cells)
+    head = [(f * L - p) / (f * L) for _n, p, L, f, _u in cells]
     return ('vel', 'acc', 'jerk')[int(np.argmin(head))], peaks
 
 
@@ -624,7 +646,7 @@ def _commanded_target_mm(target_site, y_d) -> np.ndarray:
 
 
 def _cmd_frac(flight_frac: float, bypass: bool) -> float:
-    """Bend 4: a Stop / hop-entry Throw bypasses the Learner (``u = y_d``,
+    """Bend 4: a Stop / Holding start Throw bypasses the Learner (``u = y_d``,
     executor ``_command_u``), so its commanded flight never moves with a rung."""
     return 0.0 if bypass else float(flight_frac)
 
@@ -693,11 +715,14 @@ AIM_ACROSS_SIGNS = (1, -1)
 #: the full 3-rung walk vs the worst-rung walk (both across signs), launch
 #: Sitting limits: Columns Apex 1.00 Sep. 170 0.0161 / 0.0161; Columns Apex
 #: 1.00 Sep. 120 0.1777 / 0.1777; columns_turned 90 deg Apex 1.00 Sep. 120
-#: 0.1487 / 0.1487; Columns Apex 0.80 Sep. 100 (launch default limits)
-#: -0.2354 / -0.2354 (all within 0.01, i.e. identical).  Cost: 12 solves and
+#: 0.1487 / 0.1487; Columns Apex 0.80 Sep. 100 (the then-default limits,
+#: Leg acceleration 8000) -0.2354 / -0.2354 (all within 0.01 at 8000).  Cost: 12 solves and
 #: ~0.39 s instead of 36 and ~1.2 s on an idle box.  The assumption (the rung
 #: that is worst nominally is worst re-aimed) is a probe result, not a proof:
-#: set True to walk every rung again.
+#: set True to walk every rung again.  At the 5200 launch default
+#: (2026-11-29) the 0.80 / 100 case reads -0.288 one-rung against -0.302
+#: full; the owner kept the one-rung walk (TKT-116, 2026-12-01) and the test
+#: is pinned at the launch default with a 0.02 tolerance.
 AIM_FULL_WALK = False
 
 #: What the second (re-aim) figure reads in the operator's line, and the
@@ -986,7 +1011,7 @@ def _proxy_release(src, limits, geom, cfg, counter):
 
 def _learner_shift(shifts, target_site, bypass: bool) -> np.ndarray:
     """The Learner's worst-case shift of a Throw's commanded landing (zero for
-    the nominal walk and for a Stop / hop-entry Throw, which bypass it)."""
+    the nominal walk and for a Stop / Holding start Throw, which bypass it)."""
     if shifts is None or bypass:
         return np.zeros(3)
     return shifts.learner_mm(target_site)
@@ -1134,7 +1159,8 @@ class NominationReport:
                        if c.hc_tilt_deg > 0.0 else '')
                     + (', Banking scale %g' % c.hc_banking_scale
                        if c.hc_banking_scale != 1.0 and c.hc_tilt_deg <= 0.0
-                       else ''))
+                       else '')
+                    + release_shape_text(c))
         s = '%s apex %.2f' % (c.pattern, c.apex_m)
         if c.pattern == 'columns_highlow' and c.apex_m_ball2 is not None:
             s += '/%.2f' % c.apex_m_ball2
@@ -1149,7 +1175,7 @@ class NominationReport:
         if c.pattern == sc.COLUMNS_ROTATING:
             s += ', step %g deg per Beat' % c.step_deg
         s += ', %s%s' % (c.planner_mode, ', carry_zvd' if c.carry_zvd else '')
-        return s
+        return s + release_shape_text(c)
 
     def has_aim_for(self, aim: Optional['AimAuthority']) -> bool:
         """True when this report carries the re-aim figure walked for

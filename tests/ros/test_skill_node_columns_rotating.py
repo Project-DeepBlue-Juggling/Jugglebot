@@ -142,7 +142,7 @@ def _delayed_cup(node, seated):
     return patch.object(node, '_make_learner', side_effect=slow)
 
 
-def test_hop_entry_whose_ball_left_during_accept_is_refused_with_no_feed(
+def test_holding_start_whose_ball_left_during_accept_is_refused_with_no_feed(
         tmp_path):
     from tests.ros.test_skill_node import _reload_ready
     node, _ = _ready_node('bug168_gone', seated=True)
@@ -174,7 +174,7 @@ def test_reload_entry_whose_cup_filled_during_accept_is_refused_with_no_feed(
     assert node._executor is None
 
 
-def test_an_unchanged_cup_still_accepts_the_hop_entry(tmp_path):
+def test_an_unchanged_cup_still_accepts_the_holding_start(tmp_path):
     node, _ = _ready_node('bug168_same', seated=True)
     node._params['planner_mode'] = 'pose'
     node._params['columns_step_deg'] = 10.0

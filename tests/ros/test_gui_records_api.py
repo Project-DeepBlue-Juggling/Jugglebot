@@ -110,3 +110,30 @@ def test_the_default_ledger_serves_the_runtime_copy_first(tmp_path, monkeypatch)
         assert json.loads(body.decode()) == rec.to_json(runtime)
     finally:
         srv.close()
+
+
+def test_a_parser_edit_is_live_without_a_gui_restart(tmp_path, monkeypatch):
+    """BUG-177: the GUI process loads records.py once and lives for days. The
+    Sitting of 2026-12-02 ran a copy older than the ``columns_rotating``
+    Pattern, so the current ledger answered 500 (no records, no total drop
+    count). The parser is re-executed when its file changes: stale copy ->
+    500, the file brought current -> 200 on the next request."""
+    real = open(rec.__file__).read()
+    stale = real.replace("    ('columns_rotating', 'Columns — rotating', 2),\n", "")
+    assert stale != real
+    mod = tmp_path / "records.py"
+    mod.write_text(stale)
+    monkeypatch.setattr(gui_server, "_RECORDS_MODULE", str(mod))
+    monkeypatch.setattr(gui_server, "records", gui_server._load_records_module())
+    monkeypatch.setattr(gui_server, "_records_mtime", os.path.getmtime(str(mod)))
+    ledger = tmp_path / "records.md"
+    model = rec.apply_scores(rec.empty(), "2026-11-30 20:12", "columns_rotating",
+                             [24, 30], 0)
+    rec.write_atomic(str(ledger), rec.render(model))
+    code, body = gui_server.records_payload(str(ledger))
+    assert code == 500 and "unknown Pattern" in body["error"]
+    mod.write_text(real)
+    st = os.stat(str(mod))
+    os.utime(str(mod), (st.st_atime, st.st_mtime + 10))
+    code, body = gui_server.records_payload(str(ledger))
+    assert code == 200 and "drops" in body

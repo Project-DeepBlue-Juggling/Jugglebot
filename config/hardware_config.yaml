@@ -860,6 +860,17 @@ jugglebot_operational:
   target_reached_pos_tol_rev: 0.01       # Position tolerance for target-reached check {rev}
   target_reached_vel_tol_rps: 0.1        # Velocity tolerance for target-reached check {rev/s}
   gentle_move_vel_limit_rps: 2.5         # Velocity limit during gentle moves {rev/s}
+  stow_leg_curr_limit_a: 8.0             # Per-Leg ODrive current limit during every return-to-Stow descent {A}
+                                         # (FEAT-76, I-FW-23; OWNER DECISION, 8 A confirmed 2026-12-03). The can-bridge
+                                         # puts it on the wire (Set_Limits, as Homing does) just before a Leg's Stow
+                                         # target and restores the flight limit (leg_curr_limit_a, or the live
+                                         # SET_VEL_CURR_LIMITS override) at every end of the descent. 8 A = Homing's
+                                         # wire limit (leg_current_limit_a 5 + leg_current_headroom_a 3), the force
+                                         # the stops already take at every Homing (~41 N string tension against
+                                         # ~102 N at 20 A). Healthy Stows peak at 4.4 A |Iq setpoint| (nine Stows,
+                                         # 2026-12-02 bags, two from tilted poses); static holds 0.2-2.6 A. A
+                                         # limit below the static hold drops the Platform: never lower than ~6 A
+                                         # without a Sitting that measures the Stow from the largest Tilt flown.
   encoder_search_timeout_s: 3.0          # Timeout for encoder search phases {s}
   gentle_move_timeout_s: 10.0            # Timeout for gentle-move trajectory completion {s}
   shutdown_stow_timeout_s: 15.0          # Maximum time for shutdown stow attempt {s}
@@ -1786,6 +1797,21 @@ ball_tracking:
   human_throw_exclusion_x_max_mm: -690.0    # {mm}
   human_throw_exclusion_z_min_mm: 1625.0    # {mm}
   human_throw_exclusion_z_max_mm: 1901.0    # {mm}
+  # Height floor (BUG-175): a human-Throw candidate whose FIRST marker sample is
+  # below this z never starts a track, so a Ball resting on the robot Base or a
+  # marker on the floor can no longer spawn `human_throw` tracks. Human-Throw
+  # path ONLY, same place and same rule as the exclusion box above: announced
+  # (Ball Butler) Balls, Catch confirmation, the Cup and Platform (Stow Platform
+  # about z 580 mm, Active pose about 750 mm, Cup 830 mm, all well above this)
+  # and trapped-Ball detection never pass through the human-Throw detector.
+  # Mocap (world) frame, the tracker's own, mm. Value from data (logbook
+  # 2026-12-03-human-throw-height-floor): the 52 low tracks of the 2026-12-02
+  # goal all started at z -75..+10, the 2026-09-15 floor marker at 95, while
+  # the lowest detected human lob start in the 2026-11-02 and 2026-12-02 bags
+  # is 187 (the 12-02 ones are 1035-1352). The owner's 300 would also work for
+  # 12-02 but drops 7 of 92 detected 2026-11-02 lobs (starts 187-270). Read
+  # once at node start-up. To disable, set it to a very negative value.
+  human_throw_min_start_z_mm: 150.0         # {mm}
   # Gravity-fixed batch landing fit (2026-09-17) — see
   # `tracking/flight_fit.py`. The tracker's KF-extrapolated `landing_time`
   # runs 0.06-0.20 s LATE and grows later through the descent (measured

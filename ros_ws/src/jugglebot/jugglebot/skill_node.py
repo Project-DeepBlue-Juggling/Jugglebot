@@ -171,7 +171,7 @@ def _single_site_x(pattern) -> Optional[float]:
 #: the fed Columns Patterns (`nominate.COLUMNS_FED`) nominate with
 #: ``entry='hop'``; `columns_1ball` (a REST-first `compile_rest_columns`) and
 #: the one-ball patterns do not.
-_FED_COLUMNS_HOP_ENTRY = True
+_FED_COLUMNS_HOLDING_START = True
 
 # ``sk_seg`` kind string -> ``InstallSegment.Request`` wire constant. Built from
 # the module's own KIND_* names below (not restated as bare ints), same
@@ -202,7 +202,11 @@ _CHECK_NOT_EVALUATED_CODES = frozenset((
     # Origin refusals that are timing or shape faults, not verdicts on the
     # command: the check could not be posed, so the refusal names them
     # instead of blaming the command.
-    ex.WINDOW_TOO_SHORT, MAGAZINE_NEEDS_REST, ex.MAGAZINE_NOT_CHECKABLE))
+    ex.WINDOW_TOO_SHORT, MAGAZINE_NEEDS_REST, ex.MAGAZINE_NOT_CHECKABLE,
+    ex.RELEASE_SHAPE_MIXED,
+    # FEAT-77: the request's release shape is not trajectory_node's (a
+    # parameter change after this goal's latch): a setup fault, named.
+    'RELEASE_ACC_STEP'))
 
 #: SkillExecutor.tick cadence. The plan's dispatch-lead arithmetic
 #: (`schedule._MIN_WINDOW_S`, `executor.LEAD_KNOTS`) is quantised to the 40 Hz
@@ -541,9 +545,11 @@ def _request_fields(request_cls) -> frozenset:
     """The FEAT-74 P6 field names an ``InstallSegment.Request`` class carries,
     computed ONCE per class (keyed on the class object, so a test that swaps
     ``InstallSegment.Request`` for a type without the fields gets its own
-    entry): only a CATCH that carries a Tilt or a partial Banking asks."""
+    entry): a CATCH that carries a Tilt or a partial Banking asks, and every
+    request asks for FEAT-77's ``release_acc_step`` (one cached probe)."""
     probe = request_cls()
-    return frozenset(n for n in ('fixed_tilt_set', 'banking_scale_set')
+    return frozenset(n for n in ('fixed_tilt_set', 'banking_scale_set',
+                                 'release_acc_step')
                      if hasattr(probe, n))
 
 
@@ -665,7 +671,7 @@ _CUP_RULE = {
     # JP-14 Centre and orbit: Columns' own entry (Ball 1 held or reloaded at
     # the Feed Site O1, hopped to the centre; Ball 2 fed at O1).
     'centre_orbit': {_E: RELOAD_FIRST, _S: THROW_FIRST},
-    # JP-11 rotating Columns: Columns' own fed entry (hop entry at P1, Ball 2
+    # JP-11 rotating Columns: Columns' own fed entry (Holding start at P1, Ball 2
     # fed at P1), both cup states.
     'columns_rotating': {_E: RELOAD_FIRST, _S: THROW_FIRST},
     # A is phantom, B is BB-fed: needs an EMPTY cup.
@@ -1253,6 +1259,10 @@ class SkillNode(Node):
         # pass `_refuse_if_running` meanwhile. `_refuse_if_running` counts it.
         self._goal_start_lock = threading.Lock()
         self._goal_starting = False
+        # FEAT-77: the release shape this goal was nominated with, latched off
+        # `trajectory/status` at goal start (`_start_pattern`); None before the
+        # first goal. Read through `_release_acc_step()` only.
+        self._release_acc_step_goal: Optional[bool] = None
         self._last_nomination_lines: List[str] = []
         # Ball Butler throw CANCEL (R5 sitting 7 decision 5, 2026-10-13): the
         # perf_counter instant of the release of the last `bb/throw_at_target`
@@ -1380,7 +1390,7 @@ class SkillNode(Node):
         #: the operator's lines (`_start_pattern`).
         self._goal_reports = []
         self._attempt_label = ''
-        self._attempt_fed = False        # BUG-77: end line says "entered by a Feed"
+        self._attempt_fed = False        # BUG-77: end line says "Empty start"
         # Magazine program state (U2c): the latest bb/base_frame_pose
         # (origin_mm, R, stamp_ros_s) and the live miss-report context.
         self._bb_base_pose = None
@@ -1618,7 +1628,7 @@ class SkillNode(Node):
                 'DEBUG %s=True at launch: the first CATCH dispatch will be '
                 'REFUSED on purpose (CATCH_AXIS) -- a production launch must '
                 'not set this' % _DEBUG_FORCE_CATCH_REFUSAL_PARAM)
-        # The fed columns entry is always the HOP entry (owner decision,
+        # The fed columns entry is always the Holding start (owner decision,
         # 2026-10-05, R5 sitting-6 prep -- `schedule.compile_columns`): ball A
         # is parked at the FEED site through the opening REST and THROW 0
         # releases it FROM THERE, cross-site, to ball A's own site -- the cup
@@ -1630,7 +1640,7 @@ class SkillNode(Node):
         # Ball-Butler-fed path); `columns_1ball` (`_run_columns_1ball`, its own reload
         # into a parked cup, no feed) is untouched.
         # The 'transit' entry (pre-R5 self-toss) was retired 2026-10-14 after
-        # the hop entry met the R5 gate at sitting 8; `columns_entry` no
+        # the Holding start met the R5 gate at sitting 8; `columns_entry` no
         # longer exists.
 
         # ── the install client + tick timer share ONE reentrant group ──────
@@ -2248,6 +2258,60 @@ class SkillNode(Node):
         freshness-gated cache in this node."""
         self._traj_status = msg
         self._traj_status_mono = self._obs_clock()
+
+    def _traj_release_acc_step(self) -> bool:
+        """trajectory_node's LIVE release shape (C-HAND-5, its
+        ``release_acc_step`` parameter) off the latest ``trajectory/status``:
+        ``'true'`` / ``'false'``; ``''`` (no status yet, an old publisher or a
+        stale interface build) = the module default, today's behaviour. A
+        value that is stale by one status period is caught by the request's
+        assertion (``RELEASE_ACC_STEP``), never planned silently."""
+        raw = str(getattr(self._traj_status, 'release_acc_step', '') or '')
+        if raw in ('true', 'false'):
+            return raw == 'true'
+        return bool(uc.RELEASE_ACC_STEP)
+
+    def _warn_if_release_shape_unconfirmed(self, where: str) -> None:
+        """ONE warning when the release shape in use is the module default
+        because trajectory_node did not confirm it: no status yet, an empty
+        ``release_acc_step`` field (old publisher / stale interfaces build) or
+        a status older than `_TRAJ_STATUS_STALE_S`. Visibility only: what is
+        planned is unchanged and nothing is refused here (the first request's
+        ``RELEASE_ACC_STEP`` refusal is the enforcement)."""
+        raw = str(getattr(self._traj_status, 'release_acc_step', '') or '')
+        mono = self._traj_status_mono
+        age = self._obs_clock() - mono
+        if mono <= 0.0:
+            why = 'no trajectory/status received yet'
+        elif age >= _TRAJ_STATUS_STALE_S:
+            why = 'last trajectory/status is %.1f s old' % age
+        elif raw not in ('true', 'false'):
+            why = 'trajectory/status release_acc_step field is empty'
+        else:
+            return
+        self.get_logger().warning(
+            'release shape not confirmed by trajectory_node (%s, %s): '
+            'assuming release_acc_step=%s' % (
+                where, why,
+                'true' if self._traj_release_acc_step() else 'false'))
+
+    def _release_acc_step(self) -> bool:
+        """The release shape every plan this node makes or requests uses
+        (FEAT-77): the goal's latch while a goal is starting or running (so the
+        nomination, the first-cycle check and every install / check request
+        of one Attempt agree), else the live value (``skills/nominate`` /
+        ``skills/check`` between Attempts rehearse what the NEXT goal will
+        latch)."""
+        latched = self._release_acc_step_goal
+        # `_attempt_running`'s three facts read LOCK-FREE (single attribute
+        # reads): this is called from request builders that may already hold
+        # the non-reentrant `_reload_lock`.
+        live_goal = (self._goal_starting or self._executor is not None
+                     or getattr(self, '_reload_ctx', None) is not None
+                     or getattr(self, '_magazine_ctx', None) is not None)
+        if latched is not None and live_goal:
+            return latched
+        return self._traj_release_acc_step()
 
     def _on_mocap(self, msg) -> None:
         """`rigid_body_poses` freshness (the R3 ladder's `mocap_fresh`, item
@@ -2955,6 +3019,13 @@ class SkillNode(Node):
         # plan under rides every request, and trajectory_node plans with it.
         req.planner_mode = self._planner_mode()
         req.carry_zvd = self._carry_zvd()
+        # FEAT-77: ASSERT the release shape this Attempt was nominated with;
+        # trajectory_node plans with its own parameter and refuses a mismatch
+        # by name (RELEASE_ACC_STEP). A stale interface build has no slot:
+        # the request then goes as before the field existed.
+        if 'release_acc_step' in _request_fields(InstallSegment.Request):
+            req.release_acc_step = ('true' if self._release_acc_step()
+                                    else 'false')
         if kind == THROW:
             req.t_event_s = float(terminal.t_release_s)
             req.site_mm = [float(v) for v in terminal.site_mm]
@@ -4714,6 +4785,10 @@ class SkillNode(Node):
             out.append(('planner', self._planner_mode()))
             if self._planner_mode() == 'pose' and self._carry_zvd():
                 out.append(('carry_zvd', 'true'))
+            # FEAT-77: off the default only, so a default record is unchanged
+            if self._release_acc_step() != bool(uc.RELEASE_ACC_STEP):
+                out.append(('release_acc_step',
+                            'true' if self._release_acc_step() else 'false'))
             return tuple(out)
         except Exception:  # noqa: BLE001 -- never the goal's fault
             return ()
@@ -4745,6 +4820,11 @@ class SkillNode(Node):
             if refused is not None:
                 return refused
             self._goal_starting = True
+            # FEAT-77: ONE read of trajectory_node's release shape per goal,
+            # inside the start lock: the nomination below, the first-cycle
+            # check and every InstallSegment request of this goal use it.
+            self._release_acc_step_goal = self._traj_release_acc_step()
+            self._warn_if_release_shape_unconfirmed('goal start')
             token = self._arm_motion_note(pattern)
         try:
             result = self._start_pattern_body(goal, pattern)
@@ -5023,7 +5103,10 @@ class SkillNode(Node):
             orbit_n=(int(orbit_n) if orbit_n is not None
                      else int(self.get_parameter('orbit_n').value)),
             planner_mode=self._planner_mode(), carry_zvd=self._carry_zvd(),
-            entry=('hop' if _FED_COLUMNS_HOP_ENTRY
+            # FEAT-77: the shape trajectory_node will plan with (the goal's
+            # latch), so a nomination never judges the other release.
+            release_acc_step=self._release_acc_step(),
+            entry=('hop' if _FED_COLUMNS_HOLDING_START
                    and pattern in nom.COLUMNS_FED else 't0'),
             landing_offset_mm=(self._landing_offset_mm()
                                if pattern in nom.LANDING_OFFSET_PATTERNS
@@ -5365,13 +5448,13 @@ class SkillNode(Node):
         three call sites, plus the precondition ladder and the D3 survivor
         policy in ``executor.py``) applies to it. Ball Butler is the ONLY feed (columns has no other since D2).
 
-        The HOP entry (owner decision, 2026-10-05, R5 sitting-6 prep) parks
+        The Holding start (owner decision, 2026-10-05, R5 sitting-6 prep) parks
         ball A at the FEED site through the bridge REST and has THROW 0
         release it cross-site, from there -- the cup is already parked for
         the feed catch instead of having to transit there after the launch
         (``schedule.compile_columns``'s docstring has the full mechanism and
         the measured reason). The 'transit' entry (pre-R5 self-toss) was
-        retired 2026-10-14 after the hop entry met the R5 gate at sitting 8;
+        retired 2026-10-14 after the Holding start met the R5 gate at sitting 8;
         `columns_entry` no longer exists.
 
         ``apex_m_ball2`` (``columns_highlow``, JP-9; default ``None`` = plain
@@ -5410,7 +5493,7 @@ class SkillNode(Node):
             feed_site, a_site = sites[0], sites[1]
         elif step_deg is not None:
             # JP-11: the Feed Site is ALWAYS P1 (S(1) = P1: Ball Butler's
-            # lane and the hop entry are Columns' own); `columns_feed_site`
+            # lane and the Holding start are Columns' own); `columns_feed_site`
             # is not read.
             feed_site, a_site = sites[0], sites[1]
         elif angle_deg != 0.0:
@@ -5431,17 +5514,17 @@ class SkillNode(Node):
             feed_site, a_site = sites[0], sites[1]
         else:
             feed_site, a_site = sites[1], sites[0]
-        # The hop entry (owner decision, 2026-10-05, R5 sitting-6 prep --
+        # The Holding start (owner decision, 2026-10-05, R5 sitting-6 prep --
         # `schedule.compile_columns`): the bridge REST parks at the FEED
         # site (not `a_site`) and Ball Butler's aim is the UN-walked feed
         # site -- the `columns_feed_aim_toward_a_mm` walk existed only
         # because the retired transit entry's catch reversed the cup against
-        # Ball Butler's own +x arrival; the hop entry never makes that
+        # Ball Butler's own +x arrival; the Holding start never makes that
         # reversal, and walking it anyway would cost 10 mm of ball-ball
         # clearance for nothing.
         bridge_site = feed_site
         feed_aim_site = _columns_feed_aim_site(feed_site, a_site, 0.0)
-        entry_tag = ('hop entry: %s thrown from %s to %s, cup parked for '
+        entry_tag = ('Holding start: %s thrown from %s to %s, cup parked for '
                     '%s -- ' % (ball_label(0), feed_site.name, a_site.name,
                                 ball_label(1)))
         # ONE builder for the node and the nomination (P3b): the Pattern a
@@ -5790,7 +5873,7 @@ class SkillNode(Node):
         run between the accept read and that request (about 10 s on
         2026-11-30) and a Feed already asked for cannot be cancelled once
         thrown. Nothing has moved and Ball Butler has not been asked when it
-        refuses. SEATED -> EMPTY: `REJECTED_NO_BALL` (the hop entry would
+        refuses. SEATED -> EMPTY: `REJECTED_NO_BALL` (the Holding start would
         throw an empty cup). EMPTY -> SEATED: `REJECTED_BALL_IN_HAND` (the
         goal was built to open with a catch-only reload, which a seated Ball
         would collide with; send the goal again and the cup decides afresh).
@@ -6842,11 +6925,11 @@ class SkillNode(Node):
                                 'before the Ball Butler wait armed')
             return response
         response.success = True
-        # The hop entry's own name, `kind='columns'` only (`_run_columns`'s
+        # The Holding start's own name, `kind='columns'` only (`_run_columns`'s
         # own `entry_tag` -- restated here rather than threaded through as a
         # parameter, since this response text has nothing else in common
         # with that method's).
-        entry_tag = ('hop entry: %s held at %s, thrown cross-site at the '
+        entry_tag = ('Holding start: %s held at %s, thrown cross-site at the '
                     'feed -- ' % (ball_label(0), site.name)
                     if kind == 'columns' else '')
         response.message = (
@@ -8116,7 +8199,7 @@ class SkillNode(Node):
             self, ctx, feed: LandingPrior,
             score_target_xy_mm: Optional[Tuple[float, float]] = None
     ) -> None:
-        """Compile ``compile_columns(..., feed=feed, hop_entry=True)`` and
+        """Compile ``compile_columns(..., feed=feed, holding_start=True)`` and
         install it for ``ctx`` -- the columns counterpart of
         `_install_announced_reload`'s reload compile-then-swap tail (R5, owner decision D1, 2026-09-30), sharing its
         claim-then-swap shape exactly (the 2026-09-29 race fix: the caller
@@ -8132,7 +8215,7 @@ class SkillNode(Node):
         resolve it differently (a fresh, unlatched `FlightLatch` search for
         the announcement path vs. a KNOWN tracker id for the tracker path).
 
-        A fed `compile_columns` is always the hop entry (owner decision,
+        A fed `compile_columns` is always the Holding start (owner decision,
         2026-10-05; the transit entry was retired 2026-10-14): the bridge
         REST this ctx's own schedule already committed to (`_run_columns`'s
         ``bridge_site``, the feed site) matches the site the compiled
@@ -8154,7 +8237,7 @@ class SkillNode(Node):
                    else 'holding %s' % (ball_label(0),))
         try:
             schedule = compile_columns(ctx.columns_pattern, feed=feed,
-                                       hop_entry=_FED_COLUMNS_HOP_ENTRY)
+                                       holding_start=_FED_COLUMNS_HOLDING_START)
         except ValueError as exc:
             # The claim already holds `_reload_ctx`, so this attempt must be
             # ended here, not left to time out.
@@ -8186,7 +8269,10 @@ class SkillNode(Node):
             leg_jerk_mmps3=ll.leg_jerk_mmps3,
             hand_acc_rps2=ll.hand_acc_limit_rps2)
         try:
-            refusal = ex.plan_columns_first_cycle(schedule, check_limits)
+            refusal = ex.plan_columns_first_cycle(
+                schedule, check_limits,
+                cfg=sk_seg.SegmentConfig(
+                    release_acc_step=self._release_acc_step()))
         except ValueError as exc:
             refusal = 'could not check feasibility (%s)' % (exc,)
         if refusal is not None:
@@ -8283,7 +8369,7 @@ class SkillNode(Node):
                           feed.pos_mm[0], feed.pos_mm[1], feed.pos_mm[2],
                           float(feed.t_land_abs_s) - now))
         self.get_logger().info(
-            'columns feed accepted (hop entry): %s lands in %.2f s -- '
+            'columns feed accepted (Holding start): %s lands in %.2f s -- '
             'catching it, then %d throw%s'
             % (ball_label(1), float(feed.t_land_abs_s) - now,
                n_after, '' if n_after == 1 else 's'))
@@ -9027,6 +9113,7 @@ class SkillNode(Node):
                                 'does not nominate it'
                                 % (pattern, nom.NOT_NOMINATED_PATTERNS[pattern]))
             return response
+        self._warn_if_release_shape_unconfirmed('skills/nominate')
         apex_m = (vals.get('apex_m', 0.0)
                   or float(self.get_parameter('apex_m').value))
         separation_mm = (vals.get('separation_mm', 0.0)
@@ -9213,7 +9300,7 @@ class SkillNode(Node):
         lines.append(
             'admissibility: acceptance is decided by nomination (a real plan '
             'of the Pattern at the live limits); online check on the command '
-            'path (margin 0.9, early_command=%s)'
+            'path (margin 0.9, Leg acceleration 0.94, early_command=%s)'
             % (str(bool(self.get_parameter(
                 'admissibility_early_command').value)).lower(),))
         response.success = ok

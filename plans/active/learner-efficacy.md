@@ -352,7 +352,7 @@ Answered 2026-11-24 (owner): Mocap will cover the bench Hand (E1); E5 stays in t
 Open at that plan's archival (2026-11-24) and carried by no step above. Each is a candidate Item, not
 scheduled work.
 
-1. **D9, a measured overrun in place of the fixed 10 % margin.** `MARGIN_FRAC` 0.9 is the online acceptance
+1. **D9, a measured overrun in place of the fixed 10 % margin.** `MARGIN_FRAC` 0.9 (on Leg velocity and jerk; `MARGIN_FRAC_ACC` 0.94 on Leg acceleration since 2026-12-02, BUG-170) is the online acceptance
    criterion; replacing it with a per-limit-class tracking overrun measured from bags was left as a follow-up
    Item and never filed.
 2. **P3a slack.** Whether the early start (`admissibility_early_command`, on by default) or the literal slot

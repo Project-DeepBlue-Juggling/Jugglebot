@@ -1863,8 +1863,8 @@ def decompose(cup_plan, tilts, cfg=None, *,
     **``seed_at_rest`` — knot 0 is the seed's own rate (I-PLAN-17, BUG-152).**
     The finite-differenced terms above are a second-order ONE-SIDED stencil at
     knot 0, which answers the knots after it, not the state the plan was seeded
-    from.  When the caller seeds the plan from REST (a fresh origin: the hop
-    entry's opening THROW, a reload or Feed THROW, a fresh REST), the seed's
+    from.  When the caller seeds the plan from REST (a fresh origin: the Holding
+    start's opening THROW, a reload or Feed THROW, a fresh REST), the seed's
     rate is exactly zero, so ``seed_at_rest=True`` sets knot 0's tilt rate, the
     cup-axis rate it drives (the ``arm·axis_dot`` term in the xy and slider
     rates) and the z-float rate to zero: what is left at knot 0 is the cup

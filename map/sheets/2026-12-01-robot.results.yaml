@@ -1,0 +1,190 @@
+closed:
+  at: 2026-12-01 10:23
+  items:
+  - BUG-160
+  - BUG-163
+  - BUG-78
+  - FEAT-72
+  - FEAT-74
+  - IDEA-16
+  - IDEA-32
+confirmed:
+  at: 2026-12-01 10:23
+  changed: []
+derived:
+  8:
+    BUG-160:
+      by: sitting-debrief 2026-12-01
+      criterion: from the fourth Feed of the launch on, median |dx| of Ball 2's Feed
+        at the Catch plane, measured from the bag against the schedule Site (not against
+        the Cup, which follows the ball), is 10 mm or less, and no more than 1 of
+        8 Attempts is lost to Ball 2's Feed.
+      evidence: 'Launch 1 (~/.ros/log/2026-12-02-08-26-37-618471-jetson-2010444/launch.log):
+        Ball 2 Feed from the 4th Feed on, n=17, median |dx| 7.0 mm (radial median
+        13.5 mm, max 28) by the aim learner lines (Tracker Fit against the announced
+        Site: a proxy, the bag sample at the Catch plane was not taken); no cap or
+        OUTLIER WARN in 60 Feeds over the three launches; correction moved (-14,+15)
+        to (+2,+10) mm. Loss clause undecided: by the log 0 of the first 8 Attempts
+        ended at Ball 2 Feed; the operator notes call Attempt 5 messy and Attempt
+        6 a Feed that hit the Platform (both Feeds landed 12 mm from the announcement),
+        which would be 2 of 8.'
+      verdict: inconclusive
+    BUG-163:
+      by: sitting-debrief 2026-12-01
+      criterion: no planned Leg acceleration above 5200 mm/s^2 at any installed Catch
+        (read from the launch log) and no Leg base joint moves.
+      evidence: 'Numeric clause met in launch 1 (~/.ros/log/2026-12-02-08-26-37-618471-jetson-2010444/launch.log):
+        366 installed Catch segments, max planned Leg acceleration 4737 mm/s^2 (5175
+        over all accepted moves, bag), none above 5200; arm D max 5138. Physical clause
+        not met: owner 2026-12-02 saw Leg 2 almost lift out of its Base joint in a
+        few Attempts (more in arm D), none separated. So a Catch that passes the 5200
+        limit still nearly lifts a Leg, which is this Item s claim.'
+      verdict: fail
+    BUG-78:
+      by: sitting-debrief 2026-12-01
+      criterion: 'no Leg base joint moves and no Attempt ends on a Leg guard latch;
+        the debrief reads the realized Leg acceleration per Catch (bar: no planned
+        Leg acceleration above 5200 mm/s^2 per installed Catch) and the Platform tilt
+        (none more than 3.5 deg above the planned receive hold, the angle the launch
+        log prints as `hold tilt N deg`; reworded 2026-11-30, because the bare 3.5
+        deg bar fails by design under the 10 deg hold).'
+      evidence: 'Owner 2026-12-02: in a few Attempts (more in bridge arm D) Leg 2
+        almost lifted out of its Base joint, none separated; so a Base joint moved
+        at the 15 mm default and 5200 mm/s^2. Log side clean in launch 1 (~/.ros/log/2026-12-02-08-26-37-618471-jetson-2010444/launch.log):
+        no Attempt ended on a Leg guard latch (3 Hand SPINOUT latches, 2 Hand-first
+        MAX_DEVIATION), max planned Leg acceleration over accepted moves 5175 mm/s^2
+        (bag /trajectory/diagnostics), realized max 5131; two plans above 5200 were
+        refused. Tilt against the hold tilt (9.5 to 9.7 deg) not read. In arm D a
+        Leg 0 SPINOUT_DETECTED latched the guard at 08:50:51 during a Catch re-aim
+        planned at 5054 mm/s^2.'
+      verdict: fail
+  29:
+    FEAT-72:
+      by: sitting-debrief 2026-12-01
+      criterion: in arm B no `forwarder loop stall` line reports a gap above 25 ms,
+        and no firmware STOP inside an Attempt follows a forwarder gap; arm A records
+        at least one `setpoint loop stall` line above 30 ms with a stack dump under
+        temp/logs, or the comparison is inconclusive and arm A is flown longer.
+      evidence: 'Arms A and D flown, arms B and C not (pass line needs arm B). Per
+        armed minute, A (12.8 min, 18 Attempts) against D (12.1 min, 18 Attempts):
+        setpoint loop stalls of 30 ms or more 8.3 against 3.1; of 60 ms or more 7
+        against 0 in total (max 98.2 against 51.1 ms); firmware STOP counter +44 against
+        +26; LANE_REFUSED ends 8 against 3. Arm A clause met (103 stall lines above
+        30 ms, 200 stack dumps under temp/logs). D s three refusals had bridge loop
+        gaps of only 33 to 43 ms with forward gaps of 60 to 93 ms: the stream was
+        late at the bridge input. Logs: ~/.ros/log/2026-12-02-08-26-37-* (A), -08-43-19-*
+        and -08-53-24-* (D).'
+      verdict: data
+  35:
+    IDEA-16:
+      by: sitting-debrief 2026-12-01
+      criterion: 'the goal''s result line reads "human_catch result: C of 15 human
+        Throws caught" with C at least 10, and the debrief''s replay of the bag finds
+        no Catch planned on a phantom.'
+      evidence: 'Not flown: the Sitting stopped after launch 2 (step 16); steps 17
+        to 42 were not reached, so there is no evidence either way.'
+      verdict: inconclusive
+  36:
+    IDEA-32:
+      by: sitting-debrief 2026-12-01
+      criterion: 'both goals end by themselves and both result lines are recorded.
+        A data row: the debrief compares Catches, bounce-outs and peak Leg jerk between
+        the two arms.'
+      evidence: 'Not flown: the Sitting stopped after launch 2 (step 16); steps 17
+        to 42 were not reached, so there is no evidence either way.'
+      verdict: inconclusive
+  39:
+    FEAT-74:
+      by: sitting-debrief 2026-12-01
+      criterion: every tilted goal ends with the Platform Level (Mocap Platform tilt
+        under 0.5 deg within 2 s of the end line, and the level REST's install in
+        the log), no TILT_NOT_HONOURED line, and the 4 deg goal's Catches are at least
+        the level goal's.
+      evidence: 'Not flown: the Sitting stopped after launch 2 (step 16); steps 17
+        to 42 were not reached, so there is no evidence either way.'
+      verdict: inconclusive
+schema: 2
+steps:
+  1:
+    comments: ''
+    saved_at: '2026-12-02 08:26:27'
+    status: done
+  2:
+    comments: ''
+    saved_at: '2026-12-02 08:26:29'
+    status: done
+  3:
+    comments: ''
+    saved_at: '2026-12-02 08:27:03'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-02 08:27:15'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-02 08:27:55'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-02 08:28:13'
+    status: done
+  7:
+    comments: ''
+    saved_at: '2026-12-02 08:28:14'
+    status: done
+  8:
+    comments: 'Attempts: 8:28 - 8:43 1 - LANE_REFUSED 2 - clean completion 3 - LANE_REFUSED
+      4 - One of the last throws was messy and uncatchable 5 - Ball2 feed was messy
+      6 - Ball2 feed hit Platform 7 - SPINOUT_DETECTED on the Hand 8 - SPINOUT_DETECTED
+      on the Hand 9 - LANE_REFUSED 10 - NO_ADMISSIBLE_COMMAND 11 - LANE_REFUSED 12
+      - clean completion 13 - LANE_REFUSED 14 - mid-air ball-ball collision 15 - SPINOUT_DETECTED
+      16 - LANE_REFUSED on the Ball2 feed catch 17 - Ball2 feed was messy, and a LANE_REFUSED
+      18 - LANE_REFUSED'
+    saved_at: '2026-12-02 08:42:44'
+    status: done
+  9:
+    comments: ''
+    saved_at: '2026-12-02 08:43:00'
+    status: done
+  10:
+    comments: ''
+    saved_at: '2026-12-02 08:43:48'
+    status: done
+  11:
+    comments: ''
+    saved_at: '2026-12-02 08:44:12'
+    status: done
+  12:
+    comments: ''
+    saved_at: '2026-12-02 08:44:22'
+    status: done
+  13:
+    comments: ''
+    saved_at: '2026-12-02 08:44:23'
+    status: done
+  14:
+    comments: ''
+    saved_at: '2026-12-02 08:44:24'
+    status: done
+  15:
+    comments: 'Attempts: 8:44 - 8:59 1 - clean completion 2 - SPINOUT_DETECTED on
+      the Hand 3 - clean completion 4 - Ball2 feed was a little messy. Immediate ball-ball
+      mid-air collision 5 - Messy catch led to messy throw 6 - messy throws, and NO_ADMISSIBLE_COMMAND
+      7 - Same as 6 8 - MAX_DEVIATION / LANE_REFUSED 9 - ABORTED_FAULT. Leg0 ended
+      IDLE while the rest of the legs were in CLOSED_LOOP_CONTROL. `clear_errors`
+      didn''t work, and I had to CTRL-C the Launch then E-stop to release the other
+      Legs. The second Launch completes this 15 minute run, with the log being `launch_2026-12-01_2-1.log`
+      10 - Messy Ball1 catch led to mid-air ball-ball collision 11 - Very slight mid-air
+      collision led to Ball1 being uncatchable 12 - Generally messy. Ball was dropped
+      13 - Ball2 catch was a little messy, but the pattern completed! 14 - LANE_REFUSED
+      15 - Messy. Seemed like a throw was too low and didn''t give the Platform enough
+      time to get under it for the catch 16 - Messy Ball1 throw 17 - LANE_REFUSED
+      18 - clean completion'
+    saved_at: '2026-12-02 09:00:02'
+    status: done
+  16:
+    comments: ''
+    saved_at: '2026-12-02 09:00:40'
+    status: done
+verdicts: {}

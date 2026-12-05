@@ -81,44 +81,105 @@ class LegDrop(NamedTuple):
     sealed: bool                  # the operator's clear_errors was sent during it
 
 
+def reference_unproven_reasons(drop: Optional[LegDrop], *, is_homed: bool,
+                               state: Optional[int], fresh: bool) -> List[str]:
+    """EVERY reason this dropped Leg's reference is not proven (operator wording),
+    in the order the checks run; empty when it provably kept its reference. Each
+    check runs whenever its own input exists, so an operator sees all of them at
+    once (2026-12-02: Leg 0 had a SPINOUT_DETECTED bit AND 0.36 rev of drift, and
+    only the first was shown)."""
+    why: List[str] = []
+    if not is_homed:
+        why.append('the homed flag is clear (a drive reported MISSING_ESTIMATE or a '
+                   'reboot since the last Homing, or the robot was never homed)')
+    if drop is None or drop.last_cl_pos is None:
+        why.append('this orchestrator never saw it Closed-loop with no error before '
+                   'it dropped, so there is no length to compare')
+    if not fresh or state is None:
+        why.append('its drive state is not known from a fresh /robot_state')
+    elif state != ODRIVE_AXIS_IDLE:
+        why.append(f'it reads drive state {state}, not Idle')
+    if drop is None:
+        return why
+    if drop.gap:
+        why.append('/robot_state paused during the drop, which could hide a drive '
+                   'reboot')
+    if drop.odd_state:
+        why.append('it reported a drive state other than Idle or Closed-loop during '
+                   'the drop (a drive restart?)')
+    if not drop.reason_seen:
+        why.append('its drive reported no disarm reason (an unexplained drop: a '
+                   'reboot or an outside IDLE)')
+    if drop.reason_lapsed:
+        why.append('its disarm reason cleared before the operator\'s clear_errors (a '
+                   'drive reboot clears it)')
+    bad = drop.bits & ~KEEPS_REFERENCE
+    if bad:
+        why.append(f'its error(s) {_bit_names(bad)} are not known to keep the '
+                   f'position estimate')
+    if drop.last_cl_pos is not None and not (drop.max_drift <= REF_DRIFT_TOL_REV):
+        drift = ('unknown' if not math.isfinite(drop.max_drift)   # NaN/inf fail
+                 else f'{drop.max_drift:.2f} rev')
+        why.append(f'its length moved {drift} from its last Closed-loop length '
+                   f'(limit {REF_DRIFT_TOL_REV:.2f} rev)')
+    return why
+
+
 def reference_unproven(drop: Optional[LegDrop], *, is_homed: bool,
                        state: Optional[int], fresh: bool) -> Optional[str]:
     """THE predicate. None if this dropped Leg provably kept its reference, else
-    the reason it is not proven (operator wording). ``state`` is the Leg's current
-    ODrive axis state and ``fresh`` whether the /robot_state carrying it is within
+    the FIRST reason it is not proven (operator wording; every reason is in
+    :func:`reference_unproven_reasons`). ``state`` is the Leg's current ODrive axis
+    state and ``fresh`` whether the /robot_state carrying it is within
     LEG_STATES_MAX_AGE_S."""
-    if not is_homed:
-        return ('the homed flag is clear (a drive reported MISSING_ESTIMATE or a '
-                'reboot since the last Homing, or the robot was never homed)')
-    if drop is None or drop.last_cl_pos is None:
-        return ('this orchestrator never saw it Closed-loop with no error before it '
-                'dropped, so there is no length to compare')
-    if not fresh or state is None:
-        return 'its drive state is not known from a fresh /robot_state'
-    if state != ODRIVE_AXIS_IDLE:
-        return f'it reads drive state {state}, not Idle'
-    if drop.gap:
-        return ('/robot_state paused during the drop, which could hide a drive '
-                'reboot')
-    if drop.odd_state:
-        return ('it reported a drive state other than Idle or Closed-loop during '
-                'the drop (a drive restart?)')
-    if not drop.reason_seen:
-        return ('its drive reported no disarm reason (an unexplained drop: a reboot '
-                'or an outside IDLE)')
-    if drop.reason_lapsed:
-        return ('its disarm reason cleared before the operator\'s clear_errors (a '
-                'drive reboot clears it)')
-    bad = drop.bits & ~KEEPS_REFERENCE
-    if bad:
-        return (f'its error(s) {_bit_names(bad)} are not known to keep the '
-                f'position estimate')
-    if not (drop.max_drift <= REF_DRIFT_TOL_REV):   # NaN/inf fail
-        drift = ('unknown' if not math.isfinite(drop.max_drift)
-                 else f'{drop.max_drift:.2f} rev')
-        return (f'its length moved {drift} from its last Closed-loop length '
-                f'(limit {REF_DRIFT_TOL_REV:.2f} rev)')
-    return None
+    why = reference_unproven_reasons(drop, is_homed=is_homed, state=state,
+                                     fresh=fresh)
+    return why[0] if why else None
+
+
+#: The one remedy for a mixed set (some Legs Closed-loop, some not) that cannot be
+#: stowed in software (ARMING_CONTRACT A6/A7).
+MIXED_CASE_REMEDY = ('Support the Platform and press the E-stop button to bring it '
+                     'down, restore power, then send clear_errors')
+
+
+def is_mixed_leg_states(leg_states) -> bool:
+    """True when some Legs read Closed-loop and at least one does not (an unknown
+    state, None, counts as not Closed-loop). ``leg_states`` is a sequence or a
+    ``{leg: state or None}`` mapping; empty or all-Closed-loop or none-Closed-loop
+    is not mixed."""
+    if leg_states is None:
+        return False
+    vals = (list(leg_states.values()) if hasattr(leg_states, 'values')
+            else list(leg_states))
+    closed = [s == ODRIVE_AXIS_CLOSED_LOOP for s in vals]
+    return any(closed) and not all(closed)
+
+
+def shutdown_standing_text(fault_name: str, leg_states) -> str:
+    """The bridge's final SHUTDOWN line when a latched guard made the shutdown
+    DEACTIVATE impossible. ``leg_states``: ``{leg: state or None}`` from the
+    bridge's own diagnostic cache (None when unavailable). In the mixed case
+    (some Legs Closed-loop, some not) clear_errors-then-deactivate is the WRONG
+    remedy (a software stow must not drive a Leg whose reference is unproven,
+    ARMING_CONTRACT A6), so the A6 remedy is printed instead."""
+    head = ("SHUTDOWN: ROBOT DISARMED BUT STILL STANDING — a latched Teensy guard "
+            f"(fault_state={fault_name}) made the profiled DEACTIVATE impossible. "
+            "mpc_active is 0 (no setpoint output) so the platform will NOT move, but "
+            "it is NOT stowed. ")
+    if is_mixed_leg_states(leg_states):
+        ls = (dict(leg_states.items()) if hasattr(leg_states, 'items')
+              else dict(enumerate(leg_states)))
+        closed = sorted(i for i, s in ls.items() if s == ODRIVE_AXIS_CLOSED_LOOP)
+        other = sorted(i for i in ls if i not in closed)
+        return (head + f"Leg(s) {', '.join(map(str, closed))} are Closed-loop but "
+                f"Leg(s) {', '.join(map(str, other))} are not, so re-running "
+                "deactivate is NOT the remedy (a Stow must not drive a Leg whose "
+                "position reference is unproven, ARMING_CONTRACT A6). "
+                + MIXED_CASE_REMEDY + '.')
+    return (head + "CLEAR_ERRORS is required to release the guard: run "
+            "'ros2 service call /clear_errors std_srvs/srv/Trigger' then re-run "
+            "deactivate, OR lower the legs manually before removing power.")
 
 
 class LegDropWatch:
@@ -196,10 +257,10 @@ def mixed_case_verdict(leg_states: Optional[Sequence[int]], fresh: bool,
             f'send clear_errors (ARMING_CONTRACT A6 mixed case).')
     why = []
     for i in dropped:
-        r = reference_unproven(watch.drop(i), is_homed=is_homed,
-                               state=leg_states[i], fresh=fresh)
-        if r is not None:
-            why.append(f'Leg {i}: {r}')
+        r = reference_unproven_reasons(watch.drop(i), is_homed=is_homed,
+                                       state=leg_states[i], fresh=fresh)
+        if r:
+            why.append(f'Leg {i}: ' + '; and also '.join(r))
     if not why:
         return True, dropped, None
     return True, dropped, (

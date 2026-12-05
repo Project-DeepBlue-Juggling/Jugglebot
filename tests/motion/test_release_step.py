@@ -436,3 +436,77 @@ def test_a_mid_brake_seed_plans_under_the_lowered_top(stepped, limits, geom,
         assert uc.post_release_cup_config(cfg, seed) is cfg
     finally:
         uc.POST_RELEASE_TOP_MARGIN = old
+
+
+# ── the release shape as a SegmentConfig field (2026-12-04, the A/B) ──────────
+
+def _throw_cfg(apex_m, limits, geom, cfg):
+    term = sg.ThrowTerminal(site_mm=THROW_SITE_MM, target_mm=THROW_SITE_MM,
+                            flight_s=sc.flight_s(apex_m), t_release_s=0.4)
+    return sg.plan_segment(sg.THROW, _rest_state(REST_MM), term, cfg,
+                           limits, geom)
+
+
+def _same_plan(a, b):
+    return (np.array_equal(a.plan.hand_rev, b.plan.hand_rev)
+            and np.array_equal(a.plan.hand_vel_rps, b.plan.hand_vel_rps)
+            and np.array_equal(a.plan.pose, b.plan.pose)
+            and a.plan.release_step_knots == b.plan.release_step_knots)
+
+
+def test_the_default_segment_config_plans_today_s_stepped_release(stepped,
+                                                                  limits, geom):
+    """The default is the module constant, read at plan time: ``None`` and an
+    explicit ``True`` plan the same floats as before the field existed."""
+    assert sg.SegmentConfig().release_acc_step is None
+    assert sg.release_acc_step_of(sg.SegmentConfig()) is uc.RELEASE_ACC_STEP is True
+    assert sg.release_acc_step_of(None) is True
+    explicit = _throw_cfg(1.05, limits, geom,
+                          sg.SegmentConfig(release_acc_step=True))
+    assert _same_plan(explicit, stepped)
+
+
+def test_the_continuous_field_reproduces_the_pre_step_release(continuous,
+                                                              limits, geom):
+    """``release_acc_step=False`` (module constant untouched) plans exactly the
+    module-flag-off release: the ``acc == g`` rows, no brake seed on the mark,
+    no declared step knot for the gate's C-HAND-5 exemption, ``g`` handed on."""
+    seg = _throw_cfg(1.05, limits, geom, sg.SegmentConfig(release_acc_step=False))
+    assert uc.RELEASE_ACC_STEP is True
+    assert _same_plan(seg, continuous)
+    assert seg.meta.releases[0].brake_accel_mm_s2 is None
+    assert seg.plan.release_step_knots is None
+    assert np.array_equal(seg.release_state.cup_accel_mm_s2, uc._G_MM_S2)
+    assert fz.validate_cycle(seg.plan, limits, geom).ok
+
+
+def test_a_splice_never_mixes_release_shapes(stepped, continuous, limits, geom):
+    """C-HAND-5's latch, the executor half: a splice into a live record holding
+    a release of the other shape is refused RELEASE_SHAPE_MIXED, by
+    check_segment and install_segment alike; same shape or a fresh origin
+    passes the check."""
+    from types import SimpleNamespace
+    from jugglebot.motion.skills import executor as ex
+    on = sg.SegmentConfig(release_acc_step=True)
+    off = sg.SegmentConfig(release_acc_step=False)
+    rec_step = SimpleNamespace(meta=stepped.meta, end_s=1e9, t0_s=0.0)
+    rec_cont = SimpleNamespace(meta=continuous.meta, end_s=1e9, t0_s=0.0)
+    assert ex.release_shape_splice_refusal(rec_step, False, on) is None
+    assert ex.release_shape_splice_refusal(rec_cont, False, off) is None
+    assert ex.release_shape_splice_refusal(rec_step, True, off) is None
+    assert ex.release_shape_splice_refusal(None, False, off) is None
+    assert ex.release_shape_splice_refusal(
+        rec_step, False, off)[0] == ex.RELEASE_SHAPE_MIXED
+    assert ex.release_shape_splice_refusal(
+        rec_cont, False, on)[0] == ex.RELEASE_SHAPE_MIXED
+    assert ex.release_shape_splice_refusal(
+        rec_cont, False, sg.SegmentConfig())[0] == ex.RELEASE_SHAPE_MIXED
+    term = sg.ThrowTerminal(site_mm=THROW_SITE_MM, target_mm=THROW_SITE_MM,
+                            flight_s=sc.flight_s(1.05), t_release_s=5.0)
+    chk = ex.check_segment(rec_step, None, sg.THROW, term, 0.0, cfg=off,
+                           limits=limits, geom=geom)
+    assert (chk.planned, chk.code) == (False, ex.RELEASE_SHAPE_MIXED)
+    rec_out, res, seg = ex.install_segment(rec_step, None, sg.THROW, term, 0.0,
+                                           cfg=off, limits=limits, geom=geom)
+    assert rec_out is rec_step and seg is None
+    assert (res.accepted, res.code) == (False, ex.RELEASE_SHAPE_MIXED)

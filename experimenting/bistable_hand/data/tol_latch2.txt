@@ -1,0 +1,17 @@
+  c /= stddev[:, None]
+  c /= stddev[None, :]
+latch 2.0 deg, 30 draws x 40 Landings
+ catch rate: nominal hand mean 0.834 | toleranced mean 0.833, worst draw 0.700, p10 0.798 | paired difference mean -0.002 sd 0.027
+ all three petals latched when caught: nominal 1.000 toleranced 1.000 (worst draw 1.000)
+ ball held OFF the seat by a shut petal: nominal 0.067 toleranced mean 0.073 worst 0.200
+ release step,0.5        : petal touched the ball in   7 % of draws | added vz mean  -0.45 sd  2.59 min  -11.1 mm/s | added lateral mean +0.66 sd 2.42 max +10.0 mm/s
+ release step,0.95       : petal touched the ball in   0 % of draws | added vz mean  +0.78 sd  0.00 min   +0.8 mm/s | added lateral mean +0.05 sd 0.00 max  +0.0 mm/s
+ release continuous,0.5  : petal touched the ball in  17 % of draws | added vz mean  -3.01 sd  7.19 min  -27.1 mm/s | added lateral mean +1.25 sd 3.17 max +10.7 mm/s
+ release continuous,0.95 : petal touched the ball in   0 % of draws | added vz mean  +0.46 sd  0.00 min   +0.5 mm/s | added lateral mean +0.02 sd 0.00 max  +0.0 mm/s
+   corr with band mean  : catch -0.11   latched +nan   release dvz(step,0.5) -0.16
+   corr with band spread: catch +0.12   latched +nan   release dvz(step,0.5) -0.37
+   corr with log hinge_K: catch +0.08   latched +nan   release dvz(step,0.5) +0.21
+   corr with latch deg  : catch +0.14   latched +nan   release dvz(step,0.5) -0.48
+   corr with com dx     : catch +0.21   latched +nan   release dvz(step,0.5) -0.08
+   corr with mass       : catch +0.40   latched +nan   release dvz(step,0.5) -0.10
+   corr with mu_rocker  : catch +0.27   latched +nan   release dvz(step,0.5) +0.00
