@@ -283,6 +283,14 @@ class NominationConfig:
     #: the node's ``human_catch_banking_scale``; 1.0 = today.  Inert at a
     #: Tilt.  Appended last.
     hc_banking_scale: float = 1.0
+    #: FEAT-77: the Hand's release shape (C-HAND-5), the value
+    #: ``trajectory_node``'s ``release_acc_step`` parameter plans with (skill_node
+    #: latches it off ``trajectory/status`` at goal accept,
+    #: ``SkillNode._release_acc_step``).  ``None`` = the module default
+    #: (``unified_cycle.RELEASE_ACC_STEP``, read at plan time), today's
+    #: nomination.  Part of :meth:`key`, so the cache never serves a report
+    #: walked at the other shape.  Appended last.
+    release_acc_step: Optional[bool] = None
 
     def key(self) -> tuple:
         return dataclasses.astuple(self)
@@ -550,9 +558,24 @@ def compile_schedule(config: NominationConfig, t0: float = DUMMY_T0_S):
 
 
 def segment_config(config: NominationConfig) -> sg.SegmentConfig:
-    """The planner config: ``carry_zvd`` exists only in the pose planner."""
+    """The planner config: ``carry_zvd`` exists only in the pose planner; the
+    release shape is the config's (``None`` = the module default, as
+    ``trajectory_node`` resolves it: ``segments.release_acc_step_of``)."""
     zvd = bool(config.carry_zvd) and config.planner_mode == 'pose'
-    return sg.SegmentConfig(planner_mode=config.planner_mode, carry_zvd=zvd)
+    return sg.SegmentConfig(planner_mode=config.planner_mode, carry_zvd=zvd,
+                            release_acc_step=config.release_acc_step)
+
+
+def release_shape_text(config: NominationConfig) -> str:
+    """``', continuous release (release_acc_step=false)'`` (or the step's
+    twin) when ``config`` plans with the NON-default release shape, else
+    ``''``: the nomination's text names the shape only off the default, so
+    a default Attempt's messages are unchanged."""
+    step = sg.release_acc_step_of(segment_config(config))
+    if step == bool(uc.RELEASE_ACC_STEP):
+        return ''
+    return (', %s release (release_acc_step=%s)'
+            % ('step' if step else 'continuous', 'true' if step else 'false'))
 
 
 # ── the walker ───────────────────────────────────────────────────────────────
@@ -1136,7 +1159,8 @@ class NominationReport:
                        if c.hc_tilt_deg > 0.0 else '')
                     + (', Banking scale %g' % c.hc_banking_scale
                        if c.hc_banking_scale != 1.0 and c.hc_tilt_deg <= 0.0
-                       else ''))
+                       else '')
+                    + release_shape_text(c))
         s = '%s apex %.2f' % (c.pattern, c.apex_m)
         if c.pattern == 'columns_highlow' and c.apex_m_ball2 is not None:
             s += '/%.2f' % c.apex_m_ball2
@@ -1151,7 +1175,7 @@ class NominationReport:
         if c.pattern == sc.COLUMNS_ROTATING:
             s += ', step %g deg per Beat' % c.step_deg
         s += ', %s%s' % (c.planner_mode, ', carry_zvd' if c.carry_zvd else '')
-        return s
+        return s + release_shape_text(c)
 
     def has_aim_for(self, aim: Optional['AimAuthority']) -> bool:
         """True when this report carries the re-aim figure walked for

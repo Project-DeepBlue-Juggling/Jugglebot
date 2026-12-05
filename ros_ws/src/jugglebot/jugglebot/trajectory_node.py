@@ -184,6 +184,40 @@ _FROZEN = 'FROZEN'
 _GUARD_LATCHED = 'GUARD_LATCHED'
 _PLANNER_MODE = 'PLANNER_MODE'   # InstallSegment refusal: unknown request.planner_mode
 _CHECK_NOT_SUPPORTED = 'CHECK_NOT_SUPPORTED'   # InstallSegment refusal: check_only on KIND_BUMP
+#: InstallSegment refusal (FEAT-77): the request asserts a release shape
+#: (``request.release_acc_step``, skill_node's goal latch) other than this
+#: node's ``release_acc_step`` parameter. Nothing solved.
+_RELEASE_ACC_STEP = 'RELEASE_ACC_STEP'
+
+
+def _release_acc_step_wire(cfg) -> str:
+    """``'true'`` / ``'false'``: ``cfg``'s resolved release shape as the
+    wire spells it (``TrajectoryStatus`` / ``InstallSegment``)."""
+    return 'true' if sk_seg.release_acc_step_of(cfg) else 'false'
+
+
+def release_acc_step_refusal(request, cfg) -> str:
+    """'' when ``request`` asserts no release shape or the one ``cfg`` plans
+    with, else the operator-facing refusal (names ``release_acc_step`` and
+    both values). THE one enforcement point that nomination and install
+    agree on the shape (FEAT-77): skill_node nominated the Attempt with the
+    value it asserts here."""
+    raw = str(getattr(request, 'release_acc_step', '') or '')
+    if raw == '':
+        return ''
+    if raw not in ('true', 'false'):
+        return ("release_acc_step %r on the request is not 'true' or 'false' "
+                '(nothing solved)' % (raw,))
+    live = _release_acc_step_wire(cfg)
+    if raw == live:
+        return ''
+    return ('release_acc_step MISMATCH: skill_node nominated this Attempt with '
+            'release_acc_step=%s (%s release), trajectory_node now plans with '
+            'release_acc_step=%s (%s release) -- nothing solved; end the '
+            'Attempt and start the next one (it latches the new value), or set '
+            'it back with ros2 param set /trajectory_node release_acc_step %s'
+            % (raw, 'step' if raw == 'true' else 'continuous',
+               live, 'step' if live == 'true' else 'continuous', raw))
 
 
 # Control modes in which the node streams a hold. STANDBY is the armed-hold state
@@ -5031,6 +5065,17 @@ class TrajectoryNode(Node):
         req_zvd = bool(request.carry_zvd)
         if req_mode != '' and seg_cfg.carry_zvd != req_zvd:
             seg_cfg = dataclasses.replace(seg_cfg, carry_zvd=req_zvd)
+        # FEAT-77: the release shape is NOT taken from the request (this
+        # node's parameter is its one source, fenced mid-goal by
+        # `_hold_change_blocker`); the request only ASSERTS the value the
+        # Attempt was nominated with. Compared against the SAME `seg_cfg`
+        # snapshot the solve below uses, so a parameter change landing after
+        # this line plans the asserted (old) shape and the NEXT request is
+        # refused here. Before any solve, check_only included.
+        shape_refusal = release_acc_step_refusal(request, seg_cfg)
+        if shape_refusal:
+            return self._reject_segment(response, _RELEASE_ACC_STEP,
+                                        shape_refusal, t_wall)
         t_event_perf = float(request.t_event_s) + self._ros_to_perf_offset
         # A CATCH-with-throw's release time gets the identical crossing; a
         # plain CATCH's `t_release_s` is 0.0 (the wire's own sentinel for "no
@@ -5846,6 +5891,12 @@ class TrajectoryNode(Node):
         msg.leg_vel_limit_mmps = float(limits.leg_vel_mmps)
         msg.leg_acc_limit_mmps2 = float(limits.leg_acc_mmps2)
         msg.leg_jerk_limit_mmps3 = float(limits.leg_jerk_mmps3)
+        # FEAT-77: the release shape every segment is planned with now (the
+        # one source; skill_node latches it at goal accept for nomination).
+        # hasattr: a jugglebot rebuilt against a stale jugglebot_interfaces
+        # publishes without it (skill_node then reads '' = the module default).
+        if hasattr(msg, 'release_acc_step'):
+            msg.release_acc_step = _release_acc_step_wire(self._segment_cfg)
         # Unified-cycle discriminator. Keyed on the ACTIVE PLAN's type, not on the
         # `_cycle` record: the record says "a cycle was installed", the plan says
         # "a cycle is streaming", and the second is the one a consumer asking "is

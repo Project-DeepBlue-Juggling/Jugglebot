@@ -309,6 +309,9 @@ class TrajectoryStatus:
     cycle_hand_peak_rev: float = 0.0
     cycle_hand_peak_vel_rps: float = 0.0
     cycle_supersede_deadline_s: float = 0.0
+    # FEAT-77 (2026-12-05): trajectory_node's live release shape, 'true' |
+    # 'false'; '' = absent (old publisher), the module default.
+    release_acc_step: str = ''
 
 
 # ── jugglebot_interfaces DynamicTargetCommand / TargetFeedback (Phase 5) ──
@@ -706,6 +709,9 @@ class InstallSegment:
             self.fixed_tilt_rad = [0.0, 0.0]
             self.banking_scale_set = False
             self.banking_scale = 0.0
+            # FEAT-77 (2026-12-05): the asserted release shape; '' = not
+            # asserted (rosidl string default).
+            self.release_acc_step = ''
 
     Response = _make_service(
         resp_fields={'accepted': False, 'code': '', 'message': '',

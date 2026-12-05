@@ -98,3 +98,11 @@ float64 cycle_supersede_deadline_s  # Seconds until the ACTIVE cycle plan must h
                                   # MAX_LEAD_HAND_REV and MAX_DEVIATION_HAND_REV), so
                                   # this field and the node's ERROR line are the only
                                   # trace it leaves.
+
+# FEAT-77 (2026-12-05): the release shape (C-HAND-5) trajectory_node plans every
+# segment with RIGHT NOW, its `release_acc_step` parameter: true (step) | false
+# (continuous).  = field absent (old publisher/bag): consumers use the module
+# default (unified_cycle.RELEASE_ACC_STEP), i.e. the pre-field behaviour. skill_node
+# latches it at goal accept so nomination plans with the same shape, and asserts the
+# latched value on every InstallSegment request (refused RELEASE_ACC_STEP on mismatch).
+string release_acc_step
