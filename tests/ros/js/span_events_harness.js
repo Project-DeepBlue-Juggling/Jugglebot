@@ -69,4 +69,13 @@ out.cleared = store.getEventsInRange(T0, T0 + 40, { span: true }).length;
 store.setSpanEvents(all);
 store.restoreEvents({ events: [], chartEvents: [] });                           // leaving replay drops the span list
 out.afterRestore = store.getEventsInRange(T0, T0 + 40, { span: true }).length;
+
+// 5. store merge only (the scan itself is not driven here): a hand-built span list entry later than the playhead (ring holds the past only) is in range only via {span: true}
+store.snapshotAndBeginReplayEvents();
+store.emitEvent({ type: 'throw', label: all[0].label, t: all[0].t });
+store.setSpanEvents(all);
+const lateT = all[all.length - 1].t;
+out.futureViaSpan = store.getEventsInRange(lateT - 0.01, lateT + 0.01, { span: true }).length === 1;
+out.futureViaRing = store.getEventsInRange(lateT - 0.01, lateT + 0.01).length > 0;
+
 process.stdout.write(JSON.stringify(out));
