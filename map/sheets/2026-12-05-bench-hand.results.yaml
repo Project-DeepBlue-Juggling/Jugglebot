@@ -1,0 +1,31 @@
+schema: 2
+steps:
+  1:
+    comments: ''
+    saved_at: '2026-12-05 15:05:33'
+    status: done
+  2:
+    comments: ''
+    saved_at: '2026-12-05 15:05:59'
+    status: done
+  3:
+    comments: ''
+    saved_at: '2026-12-05 15:12:42'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-05 15:13:14'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-05 15:14:00'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-05 15:15:14'
+    status: done
+  7:
+    comments: ''
+    saved_at: '2026-12-05 15:16:08'
+    status: done
+verdicts: {}
