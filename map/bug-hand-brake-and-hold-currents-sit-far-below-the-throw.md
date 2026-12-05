@@ -2,9 +2,9 @@
 id: BUG-41
 kind: bug
 title: 'Hand brake and hold currents sit far below the throw envelope''s model (brake -14 to -20 A measured vs 35 to 40 A predicted; hold 1.5 vs 2.6 A): Kt, moving mass or friction is mis-modelled'
-status: in_progress
+status: complete
 created: '2026-10-30'
-updated: '2026-12-05T05:08:40Z'
+updated: '2026-12-05T06:18:59Z'
 owners: []
 priority: medium
 effort: s
@@ -20,9 +20,6 @@ links:
 - logbook/2026-12-05-sitting-debrief.md
 - logbook/2026-12-05b-sitting-debrief.md
 filed_by: claude (jugglebot-f5, BUG-40 bag check 2026-10-30)
-night_skip: sitting
-night_skip_on: '2026-11-26'
-night_skip_note: Capture fit 2026-11-25 written; the bench Hand ramp series is its Sitting section.
 ---
 
 Side finding of the BUG-40 bag check (logbook `2026-10-30-jb115-launch-current-bag-check.md`), 2026-10-28 Columns bags 14:29 and 21:02.
@@ -98,3 +95,4 @@ Fit over 4117 clean strokes in 54 Hand captures (2026-11-03 to 2026-11-23), prob
 - 2026-12-05: Fixed on main (a382e1ed): iq_measured and iq_setpoint in the CSV, a validate-only mode, rows at peak 57 and cut 52 flown as data (owner, 2026-12-05). Still needed: triangles again, three rows, the 71 g row.
 - 2026-12-05: Flown at the bench Sitting of 2026-12-05, verdict unresolved: the two slow triangles ran clean but the CSV held no current, and every stroke_cut row was refused (peak below the stage's 57 rev/s minimum).
 - 2026-12-05: Flown at the Sitting of 2026-12-05 (afternoon), verdict unresolved: offset 1.28 to 1.47 A in range, the ball adds the predicted current, c1 0.0070 to 0.0103 A per rev/s2 at or above the window. Only the 500 row resolves and the brake is a lower bound, because the CSV held one iq sample per 25 ms.
+- 2026-12-05: Closed by owner decision 2026-12-05: answered without more bench work. The capture fit of 2026-11-25 (4117 robot strokes) and the bench rows agree: torque constant about right, the model's inertia about twice too high, friction 1.2 to 1.5 A. The Throw envelope is conservative for peak current and is left as is; revisit its inertia at the Apex Ladder.

@@ -4,11 +4,12 @@ kind: bug
 title: Injected delivery stall leaves a wire gap of D plus 65 ms where D plus 25 ms is predicted, and the twin does not model the staleness E-stop
 status: in_progress
 created: '2026-12-05'
-updated: '2026-12-05T05:08:50Z'
+updated: '2026-12-05T06:18:51Z'
 owners: []
 priority: medium
 effort: s
 hardware: none
+owner: none
 radius: local
 diagnosis: unknown
 area: tests-tooling
