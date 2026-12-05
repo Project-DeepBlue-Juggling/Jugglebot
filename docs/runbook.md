@@ -50,7 +50,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
-| BUG-182 Stream forwarder keeps a stop that arrives after hold-clear and holds the next arm at the old position | 60 | armed, bridge-cycled | - | - |
+| BUG-182 Stream forwarder keeps a stop that arrives after hold-clear and holds the next arm at the old position | 60 | armed, bridge-cycled | - | 2026-12-05-bench-hand-2 |
 
 ## Needs a Sitting section
 
