@@ -64,4 +64,13 @@ steps:
     comments: ''
     saved_at: '2026-12-05 11:43:16'
     status: done
+  8:
+    comments: 'Here''s the 8c output: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (sitting/fw56-bench-2026-12-04) $ timeout 5 ros2 topic echo /link_status | grep
+      -A1 -E "fwd_fault_injection|bridge_fw_version" | head -8 [11:43:05] [1] 1409339
+      exit 124 timeout 5 ros2 topic echo /link_status | 1409340 terminated grep --color=auto
+      --exclude-dir={.bzr,CVS,.git,.hg,.svn,.idea,.tox,.venv,venv | 1409341 terminated
+      head -8 " 8d prints 0'
+    saved_at: '2026-12-05 11:45:13'
+    status: done
 verdicts: {}
