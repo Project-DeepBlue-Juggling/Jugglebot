@@ -32,4 +32,86 @@ steps:
     comments: ''
     saved_at: '2026-12-05 21:53:13'
     status: done
-verdicts: {}
+  9:
+    comments: ''
+    saved_at: '2026-12-05 21:53:56'
+    status: done
+  10:
+    comments: ''
+    saved_at: '2026-12-05 21:54:21'
+    status: done
+  11:
+    comments: 'For the first few moves, the Hand moved smoothly up and down, but with
+      every other move being a bit jittery at the top, and it didn''t fully reach
+      the bottom of the stroke. Then, a bunch of moves only reached ~50% of the stroke
+      before moving slowly down. Then, there were a bunch of smooth up and downs,
+      before one smooth up and a slow down. Once more of those, then it ended with:
+      FW 56 bench stall verdict (bench, 20 of 20 planned cells): PASS PASS every one
+      of the 20 planned cells ran OK and its stroke ran (no ABORT, HIJACK, NO-STALL
+      or missing cell) PASS no stall STOP for D <= 120 ms at any phase with the plan
+      unchanged PASS no MAX_DEVIATION latch and no Fault in ANY cell PASS recovery
+      by disarm and re-arm alone (no CLEAR_ERRORS) in every cell INFO disarm-edge
+      STOPs (non-RESUME, entry after the disarm request: the firmware''s lane cover
+      expiring at rest; never counted as a stall STOP): 40 event(s) in 20 of 20 cell(s)
+      INFO RESUME events seen at an arm (entry before the arm request: the previous
+      period''s): 38 INFO arm edges that released a hold/stop/pending group (fwd_hold_arm_releases):
+      5 of 20 cell(s) INFO forwarder holds with NO stall STOP event (a predicted hold;
+      its stroke stops short, so the peak check is waived): none INFO Hand group refusal
+      latch (resume refused after a STOP, cleared by disarm/re-arm; NOT a MAX_DEVIATION
+      latch, not a criterion): 2 cell(s): peak-up/D140/nochg; peak-up/D140/chg INFO
+      stall STOPs: 7; took a hold: 6; no hold: slow-top/D160/nochg (event->hold max
+      9.3 ms; on the bench only the forwarder-LIFETIME max, which also covers disarm-edge
+      holds: an upper bound, not a criterion) INFO stall STOP entry relative to the
+      /fwd_fault_delay call (ms): min 164 max 172 (n=7) first stall STOP delay D (ms)
+      per phase / plan change [BUG-182 pass: none at D <= 120 with the plan unchanged;
+      the other cells are data]: peak-up nochg 140 peak-up chg 140 slow-top nochg
+      160 slow-top chg 140 max_dev_value 0.0000 rev (bench: FROZEN at a MAX_DEVIATION
+      latch crossing, 0 = none crossed; not a per-cell peak, not comparable with the
+      twin''s deviation) -> /home/jetson/Desktop/Jugglebot/temp/probes/fw54_bench_stall_bench_20261205_215648.csv
+      probe exit 0'
+    saved_at: '2026-12-05 21:57:12'
+    status: done
+  13:
+    comments: 'bag saved: /home/jetson/Desktop/rosbags/2026-12-05_21-53-37 (91.7 MB)'
+    saved_at: '2026-12-05 22:03:39'
+    status: done
+  14:
+    comments: ''
+    saved_at: '2026-12-05 22:08:37'
+    status: done
+  15:
+    comments: ''
+    saved_at: '2026-12-05 22:08:39'
+    status: done
+verdicts:
+  12:
+    BUG-182:
+      notes: 'At about 21:59 there were a few moves (only seemingly ever other one,
+        while this was happening) that had a pretty strong jerk action right near
+        the top of the stroke. Then at 20:01:48, every other moved would shake a bit
+        on its way down, most aggressively (audibly) at around 2/3 of the way down.
+        Ended with: FW 56 bench stall verdict (bench, 48 of 48 planned cells): PASS
+        PASS every one of the 48 planned cells ran OK and its stroke ran (no ABORT,
+        HIJACK, NO-STALL or missing cell) PASS no stall STOP for D <= 120 ms at any
+        phase with the plan unchanged PASS no MAX_DEVIATION latch and no Fault in
+        ANY cell PASS recovery by disarm and re-arm alone (no CLEAR_ERRORS) in every
+        cell INFO disarm-edge STOPs (non-RESUME, entry after the disarm request: the
+        firmware''s lane cover expiring at rest; never counted as a stall STOP): 96
+        event(s) in 48 of 48 cell(s) INFO RESUME events seen at an arm (entry before
+        the arm request: the previous period''s): 96 INFO arm edges that released
+        a hold/stop/pending group (fwd_hold_arm_releases): 10 of 48 cell(s) INFO forwarder
+        holds with NO stall STOP event (a predicted hold; its stroke stops short,
+        so the peak check is waived): none INFO Hand group refusal latch (resume refused
+        after a STOP, cleared by disarm/re-arm; NOT a MAX_DEVIATION latch, not a criterion):
+        4 cell(s): peak-up/D140/nochg; peak-up/D140/chg; down/D140/nochg; down/D140/chg
+        INFO stall STOPs: 13; took a hold: 12; no hold: slow-top/D160/nochg (event->hold
+        max 9.7 ms; on the bench only the forwarder-LIFETIME max, which also covers
+        disarm-edge holds: an upper bound, not a criterion) INFO stall STOP entry
+        relative to the /fwd_fault_delay call (ms): min 127 max 172 (n=13) first stall
+        STOP delay D (ms) per phase / plan change [BUG-182 pass: none at D <= 120
+        with the plan unchanged; the other cells are data]: peak-up nochg 140 peak-up
+        chg 140 slow-top nochg 160 slow-top chg 100 down nochg 140 down chg 140 max_dev_value
+        0.0000 rev (bench: FROZEN at a MAX_DEVIATION latch crossing, 0 = none crossed;
+        not a per-cell peak, not comparable with the twin''s deviation) -> /home/jetson/Desktop/Jugglebot/temp/probes/fw54_bench_stall_bench_20261205_220239.csv
+        probe exit 0'
+      saved_at: '2026-12-05 22:03:06'
