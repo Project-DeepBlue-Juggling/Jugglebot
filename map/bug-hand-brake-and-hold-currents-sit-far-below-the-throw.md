@@ -71,10 +71,11 @@ Fit over 4117 clean strokes in 54 Hand captures (2026-11-03 to 2026-11-23), prob
   - Inertia, row 2 of 3: `python tests/hardware/hand_stream_bench.py --stage stroke_cut --close-loop --top-stop <bench top stop> --stroke-accel 1000 --stroke-peak-vel 57 --cut-at-vel 52 --stroke-top 8.0 --repeat 5`.
   - Inertia, row 3 of 3: `python tests/hardware/hand_stream_bench.py --stage stroke_cut --close-loop --top-stop <bench top stop> --stroke-accel 2000 --stroke-peak-vel 57 --cut-at-vel 52 --stroke-top 8.0 --repeat 5`.
   - Why these three: the stage's upstroke mode needs a peak speed of at least 57 rev/s, so each ramp is ended by the firmware C1 stop (4500 rev/s2) at about 5.0, 2.3 and 2.0 rev, and the constant-acceleration window is only about 130, 54 and 35 ms. Accept every refusal the stage gives; never lengthen the stroke toward the top stop.
-  - The current now comes from the CSV's iq_measured column (a cached sample about every 9 to 10 ms, frozen outside closed loop), so the two slow triangles above must be flown again with this build.
+  - The current now comes from the _iq.csv sidecar beside each stage CSV (every Hand drive sample the bridge delivers, about 9 to 10 ms apart, with its own time, position and velocity), not the main CSV's 25 ms iq columns.
+  - The stage prints the sidecar path and the median sample period at its end: if the period is far above 10 ms, say so in the notes.
   - Repeat the 1000 rev/s2 row once with a 71 g ball taped in the Cup.
 - pass: per run, up-stroke peak iq minus the up-going friction offset is linear in acceleration: the three c1 values agree within 15 % and the fit residual stays under 1.5 A. Verdict `pass` if ball-free c1 falls in 0.0035 to 0.0070 A per rev/s2 and the up-going offset in 1.0 to 2.5 A; outside that the Item stays open with the model to re-identify.
-- record: the bench top stop, each run's CSV path, per acceleration the peak iq (up and brake), c1 and offsets with and without the ball, motor temperature before and after.
+- record: the bench top stop, each run's CSV path and its _iq.csv sidecar path, per acceleration the peak iq (up and brake), c1 and offsets with and without the ball, motor temperature before and after.
 - minutes: 30
 
 ## Sitting result (2026-12-04)
