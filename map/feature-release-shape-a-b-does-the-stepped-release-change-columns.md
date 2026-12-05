@@ -4,7 +4,7 @@ kind: feature
 title: 'Release shape A/B: does the stepped release change Columns launch scatter'
 status: inbox
 created: '2026-12-04'
-updated: '2026-12-04T10:54:25Z'
+updated: '2026-12-05T12:00:00Z'
 owners: []
 priority: medium
 effort: m
@@ -26,11 +26,13 @@ Does the Hand's release shape change launch scatter? A retrospective bag study f
 
 Planned offline on 2026-12-04 at today's limits: the continuous shape plans Apex 0.95 at 2866-3099 rev/s^2 (step 2484-2507) and brakes to 10.17-10.19 rev against the 10.45 rev catch prime (step 9.35 rev), because the C-HAND-6 top margin applies to the stepped brake only. That is the shape flown through 2026-11-01, but the Hand motor is worse now: watch the top of stroke.
 
-Before the Sitting: merge, then `cd ros_ws && colcon build --packages-select jugglebot` and relaunch. The new parameter needs the rebuilt package. The launch defaults to the step; `release_acc_step:=false` starts on the continuous shape. Run `./run_tests.sh --full`.
+Before the Sitting: merge, then `cd ros_ws && colcon build --packages-select jugglebot_interfaces jugglebot` and relaunch. The parameter needs the rebuilt package, and since 2026-12-05 the shape also rides `trajectory/status` and the install request, so the interfaces package must be rebuilt too. The launch defaults to the step; `release_acc_step:=false` starts on the continuous shape. Run `./run_tests.sh --full`.
 
-Dress rehearsal, launch up with GUI and bag, robot unpowered (the planning service moves nothing): set the shape, then nominate Columns at Apex 0.95 m. Write down every refusal from both.
+Dress rehearsal, launch up with GUI and bag, robot unpowered (the planning service moves nothing): set the shape on `trajectory_node`, then nominate Columns at Apex 0.95 m. Since 2026-12-05 `skills/nominate` plans with the shape `trajectory_node` holds, read off `trajectory/status`. The continuous reply names `continuous release (release_acc_step=false)`; the step reply names no shape. Write down every refusal from both.
 
-Switching arms: only between Attempts. The node refuses the change while a goal is live or a solve is in flight: wait and set it again. Confirm with `ros2 param get /trajectory_node release_acc_step` and the `segment config: release_acc_step=` line in the launch log.
+Switching arms: one command, `ros2 param set /trajectory_node release_acc_step <true|false>`, between Attempts only; the next goal reads the shape at its start and nominates and plans with it. The node refuses the change while a plan streams or a solve is in flight: wait and set it again. Confirm with `ros2 param get /trajectory_node release_acc_step` and the `segment config: release_acc_step=` line in the launch log.
+
+A change that lands in a pause inside an Attempt makes the next install refused `RELEASE_ACC_STEP`, naming both values: end that Attempt and start the next.
 
 Memory: one scratch copy for both arms (one-Memory rule I-LEARN-1), Learner settings unchanged. Pre-release hold is 0 by default (`pre_release_hold_s` 0.000, launch default since 2026-10-31).
 
@@ -42,12 +44,13 @@ Terminal 2 is the one sourced by the build line. Setup (launch, Homing, Level, A
 # build after the merge, then launch (Terminal 1 = launch, tee'd)
 cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && colcon build --packages-select jugglebot_interfaces jugglebot && source install/setup.zsh && cd ~/Desktop/Jugglebot
 cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && source install/setup.zsh && ros2 launch jugglebot jugglebot_launch.py 2>&1 | tee -ia ~/Desktop/Jugglebot/temp/logs/launch_<date>_1.log
+timeout 5 ros2 topic echo /trajectory/status | grep -m1 release_acc_step   # expect 'true' or 'false' (Foxy has no --once); empty = stale interfaces build: rebuild both packages and relaunch before the continuous arm
 ros2 param get /trajectory_node release_acc_step      # Boolean value is: True
 # scratch Memory (no Attempt running), then point the stack at it
 python tools/memory_scratch.py feat77-<date>          # then: python tools/memory_scratch.py --list
 ros2 param set /skill_node plant_id feat77-<date>
 ros2 param get /skill_node plant_id
-# rehearse each shape (nothing moves)
+# rehearse each shape (nothing moves; the continuous reply names release_acc_step=false)
 ros2 param set /trajectory_node release_acc_step true
 ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'columns,apex_m=0.95,separation_mm=125,dwell_s=0.27'}"
 ros2 param set /trajectory_node release_acc_step false
@@ -71,7 +74,7 @@ python tools/probes/release_settle_bag_probe.py run ~/Desktop/rosbags/<bag>
 - setup: level, armed, bb-fed
 - why: Does the release shape (stepped against continuous) change Columns launch scatter at Apex 0.95 m with the hold and the Learner identical in both arms?
 - do:
-  - Rehearse both shapes, make the scratch Memory and point `plant_id` at it (body, Command sheet).
+  - Rehearse both shapes (the continuous reply must name `release_acc_step=false`), make the scratch Memory and point `plant_id` at it (body, Command sheet).
   - Flip a coin for the first arm. Fly blocks A B A B (repeat), one Columns Attempt each (Throws 21, about 20 Throws), at Apex 0.95 m until each arm has 60 or more Throws, switching `release_acc_step` between Attempts (never mid-goal).
   - Fly the continuous arm at Apex 0.95 m only: its plan tops out near 10.19 rev (the step arm near 9.35 rev) because the C-HAND-6 margin is off for that shape, against 10.45 rev (planner limit, the catch prime), the 10.50 rev firmware clip and the 10.70 rev hard stop.
   - Before each block, in a second terminal, set the start time: `T0=$(date +%s)`. Fly the block as an Attempt (body, Command sheet) and write the clock times down.
