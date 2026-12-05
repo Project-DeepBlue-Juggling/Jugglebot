@@ -367,8 +367,74 @@ def test_driver_checks_the_plan_before_energising():
     src = open(os.path.join(_REPO, "tests", "hardware",
                             "hand_stream_bench.py")).read()
     bring = src.index('print("hand bring-up: POSITION/PASSTHROUGH')
-    for needle in ("SC.wait_for_flag(", "SC.plan_stroke_cut(pre_start",
+    for needle in ("SC.wait_for_flag(", "SC.plan_from_args(args, pre_start)",
                    "refused from the baseline"):
         assert 0 < src.index(needle) < bring, needle
     assert "SC.stroke_accel_refusal(" in src and "--top-stop" in src
     assert "10 A" not in src and "900-1050" not in src
+
+
+# ── BUG-41 follow-ups (2026-12-05): message, --validate-only, appended CSV columns ──
+
+def _ns(**kw):
+    d = dict(cut_mode="upstroke", stroke_top=8.5, stroke_peak_vel=None, cut_at_vel=None,
+             stroke_accel=SC.STROKE_ACCEL_DEFAULT, top_stop=10.45)
+    d.update(kw)
+    return argparse.Namespace(**d)
+
+
+def test_upstroke_refusal_names_the_minimum_peak():
+    with pytest.raises(SC.StrokeCutRefusal) as ei:
+        SC.plan_from_args(_ns(stroke_peak_vel=21.0, stroke_accel=500.0), 0.45)
+    assert any("--stroke-peak-vel >= 60" in r for r in ei.value.reasons)   # default cut 55 + 5
+    with pytest.raises(SC.StrokeCutRefusal) as ei:
+        SC.plan_from_args(_ns(stroke_peak_vel=21.0, cut_at_vel=52.0, stroke_accel=500.0), 0.45)
+    assert any("--stroke-peak-vel >= 57" in r for r in ei.value.reasons)   # cut 52 + 5
+
+
+def test_plan_from_args_matches_a_direct_plan_call():
+    a = _ns(stroke_peak_vel=57.0, cut_at_vel=52.0, stroke_accel=1000.0, stroke_top=8.0)
+    p1 = SC.plan_from_args(a, 0.45)
+    p2 = SC.plan_stroke_cut(0.45, 8.0, "upstroke", 57.0, 52.0, 1000.0, 10.45)
+    assert (p1.cut, p1.top, p1.limit_rev) == (p2.cut, p2.top, p2.limit_rev)
+
+
+def test_plan_from_args_reports_a_bad_accel_with_the_other_reasons():
+    with pytest.raises(SC.StrokeCutRefusal) as ei:
+        SC.plan_from_args(_ns(stroke_peak_vel=21.0, stroke_accel=1e5), 0.45)
+    assert len(ei.value.reasons) >= 2
+
+
+def _run_validate_only(*flags):
+    import subprocess
+    cmd = [sys.executable, os.path.join(_REPO, "tests", "hardware", "hand_stream_bench.py"),
+           "--stage", "stroke_cut", "--validate-only", "--assume-start", "0.45",
+           "--top-stop", "10.45", *flags]
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+
+
+def test_validate_only_exits_0_on_a_good_plan_and_2_on_a_refusal():
+    ok = _run_validate_only("--stroke-accel", "1000", "--stroke-peak-vel", "57",
+                            "--cut-at-vel", "52", "--stroke-top", "8.0")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "stroke_cut plan (upstroke)" in ok.stdout
+    bad = _run_validate_only("--stroke-accel", "500", "--stroke-peak-vel", "21")
+    assert bad.returncode == 2, bad.stdout + bad.stderr
+    assert "--stroke-peak-vel >= 60" in bad.stdout
+    assert "waiting for the bridge" not in bad.stdout
+
+
+def test_csv_header_appends_iq_columns_last():
+    src = open(os.path.join(_REPO, "tests", "hardware", "hand_stream_bench.py")).read()
+    assert '"pred_rev", "iq_measured", "iq_setpoint"])' in src
+    # both row writers (the streamed loop and the stroke_cut stage) append the two cells last
+    assert src.count('f"{float(dlive.iq_measured):.4f}"') == 2
+    assert src.count('f"{float(dlive.iq_setpoint):.4f}"') == 2
+
+
+def test_validate_only_returns_before_any_link_is_built():
+    """Source-order pin: --validate-only exits before TeensyLinkClient (the first socket)."""
+    src = open(os.path.join(_REPO, "tests", "hardware", "hand_stream_bench.py")).read()
+    vo = src.index("if args.validate_only:")
+    assert vo < src.index("client = TeensyLinkClient(") and vo < src.index("client.start()")
+    assert "return 2" in src[vo:vo + 900] and "return 0" in src[vo:vo + 1200]

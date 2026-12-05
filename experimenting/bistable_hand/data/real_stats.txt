@@ -1,0 +1,33 @@
+records 5512 {'ok': 4839, 'no_flight_fit': 495, 'no_crossing': 178} bags 28
+ALL: n 4661, caught (raw sensor at t*+0.16..0.25 s) 76.9 %
+   entry offset mm  p50 17.1 p90 30.0 p95 35.0 | closing m/s p10/50/90 2.38 2.78 3.66 | lateral m/s p10/50/90 0.11 0.68 1.02 | tilt deg p50 2.8 p90 6.
+   r   0-5    n  259 caught  97.7 %  | caught ones: z_reb p50   3.5 p90  11.3 mm, raw seat p50  83 p90 116 ms
+   r   5-10   n  700 caught  98.4 %  | caught ones: z_reb p50   4.2 p90  14.3 mm, raw seat p50  93 p90 122 ms
+   r  10-15   n  929 caught  95.7 %  | caught ones: z_reb p50   5.9 p90  20.6 mm, raw seat p50 103 p90 143 ms
+   r  15-20   n 1022 caught  83.7 %  | caught ones: z_reb p50  10.6 p90  27.7 mm, raw seat p50 115 p90 164 ms
+   r  20-25   n  823 caught  59.2 %  | caught ones: z_reb p50  12.7 p90  33.3 mm, raw seat p50 121 p90 176 ms
+   r  25-30   n  460 caught  51.1 %  | caught ones: z_reb p50  10.3 p90  30.6 mm, raw seat p50 122 p90 178 ms
+   r  30-40   n  362 caught  41.2 %  | caught ones: z_reb p50   9.4 p90  33.2 mm, raw seat p50 117 p90 178 ms
+   r  40-50   n   90 caught  28.9 %  | caught ones: z_reb p50  13.5 p90  39.7 mm, raw seat p50  98 p90 191 ms
+   r  50-70   n   16 caught   6.2 %  | caught ones: z_reb p50  62.1 p90  62.1 mm, raw seat p50 182 p90 182 ms
+SELF THROWS: n 4197, caught (raw sensor at t*+0.16..0.25 s) 79.4 %
+   entry offset mm  p50 16.6 p90 29.5 p95 34.6 | closing m/s p10/50/90 2.35 2.75 3.00 | lateral m/s p10/50/90 0.11 0.68 0.98 | tilt deg p50 2.7 p90 4.
+   r   0-5    n  253 caught  98.0 %  | caught ones: z_reb p50   3.5 p90  10.9 mm, raw seat p50  83 p90 116 ms
+   r   5-10   n  678 caught  98.4 %  | caught ones: z_reb p50   4.1 p90  14.3 mm, raw seat p50  93 p90 122 ms
+   r  10-15   n  855 caught  96.1 %  | caught ones: z_reb p50   5.7 p90  21.1 mm, raw seat p50 102 p90 141 ms
+   r  15-20   n  916 caught  84.8 %  | caught ones: z_reb p50  10.6 p90  28.4 mm, raw seat p50 114 p90 163 ms
+   r  20-25   n  725 caught  61.2 %  | caught ones: z_reb p50  13.0 p90  34.2 mm, raw seat p50 120 p90 171 ms
+   r  25-30   n  378 caught  56.6 %  | caught ones: z_reb p50  11.0 p90  31.3 mm, raw seat p50 122 p90 177 ms
+   r  30-40   n  302 caught  44.7 %  | caught ones: z_reb p50  10.3 p90  33.2 mm, raw seat p50 116 p90 177 ms
+   r  40-50   n   74 caught  35.1 %  | caught ones: z_reb p50  13.5 p90  39.7 mm, raw seat p50  98 p90 191 ms
+   r  50-70   n   16 caught   6.2 %  | caught ones: z_reb p50  62.1 p90  62.1 mm, raw seat p50 182 p90 182 ms
+FEEDS: n 464, caught (raw sensor at t*+0.16..0.25 s) 53.9 %
+   entry offset mm  p50 21.0 p90 32.8 p95 37.1 | closing m/s p10/50/90 3.72 4.10 4.30 | lateral m/s p10/50/90 0.15 0.89 1.18 | tilt deg p50 7.8 p90 10
+   r   0-5    n    6 caught  83.3 %  | caught ones: z_reb p50   8.2 p90  11.5 mm, raw seat p50 100 p90 134 ms
+   r   5-10   n   22 caught 100.0 %  | caught ones: z_reb p50   7.6 p90  14.0 mm, raw seat p50 101 p90 135 ms
+   r  10-15   n   74 caught  90.5 %  | caught ones: z_reb p50   6.8 p90  13.7 mm, raw seat p50 111 p90 148 ms
+   r  15-20   n  106 caught  73.6 %  | caught ones: z_reb p50  11.2 p90  19.7 mm, raw seat p50 128 p90 171 ms
+   r  20-25   n   98 caught  43.9 %  | caught ones: z_reb p50   8.6 p90  26.2 mm, raw seat p50 125 p90 188 ms
+   r  25-30   n   82 caught  25.6 %  | caught ones: z_reb p50   7.8 p90  24.2 mm, raw seat p50 118 p90 178 ms
+   r  30-40   n   60 caught  23.3 %  | caught ones: z_reb p50   6.0 p90  24.2 mm, raw seat p50 122 p90 186 ms
+   r  40-50   n   16 caught   0.0 %  | caught ones: z_reb p50   nan p90   nan mm, raw seat p50 nan p90 nan ms

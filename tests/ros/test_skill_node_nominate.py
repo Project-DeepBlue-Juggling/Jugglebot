@@ -639,3 +639,106 @@ def test_an_out_of_range_override_is_a_clean_compile_refusal(data):
     first, *rest = resp.message.split('\n')
     assert first.startswith('nomination REFUSED: human_catch')
     assert rest and rest[0].startswith('COMPILE:')
+
+
+# ── FEAT-77: the goal nominates with trajectory_node's release shape ──────────
+
+def _shape_status(value):
+    st = _status()
+    st.release_acc_step = value
+    return st
+
+
+@pytest.mark.parametrize('wire, want', [('', None), ('true', True),
+                                        ('false', False)])
+def test_the_goal_latches_the_release_shape_off_the_status_and_nominates_with_it(
+        tmp_path, wire, want):
+    """One read per goal, inside the start lock; '' (no status field) is the
+    module default, which nominates exactly as before."""
+    from jugglebot.motion import unified_cycle as uc
+    calls = []
+
+    def stub(config, limits=None, *a, **kw):
+        calls.append(config)
+        return SimpleNamespace(ok=True, summary=lambda: 'nomination OK: stub',
+                               lines=lambda: [], solves=3)
+    node, _ = _ready_node('shape_%s' % (wire or 'absent'))
+    node._on_traj_status(_shape_status(wire))
+    with patch.object(sn.nom, 'nominate', stub), \
+         patch.object(sn, '_REPO_ROOT', str(tmp_path)):
+        assert node._start_pattern(_hop_goal(separation_mm=250.0)).success
+    expect = bool(uc.RELEASE_ACC_STEP) if want is None else want
+    assert calls[0].release_acc_step is expect
+    assert node._release_acc_step_goal is expect
+
+
+def test_a_status_change_mid_goal_does_not_move_the_latch():
+    """The nomination and every request of one Attempt agree: the latch holds
+    while a goal runs even when trajectory_node's status moves (its own
+    RELEASE_ACC_STEP refusal then names the switch); between Attempts the
+    live value is read."""
+    node, _ = _node_with_client()
+    node._on_traj_status(_shape_status('false'))
+    node._release_acc_step_goal = node._traj_release_acc_step()
+    node._executor = object()                    # a goal is running
+    node._on_traj_status(_shape_status('true'))
+    assert node._release_acc_step() is False
+    assert node._nomination_config('hop', 0.9, 250.0, 0.27).release_acc_step \
+        is False
+    node._executor = None                        # between Attempts
+    assert node._release_acc_step() is True
+
+
+def test_nominate_between_attempts_rehearses_the_live_continuous_shape():
+    """`skills/nominate` plans with trajectory_node's live shape and says so
+    only off the default; the default reply is unchanged."""
+    node, _ = _node_with_client()
+    node._on_traj_status(_shape_status('true'))
+    step = _nominate_req(node, 'columns,apex_m=1.15,separation_mm=125,dwell_s=0.27')
+    assert 'release_acc_step' not in step.message
+    node._on_traj_status(_shape_status('false'))
+    cont = _nominate_req(node, 'columns,apex_m=1.15,separation_mm=125,dwell_s=0.27')
+    assert step.success is True, step.message
+    assert cont.success is False
+    assert 'continuous release (release_acc_step=false)' in cont.message
+    assert 'HAND_LIMIT_ACC' in cont.message and '4658.11' in cont.message
+
+
+class _Rec:
+    def __init__(self):
+        self.warnings = []
+
+    def warning(self, msg, *a, **kw):
+        self.warnings.append(msg)
+
+    def __getattr__(self, name):
+        return lambda *a, **kw: None
+
+
+def _warn_check(node, where='goal start'):
+    rec = _Rec()
+    node.get_logger = lambda: rec
+    node._warn_if_release_shape_unconfirmed(where)
+    return rec.warnings
+
+
+def test_an_unconfirmed_release_shape_is_warned_once_and_a_fresh_one_is_silent():
+    """FEAT-77 visibility: the module default stands in silently-no-more.
+    Empty field, no status yet and a stale status each warn once naming the
+    assumed value and the reason; a fresh 'true' / 'false' logs nothing."""
+    from jugglebot.motion import unified_cycle as uc
+    assumed = 'release_acc_step=%s' % ('true' if uc.RELEASE_ACC_STEP else 'false')
+    node, _ = _node_with_client()
+    node._traj_status_mono = 0.0                      # never received
+    w = _warn_check(node)
+    assert len(w) == 1 and 'no trajectory/status' in w[0] and assumed in w[0]
+    node._on_traj_status(_shape_status(''))           # fresh, empty field
+    w = _warn_check(node)
+    assert len(w) == 1 and 'field is empty' in w[0] and assumed in w[0]
+    node._on_traj_status(_shape_status('true'))
+    node._traj_status_mono -= sn._TRAJ_STATUS_STALE_S + 2.0   # stale
+    w = _warn_check(node, 'skills/nominate')
+    assert len(w) == 1 and 'old' in w[0] and 'skills/nominate' in w[0]
+    for wire in ('true', 'false'):
+        node._on_traj_status(_shape_status(wire))
+        assert _warn_check(node) == []

@@ -202,7 +202,11 @@ _CHECK_NOT_EVALUATED_CODES = frozenset((
     # Origin refusals that are timing or shape faults, not verdicts on the
     # command: the check could not be posed, so the refusal names them
     # instead of blaming the command.
-    ex.WINDOW_TOO_SHORT, MAGAZINE_NEEDS_REST, ex.MAGAZINE_NOT_CHECKABLE))
+    ex.WINDOW_TOO_SHORT, MAGAZINE_NEEDS_REST, ex.MAGAZINE_NOT_CHECKABLE,
+    ex.RELEASE_SHAPE_MIXED,
+    # FEAT-77: the request's release shape is not trajectory_node's (a
+    # parameter change after this goal's latch): a setup fault, named.
+    'RELEASE_ACC_STEP'))
 
 #: SkillExecutor.tick cadence. The plan's dispatch-lead arithmetic
 #: (`schedule._MIN_WINDOW_S`, `executor.LEAD_KNOTS`) is quantised to the 40 Hz
@@ -541,9 +545,11 @@ def _request_fields(request_cls) -> frozenset:
     """The FEAT-74 P6 field names an ``InstallSegment.Request`` class carries,
     computed ONCE per class (keyed on the class object, so a test that swaps
     ``InstallSegment.Request`` for a type without the fields gets its own
-    entry): only a CATCH that carries a Tilt or a partial Banking asks."""
+    entry): a CATCH that carries a Tilt or a partial Banking asks, and every
+    request asks for FEAT-77's ``release_acc_step`` (one cached probe)."""
     probe = request_cls()
-    return frozenset(n for n in ('fixed_tilt_set', 'banking_scale_set')
+    return frozenset(n for n in ('fixed_tilt_set', 'banking_scale_set',
+                                 'release_acc_step')
                      if hasattr(probe, n))
 
 
@@ -1263,6 +1269,10 @@ class SkillNode(Node):
         # pass `_refuse_if_running` meanwhile. `_refuse_if_running` counts it.
         self._goal_start_lock = threading.Lock()
         self._goal_starting = False
+        # FEAT-77: the release shape this goal was nominated with, latched off
+        # `trajectory/status` at goal start (`_start_pattern`); None before the
+        # first goal. Read through `_release_acc_step()` only.
+        self._release_acc_step_goal: Optional[bool] = None
         self._last_nomination_lines: List[str] = []
         # Ball Butler throw CANCEL (R5 sitting 7 decision 5, 2026-10-13): the
         # perf_counter instant of the release of the last `bb/throw_at_target`
@@ -2259,6 +2269,60 @@ class SkillNode(Node):
         self._traj_status = msg
         self._traj_status_mono = self._obs_clock()
 
+    def _traj_release_acc_step(self) -> bool:
+        """trajectory_node's LIVE release shape (C-HAND-5, its
+        ``release_acc_step`` parameter) off the latest ``trajectory/status``:
+        ``'true'`` / ``'false'``; ``''`` (no status yet, an old publisher or a
+        stale interface build) = the module default, today's behaviour. A
+        value that is stale by one status period is caught by the request's
+        assertion (``RELEASE_ACC_STEP``), never planned silently."""
+        raw = str(getattr(self._traj_status, 'release_acc_step', '') or '')
+        if raw in ('true', 'false'):
+            return raw == 'true'
+        return bool(uc.RELEASE_ACC_STEP)
+
+    def _warn_if_release_shape_unconfirmed(self, where: str) -> None:
+        """ONE warning when the release shape in use is the module default
+        because trajectory_node did not confirm it: no status yet, an empty
+        ``release_acc_step`` field (old publisher / stale interfaces build) or
+        a status older than `_TRAJ_STATUS_STALE_S`. Visibility only: what is
+        planned is unchanged and nothing is refused here (the first request's
+        ``RELEASE_ACC_STEP`` refusal is the enforcement)."""
+        raw = str(getattr(self._traj_status, 'release_acc_step', '') or '')
+        mono = self._traj_status_mono
+        age = self._obs_clock() - mono
+        if mono <= 0.0:
+            why = 'no trajectory/status received yet'
+        elif age >= _TRAJ_STATUS_STALE_S:
+            why = 'last trajectory/status is %.1f s old' % age
+        elif raw not in ('true', 'false'):
+            why = 'trajectory/status release_acc_step field is empty'
+        else:
+            return
+        self.get_logger().warning(
+            'release shape not confirmed by trajectory_node (%s, %s): '
+            'assuming release_acc_step=%s' % (
+                where, why,
+                'true' if self._traj_release_acc_step() else 'false'))
+
+    def _release_acc_step(self) -> bool:
+        """The release shape every plan this node makes or requests uses
+        (FEAT-77): the goal's latch while a goal is starting or running (so the
+        nomination, the first-cycle check and every install / check request
+        of one Attempt agree), else the live value (``skills/nominate`` /
+        ``skills/check`` between Attempts rehearse what the NEXT goal will
+        latch)."""
+        latched = self._release_acc_step_goal
+        # `_attempt_running`'s three facts read LOCK-FREE (single attribute
+        # reads): this is called from request builders that may already hold
+        # the non-reentrant `_reload_lock`.
+        live_goal = (self._goal_starting or self._executor is not None
+                     or getattr(self, '_reload_ctx', None) is not None
+                     or getattr(self, '_magazine_ctx', None) is not None)
+        if latched is not None and live_goal:
+            return latched
+        return self._traj_release_acc_step()
+
     def _on_mocap(self, msg) -> None:
         """`rigid_body_poses` freshness (the R3 ladder's `mocap_fresh`, item
         6 — is the mocap graph publishing AT ALL) PLUS a bounded buffer of
@@ -2984,6 +3048,13 @@ class SkillNode(Node):
         # plan under rides every request, and trajectory_node plans with it.
         req.planner_mode = self._planner_mode()
         req.carry_zvd = self._carry_zvd()
+        # FEAT-77: ASSERT the release shape this Attempt was nominated with;
+        # trajectory_node plans with its own parameter and refuses a mismatch
+        # by name (RELEASE_ACC_STEP). A stale interface build has no slot:
+        # the request then goes as before the field existed.
+        if 'release_acc_step' in _request_fields(InstallSegment.Request):
+            req.release_acc_step = ('true' if self._release_acc_step()
+                                    else 'false')
         if kind == THROW:
             req.t_event_s = float(terminal.t_release_s)
             req.site_mm = [float(v) for v in terminal.site_mm]
@@ -4744,6 +4815,10 @@ class SkillNode(Node):
             out.append(('planner', self._planner_mode()))
             if self._planner_mode() == 'pose' and self._carry_zvd():
                 out.append(('carry_zvd', 'true'))
+            # FEAT-77: off the default only, so a default record is unchanged
+            if self._release_acc_step() != bool(uc.RELEASE_ACC_STEP):
+                out.append(('release_acc_step',
+                            'true' if self._release_acc_step() else 'false'))
             return tuple(out)
         except Exception:  # noqa: BLE001 -- never the goal's fault
             return ()
@@ -4775,6 +4850,11 @@ class SkillNode(Node):
             if refused is not None:
                 return refused
             self._goal_starting = True
+            # FEAT-77: ONE read of trajectory_node's release shape per goal,
+            # inside the start lock: the nomination below, the first-cycle
+            # check and every InstallSegment request of this goal use it.
+            self._release_acc_step_goal = self._traj_release_acc_step()
+            self._warn_if_release_shape_unconfirmed('goal start')
             token = self._arm_motion_note(pattern)
         try:
             result = self._start_pattern_body(goal, pattern)
@@ -5053,6 +5133,9 @@ class SkillNode(Node):
             orbit_n=(int(orbit_n) if orbit_n is not None
                      else int(self.get_parameter('orbit_n').value)),
             planner_mode=self._planner_mode(), carry_zvd=self._carry_zvd(),
+            # FEAT-77: the shape trajectory_node will plan with (the goal's
+            # latch), so a nomination never judges the other release.
+            release_acc_step=self._release_acc_step(),
             entry=('hop' if _FED_COLUMNS_HOLDING_START
                    and pattern in nom.COLUMNS_FED else 't0'),
             landing_offset_mm=(self._landing_offset_mm()
@@ -8223,7 +8306,10 @@ class SkillNode(Node):
             leg_jerk_mmps3=ll.leg_jerk_mmps3,
             hand_acc_rps2=ll.hand_acc_limit_rps2)
         try:
-            refusal = ex.plan_columns_first_cycle(schedule, check_limits)
+            refusal = ex.plan_columns_first_cycle(
+                schedule, check_limits,
+                cfg=sk_seg.SegmentConfig(
+                    release_acc_step=self._release_acc_step()))
         except ValueError as exc:
             refusal = 'could not check feasibility (%s)' % (exc,)
         if refusal is not None:
@@ -9065,6 +9151,7 @@ class SkillNode(Node):
                                 'does not nominate it'
                                 % (pattern, nom.NOT_NOMINATED_PATTERNS[pattern]))
             return response
+        self._warn_if_release_shape_unconfirmed('skills/nominate')
         apex_m = (vals.get('apex_m', 0.0)
                   or float(self.get_parameter('apex_m').value))
         separation_mm = (vals.get('separation_mm', 0.0)

@@ -698,3 +698,60 @@ def test_the_outward_authority_bound_is_fifteen_and_refuses_above_it():
         why = nm.outward_authority_refusal(bad)
         assert why is not None and nm.OUTWARD_AUTHORITY_TOO_LARGE in why
         assert '15 mm' in why
+
+
+# ── FEAT-77: the nomination plans with the release shape trajectory_node uses ──
+# Recipe probed 2026-12-05 (scratchpad probe_shape.py, nominate.walk_schedule at
+# default_limits(), Hand 4500 rev/s^2, twice, entries 'hop' and 't0', identical
+# both runs): Columns 125 mm / Dwell 0.27 / Apex 1.15 is admitted with the step
+# and refused HAND_LIMIT_ACC with the continuous shape (peak 4658.11 rev/s^2 on
+# the first rung's CATCHes); Apex 0.95 is admitted with both. A walk is about
+# 0.6 s on this box, so the whole short Pattern is pinned, not one Segment.
+
+def _shape_cfg(apex_m, step):
+    return nm.NominationConfig(pattern='columns', apex_m=apex_m,
+                               separation_mm=125.0, dwell_s=0.27, entry='hop',
+                               release_acc_step=step)
+
+
+def test_the_default_nomination_config_plans_exactly_todays_segment_config():
+    """Default unchanged: ``release_acc_step`` is ``None`` (the module default,
+    resolved at plan time as before) and the text names no shape."""
+    from jugglebot.motion import unified_cycle as uc
+    cfg = nm.NominationConfig(pattern='columns', apex_m=0.95,
+                              separation_mm=125.0, dwell_s=0.27)
+    assert cfg.release_acc_step is None
+    assert nm.segment_config(cfg) == sg.SegmentConfig(planner_mode='pose',
+                                                      carry_zvd=False)
+    assert nm.release_shape_text(cfg) == ''
+    assert nm.release_shape_text(dataclasses.replace(
+        cfg, release_acc_step=bool(uc.RELEASE_ACC_STEP))) == ''
+    assert 'release_acc_step=false' in nm.release_shape_text(
+        dataclasses.replace(cfg, release_acc_step=False))
+
+
+def test_an_explicit_step_nominates_identically_to_the_default():
+    nm.clear_cache()
+    a = nm.nominate(_shape_cfg(1.15, None), search=False)
+    b = nm.nominate(_shape_cfg(1.15, True), search=False)
+    assert a.ok and b.ok
+    assert [(v.idx, v.code, repr(v.margin)) for v in a.verdicts] == \
+        [(v.idx, v.code, repr(v.margin)) for v in b.verdicts]
+    assert a.summary() == b.summary()
+
+
+def test_the_continuous_shape_refuses_apex_1_15_and_admits_0_95():
+    nm.clear_cache()
+    step_hi = nm.nominate(_shape_cfg(1.15, True), search=False)
+    cont_hi = nm.nominate(_shape_cfg(1.15, False), search=False)
+    step_lo = nm.nominate(_shape_cfg(0.95, True), search=False)
+    cont_lo = nm.nominate(_shape_cfg(0.95, False), search=False)
+    assert step_hi.ok and step_lo.ok and cont_lo.ok
+    assert not cont_hi.ok
+    bad = [v for v in cont_hi.verdicts if not v.ok]
+    assert bad and {v.code for v in bad} == {'HAND_LIMIT_ACC'}
+    assert '4658' in bad[0].message
+    # the cache is keyed on the shape: the step report was not reused
+    assert cont_hi is not step_hi
+    assert nm.nominate(_shape_cfg(1.15, True), search=False) is step_hi
+    assert 'release_acc_step=false' in cont_hi.summary()

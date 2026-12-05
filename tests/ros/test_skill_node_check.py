@@ -151,7 +151,11 @@ def _expected(**over):
         # every terminal without a Tilt or a partial Banking, so the request
         # is field for field what main sent before they existed.
         fixed_tilt_set=False, fixed_tilt_rad=[0.0, 0.0],
-        banking_scale_set=False, banking_scale=0.0)
+        banking_scale_set=False, banking_scale=0.0,
+        # FEAT-77 (2026-12-05): the ONE field a default request gained: every
+        # request asserts the release shape the Attempt was nominated with
+        # (the step by default), so a mid-Attempt switch is refused by name.
+        release_acc_step='true')
     base.update(over)
     return base
 
@@ -289,19 +293,23 @@ def test_a_default_catch_needs_no_confirmation():
     assert res.accepted is True and res.message == 'installed'
 
 
-def test_the_default_path_never_probes_the_request_type(monkeypatch):
-    """The field probe runs only for a CATCH carrying a Tilt or a partial
-    Banking, and once per Request class (``_request_fields`` cache)."""
+def test_the_request_type_is_probed_once_per_class(monkeypatch):
+    """Pins the ``_request_fields`` cache: the field probe of a Request class
+    runs ONCE (one miss), every later request hits the cache. FEAT-77's
+    ``release_acc_step`` stale-build guard asks on every install, and a CATCH
+    carrying a Tilt or a partial Banking asks the same cached entry. It does
+    not pin that the default path skips the probe: it no longer does."""
     import dataclasses
     sn._request_fields.cache_clear()
     node, client = _node_with_client(response=_response())
     for make in (_throw, _catch, _catch_throw, _rest):
         kind, term = make()
         node._installer(kind, term, 100.0, ball_id=0)
-    assert sn._request_fields.cache_info().currsize == 0
+    info = sn._request_fields.cache_info()
+    assert (info.misses, info.hits) == (1, 3)     # one probe, four requests
     kind, term = _catch()
     for _ in range(3):
         node._installer(kind, dataclasses.replace(term, banking_scale=0.5),
                         100.0, ball_id=0)
     info = sn._request_fields.cache_info()
-    assert (info.misses, info.hits) == (1, 2)
+    assert (info.misses, info.hits) == (1, 3 + 3 * 2)

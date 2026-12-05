@@ -520,11 +520,43 @@ def test_actions_must_suit_zsh_and_any_working_directory(good, repo):
     assert not [e for e in sh.check_sheet(good, str(repo)) if "bash-only" in e]
     acts[-1]["command"] = "ros2 launch jugglebot jugglebot_launch.py 2>&1 | tee -i ../temp/logs/l.log"
     _has(sh.check_sheet(good, str(repo)), "tee to the relative path ../temp/logs/l.log")
-    acts[-1]["command"] = "ros2 launch jugglebot jugglebot_launch.py 2>&1 | tee -i ~/Desktop/Jugglebot/temp/logs/l.log"
+    acts[-1]["command"] = "ros2 launch jugglebot jugglebot_launch.py 2>&1 | tee -ia ~/Desktop/Jugglebot/temp/logs/l.log"
     assert sh.check_sheet(good, str(repo)) == []
     # The app's live re-check of an already-flown sheet is not bannered by authoring rules.
     acts[-1]["command"] = "source install/setup.bash && x | tee ../l.log"
     assert not [e for e in sh.check_sheet(good, str(repo), live=True) if "bash-only" in e or "tee to" in e]
+
+
+def test_a_launch_steps_tee_appends(good, repo):
+    """IDEA-33 (2026-12-02): a fault ended launch 2 of sheet 2026-12-01-robot inside step 15, and repeating
+    the step's ``tee -i`` command would have overwritten the first launch's log. A launch step's tee must
+    append (``-a`` in a short cluster, or ``--append``); a tee in a step that launches nothing is not held to
+    it, and the app's live re-check of a flown sheet does not apply the rule."""
+    acts = good["steps"][1]["actions"]
+    log = "~/Desktop/Jugglebot/temp/logs/launch_2026-12-03_1.log"
+    acts.append({"where": "Terminal 1", "command": "ros2 launch jugglebot jugglebot_launch.py 2>&1 | tee -i " + log})
+    _has(sh.check_sheet(good, str(repo)), "step 2: the launch step's tee to %s overwrites the log" % log)
+    assert not [e for e in sh.check_sheet(good, str(repo), live=True) if "overwrites" in e]
+    for flags in ("-ia", "-a", "-i -a", "--append", "-ai"):
+        acts[-1]["command"] = "ros2 launch jugglebot jugglebot_launch.py 2>&1 | tee %s %s" % (flags, log)
+        assert sh.check_sheet(good, str(repo)) == [], flags
+    acts[-1]["command"] = "ros2 launch jugglebot jugglebot_launch.py 2>&1 | tee --ignore-interrupts " + log
+    _has(sh.check_sheet(good, str(repo)), "overwrites the log")
+    acts[-1]["command"] = "python tools/x.py 2>&1 | tee -i ~/Desktop/Jugglebot/temp/logs/x.log"
+    assert sh.check_sheet(good, str(repo)) == []
+
+
+def test_the_launch_tee_rule_reads_each_action_and_a_tee_with_no_path(good, repo):
+    """TKT-122 (the two IDEA-33 audit findings). 1: the rule reads the action that holds the launch, so a
+    step that launches with an appending tee in one action and tees another command with ``-i`` in a second
+    action is not refused. 2: a tee with flags and no path is not read as a tee to its own flag."""
+    acts = good["steps"][1]["actions"]
+    log = "~/Desktop/Jugglebot/temp/logs/launch_2026-12-04_1.log"
+    acts.append({"where": "Terminal 1", "command": "ros2 launch jugglebot jugglebot_launch.py 2>&1 | tee -ia " + log})
+    acts.append({"where": "Terminal 2", "command": "python tools/x.py 2>&1 | tee -i ~/Desktop/Jugglebot/temp/logs/x.log"})
+    assert sh.check_sheet(good, str(repo)) == []
+    acts[-1]["command"] = "ros2 launch jugglebot jugglebot_launch.py 2>&1 | tee -ia"
+    assert not [e for e in sh.check_sheet(good, str(repo)) if "-ia" in e]
 
 
 def test_setup_waived_needs_a_reason(good, repo):

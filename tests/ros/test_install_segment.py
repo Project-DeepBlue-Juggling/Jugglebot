@@ -2961,7 +2961,8 @@ def _p6_terminal(tilt, scale):
 
 def _p6_skill_side_request(terminal):
     stub = SimpleNamespace(_planner_mode=lambda: 'level',
-                           _carry_zvd=lambda: False)
+                           _carry_zvd=lambda: False,
+                           _release_acc_step=lambda: True)
     return sn.SkillNode._segment_request(stub, sn.CATCH, terminal, ball_id=0)
 
 
@@ -3070,3 +3071,125 @@ def test_the_registered_callback_goes_through_the_honoured_wrapper():
     import inspect
     src = inspect.getsource(tn.TrajectoryNode._svc_install_segment)
     assert src.count('self._honoured(request,') == 2
+
+
+# ── release_acc_step on the wire (FEAT-77, 2026-12-05) ─────────────────────────
+# trajectory_node's `release_acc_step` parameter is the ONE source of the release
+# shape; skill_node latches it at goal accept (off trajectory/status), nominates
+# with it, and ASSERTS it on every request. A mismatch (a parameter change after
+# the latch) is refused by name before any solve; '' (a hand-built / pre-field
+# client) is today's request.
+
+def _shape_req(node, at, asserted):
+    req = _catch_throw_req(at + 0.5, at + 1.0)
+    req.planner_mode = 'pose'
+    req.release_acc_step = asserted
+    return node._svc_install_segment(req, InstallSegment.Response())
+
+
+def _continuous(node):
+    node._segment_cfg = dataclasses.replace(node._segment_cfg,
+                                            release_acc_step=False)
+
+
+@pytest.mark.parametrize('check_only', [False, True])
+def test_a_mismatched_release_shape_is_refused_by_name_before_any_solve(
+        check_only):
+    solver = _FakeSolver()
+    node = _solver_node(solver)
+    _continuous(node)
+    active_before, cycle_before = node._active_plan, node._cycle
+    with _frozen_perf() as at:
+        req = _catch_throw_req(at + 0.5, at + 1.0)
+        req.planner_mode = 'pose'
+        req.release_acc_step = 'true'
+        req.check_only = check_only
+        resp = node._svc_install_segment(req, InstallSegment.Response())
+    assert resp.accepted is False
+    assert resp.code == 'RELEASE_ACC_STEP'
+    assert 'release_acc_step=true' in resp.message
+    assert 'release_acc_step=false' in resp.message
+    assert solver.requests == []
+    assert node._active_plan is active_before and node._cycle is cycle_before
+
+
+def test_a_matching_or_absent_release_shape_plans_with_the_nodes_own():
+    for asserted in ('false', ''):
+        solver = _FakeSolver()
+        node = _solver_node(solver)
+        _continuous(node)
+        with _frozen_perf() as at:
+            resp = _shape_req(node, at, asserted)
+        assert resp.accepted is True, (asserted, resp.code, resp.message)
+        assert sk_seg.release_acc_step_of(solver.requests[0].cfg) is False
+
+
+def test_a_default_request_asserting_the_step_is_todays_install():
+    solver = _FakeSolver()
+    node = _solver_node(solver)
+    with _frozen_perf() as at:
+        resp = _shape_req(node, at, 'true')
+    assert resp.accepted is True, resp.message
+    # the request names a planner_mode, so the node's existing carry_zvd rule
+    # (None -> the request's False) re-stamps the cfg: compare modulo that field
+    cfg = solver.requests[0].cfg
+    assert cfg.release_acc_step is True
+    assert dataclasses.replace(cfg, carry_zvd=None) == node._segment_cfg
+
+
+def test_a_malformed_release_shape_is_refused_by_name():
+    solver = _FakeSolver()
+    node = _solver_node(solver)
+    with _frozen_perf() as at:
+        resp = _shape_req(node, at, 'True')
+    assert resp.accepted is False and resp.code == 'RELEASE_ACC_STEP'
+    assert "'True'" in resp.message and solver.requests == []
+
+
+def test_the_status_reports_the_live_release_shape():
+    node = _perf_node()
+    seen = []
+    node.status_pub = SimpleNamespace(publish=seen.append)
+    node._publish_status()
+    assert seen[-1].release_acc_step == 'true'
+    _continuous(node)
+    node._publish_status()
+    assert seen[-1].release_acc_step == 'false'
+
+
+@pytest.mark.parametrize('live', [True, False])
+def test_the_release_shape_round_trips_skill_node_to_trajectory_node(live):
+    """skill_node reads the status trajectory_node publishes, latches it,
+    and its request passes trajectory_node's own guard; after a switch on
+    trajectory_node alone the SAME latched request is refused by name."""
+    traj = _perf_node()
+    if not live:
+        _continuous(traj)
+    seen = []
+    traj.status_pub = SimpleNamespace(publish=seen.append)
+    traj._publish_status()
+    skill = sn.SkillNode.__new__(sn.SkillNode)
+    skill._traj_status = seen[-1]
+    skill._goal_starting = True
+    skill._executor = None
+    skill._release_acc_step_goal = skill._traj_release_acc_step()
+    skill._planner_mode = lambda: 'pose'
+    skill._carry_zvd = lambda: False
+    req = sn.SkillNode._segment_request(skill, sn.CATCH, _p6_terminal(None, 1.0),
+                                        ball_id=0)
+    assert req.release_acc_step == ('true' if live else 'false')
+    assert tn.release_acc_step_refusal(req, traj._segment_cfg) == ''
+    # the operator switches trajectory_node mid-Attempt (it was idle)
+    traj._segment_cfg = dataclasses.replace(traj._segment_cfg,
+                                            release_acc_step=not live)
+    traj._publish_status()
+    skill._traj_status = seen[-1]          # the status moved; the latch did not
+    req2 = sn.SkillNode._segment_request(skill, sn.CATCH,
+                                         _p6_terminal(None, 1.0), ball_id=0)
+    assert req2.release_acc_step == req.release_acc_step
+    msg = tn.release_acc_step_refusal(req2, traj._segment_cfg)
+    assert 'release_acc_step MISMATCH' in msg
+    assert 'release_acc_step=true' in msg and 'release_acc_step=false' in msg
+    # between Attempts the live value is read again
+    skill._goal_starting = False
+    assert skill._release_acc_step() is (not live)
