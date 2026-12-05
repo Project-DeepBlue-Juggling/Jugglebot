@@ -40,4 +40,285 @@ steps:
       (sitting/fw56-bench-r2) $ ros2 service list | grep -c fwd_fault [15:16:57] 0'
     saved_at: '2026-12-05 15:17:43'
     status: done
-verdicts: {}
+  9:
+    comments: ''
+    saved_at: '2026-12-05 15:19:29'
+    status: done
+  10:
+    comments: ''
+    saved_at: '2026-12-05 15:20:00'
+    status: done
+  11:
+    comments: 'Here''s the result: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (sitting/fw56-bench-r2) $ python tools/probes/fw54_bench_stall.py --top-stop
+      $T --grid reduced | tee ~/Desktop/Jugglebot/temp/logs/fw54_b1_reduced.txt; echo
+      probe exit ${pipestatus[1]} [15:19:57] stroke: 0.30 -> 9.40 rev (top stop 10.40),
+      peak 40.0 rev/s, accel 800, 1.80 s; phases {''peak-up'': 0.57, ''slow-top'':
+      0.763, ''down'': 1.068} grid reduced: 20 cell(s) peak-up D= 30 nochg OK stop=0
+      latch=0 fault=0(NONE) rearm=1 peak-up D= 30 chg OK stop=1 RESUME latch=0 fault=0(NONE)
+      rearm=1 peak-up D= 66 nochg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 peak-up
+      D= 66 chg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 peak-up D=100 nochg
+      OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 peak-up D=100 chg OK stop=1 RESUME
+      latch=0 fault=0(NONE) rearm=1 peak-up D=140 nochg OK stop=1 RESUME latch=0 fault=0(NONE)
+      rearm=1 peak-up D=140 chg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 peak-up
+      D=160 nochg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 peak-up D=160 chg
+      OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 slow-top D= 30 nochg OK stop=1
+      RESUME latch=0 fault=0(NONE) rearm=1 slow-top D= 30 chg OK stop=1 RESUME latch=0
+      fault=0(NONE) rearm=1 slow-top D= 66 nochg OK stop=1 RESUME latch=0 fault=0(NONE)
+      rearm=1 slow-top D= 66 chg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 slow-top
+      D=100 nochg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 slow-top D=100 chg
+      OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 slow-top D=140 nochg OK stop=1
+      RESUME latch=0 fault=0(NONE) rearm=1 slow-top D=140 chg OK stop=1 RESUME latch=0
+      fault=0(NONE) rearm=1 slow-top D=160 nochg OK stop=1 RESUME latch=0 fault=0(NONE)
+      rearm=1 slow-top D=160 chg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 FW
+      56 bench stall verdict (bench, 20 of 20 planned cells): FAIL PASS every one
+      of the 20 planned cells ran OK (no ABORT, NO-STALL or missing cell) FAIL no
+      STOP for D <= 66 ms at any phase <- peak-up/D30/chg; peak-up/D66/nochg; peak-up/D66/chg;
+      slow-top/D30/nochg; slow-top/D30/chg; slow-top/D66/nochg FAIL no STOP for D
+      <= 140 ms with no plan change <- peak-up/D66/nochg; peak-up/D100/nochg; peak-up/D140/nochg;
+      slow-top/D30/nochg; slow-top/D66/nochg; slow-top/D100/nochg PASS no MAX_DEVIATION
+      latch and no FAULT in ANY cell FAIL hold started within one frame period (25
+      ms) of every STOP event (bench: lifetime-max bound) <- peak-up/D30/chg; peak-up/D66/nochg;
+      peak-up/D66/chg; peak-up/D100/nochg; peak-up/D100/chg; slow-top/D30/nochg PASS
+      recovery by disarm/re-arm alone (no CLEAR_ERRORS) in every cell INFO Hand group
+      refusal latch (resume refused after a STOP, cleared by disarm/re-arm; NOT a
+      MAX_DEVIATION latch, not a criterion): none first STOP delay (ms) per phase
+      / plan change [offline: 98-100 changed, 144-146 unchanged]: peak-up nochg 66
+      peak-up chg 30 slow-top nochg 30 slow-top chg 30 max_dev_value 0.0000 rev (bench:
+      FROZEN at a MAX_DEVIATION latch crossing, 0 = none crossed; not a per-cell peak,
+      not comparable with the twin''s deviation) -> /home/jetson/Desktop/Jugglebot/temp/probes/fw54_bench_stall_bench_20261205_152237.csv
+      probe exit 1 "'
+    saved_at: '2026-12-05 15:22:56'
+    status: done
+  13:
+    comments: 'Here''s the output: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (sitting/fw56-bench-r2) $ python tools/probes/fw54_bench_stall.py --top-stop
+      $T --grid stale-tail | tee ~/Desktop/Jugglebot/temp/logs/fw54_b1_tail.txt; echo
+      probe exit ${pipestatus[1]} [15:29:27] stroke: 0.30 -> 9.40 rev (top stop 10.40),
+      peak 40.0 rev/s, accel 800, 1.80 s; phases {''peak-up'': 0.57, ''slow-top'':
+      0.763, ''down'': 1.068} grid stale-tail: 2 cell(s) (EXPECTS the SETPOINT_STALE
+      E-stop) peak-up D=200 nochg NO-STALE stop=1 RESUME latch=0 fault=0(NONE) rearm=1
+      peak-up D=240 nochg NO-STALE stop=1 RESUME latch=0 fault=0(NONE) rearm=1 FW
+      56 bench stall verdict (bench-stale-tail, 2 of 2 planned cells): FAIL PASS every
+      tail cell ran to its end (no ABORT, NO-STALL or unexpected fault) PASS every
+      tail fault is the SETPOINT_STALE E-stop with no MAX_DEVIATION latch FAIL the
+      SETPOINT_STALE E-stop came by D = 240 ms <- no stale fault in any tail cell
+      run first stale fault: none in this invocation -> /home/jetson/Desktop/Jugglebot/temp/probes/fw54_bench_stall_bench-stale-tail_20261205_152945.csv
+      probe exit 1 " And the Hand ended at pos +2.3764'
+    saved_at: '2026-12-05 15:30:35'
+    status: done
+  14:
+    comments: 'No re-home needed. " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (sitting/fw56-bench-r2) $ python3 -c "import sys,rclpy; from diagnostic_msgs.msg
+      import DiagnosticStatus as D; rclpy.init(); n=rclpy.create_node(''ls_peek'');
+      m=[]; n.create_subscription(D,''/link_status'',m.append,10); any(rclpy.spin_once(n,timeout_sec=0.5)
+      or m for _ in range(40)); print({k.key:k.value for k in m[0].values if k.key
+      in sys.argv[1:]} if m else ''NO /link_status message in 20 s (launch not up,
+      or not yet discovered)'')" fault_state fwd_fault_injection {''fault_state'':
+      ''NONE'', ''fwd_fault_injection'': ''1''} (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (sitting/fw56-bench-r2) $ ros2 service call /clear_errors std_srvs/srv/Trigger
+      [15:30:48] waiting for service to become available... requester: making request:
+      std_srvs.srv.Trigger_Request() response: std_srvs.srv.Trigger_Response(success=True,
+      message=''OK'') (venv) jetson:/home/jetson/Desktop/Jugglebot/ (sitting/fw56-bench-r2)
+      $ python tests/hardware/bench_hand_frame_bench.py status [15:31:00] state 8
+      err 0x0 disarm 0 | pos +2.3762 | pos_vel_mapper.scale +1 | motor.direction -1
+      | commutation scale -7 offset -0.1018 | node 6 | vbus 45.4 V (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (sitting/fw56-bench-r2) $ ros2 service call /hand_move_to jugglebot_interfaces/srv/SetFloat
+      "{data: 0.3}" [15:31:05] waiting for service to become available... requester:
+      making request: jugglebot_interfaces.srv.SetFloat_Request(data=0.3) response:
+      jugglebot_interfaces.srv.SetFloat_Response(success=True, message=''HAND_MOVE_TO
+      +0.300 rev at 1 rev/s: ARRIVED ARRIVED at +0.296 rev (target +0.300 rev, 2146
+      ms)'') (venv) jetson:/home/jetson/Desktop/Jugglebot/ (sitting/fw56-bench-r2)
+      $ python3 -c "import sys,rclpy; from diagnostic_msgs.msg import DiagnosticStatus
+      as D; rclpy.init(); n=rclpy.create_node(''ls_peek''); m=[]; n.create_subscription(D,''/link_status'',m.append,10);
+      any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print({k.key:k.value
+      for k in m[0].values if k.key in sys.argv[1:]} if m else ''NO /link_status message
+      in 20 s (launch not up, or not yet discovered)'')" fault_state fwd_fault_injection
+      {''fault_state'': ''NONE'', ''fwd_fault_injection'': ''1''} "'
+    saved_at: '2026-12-05 15:32:13'
+    status: done
+  15:
+    comments: '(venv) jetson:/home/jetson/Desktop/Jugglebot/ (sitting/fw56-bench-r2)
+      $ python tools/probes/fw54_bench_stall.py --top-stop $T --grid stale-tail --tail-cell
+      2 | tee ~/Desktop/Jugglebot/temp/logs/fw54_b1_tail2.txt; echo probe exit ${pipestatus[1]}
+      [15:32:22] stroke: 0.30 -> 9.40 rev (top stop 10.40), peak 40.0 rev/s, accel
+      800, 1.80 s; phases {''peak-up'': 0.57, ''slow-top'': 0.763, ''down'': 1.068}
+      grid stale-tail: 1 cell(s) (EXPECTS the SETPOINT_STALE E-stop) peak-up D=240
+      nochg NO-STALE stop=1 RESUME latch=0 fault=0(NONE) rearm=1 FW 56 bench stall
+      verdict (bench-stale-tail, 1 of 1 planned cells): FAIL PASS every tail cell
+      ran to its end (no ABORT, NO-STALL or unexpected fault) PASS every tail fault
+      is the SETPOINT_STALE E-stop with no MAX_DEVIATION latch FAIL the SETPOINT_STALE
+      E-stop came by D = 240 ms <- no stale fault in any tail cell run first stale
+      fault: none in this invocation -> /home/jetson/Desktop/Jugglebot/temp/probes/fw54_bench_stall_bench-stale-tail_20261205_153233.csv
+      probe exit 1'
+    saved_at: '2026-12-05 15:32:43'
+    status: done
+  16:
+    comments: 'bag saved: /home/jetson/Desktop/rosbags/2026-12-05_15-18-02 (144.9
+      MB)'
+    saved_at: '2026-12-05 15:33:11'
+    status: done
+  17:
+    comments: ''
+    saved_at: '2026-12-05 15:34:46'
+    status: done
+  18:
+    comments: ''
+    saved_at: '2026-12-05 15:35:16'
+    status: done
+  19:
+    comments: 'Both ran without issue: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (main) $ python tests/hardware/hand_stream_bench.py --stage triangle --tri-span
+      2 --tri-speed 2 --close-loop [15:35:13] hand baseline: pos=+0.8765 rev axis_state=?
+      active_errors=? fault=NONE hand bring-up: POSITION/PASSTHROUGH + gains → CLOSED_LOOP
+      post-bring-up: axis_state=8 (CLOSED_LOOP=8) active_errors=0 pos=+0.8764 rev
+      — the hand is ENERGISED and holding ARM stage ''triangle'' for 30s? E-stop in
+      hand. [yes/NO] yes ARMED — streaming (hold thread sent 73 frames). triangle
+      clock starts at stage t=0.300 s (echo back on the start: the recovery slew handed
+      back) stage ''triangle'' done: max |cmd−(enc+vel·age)| = 0.0625 rev (2.04 mm)
+      [belt 0.5571428571428572 rev] cachediag: 32 windows, 0 episode(s) past -20,
+      worst deficit 0.0 frames (row-21 recipe; clean baseline −3.6 ± 10.3) csv: /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_triangle_20261205_153533.csv
+      cachediag csv: /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_triangle_20261205_153533_cachediag.csv
+      (venv) jetson:/home/jetson/Desktop/Jugglebot/ (main) $ python tests/hardware/hand_stream_bench.py
+      --stage triangle --tri-span 2 --tri-speed 6 --close-loop [15:36:03] hand baseline:
+      pos=+1.3300 rev axis_state=8 active_errors=0 fault=NONE hand bring-up: POSITION/PASSTHROUGH
+      + gains → CLOSED_LOOP post-bring-up: axis_state=8 (CLOSED_LOOP=8) active_errors=0
+      pos=+1.3496 rev — the hand is ENERGISED and holding ARM stage ''triangle'' for
+      30s? E-stop in hand. [yes/NO] yes ARMED — streaming (hold thread sent 88 frames).
+      triangle clock starts at stage t=0.300 s (echo back on the start: the recovery
+      slew handed back) stage ''triangle'' done: max |cmd−(enc+vel·age)| = 0.2010
+      rev (6.55 mm) [belt 0.6714285714285715 rev] cachediag: 32 windows, 0 episode(s)
+      past -20, worst deficit 0.0 frames (row-21 recipe; clean baseline −3.6 ± 10.3)
+      csv: /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_triangle_20261205_153613.csv
+      cachediag csv: /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_triangle_20261205_153613_cachediag.csv
+      "'
+    saved_at: '2026-12-05 15:37:00'
+    status: done
+  20:
+    comments: 'stage ''stroke_cut'' done: 5 run(s), all PASS; max belt residual 0.7084
+      rev; worst send lateness 0.1 ms TALLY: 5 of 5 brakes flown, all PASS stroke_cut
+      report (verdicts, counters, plan): /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_stroke_cut_20261205_153826_report.json
+      cachediag: 15 windows, 0 episode(s) past -20, worst deficit 0.0 frames csv:
+      /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_stroke_cut_20261205_153826.csv
+      cachediag csv: /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_stroke_cut_20261205_153826_cachediag.csv'
+    saved_at: '2026-12-05 15:38:55'
+    status: done
+  21:
+    comments: 'stage ''stroke_cut'' done: 5 run(s), all PASS; max belt residual 0.5326
+      rev; worst send lateness 0.1 ms TALLY: 5 of 5 brakes flown, all PASS stroke_cut
+      report (verdicts, counters, plan): /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_stroke_cut_20261205_153934_report.json
+      cachediag: 15 windows, 0 episode(s) past -20, worst deficit 0.0 frames csv:
+      /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_stroke_cut_20261205_153934.csv
+      cachediag csv: /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_stroke_cut_20261205_153934_cachediag.csv'
+    saved_at: '2026-12-05 15:39:57'
+    status: done
+  22:
+    comments: 'stage ''stroke_cut'' done: 5 run(s), all PASS; max belt residual 0.9099
+      rev; worst send lateness 0.2 ms TALLY: 5 of 5 brakes flown, all PASS stroke_cut
+      report (verdicts, counters, plan): /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_stroke_cut_20261205_154026_report.json
+      cachediag: 20 windows, 0 episode(s) past -20, worst deficit 0.0 frames csv:
+      /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_stroke_cut_20261205_154026.csv
+      cachediag csv: /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_stroke_cut_20261205_154026_cachediag.csv'
+    saved_at: '2026-12-05 15:40:54'
+    status: done
+  24:
+    comments: ''
+    saved_at: '2026-12-05 15:42:41'
+    status: done
+verdicts:
+  12:
+    FEAT-73:
+      notes: 'Here''s the output from 12b: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+        (sitting/fw56-bench-r2) $ python tools/probes/fw54_bench_stall.py --top-stop
+        $T | tee ~/Desktop/Jugglebot/temp/logs/fw54_b1_full.txt; echo probe exit ${pipestatus[1]}
+        [15:23:05] stroke: 0.30 -> 9.40 rev (top stop 10.40), peak 40.0 rev/s, accel
+        800, 1.80 s; phases {''peak-up'': 0.57, ''slow-top'': 0.763, ''down'': 1.068}
+        grid full: 48 cell(s) peak-up D= 30 nochg OK stop=1 RESUME latch=0 fault=0(NONE)
+        rearm=1 peak-up D= 30 chg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 peak-up
+        D= 50 nochg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 peak-up D= 50 chg
+        OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 peak-up D= 66 nochg OK stop=1
+        RESUME latch=0 fault=0(NONE) rearm=1 peak-up D= 66 chg OK stop=1 RESUME latch=0
+        fault=0(NONE) rearm=1 peak-up D= 80 nochg OK stop=1 RESUME latch=0 fault=0(NONE)
+        rearm=1 peak-up D= 80 chg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 peak-up
+        D=100 nochg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 peak-up D=100 chg
+        OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 peak-up D=120 nochg OK stop=1
+        RESUME latch=0 fault=0(NONE) rearm=1 peak-up D=120 chg OK stop=1 RESUME latch=0
+        fault=0(NONE) rearm=1 peak-up D=140 nochg OK stop=1 RESUME latch=0 fault=0(NONE)
+        rearm=1 peak-up D=140 chg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 peak-up
+        D=160 nochg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 peak-up D=160 chg
+        OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 slow-top D= 30 nochg OK stop=1
+        RESUME latch=0 fault=0(NONE) rearm=1 slow-top D= 30 chg OK stop=1 RESUME latch=0
+        fault=0(NONE) rearm=1 slow-top D= 50 nochg OK stop=1 RESUME latch=0 fault=0(NONE)
+        rearm=1 slow-top D= 50 chg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1
+        slow-top D= 66 nochg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 slow-top
+        D= 66 chg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 slow-top D= 80 nochg
+        OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 slow-top D= 80 chg OK stop=1
+        RESUME latch=0 fault=0(NONE) rearm=1 slow-top D=100 nochg OK stop=1 RESUME
+        latch=0 fault=0(NONE) rearm=1 slow-top D=100 chg OK stop=1 RESUME latch=0
+        fault=0(NONE) rearm=1 slow-top D=120 nochg OK stop=1 RESUME latch=0 fault=0(NONE)
+        rearm=1 slow-top D=120 chg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1
+        slow-top D=140 nochg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 slow-top
+        D=140 chg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 slow-top D=160 nochg
+        OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 slow-top D=160 chg OK stop=1
+        RESUME latch=0 fault=0(NONE) rearm=1 down D= 30 nochg OK stop=1 RESUME latch=0
+        fault=0(NONE) rearm=1 down D= 30 chg OK stop=1 RESUME latch=0 fault=0(NONE)
+        rearm=1 down D= 50 nochg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 down
+        D= 50 chg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 down D= 66 nochg
+        OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 down D= 66 chg OK stop=1 RESUME
+        latch=0 fault=0(NONE) rearm=1 down D= 80 nochg OK stop=1 RESUME latch=0 fault=0(NONE)
+        rearm=1 down D= 80 chg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 down
+        D=100 nochg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 down D=100 chg
+        OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 down D=120 nochg OK stop=1
+        RESUME latch=0 fault=0(NONE) rearm=1 down D=120 chg OK stop=1 RESUME latch=0
+        fault=0(NONE) rearm=1 down D=140 nochg OK stop=1 RESUME latch=0 fault=0(NONE)
+        rearm=1 down D=140 chg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 down
+        D=160 nochg OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 down D=160 chg
+        OK stop=1 RESUME latch=0 fault=0(NONE) rearm=1 FW 56 bench stall verdict (bench,
+        48 of 48 planned cells): FAIL PASS every one of the 48 planned cells ran OK
+        (no ABORT, NO-STALL or missing cell) FAIL no STOP for D <= 66 ms at any phase
+        <- peak-up/D30/nochg; peak-up/D30/chg; peak-up/D50/nochg; peak-up/D50/chg;
+        peak-up/D66/nochg; peak-up/D66/chg FAIL no STOP for D <= 140 ms with no plan
+        change <- peak-up/D30/nochg; peak-up/D50/nochg; peak-up/D66/nochg; peak-up/D80/nochg;
+        peak-up/D100/nochg; peak-up/D120/nochg PASS no MAX_DEVIATION latch and no
+        FAULT in ANY cell FAIL hold started within one frame period (25 ms) of every
+        STOP event (bench: lifetime-max bound) <- peak-up/D30/nochg; peak-up/D30/chg;
+        peak-up/D50/nochg; peak-up/D50/chg; peak-up/D66/nochg; peak-up/D66/chg PASS
+        recovery by disarm/re-arm alone (no CLEAR_ERRORS) in every cell INFO Hand
+        group refusal latch (resume refused after a STOP, cleared by disarm/re-arm;
+        NOT a MAX_DEVIATION latch, not a criterion): none first STOP delay (ms) per
+        phase / plan change [offline: 98-100 changed, 144-146 unchanged]: peak-up
+        nochg 30 peak-up chg 30 slow-top nochg 30 slow-top chg 30 down nochg 30 down
+        chg 30 max_dev_value 0.0000 rev (bench: FROZEN at a MAX_DEVIATION latch crossing,
+        0 = none crossed; not a per-cell peak, not comparable with the twin''s deviation)
+        -> /home/jetson/Desktop/Jugglebot/temp/probes/fw54_bench_stall_bench_20261205_152756.csv
+        probe exit 1 " 12c: " (venv) jetson:/home/jetson/Desktop/Jugglebot/ (sitting/fw56-bench-r2)
+        $ python3 -c "import sys,rclpy; from diagnostic_msgs.msg import DiagnosticStatus
+        as D; rclpy.init(); n=rclpy.create_node(''ls_peek''); m=[]; n.create_subscription(D,''/link_status'',m.append,10);
+        any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print({k.key:k.value
+        for k in m[0].values if k.key in sys.argv[1:]} if m else ''NO /link_status
+        message in 20 s (launch not up, or not yet discovered)'')" fwd_lat_min_ms
+        fwd_lat_p50_ms fwd_lat_max_ms fault_state {''fault_state'': ''NONE'', ''fwd_lat_min_ms'':
+        ''2.8'', ''fwd_lat_p50_ms'': ''2.9'', ''fwd_lat_max_ms'': ''2.9''} " and 12d:
+        " (venv) jetson:/home/jetson/Desktop/Jugglebot/ (sitting/fw56-bench-r2) $
+        grep -n "firmware STOP_EVENT" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-05_r2_2.log
+        | tail -5 [15:28:39] 1183:15:27:54.358 teensy WARN firmware STOP_EVENT #329
+        Legs C2_STOP: entry 1796444874.278741, final [0.000 0.000 0.000 0.000 0.000
+        0.000] rev, latched 0, event->forwarder 7.2 ms 1184:15:27:54.361 teensy WARN
+        firmware STOP_EVENT #330 Legs RESUME: entry 1796444874.278741, final [0.000
+        0.000 0.000 0.000 0.000 0.000] rev, latched 0, event->forwarder 1.8 ms 1185:15:27:54.364
+        teensy WARN firmware STOP_EVENT #331 Hand RESUME: entry 1796444874.268741,
+        final [2.376] rev, latched 0, event->forwarder 2.4 ms 1192:15:27:56.051 teensy
+        WARN firmware STOP_EVENT #332 Hand C2_STOP: entry 1796444876.018740, final
+        [2.376] rev, latched 0, event->forwarder 2.5 ms 1193:15:27:56.056 teensy WARN
+        firmware STOP_EVENT #333 Legs C2_STOP: entry 1796444876.028741, final [0.000
+        0.000 0.000 0.000 0.000 0.000] rev, latched 0, event->forwarder 2.4 ms "'
+      saved_at: '2026-12-05 15:29:15'
+  23:
+    BUG-41:
+      notes: 'Here''s the output: stage ''stroke_cut'' done: 5 run(s), all PASS; max
+        belt residual 0.5901 rev; worst send lateness 0.1 ms TALLY: 5 of 5 brakes
+        flown, all PASS stroke_cut report (verdicts, counters, plan): /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_stroke_cut_20261205_154157_report.json
+        cachediag: 15 windows, 0 episode(s) past -20, worst deficit 0.0 frames csv:
+        /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_stroke_cut_20261205_154157.csv
+        cachediag csv: /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_stroke_cut_20261205_154157_cachediag.csv'
+      saved_at: '2026-12-05 15:42:37'
