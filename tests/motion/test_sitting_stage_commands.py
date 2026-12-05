@@ -39,6 +39,9 @@ _CODE_SPAN = re.compile(r"`([^`]+)`")
 def _parse(cmd):
     """shlex-parse one stroke_cut command into the namespace plan_from_args reads."""
     cmd = cmd.replace("$T", repr(TOP_STOP)).replace("<bench top stop>", repr(TOP_STOP))
+    # $P is the baseline the operator types from the last status read (a sheet's
+    # --validate-only --assume-start $P line); the scan plans from START either way.
+    cmd = cmd.replace("$P", repr(START))
     assert "$" not in cmd and "<" not in cmd, "unsubstituted placeholder in: " + cmd
     toks = shlex.split(cmd)
     ap = argparse.ArgumentParser(add_help=False)
@@ -51,6 +54,8 @@ def _parse(cmd):
     ap.add_argument("--stroke-peak-vel", type=float, default=None)
     ap.add_argument("--cut-at-vel", type=float, default=None)
     ap.add_argument("--cut-mode", default="upstroke")
+    ap.add_argument("--validate-only", action="store_true")
+    ap.add_argument("--assume-start", type=float, default=None)
     ns, rest = ap.parse_known_args(toks[toks.index("tests/hardware/hand_stream_bench.py") + 1:]
                                    if "tests/hardware/hand_stream_bench.py" in toks else toks)
     assert not rest, "flag the test does not know: %r in %s" % (rest, cmd)
