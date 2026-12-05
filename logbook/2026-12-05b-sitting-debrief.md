@@ -57,8 +57,8 @@ text is being corrected to say so (owner). And BUG-41's current rows were sample
 frame, so only the slowest row resolves and the brake current, the Item's headline, is a lower bound.
 
 Next: BUG-182's fix, then the probe's stop counting, then a bench re-fly of the grid on a new bench
-build (its `## Sitting` section is written). BUG-41 re-flies its four rows once the bench script
-records every drive sample.
+build (its `## Sitting` section is written). BUG-41 was closed later the same day by owner decision, with no re-fly: the
+capture fit of 2026-11-25 already answers it and the Throw envelope is conservative.
 
 ## Discussion
 
@@ -94,7 +94,7 @@ fake can-bridge never stops, so it produces neither the disarm stop nor the RESU
 ms on the bench (229 ms at 200, 269 ms at 240), not the D + 65 ms the loopback wire check suggested
 (BUG-181: the extra is in the wire check). 229 ms is under the 250 ms bound. 269 ms is over it, but
 the staleness check runs in the 10 Hz fault task, so a gap between 250 and 350 ms trips only if a
-tick lands in the overshoot: about one chance in five per cell, and three cells missed. The guard's
+tick lands in the overshoot: about one chance in five per cell, and both 269 ms cells missed. The guard's
 deterministic bound is therefore 350 ms. This dates from FW 34, not FW 56. In those cells the Hand
 was already stopped and held by the cover. Not provable from these logs: the tick phase in the two
 cells, so a hole beyond the sampling explanation cannot be excluded. No staleness E-stop has yet
@@ -109,7 +109,8 @@ morning hold about 5, 2 and 2 samples per ramp at 500, 1000 and 2000 rev/s2 (the
 every 9 to 10 ms), and the 12 to 22 ms firmware brake holds one or two. The friction and hold offsets
 are resolved and in range, and the ball adds the current its mass predicts. c1 sits at or above the
 top of its window on the one row that resolves; the 15 % agreement clause cannot be judged. Brake:
-median 4.6 A, maximum 18.3 A sampled, against 35 to 45 A predicted from the fit: a lower bound, so
+median 4.6 A, maximum 18.3 A sampled, against 35 to 45 A from this fit's c1 at 4500 rev/s2 (the Item quotes 35 to 40 A from the envelope
+model): a lower bound, so
 the Item's hypothesis is neither confirmed nor refuted. The ball row's file is identified by order
 and by its extra current; its report is identical to the plain 1000 row.
 
@@ -121,7 +122,8 @@ and by its extra current; its report is identical to the plain 1000 row.
   FEAT-73 had 136 and 140.
 - I-FW-1's text is to be corrected to what the firmware enforces (250 ms plus one fault-task
   period); the firmware is not changed.
-- BUG-41: fix the logging and re-fly on a minimal sheet.
+- BUG-41: fix the logging and re-fly on a minimal sheet. Superseded the same day: closed with no
+  re-fly (the model is conservative for peak current; revisit its inertia at the Apex Ladder).
 
 ## Trapped-Ball scan
 
