@@ -347,16 +347,19 @@ def generate_launch_description():
     # that the platform stops translating. Default 0 since 2026-10-31 (no hold);
     # 0.1 re-flies the hold for an A/B sitting.
     # The Hand's release shape (C-HAND-5, 2026-12-04): true = the stepped
-    # release (default, production since 2026-11-02), false = the continuous
-    # release flown through 2026-11-01. `ros2 param set /trajectory_node
-    # release_acc_step false` switches it live between goals.
+    # release (the launch default 2026-11-02 to 2026-12-05), false = the
+    # continuous release (flown through 2026-11-01, and the launch default
+    # again since 2026-12-05 by owner decision after the FEAT-77 A/B). The
+    # node's own parameter default and unified_cycle.RELEASE_ACC_STEP stay
+    # true; this argument is what the robot flies. `ros2 param set
+    # /trajectory_node release_acc_step true` switches it live between goals.
     release_acc_step = LaunchConfiguration('release_acc_step')
     release_acc_step_arg = DeclareLaunchArgument(
         'release_acc_step',
-        default_value='true',    # unified_cycle.RELEASE_ACC_STEP
-        description='trajectory_node: the Hand release shape. true = stepped '
-                    '(default since 2026-11-02); false = continuous (flown '
-                    'through 2026-11-01).',
+        default_value='false',   # NOT unified_cycle.RELEASE_ACC_STEP (true)
+        description='trajectory_node: the Hand release shape. false = '
+                    'continuous (default since 2026-12-05, FEAT-77); true = '
+                    'stepped (the default 2026-11-02 to 2026-12-05).',
     )
     pre_release_hold_s = LaunchConfiguration('pre_release_hold_s')
     pre_release_hold_s_arg = DeclareLaunchArgument(

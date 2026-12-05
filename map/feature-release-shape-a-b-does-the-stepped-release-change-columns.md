@@ -2,9 +2,9 @@
 id: FEAT-77
 kind: feature
 title: 'Release shape A/B: does the stepped release change Columns launch scatter'
-status: inbox
+status: complete
 created: '2026-12-04'
-updated: '2026-12-05T12:00:00Z'
+updated: '2026-12-05T08:15:56Z'
 owners: []
 priority: medium
 effort: m
@@ -17,12 +17,35 @@ links:
 - 2026-12-04-release-shape-parameter
 parent: learner-generalisation
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-05'
-night_skip_note: Code merged 2026-12-04 (release_acc_step); the step/continuous A/B is flight-only. Its Sitting section is written.
 ---
 
 Does the Hand's release shape change launch scatter? A retrospective bag study found vertical launch scatter about doubled after the stepped release (C-HAND-5) landed on 2026-11-02, but heavily confounded. This is the controlled A/B: step (default) against continuous, interleaved in one Sitting. The shape is the `trajectory_node` parameter `release_acc_step` (logbook 2026-12-04-release-shape-parameter, 2026-12-05-nomination-release-shape).
+
+## Result of the 2026-12-05 Sitting
+
+Flown standalone 2026-12-05 18:46 to 18:57 (bag `2026-12-05_18-46-35`, 11 goals, 50 fitted Throws per shape). Verdict: inconclusive. The pass criterion is not met and the Sitting was too small to decide it.
+
+Variance ratio, continuous over step, scatter about each Attempt's own mean, F 95 % interval:
+
+| Quantity | N step / continuous | Ratio | Interval |
+|---|---|---|---|
+| Vertical launch speed | 49 / 44 | 1.00 | 0.54 to 1.88 |
+| Lateral launch speed x | 49 / 44 | 0.55 | 0.30 to 1.04 |
+| Lateral launch speed y | 49 / 44 | 1.27 | 0.68 to 2.39 |
+| Apex height | 53 / 53 | 0.85 | 0.47 to 1.57 |
+
+- Vertical: no difference. The large gap in the retrospective study is not reproduced, so it was most likely that study's confound.
+- Lateral x leans to the continuous shape (0.42 with drift removed, interval 0.21 to 0.86; 0.70 after the Platform correction, interval 0.36 to 1.38). Lateral y leans the other way.
+- Lateral sd after the Platform correction: continuous 15 to 17 mm/s per axis; step 19.5 to 25 in x and 14 to 18 in y.
+- Clean 20-Catch Attempts: step 1 of 4 that threw, continuous 2 of 4. Too few to compare.
+- Hand in Columns: planned top 9.38 to 9.40 rev (step) and 10.14 to 10.15 rev (continuous); measured peak 9.43 to 9.47 and 10.18 to 10.23 rev. Highest reading of the Sitting 10.291 rev, on the Catch of a Feed.
+- Hand current in Columns (12 Hz samples, a lower bound): step 25 to 38 A, continuous 37 to 41 A.
+- A Hand SPINOUT ended one continuous Attempt at 18:53:08. The Hand stalled mid-stroke at 4.1 rev at the current limit, after a missed ball and a slow Throw. The longer stroke is not implicated; the cause is not found.
+- To resolve a ratio of 0.5 needs about 4 to 5 clean 21-Throw Attempts per shape.
+
+Decision (owner, 2026-12-05): the continuous shape is the launch default from now on (`release_acc_step` false in `jugglebot_launch.py`), and no dedicated A/B is re-flown. A wider comparison follows once more continuous-shape Attempts are in the bags. Analysis, per-Throw CSV and scripts: `temp/analysis/release-shape-ab-2026-12-05/` (gitignored).
+
+The instructions below are kept as flown. Two things in them are now out of date: the planned Hand tops (see the result above), and Phase 5's return of the parameter to true.
 
 ## How to fly this standalone
 
@@ -153,7 +176,7 @@ When the Attempt has ended, read the Hand peak from the launch's own Hand captur
 awk -F, -v t0=$T0 'NR>1&&$2>=t0{if($3=="telem"&&$5>p)p=$5;if($3=="diag"){a=($8<0?-$8:$8);if(a>q)q=a}}END{printf "peak pos %.3f rev, peak |iq| %.1f A\n",p,q}' $(ls -t ~/Desktop/Jugglebot/temp/hand_capture/*.csv|head -1)
 ```
 
-Write down: arm, start and end clock time, Throws caught, the readout line, any refusal or abort code, and how warm the Hand motor is (checked the way you usually check it; these steps name no readout for it). Then reload Ball Butler while the Platform holds still, and go to the next Attempt.
+Write down: arm, start and end clock time, Throws caught, the readout line, any refusal or abort code, and how warm the Hand motor is (checked the way you usually check it; these steps name no readout for it). Then refill Ball Butler while the Platform holds still, and go to the next Attempt.
 
 Expected Hand tops at this working point, and what to do about them:
 
@@ -207,3 +230,12 @@ Hold IDLE in the GUI State minimap and wait for the Stow to finish, with the E-s
 - pass: Shape matters if the vertical launch-speed variance, continuous over step, is at most 0.5 with a 95 % interval excluding 1; lateral variance per axis reported against the same rule. Analyse each arm with tools/probes/release_settle_bag_probe.py, scatter about each block's own mean.
 - record: Coin result and block order, each Attempt's arm, times and Throw count, every refusal or abort code, the bag names, the Hand peak readout of every Attempt, how warm the Hand motor is after each Attempt, the scratch Memory path (discarded).
 - minutes: 80
+
+## Sitting result (2026-12-05 18:57)
+
+- verdict: inconclusive
+- notes: Flown standalone. Vertical launch-speed variance ratio, continuous over step, 1.00 (interval 0.54 to 1.88, N 49 / 44), so the criterion is not met and not decidable. Detail in the body section "Result of the 2026-12-05 Sitting".
+
+## Progress
+
+- 2026-12-05: Sitting flown 2026-12-05, inconclusive; owner made the continuous shape the launch default and will compare again with more data.
