@@ -1,0 +1,67 @@
+schema: 2
+steps:
+  1:
+    comments: ''
+    saved_at: '2026-12-05 11:38:21'
+    status: done
+  2:
+    comments: ''
+    saved_at: '2026-12-05 11:38:54'
+    status: done
+  3:
+    comments: 'That line wasn''t printed: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (sitting/fw56-bench-2026-12-04) $ python tools/teensy_link_bridge.py --duration
+      15 [11:38:52] 11:39:04.082 INFO root: teensy_link_bridge MVP — peer=192.168.42.2
+      ports stream=5005 rpc=5006 11:39:04.083 INFO teensy_link.client: RPC RX kernel
+      timestamping armed (SO_TIMESTAMPNS=35); awaiting first-packet confirmation 11:39:04.084
+      INFO teensy_link.client: TeensyLinkClient started: peer=(''192.168.42.2'', 5005)
+      stream_bind=0.0.0.0:5005 rpc_bind=0.0.0.0:5006 11:39:04.248 INFO teensy_link.client:
+      RPC RX kernel timestamping CONFIRMED on first packet — TIME_OF_DAY stamps use
+      the (t2+t3)/2 midpoint 11:39:06.086 INFO root: [summary] tx=20 rx=977 crc_err=0
+      decode_err=977 tod_calls=0 last_t2j=never 11:39:08.089 INFO root: [summary]
+      tx=40 rx=1960 crc_err=0 decode_err=1960 tod_calls=0 last_t2j=never 11:39:10.089
+      INFO root: [summary] tx=60 rx=2937 crc_err=0 decode_err=2937 tod_calls=0 last_t2j=never
+      11:39:12.091 INFO root: [summary] tx=80 rx=3914 crc_err=0 decode_err=3914 tod_calls=0
+      last_t2j=never 11:39:14.094 INFO root: [summary] tx=100 rx=4893 crc_err=0 decode_err=4893
+      tod_calls=0 last_t2j=never 11:39:16.096 INFO root: [summary] tx=120 rx=5871
+      crc_err=0 decode_err=5871 tod_calls=0 last_t2j=never 11:39:18.097 INFO root:
+      [summary] tx=140 rx=6848 crc_err=0 decode_err=6848 tod_calls=0 last_t2j=never
+      11:39:20.099 INFO root: [summary] tx=160 rx=7831 crc_err=0 decode_err=7831 tod_calls=0
+      last_t2j=never 11:39:20.108 INFO root: final: tx=160 rx=7836 crc_err=0 tod_calls=0
+      "'
+    saved_at: '2026-12-05 11:39:56'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-05 11:40:09'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-05 11:41:08'
+    status: done
+  6:
+    comments: 'Here''s the output: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (sitting/fw56-bench-2026-12-04) $ python tools/probes/fw54_bench_stall.py --dry-run
+      --top-stop $T [11:41:02] stroke: 0.30 -> 9.45 rev (top stop 10.45), peak 40.0
+      rev/s, 1.80 s; phases {''peak-up'': 0.57, ''slow-top'': 0.764, ''down'': 1.069}
+      preflight on the synthetic good kv: clean stream_forwarder: scheduling class
+      FIFO20 (pid 1405729) wire check: 96 datagrams, max gap 186 ms for a 120 ms request,
+      forwarder fault_delays=1 refused=0 -> ok FW 56 bench stall verdict (dryrun,
+      60 cells): FAIL PASS no STOP for D <= 66 ms at any phase FAIL no STOP for D
+      <= 140 ms with no plan change <- peak-up/D140/nochg; down/D140/nochg FAIL no
+      MAX_DEVIATION latch and no FAULT in ANY cell <- peak-up/D140/nochg; peak-up/D140/chg;
+      peak-up/D160/nochg; peak-up/D160/chg; down/D140/nochg; down/D140/chg PASS hold
+      started within one frame period (25 ms) of every STOP event PASS recovery by
+      disarm/re-arm alone (no CLEAR_ERRORS) in every cell first STOP delay (ms) per
+      phase / plan change [offline: 98-100 changed, 144-146 unchanged]: peak-up nochg
+      140 peak-up chg 140 slow-top nochg 160 slow-top chg 140 down nochg 140 down
+      chg 140 worst guard deviation 0.524 rev (offline worst with hold: 0.24; guard
+      2.5) -> /home/jetson/Desktop/Jugglebot/temp/probes/fw54_bench_stall_dryrun_20261205_114121.csv
+      "'
+    saved_at: '2026-12-05 11:41:48'
+    status: done
+  7:
+    comments: ''
+    saved_at: '2026-12-05 11:43:16'
+    status: done
+verdicts: {}
