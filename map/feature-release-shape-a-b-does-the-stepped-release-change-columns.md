@@ -139,7 +139,7 @@ T0=$(date +%s); date
 ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: columns, apex_m: 0.95, separation_mm: 125.0, dwell_s: 0.27, num_cycles: 21}" --feedback
 ```
 
-The goal started too soon after a switch may be refused once with code RELEASE_ACC_STEP: just send the same goal again. Watch the GUI Hand chart during every continuous Attempt. A completed 21-Throw Attempt reads `COMPLETED (20/20 caught)`; to stop one early cancel the goal (Ctrl-C of `send_goal`, or the GUI). On the first Attempt only, check the scratch Memory took:
+The goal started too soon after a switch may be refused once with code RELEASE_ACC_STEP: just send the same goal again. Watch the GUI Hand chart during every continuous Attempt. A completed 21-Throw Attempt should read `COMPLETED (20/20 caught)` (wording carried from earlier Items, not re-checked); to stop one early cancel the goal (Ctrl-C of `send_goal`, or the GUI). On the first Attempt only, check the scratch Memory took:
 
 ```
 grep "learner:" ~/Desktop/Jugglebot/temp/logs/launch_${D}_feat77.log | tail -1
@@ -153,7 +153,7 @@ When the Attempt has ended, read the Hand peak from the launch's own Hand captur
 awk -F, -v t0=$T0 'NR>1&&$2>=t0{if($3=="telem"&&$5>p)p=$5;if($3=="diag"){a=($8<0?-$8:$8);if(a>q)q=a}}END{printf "peak pos %.3f rev, peak |iq| %.1f A\n",p,q}' $(ls -t ~/Desktop/Jugglebot/temp/hand_capture/*.csv|head -1)
 ```
 
-Write down: arm, start and end clock time, Throws caught, the readout line, any refusal or abort code, the Hand motor temperature. Then reload Ball Butler while the Platform holds still, and go to the next Attempt.
+Write down: arm, start and end clock time, Throws caught, the readout line, any refusal or abort code, and how warm the Hand motor is (checked the way you usually check it; these steps name no readout for it). Then reload Ball Butler while the Platform holds still, and go to the next Attempt.
 
 Expected Hand tops at this working point, and what to do about them:
 
@@ -205,5 +205,5 @@ Hold IDLE in the GUI State minimap and wait for the Stow to finish, with the E-s
   - Afterwards set `release_acc_step` true and `plant_id` back to jugglebot, hold IDLE for the Stow and take the launch down.
   - Abort on any rehearsal refusal, Hand MISSING_ESTIMATE or MAX_DEVIATION, RELEASE_SHAPE_MIXED, a repeated RELEASE_ACC_STEP refusal, or Hand motor temperature concern.
 - pass: Shape matters if the vertical launch-speed variance, continuous over step, is at most 0.5 with a 95 % interval excluding 1; lateral variance per axis reported against the same rule. Analyse each arm with tools/probes/release_settle_bag_probe.py, scatter about each block's own mean.
-- record: Coin result and block order, each Attempt's arm, times and Throw count, every refusal or abort code, the bag names, the Hand peak readout of every Attempt, the Hand motor temperature after each Attempt, the scratch Memory path (discarded).
+- record: Coin result and block order, each Attempt's arm, times and Throw count, every refusal or abort code, the bag names, the Hand peak readout of every Attempt, how warm the Hand motor is after each Attempt, the scratch Memory path (discarded).
 - minutes: 80
