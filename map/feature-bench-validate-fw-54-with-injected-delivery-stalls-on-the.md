@@ -4,7 +4,7 @@ kind: feature
 title: Bench-validate FW 54 with injected delivery stalls on the bench Hand
 status: in_progress
 created: '2026-11-29'
-updated: '2026-12-05T02:08:54Z'
+updated: '2026-12-05T03:48:00Z'
 owners: []
 priority: high
 effort: m
@@ -56,3 +56,4 @@ Everything is on the held branch `offline/stall-fw56-int` (the stall work merged
 - 2026-12-03: 2026-12-03: the stall work is merged over FW 55 on branch offline/stall-fw56-int (tip c86f26fb); it now builds FW 56, protocol 15, and the bench probe expects 56. Use that branch, not offline/stall-fw54-int. Full gate on it 2026-12-03: 12797 passed, 54 skipped, 1 xfailed; serial 18 passed. Not flashed; the bench verdict is still open, and the bench run should include a Stow.
 - 2026-12-05: Probe fixed and rehearsed against the real bridge node on branch sitting/fw56-bench-r2. Main grid capped at 160 ms, with a 200 and 240 ms stale tail flown last (owner, 2026-12-05). Still needed: reduced grid, full grid, tail.
 - 2026-12-05: Flown at the bench Sitting of 2026-12-05, verdict unresolved: no bench cell ran. FW 56 was flashed, identified and rolled back to FW 55; top stop measured 10.45 rev. The probe's arm was refused three times, because it stopped streaming inside the arm call.
+- 2026-12-05: Probe fix gated on the code line: branch offline/stall-fw56-int-r2 (b63044f0), 2026-12-05, flock /tmp/jugglebot-tests.lock ./run_tests.sh --full: 12811 passed in 1023 s, 18 serial passed. Use that branch for the code and sitting/fw56-bench-r2 (1d756dfc) for the bench build; new sheet 2026-12-05-bench-hand.
