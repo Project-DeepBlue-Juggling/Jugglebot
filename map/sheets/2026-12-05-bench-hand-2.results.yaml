@@ -1,3 +1,31 @@
+closed:
+  at: 2026-12-05 22:18
+  items:
+  - BUG-182
+confirmed:
+  at: 2026-12-05 22:18
+  changed: []
+derived:
+  12:
+    BUG-182:
+      by: sitting-debrief 2026-12-05
+      criterion: in every cell the stroke runs to its planned top after the re-arm
+        (no hold frame from an earlier armed period, Hand peak within 0.2 rev of the
+        plan); no STOP for an injected delay up to 120 ms at any phase with the plan
+        unchanged; in every cell no MAX_DEVIATION latch and no Fault, and recovery
+        by disarm and re-arm with no CLEAR_ERRORS.
+      evidence: 'temp/probes/fw54_bench_stall_bench_20261205_215648.csv and _220239.csv,
+        rebuilt independently from ~/.ros/log/2026-12-05-21-53-36-*/launch.log and
+        bag 2026-12-05_21-53-37: 68 of 68 cells re-armed; 15 arm edges released a
+        stop kept from the armed period before, 3 of them with the Hand stopped away
+        from rest, and none moved the Hand before its stroke (at arm 0.300 rev, pre-stroke
+        deviation at most 0.0105 rev); no stall STOP at any delay up to 120 ms with
+        the plan unchanged (first at 140 ms peak-up and down, 160 ms slow-top); no
+        MAX_DEVIATION latch, no Fault, no CLEAR_ERRORS. The 8 peak-up cells at 140
+        and 160 ms peaked at 7.23 rev: a designed stall STOP in that same cell, not
+        a hold from an earlier period. No hold frame on the wire is inferred from
+        Hand motion, not from a wire capture.'
+      verdict: pass
 schema: 2
 steps:
   1:

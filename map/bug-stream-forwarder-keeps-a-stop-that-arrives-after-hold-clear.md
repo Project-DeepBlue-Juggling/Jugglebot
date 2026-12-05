@@ -2,9 +2,9 @@
 id: BUG-182
 kind: bug
 title: Stream forwarder keeps a stop that arrives after hold-clear and holds the next arm at the old position
-status: in_progress
+status: complete
 created: '2026-12-05'
-updated: '2026-12-05T05:09:10Z'
+updated: '2026-12-05T11:19:02Z'
 owners: []
 priority: high
 effort: m
@@ -18,6 +18,7 @@ links:
 - logbook/2026-12-05b-sitting-debrief.md
 - feature-bench-validate-fw-54-with-injected-delivery-stalls-on-the
 - plans/active/stream-delivery-contract.md
+- logbook/2026-12-05c-sitting-debrief.md
 filed_by: claude
 ---
 
@@ -52,6 +53,22 @@ Also open from the same grid: reduced-grid cell 15 (slow-top, 100 ms, plan chang
 - record: the probe CSVs and verdict pages; the count of disarm stops that arrived after the hold-clear cutoff and what each next cell did; the first stall STOP delay per phase from the firmware STOP_EVENT lines; whether the slow-top 100 ms plan-change cell took a hold.
 - minutes: 60
 
+## Sitting result (2026-12-05 22:18)
+
+- verdict: pass
+- notes (split into bullets):
+  - At about 21:59 there were a few moves (only seemingly ever other one, while this was happening) that had a pretty strong jerk action right near the top of the stroke. Then at 20:01:48, every other moved would shake a bit on its way down, most aggressively (audibly) at around 2/3 of the way down.
+  - Ended with: FW 56 bench stall verdict (bench, 48 of 48 planned cells): PASS PASS every one of the 48 planned cells ran OK and its stroke ran (no ABORT, HIJACK,
+  - NO-STALL or missing cell) PASS no stall STOP for D <= 120 ms at any phase with the plan unchanged PASS no MAX_DEVIATION latch and no Fault in ANY cell PASS recovery by disarm and re-arm alone (no CLEAR_ERRORS) in every cell INFO disarm-edge STOPs (non-RESUME, entry after the disarm request: the firmware's lane cover expiring at rest;
+  - never counted as a stall STOP): 96 event(s) in 48 of 48 cell(s) INFO RESUME events seen at an arm (entry before the arm request: the previous period's): 96 INFO arm edges that released a hold/stop/pending group (fwd_hold_arm_releases): 10 of 48 cell(s) INFO forwarder holds with NO stall STOP event (a predicted hold; its stroke stops short,
+  - so the peak check is waived): none INFO Hand group refusal latch (resume refused after a STOP, cleared by disarm/re-arm; NOT a MAX_DEVIATION latch, not a criterion): 4 cell(s): peak-up/D140/nochg; peak-up/D140/chg; down/D140/nochg; down/D140/chg INFO stall STOPs: 13; took a hold: 12; no hold: slow-top/D160/nochg (event->hold max 9.7 ms; on the bench only the forwarder-LIFETIME max,
+  - which also covers disarm-edge holds: an upper bound, not a criterion) INFO stall STOP entry relative to the /fwd_fault_delay call (ms): min 127 max 172 (n=13) first stall STOP delay D (ms) per phase / plan change [BUG-182 pass: none at D <= 120 with the plan unchanged;
+  - the other cells are data]: peak-up nochg 140 peak-up chg 140 slow-top nochg 160 slow-top chg 100 down nochg 140 down chg 140 max_dev_value 0.0000 rev (bench: FROZEN at a MAX_DEVIATION latch crossing, 0 = none crossed; not a per-cell peak,
+  - not comparable with the twin's deviation) -> /home/jetson/Desktop/Jugglebot/temp/probes/fw54_bench_stall_bench_20261205_220239.csv probe exit 0 (sheet 2026-12-05-bench-hand-2, step 12) [derived: temp/probes/fw54_bench_stall_bench_20261205_215648.csv and _220239.csv, rebuilt independently from ~/.ros/log/2026-12-05-21-53-36-*/launch.log and bag 2026-12-05_21-53-37: 68 of 68 cells re-armed;
+  - 15 arm edges released a stop kept from the armed period before, 3 of them with the Hand stopped away from rest, and none moved the Hand before its stroke (at arm 0.300 rev, pre-stroke deviation at most 0.0105 rev); no stall STOP at any delay up to 120 ms with the plan unchanged (first at 140 ms peak-up and down, 160 ms slow-top); no MAX_DEVIATION latch, no Fault, no CLEAR_ERRORS.
+  - The 8 peak-up cells at 140 and 160 ms peaked at 7.23 rev: a designed stall STOP in that same cell, not a hold from an earlier period. No hold frame on the wire is inferred from Hand motion, not from a wire capture.]
+
 ## Progress
 
 - 2026-12-05: Fix under way on offline/stall-fw56-int-r2 (owner, 2026-12-05: release at the arm edge); a test built from the bench timings pins it. Needs the bench re-fly in its Sitting section before the stall work may fly on the robot.
+- 2026-12-05: Passed at the bench Sitting of 2026-12-05 (evening): 15 arm edges released a stop kept from the armed period before, 3 with the Hand away from rest, none moved the Hand; 68 of 68 cells re-armed. The fix (9dc27219) lives on offline/stall-fw56-int-r2 and lands with the stall work.

@@ -45,12 +45,6 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | --- | ---: | --- | --- | --- |
 | BUG-19 Hand ODrive state can silently diverge from what the can-bridge commanded | 30 | bridge-cycled | - | - |
 
-## Bench hand  (1 Item, 60 min)
-
-| Item | Minutes | Setup | Branch | On a sheet |
-| --- | ---: | --- | --- | --- |
-| BUG-182 Stream forwarder keeps a stop that arrives after hold-clear and holds the next arm at the old position | 60 | armed, bridge-cycled | - | 2026-12-05-bench-hand-2 |
-
 ## Needs a Sitting section
 
 - BUG-125 [Robot] Hand drive MISSING_ESTIMATE at rest lost exactly five turns, ten minutes after a SPINOUT top-stop impact: no ## Sitting section
