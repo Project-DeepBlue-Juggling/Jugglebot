@@ -6,7 +6,7 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (29 Items, 932 min)
+## Robot  (29 Items, 862 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
@@ -34,7 +34,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | FEAT-49 Arm a power capture with the fault trigger on the robot Hand to catch a BUG-57 fault | 60 | armed | - | - |
 | FEAT-50 Live warning when a marker dwells under the Hand | 10 | armed | - | - |
 | FEAT-74 A Cup solver in the tilted frame, so a human Throw can be Caught with the Platform tilted toward the thrower | 30 | level, armed | - | 2026-12-04-robot |
-| FEAT-77 Release shape A/B: does the stepped release change Columns launch scatter | 150 | level, armed, bb-fed | - | - |
+| FEAT-77 Release shape A/B: does the stepped release change Columns launch scatter | 80 | level, armed, bb-fed | - | - |
 | IDEA-12 JP-11 Rotating columns: the pair turns a few degrees every Beat | 60 | level, armed, bb-fed | - | - |
 | IDEA-16 JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them | 40 | level, armed | - | 2026-12-04-robot |
 | IDEA-27 Measure the Platform ring at Dwell 0.40 with the IMU | 15 | level, armed, bb-fed | - | 2026-12-04-robot |
