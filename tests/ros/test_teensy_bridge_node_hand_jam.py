@@ -544,3 +544,61 @@ def test_invalid_parameter_is_an_error_and_falls_back_to_the_defaults():
         assert _link_kv(node)['hand_jam'] == 'IDLE'
     finally:
         _teardown(teensy, client, node)
+
+
+def _move_req(target):
+    from jugglebot_interfaces.srv import SetFloat
+    req = SetFloat.Request()
+    req.data = float(target)
+    return req, SetFloat.Response()
+
+
+def test_hand_move_to_waits_for_the_wire_to_read_disarmed_before_sending():
+    """BUG-180: a disarm is only STAGED until the next 10 Hz heartbeat, and the
+    firmware rejects HAND_MOVE_TO while its Setpoint output is active. The
+    service must not send while the T2J heartbeat still reads armed: here the
+    wire flips to disarmed 0.25 s after the call, and the move goes out only
+    after that flip."""
+    teensy, client, node = _build_paired_node()
+    try:
+        node._mpc_active = False                 # host side already disarmed
+        _hb(node, armed=True)                    # ... the wire not yet
+        flipped = threading.Event()
+
+        def flip():
+            time.sleep(0.25)
+            _hb(node, armed=False)
+            flipped.set()
+        sent = []
+
+        def arrived(t, vel_rps, timeout_s):
+            sent.append((t, flipped.is_set()))
+            return _blob(rpc_args.HAND_MOVE_ARRIVED, t, t)
+        node._rpc.hand_move_to = arrived
+        th = threading.Thread(target=flip, daemon=True)
+        th.start()
+        res = node._svc_hand_move_to(*_move_req(1.5))
+        th.join(timeout=2.0)
+        assert res.success is True, res.message
+        assert sent == [(1.5, True)]
+    finally:
+        _teardown(teensy, client, node)
+
+
+def test_hand_move_to_refuses_and_sends_nothing_when_the_wire_stays_armed():
+    """BUG-180: no confirmation of the disarm within the bound -> refuse, send
+    nothing (never a blind send the firmware would reject, never a retry)."""
+    teensy, client, node = _build_paired_node()
+    try:
+        node._mpc_active = False
+        _hb(node, armed=True)
+        sent = []
+        node._rpc.hand_move_to = lambda *a, **k: sent.append(a) or _blob(
+            rpc_args.HAND_MOVE_ARRIVED, 0.0, 0.0)
+        t0 = time.monotonic()
+        res = node._svc_hand_move_to(*_move_req(1.5))
+        assert res.success is False and 'ARMED' in res.message
+        assert sent == []
+        assert time.monotonic() - t0 >= 0.9    # the 1 s bound, not an instant refusal
+    finally:
+        _teardown(teensy, client, node)

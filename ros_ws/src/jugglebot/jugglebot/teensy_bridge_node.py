@@ -11047,8 +11047,9 @@ class TeensyBridgeNode(Node):
         """``/hand_move_to`` (SetFloat: ``data`` = target rev): the bench
         handle on the FW 26 HAND_MOVE_TO move, blocking until the move ends.
         Refused while the wire is armed (a stream owns the hand), while a jam
-        is held or a jam recovery is running (its worker owns the hand), or
-        for a non-finite target; the firmware repeats the arm/latch refusals
+        is held or a jam recovery is running (its worker owns the hand), for a
+        non-finite target, or when the firmware has not confirmed a staged
+        disarm within 1 s (BUG-180); the firmware repeats the arm/latch refusals
         and bounds the target itself. Nothing here changes the current limit."""
         target = float(req.data)
         if not math.isfinite(target):
@@ -11060,6 +11061,16 @@ class TeensyBridgeNode(Node):
         if self._hand_jam_hold or self._hand_jam_busy:
             res.success, res.message = (
                 False, 'refused: a hand-jam recovery holds the hand (/recover resumes it)')
+            return res
+        # BUG-180: a disarm is only STAGED until the next 10 Hz heartbeat, and
+        # the firmware rejects HAND_MOVE_TO while its Setpoint output is still
+        # active, so a move sent within ~100 ms of a disarm came back
+        # ERR_REJECTED. Wait (bounded, as the arm path does) for the wire to
+        # read disarmed; on a timeout refuse rather than send, and never retry.
+        if not self._wait_wire_disarmed(1.0):
+            res.success, res.message = (
+                False, 'refused: the wire still reads ARMED 1 s after the disarm '
+                       '(T2J bit3 set); nothing was sent, retry /hand_move_to')
             return res
         vel = float(self.get_parameter('hand_jam.bench_vel_rps').value)
         ok, status, msg = self.teensy_hand_move_to(target, vel_rps=vel)
