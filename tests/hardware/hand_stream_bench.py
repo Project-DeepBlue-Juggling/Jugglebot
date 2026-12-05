@@ -1257,7 +1257,9 @@ def _run_stroke_cut(args, client, pump, sched_cmd, w, drain_cd, plan, start):
                     "" if hb is None else int(hb.lead_clamp_mask),
                     "", "" if dlive is None else int(dlive.axis_state),
                     "" if tm_snap is None else f"{enc_age:.6f}",
-                    f"{ref:.5f}" if kind == 'cut' else ""])
+                    f"{ref:.5f}" if kind == 'cut' else "",
+                    "" if dlive is None else f"{float(dlive.iq_measured):.4f}",
+                    "" if dlive is None else f"{float(dlive.iq_setpoint):.4f}"])
         drain_cd()
         return None
 
@@ -1573,7 +1575,34 @@ def main():
                     help="send CLEAR_ERRORS (all axes) and exit — the recovery verb "
                          "after a latched guard E-STOP (no stream, no arm)")
     ap.add_argument("--csv", default=None, help="per-tick CSV (default: auto under temp/logs/)")
+    ap.add_argument("--validate-only", action="store_true",
+                    help="stroke_cut: build the plan from --assume-start and the "
+                         "stage flags, print the plan lines (or EVERY refusal) and "
+                         "exit 0 (plans) or 2 (refused) BEFORE any link, socket, "
+                         "bridge or time-sync wait. Nothing is commanded")
+    ap.add_argument("--assume-start", type=float, default=None, metavar="REV",
+                    help="--validate-only: the Hand start position (rev) to plan from")
     args = ap.parse_args()
+    if args.validate_only:
+        if args.stage != "stroke_cut":
+            ap.error("--validate-only only applies to --stage stroke_cut")
+        if args.assume_start is None:
+            ap.error("--validate-only needs --assume-start REV")
+        args.stroke_peak_vel, args.cut_at_vel = SC.stroke_cut_defaults(
+            args.cut_mode, args.stroke_peak_vel, args.cut_at_vel)
+        try:
+            vplan = SC.plan_from_args(args, args.assume_start)
+        except SC.StrokeCutRefusal as e:
+            print(f"REFUSED: stroke_cut from the assumed start "
+                  f"{args.assume_start:+.4f} rev (validate-only; nothing was "
+                  f"commanded):")
+            for r in e.reasons:
+                print(f"  • {r}")
+            return 2
+        for ln in SC.plan_lines(vplan, args.assume_start):
+            print(ln)
+        print("validate-only: the plan is accepted (nothing was commanded).")
+        return 0
     if args.trip_guard:
         if args.stage != "gap":
             ap.error("--trip-guard only applies to --stage gap")
@@ -1617,12 +1646,8 @@ def main():
                      f"triangle starts up to {TRI_HANDBACK_MAX_S:g} s after "
                      f"the arm)")
     if args.stage == "stroke_cut":
-        if args.stroke_peak_vel is None:
-            args.stroke_peak_vel = (SC.SLOW_PEAK_DEFAULT if args.cut_mode == "slow"
-                                    else 70.0)
-        if args.cut_at_vel is None:
-            args.cut_at_vel = (0.9 * args.stroke_peak_vel if args.cut_mode == "slow"
-                               else 55.0)
+        args.stroke_peak_vel, args.cut_at_vel = SC.stroke_cut_defaults(
+            args.cut_mode, args.stroke_peak_vel, args.cut_at_vel)
         # Any positive count (2026-11-20). The old [1, 10] bound carried no
         # recorded reason (0516f9d4); the stage now stops by itself at the first
         # non-PASS brake, fault or sched_refused instead (_run_stroke_cut).
@@ -1872,10 +1897,7 @@ def main():
             if pre_start is None:
                 pre_start = start
             try:
-                pre_plan = SC.plan_stroke_cut(pre_start, args.stroke_top,
-                                              args.cut_mode, args.stroke_peak_vel,
-                                              args.cut_at_vel, args.stroke_accel,
-                                              sc_limit)
+                pre_plan = SC.plan_from_args(args, pre_start)
             except SC.StrokeCutRefusal as e:
                 print(f"ABORT: stroke_cut refused from the baseline "
                       f"{pre_start:+.4f} rev (before the hand bring-up; "
@@ -2008,9 +2030,7 @@ def main():
                 print(tri_cut_plan_line(tri_cut))
         elif args.stage == "stroke_cut":
             try:
-                sc_plan = SC.plan_stroke_cut(start, args.stroke_top, args.cut_mode,
-                                             args.stroke_peak_vel, args.cut_at_vel,
-                                             args.stroke_accel, sc_limit)
+                sc_plan = SC.plan_from_args(args, start)
             except SC.StrokeCutRefusal as e:
                 print(f"ABORT: stroke_cut refused from the post-bring-up position "
                       f"{start:+.4f} rev (the hand is ENERGISED and holding there):")
@@ -2152,7 +2172,7 @@ def main():
         # 2026-09-04.
         w.writerow(["t", "cmd_rev", "enc_rev", "vel_rps", "echo_rev",
                     "fault", "lead_mask", "recon_mm", "axis_state", "enc_age",
-                    "pred_rev"])
+                    "pred_rev", "iq_measured", "iq_setpoint"])
         # CacheDiag companion CSV — the T-H1 drop-episode instrument (1 Hz
         # windowed enc_frames deficits, the headroom runbook row-21 recipe).
         cd_path = csv_path[:-4] + "_cachediag.csv" if csv_path.endswith(".csv") \
@@ -2557,7 +2577,15 @@ def main():
                         "" if tm_snap is None else f"{enc_age:.6f}",
                         # pred_rev — the modelled firmware target, populated on
                         # moving_gap's withheld ticks only (empty elsewhere).
-                        "" if mg_pred is None else f"{mg_pred:.5f}"])
+                        "" if mg_pred is None else f"{mg_pred:.5f}",
+                        # iq_measured / iq_setpoint (A): the cached axis-6
+                        # DIAGNOSTIC's q-axis current, APPENDED last (BUG-41).
+                        # A cached telemetry sample taken as-is, never
+                        # interpolated: new roughly every 9-10 ms, so a 25 ms
+                        # row repeats or skips samples. FROZEN outside closed
+                        # loop (axis_state 8). Empty until one has arrived.
+                        "" if dlive is None else f"{float(dlive.iq_measured):.4f}",
+                        "" if dlive is None else f"{float(dlive.iq_setpoint):.4f}"])
             _drain_cd()                     # 1 Hz CacheDiag rows → companion CSV
 
             next_t += period

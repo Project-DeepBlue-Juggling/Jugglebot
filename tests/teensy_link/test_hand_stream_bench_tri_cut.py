@@ -114,7 +114,8 @@ def _install_fakes(monkeypatch, events, start_rev, kbi_after_armed_sends=None,
                 fw_version=rpc_args.EXPECTED_BRIDGE_FW_VERSION),
             'diag': {B.HAND: types.SimpleNamespace(
                 axis_id=B.HAND, axis_state=B.CLOSED_LOOP, active_errors=0,
-                temp_motor=0.0, temp_fet=0.0)},
+                temp_motor=0.0, temp_fet=0.0,
+                iq_measured=1.5, iq_setpoint=1.25)},
             'cd_prev': None, 'cd_rows': [], 'rec': None})
     return state
 
