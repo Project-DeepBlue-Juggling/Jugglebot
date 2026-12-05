@@ -33,7 +33,7 @@ with this framing, that is load-bearing signal, say so.
 
 | # | Row | Command | Pass |
 |---|---|---|---|
-| R1 | The whole procedure on the twin | `source ~/Desktop/PDJ_venv/venv/bin/activate && python tools/probes/fw54_bench_stall.py --dry-run --top-stop 6.0` | Wire check `-> ok`; table written to `temp/probes/fw54_bench_stall_dryrun_*.csv/.txt`. **Read the printed first-STOP table: it is the prediction for THIS stroke** (twin, 7/4, hold on): first unchanged STOP 138-144 ms, changed 122 ms, worst deviation ~0.16 rev, no latch. Criterion 2 (no STOP to 140 ms unchanged) fails by 2 ms at peak-up in the twin; rule below. |
+| R1 | The whole procedure on the twin | `source ~/Desktop/PDJ_venv/venv/bin/activate && python tools/probes/fw54_bench_stall.py --dry-run --top-stop 6.0` | Wire check `-> ok`; table written to `temp/probes/fw54_bench_stall_dryrun_*.csv/.txt`. **Read the printed first-STOP table: it is the prediction for THIS stroke** (twin, 7/4, hold on): first unchanged STOP 138-144 ms, changed 140 ms on the 30-160 ms grid (the T = 6.0 dry-run of 2026-12-05), worst deviation ~0.16 rev, no latch. At the bench's measured T = 10.45 the twin also fails down/D140 and shows Hand group refusal latches (an INFO line, not a MAX_DEVIATION latch): regenerate the prediction at your T. Criterion 2 (no STOP to 140 ms unchanged) fails by 2 ms at peak-up in the twin; rule below. |
 | R2 | The gating tests | `pytest tests/ros/test_teensy_bridge_node_fault_injection.py tests/motion/test_fw54_bench_stall_probe.py tests/teensy_link/test_stream_forwarder.py tests/teensy_link/test_stream_forwarder_hold.py -q` | All pass. |
 | R3 | Injection REFUSED without the marker | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true stream_forwarder_fault_injection:=true` | The bridge node exits at startup with `stream_forwarder_fault_injection='true' REFUSED`. |
 | R4 | Injection off by default | `ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true` then `ros2 service list \| grep fwd_fault` | No `/fwd_fault_delay`; `/link_status` `fwd_fault_injection: 0`. |
@@ -69,12 +69,18 @@ BENCH ONLY: with that argument nothing on the host plans or streams.
 |---|---|---|---|
 | 6 | Park at the stroke start | `ros2 service call /hand_move_to jugglebot_interfaces/srv/SetFloat "{data: 0.3}"` | Hand reads 0.30 +- 0.02 rev, disarmed. |
 | 7 | Validate-only, powered | `python tools/probes/fw54_bench_stall.py --validate-only --top-stop T` | As R5. |
-| 8 | Reduced grid first (24 cells) | `python tools/probes/fw54_bench_stall.py --top-stop T --grid reduced \| tee temp/logs/fw54_b1_reduced.txt` | Exit 0; no abort. |
-| 9 | Full grid (60 cells: 3 phases x 10 delays x plan change no/yes) | `python tools/probes/fw54_bench_stall.py --top-stop T \| tee temp/logs/fw54_b1_full.txt` | Exit 0, or only the criterion-2 cell the R1 table predicted. |
+| 8 | Reduced grid first (20 cells, D <= 160 ms) | `python tools/probes/fw54_bench_stall.py --top-stop T --grid reduced \| tee temp/logs/fw54_b1_reduced.txt` | Exit 0; no abort. |
+| 9 | Full grid (48 cells: 3 phases x 8 delays 30-160 ms x plan change no/yes) | `python tools/probes/fw54_bench_stall.py --top-stop T \| tee temp/logs/fw54_b1_full.txt` | Exit 0, or only the criterion-2 cell the R1 table predicted. |
+| 10 | Stale tail, LAST and only on request (2 cells: peak-up D = 200 then 240, no plan change) | `python tools/probes/fw54_bench_stall.py --top-stop T --grid stale-tail \| tee temp/logs/fw54_b1_tail.txt` | EXPECTS the firmware SETPOINT_STALE E-stop (250 ms; wire gap about D + 65 ms). The probe records it as `STALE-EXPECTED`, disarms, never clears errors or moves the Hand, and stops after the first faulted cell, printing the operator's steps (clear errors, re-home on any drive error, park at 0.3, then `--tail-cell N`). Any other fault is an abort. |
 
-Pass criteria (the verdict page checks all): no STOP for D <= 66 ms at any phase; no STOP for D <= 140 ms
-with no plan change; in EVERY cell no MAX_DEVIATION latch and no FAULT; the hold starts within one frame
-period (25 ms) of every STOP_EVENT; recovery by disarm and re-arm alone, never CLEAR_ERRORS.
+Pass criteria (the verdict page checks all): every planned cell ran OK (an ABORT, a NO-STALL cell whose
+`/fwd_fault_delay` was refused or not counted, or a Ctrl-C makes the verdict FAIL); no STOP for D <= 66 ms
+at any phase; no STOP for D <= 140 ms with no plan change; in EVERY main-grid cell no MAX_DEVIATION latch
+and no FAULT (stale-tail cells have their own verdict); the hold starts within one frame period (25 ms) of
+every STOP_EVENT (on the bench an upper bound: `/link_status` has only the forwarder-lifetime max);
+recovery by disarm and re-arm alone, never CLEAR_ERRORS. The CSV's `latch_dev_rev` is the firmware's
+`max_dev_value`, frozen at a MAX_DEVIATION latch crossing (0 = none), not comparable with the twin's
+per-cell `dev_max_rev`.
 
 Phase accuracy: the stall starts at the first frame read after the service round trip, so expect
 +-25..50 ms of phase jitter; the CSV `stop_stroke_t` is the phase the STOP actually fell in.
