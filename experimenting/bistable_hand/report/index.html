@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bistable petal hand</title>
+<style>
+:root {
+  --bg: #fbfaf8; --surface: #ffffff; --ink: #191919; --muted: #666666; --rule: #e4e1dc;
+  --accent: #f47230; --blue: #257de0; --aqua: #00997a; --plate: #ffffff; --chip: #f2efea;
+  --good: #0a7d5a; --warn: #a45a00;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #151515; --surface: #1d1d1d; --ink: #ececec; --muted: #a3a3a3; --rule: #333333;
+    --accent: #ff8a4f; --blue: #6aa9f0; --aqua: #3fd0ad; --plate: #ffffff; --chip: #262626;
+    --good: #4fd0a5; --warn: #f0b055; }
+}
+:root[data-theme="light"] { --bg: #fbfaf8; --surface: #ffffff; --ink: #191919; --muted: #666666; --rule: #e4e1dc;
+  --accent: #f47230; --blue: #257de0; --aqua: #00997a; --plate: #ffffff; --chip: #f2efea; --good: #0a7d5a; --warn: #a45a00; }
+:root[data-theme="dark"] { --bg: #151515; --surface: #1d1d1d; --ink: #ececec; --muted: #a3a3a3; --rule: #333333;
+  --accent: #ff8a4f; --blue: #6aa9f0; --aqua: #3fd0ad; --plate: #ffffff; --chip: #262626; --good: #4fd0a5; --warn: #f0b055; }
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body { margin: 0; color: var(--ink); font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased; }
+main { max-width: 1040px; margin: 0 auto; padding: 56px 24px 96px; }
+.prose { max-width: 720px; }
+h1 { font-size: 40px; line-height: 1.1; letter-spacing: -0.02em; margin: 0 0 12px; }
+h2 { font-size: 24px; line-height: 1.25; letter-spacing: -0.01em; margin: 64px 0 12px; }
+h3 { font-size: 17px; margin: 28px 0 6px; }
+p { margin: 0 0 14px; }
+.kicker { color: var(--muted); font-size: 14px; letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 14px; }
+.lede { font-size: 19px; line-height: 1.55; }
+.muted { color: var(--muted); }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 32px 0 8px; }
+.tile { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 16px 16px 14px; }
+.tile b { display: block; font-size: 28px; line-height: 1.15; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.tile b small { font-size: 15px; font-weight: 500; color: var(--muted); }
+.tile span { display: block; font-size: 13.5px; color: var(--muted); margin-top: 6px; line-height: 1.4; }
+figure { margin: 24px 0 28px; }
+.plate { background: var(--plate); border: 1px solid var(--rule); border-radius: 10px; padding: 10px; overflow-x: auto; }
+.plate img { display: block; width: 100%; min-width: 760px; height: auto; }
+.plate.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0; }
+.plate.pair img { min-width: 0; }
+.plate.pair div { text-align: center; color: #666; font-size: 13px; padding-bottom: 6px; }
+figcaption { color: var(--muted); font-size: 14px; line-height: 1.5; margin-top: 10px; max-width: 760px; }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; margin: 14px 0 6px; }
+.scroll { overflow-x: auto; }
+th, td { text-align: left; padding: 8px 14px 8px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; font-size: 13px; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+ul { padding-left: 20px; margin: 0 0 14px; }
+li { margin-bottom: 7px; }
+code { font: 13.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--chip); padding: 1px 5px; border-radius: 4px; }
+.callout { border-left: 3px solid var(--accent); padding: 4px 0 4px 16px; margin: 20px 0; max-width: 720px; }
+.steps { counter-reset: s; list-style: none; padding: 0; max-width: 720px; }
+.steps li { counter-increment: s; padding-left: 38px; position: relative; margin-bottom: 14px; }
+.steps li::before { content: counter(s); position: absolute; left: 0; top: 1px; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--chip); color: var(--ink); font-size: 13px; font-weight: 600; text-align: center; line-height: 24px; }
+.ok { color: var(--good); font-weight: 600; } .no { color: var(--warn); font-weight: 600; }
+@media (max-width: 760px) { .tiles { grid-template-columns: repeat(2, 1fr); } h1 { font-size: 32px; } main { padding-top: 36px; } }
+</style>
+</head>
+<body>
+<main>
+
+<div class="prose">
+  <div class="kicker">Jugglebot hand · design study · simulation and CAD only</div>
+  <h1>Bistable petal hand</h1>
+  <p class="lede">The idea works in simulation. Three sprung petals stand open as a funnel, the landing ball trips them shut around itself under its own weight, and at release they swing clear, usually without touching the ball at all. Nothing has been printed yet, so treat the numbers as a ranking of options, not a forecast.</p>
+</div>
+
+<div class="tiles">
+  <div class="tile"><b>42.5 → 59 <small>mm</small></b><span>capture radius: cup rim today versus open flap tips</span></div>
+  <div class="tile"><b>73 → 96 <small>%</small></b><span>simulated catch rate over the measured landing scatter</span></div>
+  <div class="tile"><b>17 <small>mN</small></b><span>push that reopens all three petals, 2.5% of the ball's weight; adjustable down to 5</span></div>
+  <div class="tile"><b>0 <small>mm/s</small></b><span>change in release speed when the hand brakes at 4 g or more after release</span></div>
+</div>
+
+<div class="prose">
+  <h2>What I changed from your sketch</h2>
+  <p>Your two requirements pull against each other. A symmetric bistable hinge that snaps firmly shut also needs a firm shove to reopen, and that shove would come out of the throw. So the hinge here is deliberately lopsided.</p>
+  <ul>
+    <li><b>Open is the strong state.</b> About 3 mN·m holds each flap on its stop, enough that the empty hand can be driven at its full 15 g without a flap moving.</li>
+    <li><b>Closed is barely a state.</b> The petal rests only 4° past dead centre, so the latch is about a fifth as strong as the open hold and stores 30 times less energy. A grub screw sets that angle.</li>
+    <li><b>Gravity does the real holding.</b> When closed, each petal's centre of mass sits inboard of its pivot, so its own weight keeps it shut. At release the hand is in free fall, that weight vanishes, and only the 17 mN spring latch is left.</li>
+    <li><b>The ball does not rest on the petals.</b> It sits on the same 55° cone ring as today. The flaps close to 0.4 mm clear of the ball, so the known position you asked for is set by the cone, not by a sprung part.</li>
+  </ul>
+</div>
+
+<h2>The mechanism</h2>
+<figure>
+  <div class="plate pair">
+    <div><img src="fig/hlr_open.svg" alt="Hand with three petals open, forming a funnel above the cup">Open, hand empty</div>
+    <div><img src="fig/hlr_closed.svg" alt="Hand with three petals closed around the ball">Closed, ball seated</div>
+  </div>
+  <figcaption>The CAD model in both states. Each petal is one rigid printed rocker: a flap above the hinge and a trigger paddle that reaches under the ball through a slot in the cup.</figcaption>
+</figure>
+
+<figure>
+  <div class="plate"><img src="fig/sections.png" alt="Six cross-sections of one petal, closed and open, through the paddle, the hinge strap and the O-ring toggle"></div>
+  <figcaption>True cross-sections of the CAD at three depths. Left: the rocker and its paddle. Middle: the TPU strap that acts as the pivot. Right: the O-ring that makes it bistable. Its line of action swings from one side of the pivot to the other over 31° of travel.</figcaption>
+</figure>
+
+<div class="prose">
+  <p>The flap's inner face lies on the tangent from the pivot to the ball. That one choice does two jobs. Any contact force from the ball acts at right angles to the flap, so friction and the reflective tape cannot change the torque needed to open it. And the flap only has to swing 31° to go from a 70° funnel wall to leaning 11° in over the ball.</p>
+  <p>The paddle ends in a 6 mm steel dowel. It gives a hard, wear-proof contact under the ball, and its mass balances the flap so that the rocker's centre of mass is directly above the pivot when open. Vertical acceleration then produces no torque on an open petal, which is why the empty hand can move violently without the flaps flapping.</p>
+</div>
+
+<h2>Why the hinge is lopsided</h2>
+<figure>
+  <div class="plate"><img src="fig/torque.png" alt="Hinge torque, stored energy and trigger force curves"></div>
+  <figcaption>Left: spring torque across the stroke. Middle: the energy landscape has a deep well at open and a shallow one at closed. Right: the downward push the ball must supply to keep the petals closing peaks at 41% of its weight, so a ball lowered in gently still latches all three.</figcaption>
+</figure>
+
+<h2>Catching</h2>
+<figure>
+  <div class="plate"><img src="fig/catch_seq.png" alt="Simulation frames of a ball landing 35 mm off centre, with petals and with the bare cup"></div>
+  <figcaption>The same throw into both hands: 35 mm off centre at 2.4 m/s with some sideways drift. The petals funnel it in and latch after about half a second. The bare cup deflects it off the rim.</figcaption>
+</figure>
+
+<figure>
+  <div class="plate"><img src="fig/catch_mc.png" alt="Catch success versus landing offset for four hand variants at two restitution values"></div>
+  <figcaption>24 randomised catches at each offset (closing speed 1.5 to 2.7 m/s, skid up to 0.3 m/s). A catch counts only if the ball is seated and the petals are shut within 1.2 s. The grey hump is the landing scatter from your logbook (mean 23 mm, p95 45 mm), used to weight the bars.</figcaption>
+</figure>
+
+<div class="prose">
+  <div class="scroll"><table>
+    <tr><th>Hand</th><th class="n">Catch rate, e = 0.5</th><th class="n">e = 0.3</th><th class="n">Median settle at 25–40 mm</th></tr>
+    <tr><td>Bare cup (today)</td><td class="n">73%</td><td class="n">82%</td><td class="n">270–610 ms</td></tr>
+    <tr><td>Same flaps, fixed open</td><td class="n">89%</td><td class="n">85%</td><td class="n">400–690 ms</td></tr>
+    <tr><td><b>3 bistable petals</b></td><td class="n"><b>96%</b></td><td class="n"><b>98%</b></td><td class="n">225–330 ms</td></tr>
+    <tr><td>4 bistable petals</td><td class="n">98%</td><td class="n">98%</td><td class="n">165–230 ms</td></tr>
+  </table></div>
+  <p>The fixed-funnel row is the important comparison, because a plain funnel is the cheap alternative. It catches more than the bare cup, but the ball rattles around the wide mouth and often has not settled in time. The closing petals shrink the space as the ball descends, which is worth another 7 to 13 points and roughly halves the settle time.</p>
+  <p>I recommend three petals. Four scores slightly higher, but the simulation lets neighbouring flaps overlap; real ones would need to be about 52 mm wide instead of 60, which gives some of that back. A sprung "breakaway" paddle I also tried scored the same as the rigid one and settled slower, so the rocker stays one piece.</p>
+  <div class="callout">The absolute rates are pessimistic. The simulated bare cup catches fewer 20–40 mm landings than your real one does (your log shows 91%), so the contact model is harsher than reality. The ordering of the variants is what to trust.</div>
+</div>
+
+<h2>Releasing</h2>
+<figure>
+  <div class="plate"><img src="fig/release.png" alt="Petal opening after release, release speed change versus braking, and effect of latch depth"></div>
+  <figcaption>Left: petal angle after release for a hard and a gentle brake. Middle: change in ball speed relative to the bare cup across braking levels and jerk limits. Right: the same for four settings of the closed-stop screw.</figcaption>
+</figure>
+
+<div class="prose">
+  <p>There are two ways the petals open, and which one you get depends on how the hand decelerates after release.</p>
+  <ul>
+    <li><b>Hard brake: the ball is never touched.</b> The petals' own inertia tips them over centre as the hand drops away, and they are clear before the ball reaches them. With the latch at 4°, this happens when the hand brakes at 4 g or more with jerk of at least 6 km/s³ (5 g at 3 km/s³). The release speed is then identical to the bare cup to within 0.03 mm/s, and a ±15% mismatch between petals changes nothing measurable.</li>
+    <li><b>Gentle brake: the ball nudges them open.</b> The ball loses 12 to 16 mm/s (20 mm/s at 1.2 g). On a 4.4 m/s throw that is 0.3%, about 6 mm of height on a 1 m throw. It repeats to about ±3 mm/s with mismatched petals. Peak contact force is 0.5 to 1.6 N.</li>
+  </ul>
+  <p>Backing the screw out to 2° past centre halves the latch (9 mN) and moves the no-touch threshold down to 3 g. At 1° it is nearly no-touch everywhere, but the latch is then within the tolerance of a printed stop. Sideways velocity at release stays within about 1 mm/s of the bare cup in every case.</p>
+  <p>An earlier geometry with a lower pivot and a 57° stroke gave the ball a kick of up to +140 mm/s as the paddles sprang back. Moving the pivot outboard and shortening the stroke removed that entirely, which is why the flaps are tall and nearly upright.</p>
+
+  <h2>What it does not do</h2>
+  <ul>
+    <li><b>It is a detent, not a clamp.</b> With the hand at rest the ball rolls out under a sideways acceleration above about 1.4 g, exactly as it does from the bare cone. A lighter touch to release and a firmer grip are the same knob turned opposite ways.</li>
+    <li><b>The latch does not hold a hard rebound.</b> If the ball bounces off the seat, the petals reopen and the funnel catches it again. This is where the settle time at large offsets comes from. A lossy seat liner would help both hands.</li>
+    <li><b>A slow, gentle stop after release always touches the ball.</b> At a jerk limit of 1.5 km/s³ the petals never get ahead of it.</li>
+  </ul>
+
+  <h2>Build</h2>
+  <div class="scroll"><table>
+    <tr><th>Qty</th><th>Part</th><th>Material</th><th>Notes</th></tr>
+    <tr><td>1</td><td>Cup with hinge lands, ears and stops</td><td>ASA</td><td>37.9 g. Cone cut down to a 38 mm rim so the flaps stand on it. Switch port kept.</td></tr>
+    <tr><td>3</td><td>Petal rocker</td><td>ASA</td><td>6.8 g each, 1.6 mm flap with edge ribs, 53 mm long</td></tr>
+    <tr><td>6</td><td>Hinge strap</td><td>TPU 95A</td><td>0.5 mm web, 5 mm free length, beaded ends. 2.7% bending strain, relaxed when closed.</td></tr>
+    <tr><td>6</td><td>O-ring 12.5 × 1.0</td><td>Silicone 70A</td><td>Two per petal, about 1 N each when open, 15% stretch</td></tr>
+    <tr><td>3</td><td>Dowel pin 6 × 6</td><td>Steel</td><td>Paddle nub and counterweight, 1.3 g</td></tr>
+    <tr><td>3</td><td>M3 grub screw</td><td>Steel</td><td>Closed stop. ¾ turn is about 1° of latch depth.</td></tr>
+  </table></div>
+  <p>The whole hand comes to about 63 g. If the new cup body weighs what the current one does, that adds roughly 26 g, or 9%, to the 281 g moving mass. The three parts do not interfere anywhere in the stroke in CAD. The mount boss is a placeholder; the real interface needs copying from your Onshape master.</p>
+
+  <h3>Bench tuning, in order</h3>
+  <ol class="steps">
+    <li><b>Balance.</b> Without O-rings, the rocker should hang at its open angle. Trim with pin length.</li>
+    <li><b>Open hold.</b> Fit the O-rings. The flap should resist about 5 gf at its tip and stay put when you shake the hand hard.</li>
+    <li><b>Latch depth.</b> Seat a ball, back the screw out until the petal just stays shut, then go ¾ turn further. Start at 4° and work towards 2°.</li>
+    <li><b>Trigger.</b> Lower a ball in by hand. All three must close under its weight alone.</li>
+  </ol>
+
+  <h2>What to check before trusting it</h2>
+  <ul>
+    <li><b>Flexure tolerance.</b> Everything runs on a few mN·m. O-ring diameter tolerance alone is about ±18% in force, and TPU creeps. Print one petal on a test block and measure the open hold and latch before building three.</li>
+    <li><b>Your actual post-release deceleration.</b> The no-touch regime needs 4 g and 6 km/s³. Your profile brakes hard after release, but I did not pin down the exact figure from the repo.</li>
+    <li><b>Clearances.</b> Open flap tips reach 59 mm radius and stand 36 mm above the ball centre, about 40 mm higher than today's rim. The platform funnel ring is at 70 mm radius, and your logbook has the hand tapping its top end stop with only 15–22 mm of clearance.</li>
+    <li><b>The learner.</b> A different cup is a different plant, and the extra 26 g shifts the throw envelope constants.</li>
+    <li><b>Fatigue.</b> Your PLA cup failed after about 2,500 throws. The flap roots and paddle arm are the thin sections here and are unanalysed.</li>
+  </ul>
+
+  <h2>Files</h2>
+  <p class="muted">Everything is in <code>/home/user/bistable_hand/</code> in this session. The container is temporary, so copy out what you want to keep.</p>
+  <div class="scroll"><table>
+    <tr><td><code>cad/out/*.step</code>, <code>*.stl</code></td><td>Cup, rocker, strap, and both assembled states</td></tr>
+    <tr><td><code>cad/build.py</code></td><td>Parametric CadQuery source with interference and mass checks</td></tr>
+    <tr><td><code>design/params.py</code>, <code>planar.py</code></td><td>Every dimension in one place, plus the statics</td></tr>
+    <tr><td><code>sim/</code></td><td>MuJoCo model, catch Monte Carlo, release study, raw results</td></tr>
+    <tr><td><code>README.md</code></td><td>How to rerun everything, and the tuning procedure</td></tr>
+  </table></div>
+</div>
+
+</main>
+</body>
+</html>
