@@ -99,7 +99,7 @@ steps:
     - 0
 - n: 3
   kind: run
-  title: Check out the robot build of the stall work (tip TIP_PLACEHOLDER), check its two depth settings and build it
+  title: Check out the robot build of the stall work (tip 9eeba4fc), check its two depth settings and build it
   from: []
   to: []
   actions:
@@ -107,7 +107,7 @@ steps:
     command: git fetch && git checkout sitting/fw56-robot-r1 && git merge --ff-only origin/sitting/fw56-robot-r1 && git log --oneline -1
     text: This branch is the stall work on FW 56 / protocol 15 for the robot, held and not on main. The auto-pull timer only fast-forwards main, so it leaves this branch alone.
   - where: Hands
-    text: 'Read the log line before going on: it must start with TIP_PLACEHOLDER. If it does not, STOP: go to step 20 (it checks main out again and builds it; skip its flash, nothing is flashed yet), then step 21, and tell a Session.'
+    text: 'Read the log line before going on: it must start with 9eeba4fc. If it does not, STOP: go to step 20 (it checks main out again and builds it; skip its flash, nothing is flashed yet), then step 21, and tell a Session.'
   - where: Terminal 2
     command: python config/generate_config.py
     text: 'It must change nothing: the generated files are already committed on this branch. A warning about Ball Butler config files, if one prints, does not matter.'
@@ -119,8 +119,8 @@ steps:
   - where: Terminal 2
     command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && colcon build --packages-select jugglebot_interfaces jugglebot && source install/setup.zsh && cd ~/Desktop/Jugglebot
     text: Terminal 2 is sourced by this line for every later command.
-  see: 'git says Switched to branch ''sitting/fw56-robot-r1'' (or Already on it) and the log line starts TIP_PLACEHOLDER. After the generate, git status shows no modified file. The grep prints frame_knots: 7 and committed_knots: 4. The build ends ''Summary: 2 packages finished''.'
-  stop_if: 'The log line does not start with TIP_PLACEHOLDER, the checkout, merge or build fails, git status shows a modified file after the generate, or the grep does not print 7 and 4: go to step 20 now (it is always done once this step has been run; nothing is flashed yet, so skip its flash), then step 21, and tell a Session. If git status shows a modified file, do NOT stash or reset: step 20 will stop on it for a Session.'
+  see: 'git says Switched to branch ''sitting/fw56-robot-r1'' (or Already on it) and the log line starts 9eeba4fc. After the generate, git status shows no modified file. The grep prints frame_knots: 7 and committed_knots: 4. The build ends ''Summary: 2 packages finished''.'
+  stop_if: 'The log line does not start with 9eeba4fc, the checkout, merge or build fails, git status shows a modified file after the generate, or the grep does not print 7 and 4: go to step 20 now (it is always done once this step has been run; nothing is flashed yet, so skip its flash), then step 21, and tell a Session. If git status shows a modified file, do NOT stash or reset: step 20 will stop on it for a Session.'
   record: The log line and the grep's two lines.
   serves:
   - item: FEAT-78

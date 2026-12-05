@@ -4,7 +4,7 @@ kind: feature
 title: 'First robot flight of the stall work: FW 56 with 7-Knot frames and the forwarder hold, 150 Throws of fed Columns'
 status: in_progress
 created: '2026-12-05'
-updated: '2026-12-05T12:25:12Z'
+updated: '2026-12-05T13:47:47Z'
 owners: []
 priority: high
 effort: m
@@ -53,3 +53,4 @@ First flight of the stall work on the robot, plan `plans/active/stream-delivery-
 ## Progress
 
 - 2026-12-05: Sitting sheet 2026-12-06-robot drafted (FW 56 on the robot, build branch sitting/fw56-robot-r1).
+- 2026-12-06: Build sitting/fw56-robot-r1 (9eeba4fc) is for fed Columns and rotating Columns only: at 7-Knot frames human_catch plans fewer lobs (12 of 17 level against 16 at the default depth), so no human Throws on this build. In the sim a fed Columns Attempt ends LIMIT_ACC near 70 Throws at either depth.
