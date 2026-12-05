@@ -28,4 +28,16 @@ steps:
     comments: ''
     saved_at: '2026-12-05 15:16:08'
     status: done
+  8:
+    comments: 'All worked as expected! (venv) jetson:/home/jetson/Desktop/Jugglebot/ros_ws/
+      (sitting/fw56-bench-r2) $ python3 -c "import sys,rclpy; from diagnostic_msgs.msg
+      import DiagnosticStatus as D; rclpy.init(); n=rclpy.create_node(''ls_peek'');
+      m=[]; n.create_subscription(D,''/link_status'',m.append,10); any(rclpy.spin_once(n,timeout_sec=0.5)
+      or m for _ in range(40)); print({k.key:k.value for k in m[0].values if k.key
+      in sys.argv[1:]} if m else ''NO /link_status message in 20 s (launch not up,
+      or not yet discovered)'')" fwd_fault_injection bridge_fw_version {''bridge_fw_version'':
+      ''56 (proto 15)'', ''fwd_fault_injection'': ''0''} (venv) jetson:/home/jetson/Desktop/Jugglebot/ros_ws/
+      (sitting/fw56-bench-r2) $ ros2 service list | grep -c fwd_fault [15:16:57] 0'
+    saved_at: '2026-12-05 15:17:43'
+    status: done
 verdicts: {}
