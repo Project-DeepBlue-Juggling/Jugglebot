@@ -46,6 +46,12 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | --- | ---: | --- | --- | --- |
 | BUG-19 Hand ODrive state can silently diverge from what the can-bridge commanded | 30 | bridge-cycled | - | - |
 
+## Bench hand  (1 Item, 10 min)
+
+| Item | Minutes | Setup | Branch | On a sheet |
+| --- | ---: | --- | --- | --- |
+| BUG-180 hand_move_to is sent before the wire reads disarmed, so a move right after a disarm can be rejected | 10 | armed | `night-shift/2026-12-06-BUG-180` | - |
+
 ## Needs a Sitting section
 
 - BUG-125 [Robot] Hand drive MISSING_ESTIMATE at rest lost exactly five turns, ten minutes after a SPINOUT top-stop impact: no ## Sitting section
