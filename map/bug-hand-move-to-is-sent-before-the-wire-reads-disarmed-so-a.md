@@ -32,9 +32,9 @@ The stall probe now waits 0.5 s after each disarm instead. Fix candidate: the se
 - setup: armed
 - why: Confirm that a Hand move sent right after a disarm now waits for the wire and arrives, instead of coming back ERR_REJECTED.
 - do:
-  - Disarm with `/set_setpoint_output` false and, within 100 ms of its reply, call `/hand_move_to` with a target 0.5 rev from the current Hand position.
+  - Disarm and move in one shell line, so the move follows the disarm as closely as the CLI allows: `ros2 service call /set_setpoint_output std_srvs/srv/SetBool "{data: false}"; ros2 service call /hand_move_to jugglebot_interfaces/srv/SetFloat "{data: <current Hand position + 0.5>}"`.
   - Re-arm with `/set_setpoint_output` true and repeat twice more.
-- pass: the /hand_move_to reply is ARRIVED, not ERR_REJECTED, three times out of three.
+- pass: the /hand_move_to reply is ARRIVED, never ERR_REJECTED, three times out of three (the CLI's start-up narrows the race window but may not reach it, so a pass confirms no regression more than the race).
 - record: the three /hand_move_to reply messages.
 - minutes: 10
 - branch: night-shift/2026-12-06-BUG-180

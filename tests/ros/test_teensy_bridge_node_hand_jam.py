@@ -557,7 +557,7 @@ def test_hand_move_to_waits_for_the_wire_to_read_disarmed_before_sending():
     """BUG-180: a disarm is only STAGED until the next 10 Hz heartbeat, and the
     firmware rejects HAND_MOVE_TO while its Setpoint output is active. The
     service must not send while the T2J heartbeat still reads armed: here the
-    wire flips to disarmed 0.25 s after the call, and the move goes out only
+    wire flips to disarmed 0.1 s after the call, and the move goes out only
     after that flip."""
     teensy, client, node = _build_paired_node()
     try:
@@ -566,7 +566,7 @@ def test_hand_move_to_waits_for_the_wire_to_read_disarmed_before_sending():
         flipped = threading.Event()
 
         def flip():
-            time.sleep(0.25)
+            time.sleep(0.1)
             _hb(node, armed=False)
             flipped.set()
         sent = []

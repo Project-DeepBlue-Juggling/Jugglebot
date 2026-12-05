@@ -11069,7 +11069,7 @@ class TeensyBridgeNode(Node):
         # read disarmed; on a timeout refuse rather than send, and never retry.
         if not self._wait_wire_disarmed(1.0):
             res.success, res.message = (
-                False, 'refused: the wire still reads ARMED 1 s after the disarm '
+                False, 'refused: the wire still reads ARMED after waiting 1 s '
                        '(T2J bit3 set); nothing was sent, retry /hand_move_to')
             return res
         vel = float(self.get_parameter('hand_jam.bench_vel_rps').value)
