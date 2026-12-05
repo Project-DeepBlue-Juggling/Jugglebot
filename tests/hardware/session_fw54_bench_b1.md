@@ -89,6 +89,11 @@ Nothing needs STANDBY here. Row 6's `/hand_move_to` runs the firmware's own acti
 Hand and leaves it in Closed-loop at the target; the probe then arms and disarms the Setpoint output
 itself (`/set_setpoint_output`), and the bridge's arm check does not consult the orchestrator mode.
 
+Known roughness (bench Sitting 2026-12-05, evening): the plan-change cells are rough by the probe's own
+making. Its synthetic change is a 0.5 rev jump over 60 ms with the velocity not clamped; it drove the
+bench Hand to 39 A and commanded 70 rev/s, with a jerk at the top and a shake on the way down. That is
+not the firmware and not a stall STOP. Left as is by owner decision; soften it before any new use.
+
 Console captured to `temp/logs/` for the whole run; launch UP with the bag recording. Probe outputs
 land in `temp/probes/`. The probe owns `:5557`. trajectory_node binds that
 port at startup in every mode, so the launch carries `bench_stream_probe:=true`, which starts neither
