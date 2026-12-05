@@ -21,8 +21,8 @@ links:
 - logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-03'
-night_skip_note: Cause unknown; its Sitting section (Leg 0 inspection, then Columns flights) is ready to fly.
+night_skip_on: '2026-12-06'
+night_skip_note: 'On the 2026-12-06-robot Sitting sheet: the Leg 0 inspection, then Columns flights.'
 ---
 
 At the Sitting of 2026-12-02 (sheet 2026-12-01-robot, second launch, 08:50:51) Leg 0 tripped SPINOUT_DETECTED alone during a two-ball Columns Attempt at 14/14 caught. It was back-driven at its 20 A current clamp near the end of a routine fast move, during a Catch re-aim planned at 5054 mm/s^2 (97.2 % of the 5200 limit).

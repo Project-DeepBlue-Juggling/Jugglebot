@@ -23,7 +23,7 @@ links:
 - logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
 filed_by: jugglebot-b1
 night_skip: sitting
-night_skip_on: '2026-12-04'
+night_skip_on: '2026-12-06'
 night_skip_note: The 2026-12-02 bag scans confirm a ball under the Hand at the 70 A stalls; no offline fix is named, the next checks fly.
 ---
 

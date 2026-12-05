@@ -27,8 +27,8 @@ links:
 - logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-03'
-night_skip_note: 'Re-read after the 2026-12-02 Sitting: the missed-Catch classes are measured in flight; no offline part named.'
+night_skip_on: '2026-12-06'
+night_skip_note: On the 2026-12-06-robot Sitting sheet; the missed-Catch classes are measured in flight.
 ---
 
 Two-ball Columns runs of 2026-11-06 mostly end on a smooth missed Catch of Ball 2, not on a collision (BUG-74).

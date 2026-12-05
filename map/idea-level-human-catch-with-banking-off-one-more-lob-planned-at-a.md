@@ -20,8 +20,8 @@ links:
 - logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-03'
-night_skip_note: Not flown on 2026-12-02 (the Sitting stopped after launch 2); stays for the next sheet.
+night_skip_on: '2026-12-06'
+night_skip_note: On the 2026-12-06-robot Sitting sheet; the Banking comparison re-flies once Banking moves the Cup.
 ---
 
 Side finding of the pre-tilt work, 2026-12-01. In sim/human_catch_gate.py a level Catch with banking off (--pretilt-deg 0.01 --catch-mode fixed) plans 16 of the 17 reachable lobs of 2026-11-30 at a median peak Leg jerk of 75k mm/s^3, against 15 lobs and 99k for today's level Catch, which leaves banking on (receive_tilt (0, 0)).

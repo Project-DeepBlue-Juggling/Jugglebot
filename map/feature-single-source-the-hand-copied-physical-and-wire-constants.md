@@ -16,7 +16,7 @@ blocked_by: []
 links: []
 filed_by: claude
 night_skip: frozen-path
-night_skip_on: '2026-11-27'
+night_skip_on: '2026-12-06'
 night_skip_note: Every copy is pinned by tests and gravity is single-sourced; generating the missing flag bits needs config/, frozen at night.
 ---
 

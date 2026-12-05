@@ -24,8 +24,8 @@ links:
 - logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
 filed_by: claude
 night_skip: waiting-trigger
-night_skip_on: '2026-12-04'
-night_skip_note: 'Owner 2026-12-03: no wider Separation; the direction is input shaping with the Platform IMU (IDEA-27), which has not landed.'
+night_skip_on: '2026-12-06'
+night_skip_note: Your 2026-12-03 direction is input shaping with the Platform IMU (IDEA-27), which has not landed.
 ---
 
 At the Sitting of 2026-11-06 four of eight two-ball Columns Attempts (Apex 1.00, Dwell 0.27) ended on a mid-air collision between the two balls; a fifth early end is unclassified. Collisions are now the main Attempt killer for Columns.

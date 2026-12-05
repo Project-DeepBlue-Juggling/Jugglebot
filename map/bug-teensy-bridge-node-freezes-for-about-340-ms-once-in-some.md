@@ -18,8 +18,8 @@ links:
 - map/idea-platform-accelerometer.md
 filed_by: claude
 night_skip: owner-session
-night_skip_on: '2026-11-27'
-night_skip_note: The series runner is fixed (2026-11-26); the 12+12 unpowered launch rerun needs ROS 2 running, which is refused at night.
+night_skip_on: '2026-12-06'
+night_skip_note: The 12+12 unpowered launch rerun needs ROS 2 running, which is refused at night.
 ---
 
 ## What happened

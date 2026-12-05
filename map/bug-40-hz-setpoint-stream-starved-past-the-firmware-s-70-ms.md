@@ -33,8 +33,8 @@ links:
 - logbook/2026-11-30-bridge-gil-switch-interval-switch.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-11-22'
-night_skip_note: 'Next: a 200-cycle oval with gc_freeze on, then an A/B with it off (2026-11-21 offline entry).'
+night_skip_on: '2026-12-06'
+night_skip_note: On the 2026-12-06-robot Sitting sheet; the stall-phase tool and the GIL-switch arm are built, the rest flies.
 ---
 
 Filed at the 2026-11-02 Sitting debrief (logbook/2026-11-02-sitting-debrief.md) as a starved 40 Hz setpoint stream. Supersedes BUG-4 (emitter gap) and owns the 70 ms cliff class BUG-34 named. Reframed 2026-11-08 at the owner's request (section below). The sections after it are the record of the earlier framing.

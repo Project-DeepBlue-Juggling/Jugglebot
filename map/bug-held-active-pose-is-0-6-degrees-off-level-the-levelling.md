@@ -17,9 +17,9 @@ blocked_by: []
 links:
 - map/idea-platform-accelerometer.md
 filed_by: claude
-night_skip: frozen-path
-night_skip_on: '2026-11-24'
-night_skip_note: 'TKT-92 answered option 4: ACTIVATE lands on the levelled neutral, a firmware RPC change and a flash, so a day Session builds it.'
+night_skip: sitting
+night_skip_on: '2026-12-06'
+night_skip_note: ACTIVATE_TO is on main and flashed in FW 52; open until a powered levelled activate is measured (no Sitting section yet).
 ---
 
 Found at the Sitting of 2026-11-22 by the Platform IMU mount fit (IDEA-20). After Level, the Active pose the Platform holds (ACTIVE:STANDBY and ACTIVE:TRAJECTORY at rest) is the uncorrected orientation: Mocap reads (-0.05, +0.61) deg, the IMU 0.598 deg from the levelled direction, and the Leg commands agree. Targets from the GUI Jog panel do carry the levelling correction, so Jog Home is Level and the held Active pose is not. Effective offset including the 0.38 deg trim: (-0.044, +0.574) deg.

@@ -19,8 +19,8 @@ links: []
 parent: two-ball-oval
 filed_by: claude-books-2026-10-31
 night_skip: owner-session
-night_skip_on: '2026-11-22'
-night_skip_note: In progress under your Session; the planned-release case of the FW 37 C1 stop is unverified on the robot.
+night_skip_on: '2026-12-06'
+night_skip_note: In progress under your Session; the planned-release case of the FW 37 C1 stop is still unverified on the robot.
 ---
 
 The admissible-box gate reports a Columns Ball 2 catch as `inside box` while the realised solve is refused on Hand acceleration, so the attempt ends at the first install.

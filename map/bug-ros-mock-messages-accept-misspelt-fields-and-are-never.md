@@ -18,7 +18,7 @@ links:
 - bug-tests-that-never-run-or-cannot-fail-two-permanent-skips-node
 filed_by: claude
 night_skip: frozen-path
-night_skip_on: '2026-11-26'
+night_skip_on: '2026-12-06'
 night_skip_note: Slice 1 landed 2026-11-25; slice 2 (strict setattr on the mocks) needs tests/ros/conftest.py, a never-list path.
 ---
 

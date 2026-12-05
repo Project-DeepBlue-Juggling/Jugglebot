@@ -20,8 +20,8 @@ links:
 - logbook/2026-11-30-sitting-debrief.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-11-29'
-night_skip_note: The SECOND-WINDOW fence is on main; its Sitting section asks for turned Columns at 90 and 45 deg after a colcon build.
+night_skip_on: '2026-12-06'
+night_skip_note: 'On the 2026-12-06-robot Sitting sheet: the SECOND-WINDOW fence flies on turned Columns.'
 ---
 
 `RESEND-REFUSED INFEASIBLE ... QP infeasible: unbounded dual step` on 29 of 346 Throws at the Sitting of 2026-11-06 15:53, against 2.3 % at the 13:19 Sitting and 0 to 0.4 % in the endurance logs the same afternoon.

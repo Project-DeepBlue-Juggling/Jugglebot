@@ -19,6 +19,9 @@ links:
 - feature-bench-validate-fw-54-with-injected-delivery-stalls-on-the
 - logbook/2026-12-05b-sitting-debrief.md
 filed_by: claude
+night_skip: owner-session
+night_skip_on: '2026-12-06'
+night_skip_note: The wire check and the firmware twin live on the day Session's offline/stall-fw56-int line, not on main; the night cannot build them.
 ---
 
 Found in the 2026-12-05 bench Sitting debrief (FEAT-73). The stall probe's wire check measures a gap of 185 ms for a 120 ms injected stall and 112 ms for 60 ms, on an idle box, every time. The model predicts about 25 ms plus D.

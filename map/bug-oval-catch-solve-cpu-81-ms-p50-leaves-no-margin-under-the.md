@@ -18,9 +18,9 @@ links:
 - 2026-10-28-jb76-solve-tail-is-environment-starvation-instrumented
 parent: two-ball-oval
 filed_by: claude (BUG-21 21:02 Sitting read-out)
-night_skip: waiting-trigger
-night_skip_on: '2026-11-28'
-night_skip_note: Warm-start branch dropped by your 2026-11-27 decision; re-opens when BUG-149's install fix exists to fly, with a new Sitting section.
+night_skip: owner-session
+night_skip_on: '2026-12-06'
+night_skip_note: BUG-149's install fix merged 2026-12-06, so the trigger fired; a Session writes the new Sitting section that flies it on the oval.
 ---
 
 21:02 Sitting 2026-10-28, starvation fixed (CATCH wall/CPU 1.27): 3 of 109 oval throws still had a re-aim refused SPLICE_TOO_LATE.

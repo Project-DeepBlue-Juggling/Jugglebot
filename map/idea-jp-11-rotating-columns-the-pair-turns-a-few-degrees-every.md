@@ -19,9 +19,9 @@ links:
 - logbook/2026-11-30-sitting-debrief.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 parent: pattern-progression-columns-to-centre-and-orbit
-night_skip: owner-session
-night_skip_on: '2026-11-28'
-night_skip_note: The 2026-11-27 day Session proposed a four-unit build for you to decide; BUG-152 blocks its sim gate.
+night_skip: sitting
+night_skip_on: '2026-12-06'
+night_skip_note: Re-flies on the 2026-12-06-robot Sitting sheet at 5 and 10 deg with a fresh plant_id.
 ---
 
 Columns whose Site pair rotates about +z continuously. Pose-only.

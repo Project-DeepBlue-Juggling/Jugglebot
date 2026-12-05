@@ -22,8 +22,8 @@ links:
 - logbook/2026-11-20-hand-foc-scope-keeps-the-forced-window.md
 filed_by: claude-debrief
 night_skip: sitting
-night_skip_on: '2026-11-22'
-night_skip_note: Tool fixed on main (forced stop keeps the window); whether that window holds the fault needs a real fault at a Sitting.
+night_skip_on: '2026-12-06'
+night_skip_note: On the 2026-12-06-robot Sitting sheet; whether the forced-stop window holds the fault needs a real fault.
 ---
 
 Arm `tools/probes/hand_foc_scope.py capture --preset power --trigger fault` on the robot's Hand for a whole Sitting, to catch a BUG-57 SPINOUT at its disarm. It is the one measurement that separates a transient commutation angle error from the other readings (BUG-57, 2026-11-11 section). Blocked on FEAT-45: its bench rungs B and C must pass with the fixed scope tool first.

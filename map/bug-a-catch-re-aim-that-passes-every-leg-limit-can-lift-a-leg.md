@@ -24,8 +24,8 @@ links:
 parent: learner-generalisation
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-04'
-night_skip_note: Failed 2026-12-02 (Leg 1 lifted at 96.8 % of the limit); the Base joint load gate is design work for a day Session, then flight.
+night_skip_on: '2026-12-06'
+night_skip_note: On the 2026-12-06-robot Sitting sheet; night-shift/2026-11-29-BUG-163 is superseded by the 5200 Leg limit and is yours to delete.
 ---
 
 A Catch re-aim installed late can lift a Leg off its Base joint although it passes every Leg limit: the gate bounds along-Leg motion, and the failure is at the Base joint. Found at the Sitting of 2026-11-28 (evening).

@@ -18,6 +18,9 @@ links:
 - logbook/2026-12-05c-sitting-debrief.md
 parent: stream-delivery-no-attempt-lost-to-a-host-delay
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-06'
+night_skip_note: On the 2026-12-06-robot Sitting sheet on build sitting/fw56-robot-r1 (fed and rotating Columns only); flight only.
 ---
 
 First flight of the stall work on the robot, plan `plans/active/stream-delivery-contract.md` phase PS7: can-bridge FW 56 / PROTOCOL 15, 7 Knots per frame with 4 committed, and the stream forwarder with its hold.

@@ -19,8 +19,8 @@ links:
 - logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-04'
-night_skip_note: 'A data row: Empty against Holding starts after a failure is measured only in flight.'
+night_skip_on: '2026-12-06'
+night_skip_note: On the 2026-12-06-robot Sitting sheet; Empty against Holding starts after a failure is measured only in flight.
 ---
 
 Sitting of 2026-12-02, 50 two-ball Columns Attempts at Sep. 125, Apex 0.95, Dwell 0.27: Attempts with an Empty start completed 16 of 31; Attempts with a Holding start (Ball 1 already held, thrown cross-Site as Ball Butler feeds Ball 2; the launch log says `hop entry`) completed 3 of 19.

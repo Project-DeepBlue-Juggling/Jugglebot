@@ -19,8 +19,8 @@ links:
 - logbook/2026-12-02-sitting-debrief.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-03'
-night_skip_note: Not flown on 2026-12-02 (the Sitting stopped after launch 2); stays for the next sheet.
+night_skip_on: '2026-12-06'
+night_skip_note: On the 2026-12-06-robot Sitting sheet; failed 2026-12-02 on the Leg 0 fault and TILT_PIN refusals, re-flies after BUG-176's fix.
 ---
 
 From IDEA-16 (owner, Sitting of 2026-11-30: 'when the Platform starts tilting to receive the balls, this will be really good').

@@ -17,7 +17,7 @@ links:
 - feature-can-bridge-fw-53-a-leg-leaves-closed-loop-only-at-stow-i-fw
 filed_by: claude
 night_skip: frozen-path
-night_skip_on: '2026-11-28'
+night_skip_on: '2026-12-06'
 night_skip_note: Needs can-bridge firmware and wire-format changes, which the gate freezes at night; no branch built.
 ---
 

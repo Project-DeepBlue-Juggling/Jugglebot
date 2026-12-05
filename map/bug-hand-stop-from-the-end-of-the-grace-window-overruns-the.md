@@ -19,8 +19,8 @@ links:
 parent: stream-delivery-no-attempt-lost-to-a-host-delay
 filed_by: claude
 night_skip: frozen-path
-night_skip_on: '2026-12-02'
-night_skip_note: 'You chose a speed-scaled grace (TKT-117): firmware, so a day Session builds it and prices it at the FEAT-73 bench.'
+night_skip_on: '2026-12-06'
+night_skip_note: 'You chose a speed-scaled grace (TKT-117): firmware, so a day Session builds it and prices it at the bench.'
 ---
 
 Found 2026-11-29 while measuring the stroke-clip margin of FW 54 stops (probe `hand_stall_stop.py --tentative` on the held branch `offline/stall-fw54-int`; Apex 0.95 to 1.42, clip 10.501 rev). It is not new in FW 54: it is at the exhaustion instants FW 53 already has.

@@ -18,7 +18,7 @@ links: []
 parent: two-ball-oval
 filed_by: claude
 night_skip: frozen-path
-night_skip_on: '2026-11-26'
+night_skip_on: '2026-12-06'
 night_skip_note: A day Session built and held it on offline/bug29; it changes flown motion and both packages.
 ---
 
