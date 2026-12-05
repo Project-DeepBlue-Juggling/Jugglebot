@@ -6484,6 +6484,8 @@ class TeensyBridgeNode(Node):
             KeyValue(key='fwd_hold_events_nonfinite', value=str(int(s.get('hold_events_nonfinite', 0)))),
             KeyValue(key='fwd_hold_events_rx', value=str(int(s.get('hold_events_rx', 0)))),
             KeyValue(key='fwd_hold_frames', value=str(int(s.get('hold_frames', 0)))),
+            # arm edges that dropped a hold, stop or pending group (BUG-182 fix; the bench probe's record)
+            KeyValue(key='fwd_hold_arm_releases', value=str(int(s.get('hold_arm_releases', 0)))),
             KeyValue(key='fwd_hold_ev_to_hold_ms_max', value=f(ev2h.get('max'))),
             KeyValue(key='fwd_hold_predicted', value=str(int(s.get('hold_predicted_activations', 0)))),
             KeyValue(key='fwd_fault_injection', value=str(int(bool(self._fwd_fault_inj)))),

@@ -34,7 +34,7 @@ def test_dry_run_end_to_end_reproduces_the_offline_pattern(tmp_path, capsys):
     rows = list(csv.DictReader(open(str(csvs[0]))))
     assert len(rows) == len(fb.grid("reduced")) and set(rows[0]) == set(fb.CSV_FIELDS)
     assert max(int(r["delay_ms"]) for r in rows) == fb.MAIN_MAX_DELAY_MS
-    assert "INFO Hand group refusal latch" in out and "MAX_DEVIATION latch and no FAULT" in out
+    assert "INFO Hand group refusal latch" in out and "MAX_DEVIATION latch and no Fault" in out
     for r in rows:
         d, stop = int(r["delay_ms"]), int(r["stop"])
         if d <= 66:
@@ -68,14 +68,39 @@ def test_stroke_refuses_a_top_stop_that_leaves_no_stroke():
 
 def test_verdict_flags_each_criterion_and_excludes_not_possible_rows():
     base = dict(phase="peak-up", delay_ms=30, plan_change=0, status="OK", stop=0, stop_kind="",
-                hold_started=0, ev_to_hold_ms_ub="", dev_max_rev="0.1", latch=0, fault=0, rearm_ok=1)
+                hold_started=0, ev_to_hold_ms_ub="", dev_max_rev="0.1", latch=0, fault=0, rearm_ok=1,
+                stroke_ran=1)
     assert fb.verdict([base])[0]
-    assert not fb.verdict([dict(base, stop=1, hold_started=1, ev_to_hold_ms_ub="1")])[0]          # STOP at 30
-    assert not fb.verdict([dict(base, delay_ms=160, stop=1, hold_started=1, ev_to_hold_ms_ub="40")])[0]  # slow hold
+    assert not fb.verdict([dict(base, stop=1, hold_started=1, ev_to_hold_ms_ub="1")])[0]            # stall STOP at 30
+    assert not fb.verdict([dict(base, delay_ms=120, stop=1)])[0]                                      # the 120 bound
+    assert fb.verdict([dict(base, delay_ms=140, stop=1, hold_started=1, ev_to_hold_ms_ub="40")])[0]   # D 140 may STOP (info)
+    assert fb.verdict([dict(base, delay_ms=100, plan_change=1, stop=1)])[0]                           # plan changed: table only
     assert not fb.verdict([dict(base, latch=1)])[0]
     assert not fb.verdict([dict(base, rearm_ok=0)])[0]
+    assert not fb.verdict([dict(base, stroke_ran=0)])[0]                                              # the stroke did not run
+    assert not fb.verdict([dict(base, status="HIJACK", stroke_ran=0)])[0]
     assert fb.verdict([base, dict(base, status="NOT POSSIBLE ON BENCH", latch=1)])[0]
 
+
+def test_verdict_lines_match_bug_182_pass_text_and_drop_the_old_bounds():
+    base = dict(phase="peak-up", delay_ms=30, plan_change=0, status="OK", stop=0, stop_kind="",
+                hold_started=0, ev_to_hold_ms_ub="", latch=0, fault=0, rearm_ok=1, stroke_ran=1)
+    ok, lines = fb.verdict([base, dict(base, delay_ms=160, stop=1, hold_started=1, ev_to_hold_ms_ub="40",
+                                       stop_after_fault_ms="35", disarm_stop=1, resume_at_arm=1, arm_releases=1)],
+                           planned=2)
+    text = "\n".join(lines)
+    assert ok
+    assert "ran OK and its stroke ran" in lines[0]
+    assert lines[1] == "PASS no stall STOP for D <= 120 ms at any phase with the plan unchanged"
+    assert "no MAX_DEVIATION latch and no Fault in ANY cell" in lines[2]
+    assert "recovery by disarm and re-arm alone (no CLEAR_ERRORS)" in lines[3]
+    for old in ("D <= 66", "D <= 140", "hold started within one frame period"):
+        assert old not in text, old
+    assert "INFO disarm-edge STOPs" in text and "1 event(s) in 1 of 2 cell(s)" in text
+    assert "INFO RESUME events seen at an arm" in text and "INFO arm edges that released" in text
+    assert "1 of 1 cell(s)" in text                                       # arm_releases
+    assert "min 35  max 35" in text                                       # stall STOP entry vs the fault call
+    assert "first stall STOP delay D (ms) per phase" in text and "peak-up   nochg  160" in text
 
 
 def test_the_preflight_refuses_when_another_publisher_owns_the_setpoint_funnel():
@@ -139,12 +164,29 @@ def _fresh_sub_gets_a_frame(addr, within_s=0.5):
         s.close()
 
 
+_SEQ = [0]
+
+
+def ev_line(group, kind, entry, final=0.3):
+    """The bridge's WARN (teensy_bridge_node._fwd_take_stop_events), verbatim format."""
+    _SEQ[0] += 1
+    return ("firmware STOP_EVENT #%d %s %s: entry %.6f, final [%.3f] rev, latched 0, event->forwarder 3.0 ms"
+            % (_SEQ[0], group, kind, entry, final))
+
+
 class FakeBridgeIO:
     """RosIO stand-in with the bridge's arm pre-check.  ``addr`` is the probe's PUB endpoint."""
 
     def __init__(self, addr, fault_ok=True, count_delay=True, fault_state_on_stall=None, interrupt_at_move=None,
-                 disarm_replies=(), interrupt_after_arm_s=None, on_spin=None):
+                 disarm_replies=(), interrupt_after_arm_s=None, on_spin=None, streamer=None, hand_fn=None):
         self.addr = addr
+        self.streamer = streamer                       # () -> the probe's SetpointStreamer (the Hand follows its command)
+        self.hand_fn = hand_fn                         # (io, wall s) -> pos_meas; default: the last streamed u0
+        self.hand = []                                 # (wall s, pos_meas), as RosIO's /hand_telemetry subscription
+        self.no_telemetry = False
+        self.ev_on_arm = None                          # (io, t) -> [(entry s, group, kind, final)] logged right after the arm reply
+        self.ev_on_stall = None                        # (io, t) -> same, logged at the /fwd_fault_delay call
+        self.ev_on_disarm = None                       # (io, t) -> same, logged at the (first confirmed) disarm call
         self.disarm_replies = list(disarm_replies)     # per disarm request: (ok, msg) or an exception class
         self.interrupt_after_arm_s = interrupt_after_arm_s   # one Ctrl-C this long after the arm reply
         self.on_spin = on_spin
@@ -158,7 +200,18 @@ class FakeBridgeIO:
         self.fault_state_on_stall = fault_state_on_stall
         self.interrupt_at_move = interrupt_at_move
 
+    def _hand_pos(self, now):
+        if self.hand_fn is not None:
+            return self.hand_fn(self, now)
+        try:
+            st = self.streamer() if self.streamer else None
+        except IndexError:                             # run_real has not started its streamer yet
+            st = None
+        return st.sent[-1][2] if st is not None and st.sent else fb.START_REV
+
     def spin(self, s=0.0):
+        if not self.no_telemetry:
+            self.hand.append((time.time(), self._hand_pos(time.time())))
         if self.on_spin is not None:
             self.on_spin(self)
         if self.interrupt_after_arm_s is not None and not self._fired:
@@ -182,6 +235,8 @@ class FakeBridgeIO:
                 self.events.append(("disarm", t, None))
                 raise r
             self.events.append(("disarm", t, r[0]))
+            if r[0]:
+                self._log_events(self.ev_on_disarm, t)
             return r
         addr = self.addr() if callable(self.addr) else self.addr
         ok = _fresh_sub_gets_a_frame(addr)
@@ -189,10 +244,18 @@ class FakeBridgeIO:
         self.arm_reply_t = time.time()
         if ok:
             self.events_side.append(("arm_reply", self.arm_reply_t, ok))
+            self._log_events(self.ev_on_arm, self.arm_reply_t)
         return ok, ("armed" if ok else "no setpoint frame on :5557 within 0.5 s")
+
+    def _log_events(self, fn, t):
+        for (entry, group, kind, final) in (fn(self, t) if fn else []):
+            self.log.append((t, ev_line(group, kind, entry, final)))
 
     def fault_call_async(self, ms):
         self.events.append(("fault", time.time(), ms))
+        self._log_events(self.ev_on_stall, time.time())
+        if getattr(self, "hold_on_stall", False):
+            self.kv["fwd_hold_frames"] = str(int(self.kv["fwd_hold_frames"]) + 5)
         if self.fault_ok and self.count_delay:
             self.kv["fwd_fault_delays"] = str(int(self.kv["fwd_fault_delays"]) + 1)
         if self.fault_state_on_stall:
@@ -209,7 +272,7 @@ def armed_cell():
     """One full armed cell with the production timing constants."""
     stroke = fb.BenchStroke(top_stop=6.0)
     st = fb.SetpointStreamer("tcp://127.0.0.1:*").start()
-    io = FakeBridgeIO(lambda: st.bound_addr)
+    io = FakeBridgeIO(lambda: st.bound_addr, streamer=lambda: st)
     try:
         row = fb.real_cell(io, st, stroke, "peak-up", 30, False, _args())
     finally:
@@ -267,8 +330,8 @@ def test_a_refused_or_uncounted_stall_is_not_an_ok_cell(monkeypatch):
     stroke = fb.BenchStroke(top_stop=6.0)
     st = fb.SetpointStreamer("tcp://127.0.0.1:*").start()
     try:
-        r1 = fb.real_cell(FakeBridgeIO(lambda: st.bound_addr, fault_ok=False), st, stroke, "peak-up", 30, False, _args())
-        r2 = fb.real_cell(FakeBridgeIO(lambda: st.bound_addr, count_delay=False), st, stroke, "peak-up", 30, False, _args())
+        r1 = fb.real_cell(FakeBridgeIO(lambda: st.bound_addr, streamer=lambda: st, fault_ok=False), st, stroke, "peak-up", 30, False, _args())
+        r2 = fb.real_cell(FakeBridgeIO(lambda: st.bound_addr, streamer=lambda: st, count_delay=False), st, stroke, "peak-up", 30, False, _args())
     finally:
         st.close()
     assert r1["status"] == "NO-STALL" and "REFUSED" in r1["note"], r1
@@ -287,22 +350,13 @@ def test_an_abort_only_or_partial_run_never_prints_pass():
     assert not fb.verdict([], planned=20)[0]
 
 
-def test_main_grids_stop_at_160_ms_and_the_stale_tail_is_separate():
+def test_main_grids_stop_at_160_ms_and_there_is_no_stale_tail():
     for kind, n in (("full", 48), ("reduced", 20)):
         cells = fb.grid(kind)
         assert len(cells) == n and max(d for _p, d, _c in cells) == fb.MAIN_MAX_DELAY_MS == 160
-    tail = fb.grid("stale-tail")
-    assert [d for _p, d, _c in tail] == [200, 240] and all(d <= fb.FAULT_MAX_MS for _p, d, _c in tail)
-    # a tail row (even a faulted one) never enters the main criteria
-    ok_row = dict(phase="peak-up", delay_ms=30, plan_change=0, status="OK", stop=0, stop_kind="",
-                  hold_started=0, ev_to_hold_ms_ub="", latch=0, fault=0, rearm_ok=1)
-    tail_row = dict(ok_row, delay_ms=200, status="STALE-EXPECTED", fault=1, fault_state="SETPOINT_STALE", rearm_ok=0)
-    assert fb.verdict([ok_row, tail_row], planned=1)[0]
-    assert fb.tail_verdict([tail_row], planned=2)[0]
-    assert not fb.tail_verdict([dict(tail_row, status="ABORT")], planned=2)[0]
-    assert not fb.tail_verdict([dict(tail_row, status="NO-STALE", fault=0),
-                                dict(tail_row, delay_ms=240, status="NO-STALE", fault=0)], planned=2)[0]
-    assert fb.main(["--dry-run", "--top-stop", "6.0", "--grid", "stale-tail"]) == 2   # the twin cannot model it
+    assert fb.GRIDS == ("full", "reduced")                                # the stale tail is gone (BUG-181: unshowable < 350 ms)
+    with pytest.raises(SystemExit):
+        fb.parse_args(["--top-stop", "6.0", "--grid", "stale-tail"])
 
 
 def _recording_streamer(monkeypatch):
@@ -325,25 +379,10 @@ def _recording_streamer(monkeypatch):
     return made, "tcp://127.0.0.1:*"
 
 
-def test_stale_tail_records_the_expected_fault_and_stops_without_clearing_or_moving(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(fb, "END_HOLD_S", 0.2)
-    made, addr = _recording_streamer(monkeypatch)
-    io = FakeBridgeIO(lambda: made[-1].bound_addr, fault_state_on_stall="SETPOINT_STALE")
-    a = fb.parse_args(["--top-stop", "6.0", "--grid", "stale-tail", "--pub-addr", addr, "--out-dir", str(tmp_path)])
-    rc = fb.run_real(a, io=io)
-    out = capsys.readouterr().out
-    assert rc == 0, out
-    assert [e[0] for e in io.events].count("move_to") == 1               # stopped after the first faulted cell
-    assert "STALE-EXPECTED" in out and "--tail-cell 2" in out and "/clear_errors" in out
-    assert not hasattr(io, "clear_errors")                               # the fake has no clear: never called
-    rows = list(csv.DictReader(open(str(next(tmp_path.glob("fw54_bench_stall_bench-stale-tail_*.csv"))))))
-    assert len(rows) == 1 and rows[0]["status"] == "STALE-EXPECTED" and rows[0]["delay_ms"] == "200"
-
-
 def test_ctrl_c_writes_the_rows_collected_so_far_and_fails_the_verdict(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(fb, "END_HOLD_S", 0.2)
     made, addr = _recording_streamer(monkeypatch)
-    io = FakeBridgeIO(lambda: made[-1].bound_addr, interrupt_at_move=2)
+    io = FakeBridgeIO(lambda: made[-1].bound_addr, streamer=lambda: made[-1], interrupt_at_move=2)
     a = fb.parse_args(["--top-stop", "6.0", "--grid", "reduced", "--pub-addr", addr, "--out-dir", str(tmp_path)])
     rc = fb.run_real(a, io=io)
     out = capsys.readouterr().out
@@ -370,7 +409,7 @@ def test_ctrl_c_while_armed_disarms_then_streams_then_stops(tmp_path, capsys, mo
     monkeypatch.setattr(fb, "END_HOLD_S", 0.2)
     monkeypatch.setattr(fb, "DISARM_RETRY_S", 0.1)
     made, addr = _recording_streamer(monkeypatch)
-    io = FakeBridgeIO(lambda: made[-1].bound_addr, interrupt_after_arm_s=0.9,
+    io = FakeBridgeIO(lambda: made[-1].bound_addr, streamer=lambda: made[-1], interrupt_after_arm_s=0.9,
                       disarm_replies=[KeyboardInterrupt])
     a = fb.parse_args(["--top-stop", "6.0", "--grid", "reduced", "--pub-addr", addr, "--out-dir", str(tmp_path)])
     rc = fb.run_real(a, io=io)
@@ -395,7 +434,7 @@ def test_a_refused_disarm_is_retried_while_the_stream_holds(monkeypatch):
     monkeypatch.setattr(fb, "DISARM_RETRY_S", 0.2)
     stroke = fb.BenchStroke(top_stop=6.0)
     st = fb.SetpointStreamer("tcp://127.0.0.1:*").start()
-    io = FakeBridgeIO(lambda: st.bound_addr, disarm_replies=[(False, "busy")])
+    io = FakeBridgeIO(lambda: st.bound_addr, streamer=lambda: st, disarm_replies=[(False, "busy")])
     try:
         row = fb.real_cell(io, st, stroke, "peak-up", 30, False, _args())
         sent = list(st.sent)
@@ -417,7 +456,7 @@ def test_an_unconfirmed_disarm_holds_the_stream_until_a_confirmed_one(tmp_path, 
     monkeypatch.setattr(fb, "DISARM_RETRY_S", 0.1)
     made, addr = _recording_streamer(monkeypatch)
     no = (False, "no reply")
-    io = FakeBridgeIO(lambda: made[-1].bound_addr, disarm_replies=[no] * (2 * fb.DISARM_TRIES + 1))
+    io = FakeBridgeIO(lambda: made[-1].bound_addr, streamer=lambda: made[-1], disarm_replies=[no] * (2 * fb.DISARM_TRIES + 1))
     a = fb.parse_args(["--top-stop", "6.0", "--grid", "reduced", "--pub-addr", addr, "--out-dir", str(tmp_path)])
     rc = fb.run_real(a, io=io)
     out = capsys.readouterr().out
@@ -451,7 +490,7 @@ def test_a_broken_stream_is_noticed_within_a_frame_and_disarms_at_once(monkeypat
 
     monkeypatch.setattr(fb, "deep_cmd", deep)
     st = fb.SetpointStreamer("tcp://127.0.0.1:*").start()
-    io = FakeBridgeIO(lambda: st.bound_addr, on_spin=on_spin)
+    io = FakeBridgeIO(lambda: st.bound_addr, streamer=lambda: st, on_spin=on_spin)
     try:
         row = fb.real_cell(io, st, stroke, "peak-up", 30, False, _args())
     finally:
@@ -494,3 +533,138 @@ def test_committed_knots_never_change_across_a_cell():
                     seen[inst] = (P[m], V[m], (seen[inst][2] if inst in seen else False) or m < fb.CK)
             assert (changed_tentative > 0) == change, (phase, change, changed_tentative)
 
+
+
+# ── BUG-182: STOP accounting by the event's own entry time, and "the stroke ran" (HIJACK) ──────────────
+def test_stop_events_are_classified_by_entry_time_not_arrival_order():
+    arm, t0, dis = 1000.0, 1000.7, 1003.0
+    msgs = [ev_line("Legs", "RESUME", 990.0, 0.3),          # the previous period's RESUME, logged after the arm
+            ev_line("Hand", "RESUME", 990.0, 0.3),
+            ev_line("Hand", "C2_STOP", 999.0, 7.2),         # a previous disarm STOP that arrived late
+            ev_line("Hand", "C2_STOP", 1001.2, 5.5),        # the stall STOP
+            ev_line("Legs", "C1_STOP", 1001.21, 0.0),
+            ev_line("Hand", "RESUME", 1001.4, 5.5),         # in-cell RESUME after the stall
+            ev_line("Hand", "C2_STOP", 1003.14, 0.3),       # the disarm-edge STOP
+            "firmware STOP record #3 (C2) had no STOP_EVENT",    # not an event line: ignored
+            ]
+    c = fb.classify_events(msgs, arm, t0, dis)
+    assert [(e["group"], e["kind"]) for e in c["stall"]] == [("Hand", "C2"), ("Legs", "C1")]
+    assert len(c["resume_at_arm"]) == 2 and len(c["resume_in_cell"]) == 1
+    assert [e["entry"] for e in c["carryin"]] == [999.0] and [e["entry"] for e in c["disarm_edge"]] == [1003.14]
+    assert fb.parse_stop_event(msgs[3])["final"] == 5.5 and fb.parse_stop_event("nothing") is None
+
+
+def test_hand_checks_report_arm_start_pre_t0_deviation_and_peak():
+    smp = [(t / 100.0, 0.3) for t in range(0, 100)] + [(1.0 + t / 100.0, 0.3 + t / 100.0 * 2) for t in range(0, 100)]
+    hc = fb.hand_checks(smp, arm_req=0.2, arm_reply=0.4, t0=1.0, t_end=2.0, start=0.3, top=2.3)
+    assert hc["at_arm"] == 0.3 and hc["pre_dev"] == 0.0 and hc["peak"] == pytest.approx(0.3 + 0.99 * 2)
+    assert fb.hand_checks([], 0, 0, 0, 0, 0.3, 2.3)["at_arm"] is None
+
+
+def _cell(io_kw, monkeypatch, phase="peak-up", delay=30, change=False):
+    monkeypatch.setattr(fb, "END_HOLD_S", 0.2)
+    stroke = fb.BenchStroke(top_stop=6.0)
+    st = fb.SetpointStreamer("tcp://127.0.0.1:*").start()
+    io = FakeBridgeIO(lambda: st.bound_addr, streamer=lambda: st)
+    for k, v in io_kw.items():
+        setattr(io, k, v)
+    try:
+        row = fb.real_cell(io, st, stroke, phase, delay, change, _args())
+    finally:
+        st.close()
+    return row, io
+
+
+def test_a_previous_cells_resume_and_a_disarm_edge_stop_are_not_this_cells_stall_stop(monkeypatch):
+    """The 2026-12-05 bench counted ev[0], the first STOP_EVENT after the arm: the firmware's RESUME for the
+    PREVIOUS cell's disarm STOP (stop=1 in 19 of 20 cells at D = 30 ms).  Same sequence here: a RESUME with an
+    OLD entry logged at the arm, no stall, and this cell's own disarm-edge STOP 140 ms after its disarm."""
+    row, io = _cell(dict(ev_on_arm=lambda io, t: [(t - 40.0, "Legs", "RESUME", 0.3), (t - 40.0, "Hand", "RESUME", 0.3)],
+                         ev_on_disarm=lambda io, t: [(t + 0.14, "Legs", "C2_STOP", 0.0), (t + 0.14, "Hand", "C2_STOP", 0.3)]),
+                    monkeypatch)
+    assert row["status"] == "OK" and row["stroke_ran"] == 1, row
+    assert row["stop"] == 0 and row["stop_kind"] == "" and row["hold_started"] == 0     # the old code: stop=1, kind RESUME
+    assert row["resume_at_arm"] == 2 and row["disarm_stop"] == 2 and row["carryin_stop"] == 0
+    assert 100 <= row["disarm_stop_after_ms"] <= 200
+    ok, lines = fb.verdict([row], planned=1)
+    assert ok, lines
+
+
+def test_a_real_stall_stop_is_counted_with_its_entry_relative_to_the_fault_call(monkeypatch):
+    row, io = _cell(dict(ev_on_stall=lambda io, t: [(t + 0.035, "Hand", "C2_STOP", 4.2)]), monkeypatch, delay=140)
+    assert row["stop"] == 1 and row["stop_kind"] == "C2" and row["stop_group"] == "Hand", row
+    assert row["stop_after_fault_ms"] == 35 and row["stop_final_p"] == 4.2
+    assert row["stroke_ran"] == 1 and row["status"] == "OK"          # a stalled cell is not required to reach the top
+
+
+def test_the_bug_182_slew_after_the_arm_is_a_hijack_and_the_run_stops(tmp_path, capsys, monkeypatch):
+    """The forwarder held the previous period's stop: after the arm the Hand slewed 0.30 -> 2.376 at 1 rev/s.
+    Caught live before t0 (HAND_START_TOL_REV), disarmed at once streaming a hold at the start, never retried."""
+    monkeypatch.setattr(fb, "END_HOLD_S", 0.2)
+    made, addr = _recording_streamer(monkeypatch)
+
+    def slew(io, now):
+        t = getattr(io, "arm_reply_t", None)
+        return fb.START_REV if t is None else min(2.376, fb.START_REV + 1.0 * max(0.0, now - t))
+
+    io = FakeBridgeIO(lambda: made[-1].bound_addr, streamer=lambda: made[-1], hand_fn=slew)
+    a = fb.parse_args(["--top-stop", "6.0", "--grid", "reduced", "--pub-addr", addr, "--out-dir", str(tmp_path)])
+    rc = fb.run_real(a, io=io)
+    out = capsys.readouterr().out
+    assert rc == 2 and "HIJACK" in out and "Do NOT re-run" in out, out
+    rows = list(csv.DictReader(open(str(next(tmp_path.glob("fw54_bench_stall_bench_*.csv"))))))
+    assert len(rows) == 1 and rows[0]["status"] == "HIJACK" and rows[0]["stroke_ran"] == "0", rows
+    assert float(rows[0]["hand_pre_t0_dev_rev"]) > fb.HAND_START_TOL_REV and "before the stroke clock" in rows[0]["note"]
+    assert "(bench, 1 of 20 planned cells): FAIL" in out
+    kinds = [e[0] for e in io.events]
+    assert kinds.count("move_to") == 1 and "fault" not in kinds          # never went on to drive the stroke or the stall
+    arm_t = io.arm_reply_t
+    dis = [e for e in io.events if e[0] == "disarm"][0]
+    assert dis[1] - arm_t < fb.STROKE_LEAD_S                             # disarmed before t0
+    st = made[-1]
+    assert all(abs(u - fb.START_REV) < 1e-9 for (_t, _e, u, _v) in st.sent)   # only holds at the start were ever streamed
+
+
+def test_a_stroke_that_never_reached_the_top_is_a_hijack_only_when_no_stall_stop_explains_it(monkeypatch):
+    stuck = lambda io, now: fb.START_REV       # noqa: E731  (the Hand never leaves the start)
+    row, _ = _cell(dict(hand_fn=stuck), monkeypatch)
+    assert row["status"] == "HIJACK" and "did not run" in row["note"] and row["hand_peak_rev"] == 0.3, row
+    row, _ = _cell(dict(hand_fn=stuck, ev_on_stall=lambda io, t: [(t + 0.03, "Hand", "C2_STOP", 0.3)]),
+                   monkeypatch, delay=140)
+    assert row["status"] == "OK" and row["stop"] == 1                    # a stall STOP explains the missing top
+
+
+def test_a_hand_not_at_the_start_at_the_arm_reply_or_unreadable_is_not_ok(monkeypatch):
+    row, _ = _cell(dict(hand_fn=lambda io, now: 0.9), monkeypatch)
+    assert row["status"] == "HIJACK" and row["hand_at_arm_rev"] == 0.9, row
+    row, _ = _cell(dict(no_telemetry=True), monkeypatch)
+    assert row["status"] == "NO-TELEMETRY" and row["stroke_ran"] == 0, row
+    assert not fb.verdict([row], planned=1)[0]
+
+
+def test_a_predicted_hold_with_no_stop_event_waives_the_peak_check_and_is_reported(monkeypatch):
+    """The offline rig (real forwarder, fake can-bridge that never STOPs): a stall at D = 140 makes the forwarder hold on
+    its own prediction, the Hand stops at 7.2 rev and no STOP_EVENT exists.  Not a hijack; it is an INFO line."""
+    stuck = lambda io, now: fb.START_REV       # noqa: E731
+    row, _ = _cell(dict(hand_fn=stuck, hold_on_stall=True), monkeypatch, delay=140)
+    assert row["status"] == "OK" and row["stop"] == 0 and row["hold_started"] == 1, row
+    assert "predicted hold" in row["note"]
+    ok, lines = fb.verdict([row], planned=1)
+    assert ok and any(l.startswith("INFO forwarder holds with NO stall STOP") and "1 cell(s)" in l for l in lines), lines
+
+
+def test_a_plan_change_that_lowers_the_target_lowers_the_expected_peak_by_the_change(monkeypatch):
+    """Found in the 2026-12-05 offline rehearsal: slow-top/D66/chg peaked 8.90 against a 9.40 top and was a false HIJACK.
+    The plan change is change_rev (0.5) toward the middle, so a changed cell is expected to peak at top - change_rev - tol."""
+    top = fb.BenchStroke(top_stop=6.0).top
+    t_first = []
+
+    def short_by(drop):
+        def f(io, now):
+            t_first.append(now) if not t_first else None
+            return fb.START_REV if now - t_first[0] < 1.3 else top - drop
+        return f
+    for drop, change, want in ((0.5, True, "OK"), (0.5, False, "HIJACK"), (1.5, True, "HIJACK")):
+        t_first.clear()
+        row, _ = _cell(dict(hand_fn=short_by(drop)), monkeypatch, phase="slow-top", delay=66, change=change)
+        assert row["status"] == want, (drop, change, row["note"], row["hand_peak_rev"], row["hand_pre_t0_dev_rev"])

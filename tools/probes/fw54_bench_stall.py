@@ -39,6 +39,26 @@ check that the hold released and fault_state is NONE (recovery by re-arm alone, 
 An abort criterion stops the whole run and disarms; the CSV and verdict are written for the rows
 collected so far on an abort or a Ctrl-C.
 
+WHAT COUNTS AS A STOP (BUG-182, bench Sitting 2026-12-05 second run).  The bridge logs every relayed
+firmware STOP_EVENT as one /rosout WARN, ``firmware STOP_EVENT #<seq> <Hand|Legs> <C1_STOP|C2_STOP|
+RESUME>: entry <wall s>, final [..] rev, latched N, event->forwarder X ms``.  The probe classifies
+each event by its OWN entry time (never by arrival order, and never ``ev[0]``): a STALL STOP is a
+non-RESUME event with entry in [t0, the disarm request); a non-RESUME event with entry after the
+disarm request is the DISARM-EDGE STOP (the firmware's lane cover expiring at rest, in EVERY cell, not a
+stall); a RESUME whose entry precedes the arm request is the previous armed period's, logged after the
+arm.  The old probe took the first STOP_EVENT line after the arm and so counted that carried-over
+RESUME as the cell's stop (19 of 20 cells "stopped" at D = 30 ms).  The three are separate CSV columns.
+
+THE STROKE RAN (HIJACK).  /hand_telemetry ``pos_meas`` (100 Hz) is recorded per cell.  Before the
+stroke clock t0 the Hand must sit within ``HAND_START_TOL_REV`` (0.10 rev, hand_stroke_cut's
+``CMD_TOL_REV``) of the stroke start from the arm request on, because every streamed frame is a true
+hold there; the BUG-182 signature is a slew at 1 rev/s to an OLD position (2.376 rev) while armed.
+It is checked live: a violation disarms at once (streaming a hold at the start) and the cell is HIJACK.
+A cell with no stall STOP and no forwarder hold must also peak within ``PEAK_TOL_REV`` (0.2 rev) of the planned top
+(a stop or a hold legitimately ends the stroke short; the measured full-grid strokes of 2026-12-05 peaked 9.49-9.53 against 9.40).  HIJACK
+and NO-TELEMETRY (no pos_meas samples: the stroke cannot be verified) abort the run like ABORT and the
+row records where the Hand went.
+
 THE STREAM NEVER STOPS WHILE THE OUTPUT MAY BE ARMED, on any exit path: every disarm is requested
 with the stream on and is followed by ``POST_DISARM_S`` of stream; a refused or unanswered disarm is
 retried (``DISARM_TRIES``); if it is still unconfirmed the probe prints an operator block and keeps
@@ -47,11 +67,10 @@ disarm or its stream is deferred.  A broken publisher thread is noticed within o
 the probe disarms at once (no stream can follow then; the firmware's SETPOINT_STALE E-stop is the net).
 
 GRIDS (owner 2026-12-05).  ``--grid full`` (48 cells: 3 phases x D 30..160 ms x plan change no/yes)
-and ``--grid reduced`` (20 cells) hold only D <= 160 ms.  ``--grid stale-tail`` (2 cells, D = 200
-then 240, run LAST and only on request) EXPECTS the firmware SETPOINT_STALE E-stop (250 ms; the wire
-gap is about D + 65 ms): it records the fault as the expected outcome, never clears errors, never
-moves the Hand afterwards, and STOPS after the first cell that faults, printing what the operator
-must do before ``--tail-cell N`` runs the next one.  Tail cells never enter the main-grid criteria.
+and ``--grid reduced`` (20 cells) hold only D <= 160 ms.  There is NO stale tail: the bridge caps the
+injected delay at 300 ms (``FAULT_MAX_MS``) and the firmware's SETPOINT_STALE E-stop is only guaranteed
+from a 350 ms gap, so the bench cannot show it (the 2026-12-05 tail cells D = 200/240 never faulted,
+BUG-181); the E-stop is covered by the firmware native test, not by this probe.
 
 PHASE ACCURACY.  The stall starts at the first frame the forwarder reads after the control message
 reaches it: the service round trip (``--svc-lead-ms``, default 40, typically 5-30 ms on a loaded
@@ -66,7 +85,8 @@ leaves the 0.05 rev / 8 rev/s RESUME tolerances within ~60 ms, bounded so the Ha
 [0.3, top].  The dry-run swaps stall_chain_probe's unbounded 2 rev divergence for this same bounded change, so
 its table models what the bench run installs (the offline 98-100 ms figure used the unbounded one).
 
-The verdict is mechanical (see ``verdict``); exit 0 = all criteria pass, 1 = fail, 2 = refused/abort.
+The verdict is mechanical (see ``verdict``) and quotes BUG-182's ``pass:``; exit 0 = all criteria
+pass, 1 = fail, 2 = refused/abort (including HIJACK).
 Outputs: temp/probes/fw54_bench_stall_<mode>_<stamp>.csv and .txt.
 """
 from __future__ import annotations
@@ -75,6 +95,7 @@ import argparse
 import csv
 import math
 import os
+import re
 import sys
 import threading
 import time
@@ -89,13 +110,11 @@ import hand_stroke_cut as hsc  # noqa: E402
 import stall_chain_probe as scp  # noqa: E402
 
 PHASES = ("peak-up", "slow-top", "down")
-# Owner 2026-12-05: the main grids stop at D = 160 ms.  D = 200 / 240 cross the firmware's 250 ms
-# SETPOINT_STALE bound on the wire (gap ~ D + 65 ms on loopback) and live in the explicit stale tail.
+# Owner 2026-12-05: the main grids stop at D = 160 ms (the stale tail was removed: see GRIDS above).
 MAIN_MAX_DELAY_MS = 160
 DELAYS_MS = (30, 50, 66, 80, 100, 120, 140, 160)
 REDUCED_DELAYS_MS = (30, 66, 100, 140, 160)
-STALE_TAIL = (("peak-up", 200, False), ("peak-up", 240, False))   # run LAST, one fault per invocation
-GRIDS = ("full", "reduced", "stale-tail")
+GRIDS = ("full", "reduced")
 NK, CK = 7, 4
 T_KNOT = 0.025
 FRAME_PERIOD_MS = 25.0
@@ -108,9 +127,11 @@ END_HOLD_S = 1.0                 # end hold streamed (armed) after the stroke, b
 POST_DISARM_S = 0.5              # hold streamed after the disarm; the next HAND_MOVE_TO waits this long
 DISARM_TRIES = 3                 # disarm requests per cell before the run holds the stream for the operator
 DISARM_RETRY_S = 1.0             # stream-holding pause between disarm requests
-BOUND_NO_STOP_ANY = 66           # D <= this: no STOP at any phase
-BOUND_NO_STOP_UNCHANGED = 140    # D <= this: no STOP when the plan did not change
-HOLD_WITHIN_MS = FRAME_PERIOD_MS
+BOUND_NO_STOP_UNCHANGED = 120    # BUG-182 pass: no stall STOP for D <= this at any phase, plan unchanged
+HOLD_WITHIN_MS = FRAME_PERIOD_MS   # INFO only since BUG-182: the bench has only the lifetime-max latency
+HAND_START_TOL_REV = hsc.CMD_TOL_REV   # 0.10 rev: Hand vs stroke.start from the arm request to t0 (a true hold)
+PEAK_TOL_REV = 0.2               # a cell with no stall STOP: Hand peak within this of the planned top (BUG-182 pass)
+PEAK_WINDOW_TAIL_S = 0.3         # peak sought in [t0, t0 + stroke duration + this]
 # ev_to_hold_ms_ub: an UPPER BOUND on this cell's STOP_EVENT -> hold latency.  The twin gives the exact
 #   per-cell value; /link_status only has the forwarder-LIFETIME max (fwd_hold_ev_to_hold_ms_max), which
 #   bounds every earlier cell's value too, so a bench cell can only be confirmed <= it.
@@ -120,12 +141,24 @@ HOLD_WITHIN_MS = FRAME_PERIOD_MS
 # latch: a MAX_DEVIATION latch (the twin's E-STOP; the bench's guard_fault_leg or a MAX_DEV fault_state).
 # refusal_latch: the Hand group's refusal latch (resume refused after a STOP; cleared by disarm/re-arm).
 #   Informational, NOT a MAX_DEVIATION latch and not a pass criterion.
-CSV_FIELDS = ("phase", "delay_ms", "plan_change", "status", "stop", "stop_kind", "hold_started",
+# stop / stop_kind / stop_group / stop_final_p / stop_stroke_t / stop_after_fault_ms / stop_event_lat_ms: the
+#   cell's first STALL STOP (non-RESUME, entry in [t0, disarm request)); stop_after_fault_ms = its entry minus
+#   the instant /fwd_fault_delay was called (the stall itself starts up to svc_lead + one frame later).
+# disarm_stop: non-RESUME STOP events with entry after the disarm request (the firmware's lane cover expiring
+#   at rest); disarm_stop_after_ms the first one's entry minus the disarm request.  resume_at_arm: RESUME events
+#   logged in this cell whose entry precedes the arm request (the previous period's).  carryin_stop: non-RESUME
+#   events logged here whose entry precedes the arm request (a previous cell's disarm STOP arriving late).
+# stroke_ran: 1/0 (n/a-twin); hand_at_arm_rev: pos_meas at the arm reply; hand_pre_t0_dev_rev: max |pos - start|
+#   from the arm request to t0; hand_peak_rev: peak in [t0, end]; hand_end_rev: last sample of the cell.
+# arm_releases: how many arm edges released a hold/stop/pending group during this cell (forwarder counter delta).
+CSV_FIELDS = ("phase", "delay_ms", "plan_change", "status", "stop", "stop_kind", "stop_group",
+              "stop_after_fault_ms", "stop_stroke_t", "stop_final_p", "stop_event_lat_ms", "hold_started",
               "ev_to_hold_ms_ub", "dev_max_rev", "latch_dev_rev", "latch", "refusal_latch", "fault",
-              "fault_state", "rearm_ok", "fwd_lat_max_ms", "stop_event_lat_ms", "stop_final_p",
-              "stop_stroke_t", "note")
+              "fault_state", "rearm_ok", "fwd_lat_max_ms", "disarm_stop", "disarm_stop_after_ms",
+              "resume_at_arm", "carryin_stop", "stroke_ran", "hand_at_arm_rev", "hand_pre_t0_dev_rev",
+              "hand_peak_rev", "hand_end_rev", "arm_releases", "note")
 OK_STATUSES = ("OK", "OK-twin")
-TAIL_STATUSES = ("STALE-EXPECTED", "NO-STALE")
+NON_OK_ABORT = ("ABORT", "NO-STALL", "HIJACK", "NO-TELEMETRY")
 
 
 # ── the bench stroke (hand_stroke_cut's, nothing new) ────────────────────────────────────────────
@@ -256,15 +289,12 @@ def twin_kv() -> Dict[str, str]:
 
 # ── the cell grid and the dry-run (twin) back end ────────────────────────────────────────────────
 def grid(kind: str) -> List[Tuple[str, int, bool]]:
-    if kind == "stale-tail":
-        cells = list(STALE_TAIL)
+    if kind == "reduced":
+        phases, delays = PHASES[:2], REDUCED_DELAYS_MS
     else:
-        if kind == "reduced":
-            phases, delays = PHASES[:2], REDUCED_DELAYS_MS
-        else:
-            phases, delays = PHASES, DELAYS_MS
-        cells = [(ph, d, ch) for ph in phases for d in delays for ch in (False, True)]
-        assert all(d <= MAIN_MAX_DELAY_MS for _, d, _ in cells), "main grids hold only D <= 160 ms"
+        phases, delays = PHASES, DELAYS_MS
+    cells = [(ph, d, ch) for ph in phases for d in delays for ch in (False, True)]
+    assert all(d <= MAIN_MAX_DELAY_MS for _, d, _ in cells), "main grids hold only D <= 160 ms"
     assert all(d <= FAULT_MAX_MS for _, d, _ in cells)
     return cells
 
@@ -286,7 +316,10 @@ def dry_cell(stroke: BenchStroke, phase: str, delay_ms: int, change: bool, chang
         scp.diverging = orig
     kind = "" if not r.stop else ("C1" if r.c1 else "C2")
     return dict(phase=phase, delay_ms=delay_ms, plan_change=int(change), status="OK-twin",
-                stop=int(r.stop), stop_kind=kind,
+                stop=int(r.stop), stop_kind=kind, stop_group="n/a-twin", stop_after_fault_ms="",
+                disarm_stop="n/a-twin", disarm_stop_after_ms="", resume_at_arm="n/a-twin",
+                carryin_stop="n/a-twin", stroke_ran="n/a-twin", hand_at_arm_rev="", hand_pre_t0_dev_rev="",
+                hand_peak_rev="", hand_end_rev="", arm_releases="",
                 hold_started=int(bool(r.hold_frames) or r.ev_to_first_send_ms is not None) if r.stop else 0,
                 ev_to_hold_ms_ub=("" if r.ev_to_first_send_ms is None else round(r.ev_to_first_send_ms, 1)),
                 dev_max_rev=round(r.dev_max, 3), latch_dev_rev="", latch=int(bool(r.latched)),
@@ -308,13 +341,23 @@ def _num(v) -> Optional[float]:
         return None
 
 
+def _ints(rows, key) -> List[int]:
+    out = []
+    for r in rows:
+        v = _num(r.get(key))
+        if v is not None:
+            out.append(int(v))
+    return out
+
+
 def verdict(rows: List[dict], unchanged_bound_ms: int = BOUND_NO_STOP_UNCHANGED,
             planned: Optional[int] = None) -> Tuple[bool, List[str]]:
-    """Mechanical pass criteria for a MAIN grid (D <= 160 ms); returns (all_pass, report lines).
+    """Mechanical pass criteria for a grid (D <= 160 ms); returns (all_pass, report lines).  They quote the
+    ``pass:`` of BUG-182 (map/bug-stream-forwarder-keeps-a-stop-that-arrives-after-hold-clear.md).
 
     ``planned`` is the number of cells the run set out to fly: an aborted, refused or interrupted run
-    fails criterion 0, so it can never print an overall PASS.  Stale-tail cells never enter here."""
-    main = [r for r in rows if int(r["delay_ms"]) <= MAIN_MAX_DELAY_MS and r["status"] not in TAIL_STATUSES]
+    fails criterion 0, so it can never print an overall PASS."""
+    main = [r for r in rows if int(r["delay_ms"]) <= MAIN_MAX_DELAY_MS]
     ok_rows = [r for r in main if r["status"] in OK_STATUSES]
     n_plan = len(main) if planned is None else planned
     lines, results = [], []
@@ -326,29 +369,57 @@ def verdict(rows: List[dict], unchanged_bound_ms: int = BOUND_NO_STOP_UNCHANGED,
 
     not_ok = ["%s=%s" % (_cell(r), r["status"]) for r in main
               if r["status"] not in OK_STATUSES and not r["status"].startswith("NOT")]
+    not_ok += ["%s=stroke did not run" % _cell(r) for r in ok_rows if str(r.get("stroke_ran", "1")) == "0"]
     if n_plan > len(main):
         not_ok.append("%d planned cell(s) never ran" % (n_plan - len(main)))
-    crit("every one of the %d planned cells ran OK (no ABORT, NO-STALL or missing cell)" % n_plan, not_ok)
-    crit("no STOP for D <= %d ms at any phase" % BOUND_NO_STOP_ANY,
-         [_cell(r) for r in ok_rows if int(r["delay_ms"]) <= BOUND_NO_STOP_ANY and int(r["stop"])])
-    crit("no STOP for D <= %d ms with no plan change" % unchanged_bound_ms,
+    crit("every one of the %d planned cells ran OK and its stroke ran (no ABORT, HIJACK, NO-STALL or missing cell)"
+         % n_plan, not_ok)
+    crit("no stall STOP for D <= %d ms at any phase with the plan unchanged" % unchanged_bound_ms,
          [_cell(r) for r in ok_rows if int(r["delay_ms"]) <= unchanged_bound_ms
           and not int(r["plan_change"]) and int(r["stop"])])
-    crit("no MAX_DEVIATION latch and no FAULT in ANY cell",
+    crit("no MAX_DEVIATION latch and no Fault in ANY cell",
          [_cell(r) for r in ok_rows if int(r["latch"]) or int(r["fault"])])
-    crit("hold started within one frame period (%.0f ms) of every STOP event (bench: lifetime-max bound)"
-         % HOLD_WITHIN_MS,
-         [_cell(r) for r in ok_rows if int(r["stop"]) and (
-             not int(r["hold_started"]) or _num(r.get("ev_to_hold_ms_ub")) is None
-             or float(r["ev_to_hold_ms_ub"]) > HOLD_WITHIN_MS)])
-    crit("recovery by disarm/re-arm alone (no CLEAR_ERRORS) in every cell",
+    crit("recovery by disarm and re-arm alone (no CLEAR_ERRORS) in every cell",
          [_cell(r) for r in ok_rows if str(r["rearm_ok"]) not in ("1", "n/a-twin")])
     lines.append("")
+    lines.append("INFO disarm-edge STOPs (non-RESUME, entry after the disarm request: the firmware's lane cover "
+                 "expiring at rest; never counted as a stall STOP): %s"
+                 % ("%d event(s) in %d of %d cell(s)" % (sum(_ints(ok_rows, "disarm_stop")),
+                                                          sum(1 for v in _ints(ok_rows, "disarm_stop") if v > 0),
+                                                          len(ok_rows))
+                    if _ints(ok_rows, "disarm_stop") else "n/a (twin)"))
+    lines.append("INFO RESUME events seen at an arm (entry before the arm request: the previous period's): %s"
+                 % (sum(_ints(ok_rows, "resume_at_arm")) if _ints(ok_rows, "resume_at_arm") else "n/a (twin)"))
+    ci = _ints(ok_rows, "carryin_stop")
+    if ci and sum(ci):
+        lines.append("INFO non-RESUME STOP events from BEFORE an arm, logged inside the cell (a previous disarm STOP "
+                     "arriving late): %d in cell(s) %s" % (sum(ci), "; ".join(
+                         _cell(r) for r in ok_rows if _num(r.get("carryin_stop")) and int(r["carryin_stop"]) > 0)[:200]))
+    ar = _ints(ok_rows, "arm_releases")
+    lines.append("INFO arm edges that released a hold/stop/pending group (fwd_hold_arm_releases): %s"
+                 % (("%d of %d cell(s)" % (sum(1 for v in ar if v > 0), len(ar))) if ar else
+                    "not reported (twin, or a bridge build without the key)"))
+    nostop = [_cell(r) for r in ok_rows if int(r.get("hold_started") or 0) and not int(r["stop"])]
+    lines.append("INFO forwarder holds with NO stall STOP event (a predicted hold; its stroke stops short, so the peak check "
+                 "is waived): %s" % (("%d cell(s): %s" % (len(nostop), "; ".join(nostop[:8]))) if nostop else "none"))
     rl = [_cell(r) for r in ok_rows if str(r.get("refusal_latch", "")) == "1"]
     lines.append("INFO Hand group refusal latch (resume refused after a STOP, cleared by disarm/re-arm; NOT a "
                  "MAX_DEVIATION latch, not a criterion): %s"
                  % (("%d cell(s): %s" % (len(rl), "; ".join(rl[:8]))) if rl else "none"))
-    lines.append("first STOP delay (ms) per phase / plan change   [offline: 98-100 changed, 144-146 unchanged]:")
+    stalls = [r for r in ok_rows if int(r["stop"])]
+    took = [r for r in stalls if int(r.get("hold_started") or 0)]
+    lat = [_num(r.get("ev_to_hold_ms_ub")) for r in took if _num(r.get("ev_to_hold_ms_ub")) is not None]
+    lines.append("INFO stall STOPs: %d; took a hold: %d%s (event->hold %s; on the bench only the forwarder-LIFETIME max, "
+                 "which also covers disarm-edge holds: an upper bound, not a criterion)"
+                 % (len(stalls), len(took), "" if not stalls else "; no hold: " + (
+                     "; ".join(_cell(r) for r in stalls if r not in took)[:160] or "none"),
+                    ("max %.1f ms" % max(lat)) if lat else "n/a"))
+    rel = [_num(r.get("stop_after_fault_ms")) for r in stalls if _num(r.get("stop_after_fault_ms")) is not None]
+    if rel:
+        lines.append("INFO stall STOP entry relative to the /fwd_fault_delay call (ms): min %.0f  max %.0f  (n=%d)"
+                     % (min(rel), max(rel), len(rel)))
+    lines.append("first stall STOP delay D (ms) per phase / plan change   [BUG-182 pass: none at D <= %d with the plan "
+                 "unchanged; the other cells are data]:" % unchanged_bound_ms)
     for ph in PHASES:
         for ch in (0, 1):
             ds = [int(r["delay_ms"]) for r in ok_rows if r["phase"] == ph and int(r["plan_change"]) == ch and int(r["stop"])]
@@ -365,41 +436,15 @@ def verdict(rows: List[dict], unchanged_bound_ms: int = BOUND_NO_STOP_UNCHANGED,
     if ldevs:
         lines.append("max_dev_value %.4f rev (bench: FROZEN at a MAX_DEVIATION latch crossing, 0 = none crossed; "
                      "not a per-cell peak, not comparable with the twin's deviation)" % max(ldevs))
-    return all(results), lines
-
-
-def tail_verdict(rows: List[dict], planned: Optional[int] = None) -> Tuple[bool, List[str]]:
-    """The stale tail: every cell either ends in the EXPECTED SETPOINT_STALE E-stop (and the run stops
-    there) or runs clean (NO-STALE); anything else fails."""
-    lines, results = [], []
-
-    def crit(name, bad):
-        results.append(not bad)
-        lines.append("%-4s %s%s" % ("PASS" if not bad else "FAIL", name,
-                                    "" if not bad else "  <- " + "; ".join(bad[:6])))
-
-    bad = ["%s=%s" % (_cell(r), r["status"]) for r in rows if r["status"] not in TAIL_STATUSES]
-    stale = [r for r in rows if r["status"] == "STALE-EXPECTED"]
-    n_plan = len(rows) if planned is None else planned
-    if not stale and n_plan > len(rows):
-        bad.append("%d planned tail cell(s) never ran" % (n_plan - len(rows)))
-    crit("every tail cell ran to its end (no ABORT, NO-STALL or unexpected fault)", bad)
-    crit("every tail fault is the SETPOINT_STALE E-stop with no MAX_DEVIATION latch",
-         ["%s fault_state=%s latch=%s" % (_cell(r), r.get("fault_state"), r.get("latch"))
-          for r in rows if int(r["fault"]) and r["status"] != "STALE-EXPECTED"])
-    last = STALE_TAIL[-1]
-    ran_last = [r for r in rows if (r["phase"], int(r["delay_ms"]), bool(int(r["plan_change"]))) == last
-                and r["status"] in TAIL_STATUSES]
-    crit("the SETPOINT_STALE E-stop came by D = %d ms" % last[1],
-         ["no stale fault in any tail cell run"] if ran_last and not stale else [])
-    lines.append("")
-    lines.append("first stale fault: %s" % (_cell(stale[0]) if stale else "none in this invocation"))
+    hij = [r for r in main if r["status"] in ("HIJACK", "NO-TELEMETRY")]
+    for r in hij:
+        lines.append("%s %s: %s" % (r["status"], _cell(r), r.get("note", "")))
     return all(results), lines
 
 
 def write_outputs(rows: List[dict], mode: str, out_dir: Optional[str] = None,
                   unchanged_bound_ms: int = BOUND_NO_STOP_UNCHANGED, planned: Optional[int] = None,
-                  tail: bool = False, header_note: str = "") -> Tuple[str, str, bool]:
+                  header_note: str = "") -> Tuple[str, str, bool]:
     out_dir = out_dir or os.path.join(REPO, "temp", "probes")
     os.makedirs(out_dir, exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S")
@@ -409,13 +454,67 @@ def write_outputs(rows: List[dict], mode: str, out_dir: Optional[str] = None,
         w.writeheader()
         for r in rows:
             w.writerow({k: r.get(k, "") for k in CSV_FIELDS})
-    ok, lines = tail_verdict(rows, planned) if tail else verdict(rows, unchanged_bound_ms, planned)
+    ok, lines = verdict(rows, unchanged_bound_ms, planned)
     n_plan = len(rows) if planned is None else planned
     text = ["FW 56 bench stall verdict (%s, %d of %d planned cells%s): %s"
             % (mode, len(rows), n_plan, header_note, "PASS" if ok else "FAIL")] + lines
     with open(base + ".txt", "w") as f:
         f.write("\n".join(text) + "\n")
     return base + ".csv", "\n".join(text), ok
+
+
+# ── STOP_EVENT classification (BUG-182) and the Hand-position checks: pure, tested offline ───────
+_EV_RE = re.compile(r"STOP_EVENT #(\d+) (\S+) (\S+): entry ([0-9.]+), final \[([^\]]*)\] rev, "
+                    r"latched (\d+), event->forwarder (-?[0-9.]+) ms")
+
+
+def parse_stop_event(msg: str) -> Optional[dict]:
+    """The bridge's /rosout WARN (teensy_bridge_node._fwd_take_stop_events) -> fields, or None.  ``entry`` is
+    the firmware's own entry wall time (s); the kind is normalised C1_STOP/C2_STOP -> C1/C2, RESUME stays."""
+    m = _EV_RE.search(msg or "")
+    if not m:
+        return None
+    kind = m.group(3)
+    final = m.group(5).split()
+    return dict(seq=int(m.group(1)), group=m.group(2), kind=kind.replace("_STOP", ""), entry=float(m.group(4)),
+                final=(float(final[-1]) if final else None), latched=int(m.group(6)), lat_ms=float(m.group(7)))
+
+
+def classify_events(msgs: List[str], arm_req: float, t0: float, disarm_req: float) -> dict:
+    """Sort a cell's STOP_EVENT lines by their OWN entry time.  stall = non-RESUME with entry in
+    [t0, disarm_req); disarm_edge = non-RESUME with entry >= disarm_req; carryin = non-RESUME with entry
+    < arm_req (a previous cell's disarm STOP logged late); pre_t0 = non-RESUME in [arm_req, t0) (never
+    expected: the stream is a true hold there); resume_at_arm = RESUME with entry < arm_req."""
+    out = dict(stall=[], disarm_edge=[], carryin=[], pre_t0=[], resume_at_arm=[], resume_in_cell=[])
+    for m in msgs:
+        e = parse_stop_event(m)
+        if e is None:
+            continue
+        if e["kind"] == "RESUME":
+            out["resume_at_arm" if e["entry"] < arm_req else "resume_in_cell"].append(e)
+        elif e["entry"] < arm_req:
+            out["carryin"].append(e)
+        elif e["entry"] < t0:
+            out["pre_t0"].append(e)
+        elif e["entry"] < disarm_req:
+            out["stall"].append(e)
+        else:
+            out["disarm_edge"].append(e)
+    for k in out:
+        out[k].sort(key=lambda e: e["entry"])
+    return out
+
+
+def hand_checks(samples: List[Tuple[float, float]], arm_req: float, arm_reply: float, t0: float,
+                t_end: float, start: float, top: float) -> dict:
+    """Hand position facts of one cell from (wall s, pos_meas) samples: position at the arm reply, the
+    worst |pos - start| from the arm request to t0, the peak in [t0, t_end], the last sample."""
+    pre = [(t, p) for (t, p) in samples if arm_req <= t <= t0]
+    at_arm = [p for (t, p) in samples if t <= arm_reply]
+    run = [p for (t, p) in samples if t0 <= t <= t_end]
+    return dict(n=len(samples), at_arm=(at_arm[-1] if at_arm else None),
+                pre_dev=(max(abs(p - start) for _t, p in pre) if pre else None),
+                peak=(max(run) if run else None), end=(samples[-1][1] if samples else None))
 
 
 # ── dry-run wire check: the REAL forwarder process + fault_delay + a fake UDP Teensy ─────────────
@@ -486,11 +585,15 @@ class RosIO:                                              # pragma: no cover  (b
         from rcl_interfaces.msg import Log
         from std_srvs.srv import SetBool
         from jugglebot_interfaces.srv import SetFloat
+        from jugglebot_interfaces.msg import HandTelemetryMessage
         self.rclpy = rclpy
         rclpy.init()
         self.node = rclpy.create_node("fw54_bench_stall")
         self.kv: Dict[str, str] = {}
         self.log: List[Tuple[float, str]] = []
+        self.hand: List[Tuple[float, float]] = []         # (wall s at receipt, /hand_telemetry pos_meas rev)
+        self.node.create_subscription(HandTelemetryMessage, "/hand_telemetry",
+                                      lambda m: self.hand.append((time.time(), float(m.pos_meas))), 50)
         self.node.create_subscription(DiagnosticStatus, "/link_status",
                                       lambda m: self.kv.update({v.key: v.value for v in m.values}), 10)
         self.node.create_subscription(Log, "/rosout", lambda m: self.log.append((time.time(), m.msg)), 100)
@@ -776,6 +879,10 @@ def _kv_int(kv: Dict[str, str], key: str) -> int:
         return 0
 
 
+class HandHijack(RuntimeError):
+    """The Hand left the stroke start while the stream was a true hold there (BUG-182's signature)."""
+
+
 def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phase: str, delay_ms: int,
               change: bool, a) -> dict:
     """One armed cell (see the module docstring).  The row carries ``_timing`` (wall s) for the tests.
@@ -783,11 +890,15 @@ def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phas
     Exit invariant: once the arm has been requested, the stream stops only after a CONFIRMED disarm
     plus ``POST_DISARM_S`` of stream.  An unconfirmed disarm leaves the cell's source streaming (row
     ABORT, "DISARM NOT CONFIRMED") for run_real's finally, which holds it until a confirmed disarm or
-    the operator's Ctrl-C.  A Ctrl-C during the disarm or its stream is deferred and re-raised after."""
+    the operator's Ctrl-C.  A Ctrl-C during the disarm or its stream is deferred and re-raised after.
+
+    STOP accounting and the stroke-ran check: see the module docstring (WHAT COUNTS AS A STOP, THE STROKE RAN)."""
     row = dict(phase=phase, delay_ms=delay_ms, plan_change=int(change), status="OK", stop=0, stop_kind="",
-               hold_started=0, ev_to_hold_ms_ub="", dev_max_rev="", latch_dev_rev="", latch=0,
-               refusal_latch=0, fault=0, fault_state="", rearm_ok=0, fwd_lat_max_ms="",
-               stop_event_lat_ms="", stop_final_p="", stop_stroke_t="", note="")
+               stop_group="", stop_after_fault_ms="", hold_started=0, ev_to_hold_ms_ub="", dev_max_rev="",
+               latch_dev_rev="", latch=0, refusal_latch=0, fault=0, fault_state="", rearm_ok=0,
+               fwd_lat_max_ms="", stop_event_lat_ms="", stop_final_p="", stop_stroke_t="", disarm_stop=0,
+               disarm_stop_after_ms="", resume_at_arm=0, carryin_stop=0, stroke_ran="", hand_at_arm_rev="",
+               hand_pre_t0_dev_rev="", hand_peak_rev="", hand_end_rev="", arm_releases="", note="")
     timing: Dict[str, float] = {}
     row["_timing"] = timing
     ok, msg = io.move_to(stroke.start)             # disarmed: the last cell ended POST_DISARM_S after its disarm
@@ -803,9 +914,32 @@ def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phas
                                                      lo=stroke.start, hi=stroke.top))
     src = CellSource(stroke, install)
     refusal = [False]
+    log_pre = len(io.log)                          # every STOP_EVENT line of this cell, arm to post-disarm
+    hand_pre = len(io.hand)
+    kv_pre = dict(io.kv)
+    kv = base = None
+    cursor = [hand_pre]
+    hijack: List[str] = []
+
+    def hand_guard():
+        """Live: from the arm request to t0 every frame is a true hold at the start, so the Hand must stay
+        within HAND_START_TOL_REV of it.  A violation raises HandHijack (the cell then streams a hold and
+        disarms at once)."""
+        t0_ = src.t0
+        new = io.hand[cursor[0]:]
+        cursor[0] += len(new)
+        for (t, p) in new:
+            if timing.get("arm_req") is not None and t >= timing["arm_req"] and (t0_ is None or t <= t0_) \
+                    and abs(p - stroke.start) > HAND_START_TOL_REV:
+                raise HandHijack("Hand at %.3f rev, %.3f rev from the stroke start %.2f (tol %.2f) at %.3f s "
+                                 "after the arm request, before the stroke clock t0" % (
+                                     p, abs(p - stroke.start), stroke.start, HAND_START_TOL_REV,
+                                     t - timing["arm_req"]))
 
     def watch():                                   # a broken stream is noticed within one 10 ms spin
         streamer.check()
+        if src.t0 is None or time.time() <= src.t0:
+            hand_guard()
 
     def sample():
         watch()
@@ -815,18 +949,18 @@ def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phas
     arm_sent = deferred_ctrl_c = False
     streamer.set_source(src)                       # the hold starts streaming now
     try:
-        _spin_until(io, time.time() + PRE_ARM_STREAM_S, watch)
+        _spin_until(io, time.time() + PRE_ARM_STREAM_S, streamer.check)
         timing["arm_req"] = time.time()
         arm_sent = True
         ok, msg = io.arm(True)                     # the thread keeps streaming the hold through the call
         timing["arm_reply"] = time.time()
-        watch()
         if not ok:
+            streamer.check()
             row.update(status="ABORT", note="arm refused: %s" % msg)
         else:
             src.t0 = timing["t0"] = streamer.slot_at_or_after(timing["arm_reply"] + STROKE_LEAD_S)
+            watch()
             base = dict(io.kv)
-            log0 = len(io.log)
             _spin_until(io, src.t0 + t_phase - a.svc_lead_ms / 1e3, sample)
             fut = io.fault_call_async(float(delay_ms))
             timing["fault_call"] = time.time()
@@ -839,21 +973,6 @@ def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phas
                            "(want 1), fwd_fault_refused %s; excluded from the stall criteria" % (
                                "no reply" if reply is None else ("ok" if reply.success else "REFUSED: %s" % reply.message),
                                d_delays, kv.get("fwd_fault_refused", "?")))
-            ev = [m for (_, m) in io.log[log0:] if "STOP_EVENT" in m]
-            if ev:
-                e, parts = ev[0], ev[0].split()
-                # 'firmware STOP_EVENT #<seq> <group> <kind>: entry <wall s>, final [..] rev, latched N, event->forwarder X ms'
-                row["stop"] = 1
-                row["stop_kind"] = ("C1" if "C1" in e else "C2" if "C2" in e
-                                    else (parts[4].rstrip(":") if len(parts) > 4 else "?"))
-                try:
-                    row["stop_final_p"] = float(e.split("final [")[1].split("]")[0].split()[-1])
-                    row["stop_event_lat_ms"] = float(e.rsplit("event->forwarder", 1)[1].split()[0])
-                    row["stop_stroke_t"] = round(float(e.split("entry ")[1].split(",")[0]) - src.t0, 3)
-                except (IndexError, ValueError):
-                    pass
-                row["hold_started"] = int(_kv_int(kv, "fwd_hold_frames") > _kv_int(base, "fwd_hold_frames"))
-                row["ev_to_hold_ms_ub"] = kv.get("fwd_hold_ev_to_hold_ms_max", "")
             row["latch_dev_rev"] = kv.get("max_dev_value", "")
             row["fwd_lat_max_ms"] = kv.get("fwd_lat_max_ms", "")
             row["refusal_latch"] = int(refusal[0])
@@ -861,6 +980,10 @@ def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phas
             row["fault_state"] = fs
             row["fault"] = int(fs.upper() not in ("NONE", "OK", ""))
             row["latch"] = int("MAX_DEV" in fs.upper() or kv.get("guard_fault_leg", "none") not in ("none", "-1", ""))
+    except HandHijack as e:
+        hijack.append(str(e))
+        streamer.set_source(HoldSource(stroke.start))   # never let the stroke start on a Hand held elsewhere
+        row.update(status="HIJACK", note="%s; disarmed at once (streaming a hold at the start)" % e)
     except StreamBroken as e:
         row.update(status="ABORT", note="setpoint streamer: %s (disarmed at once: the stream could not hold "
                                         "the Hand; the firmware's SETPOINT_STALE E-stop is the net)" % e)
@@ -880,8 +1003,64 @@ def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phas
             streamer.set_source(None)              # never armed: stopping the stream is harmless
     if deferred_ctrl_c:
         raise KeyboardInterrupt
-    if row["status"] == "ABORT":
+    if row["status"] == "ABORT" or "arm_req" not in timing or "t0" not in timing:
         return row
+    # ── the cell's STOP events, by their own entry time ──
+    ev = classify_events([m for (_, m) in io.log[log_pre:] if "STOP_EVENT" in m],
+                         timing["arm_req"], timing["t0"], timing["disarm_req"])
+    row["resume_at_arm"] = len(ev["resume_at_arm"])
+    row["carryin_stop"] = len(ev["carryin"])
+    row["disarm_stop"] = len(ev["disarm_edge"])
+    if ev["disarm_edge"]:
+        row["disarm_stop_after_ms"] = round((ev["disarm_edge"][0]["entry"] - timing["disarm_req"]) * 1e3)
+    notes = []
+    if ev["pre_t0"]:
+        notes.append("%d STOP event(s) before the stroke clock (a hold-phase stop: unexpected)" % len(ev["pre_t0"]))
+    if ev["stall"]:
+        e = ev["stall"][0]
+        row["stop"] = 1
+        row["stop_kind"] = e["kind"]
+        row["stop_group"] = "+".join(sorted({x["group"] for x in ev["stall"]}))
+        row["stop_final_p"] = e["final"] if e["final"] is not None else ""
+        row["stop_event_lat_ms"] = e["lat_ms"]
+        row["stop_stroke_t"] = round(e["entry"] - timing["t0"], 3)
+        if "fault_call" in timing:
+            row["stop_after_fault_ms"] = round((e["entry"] - timing["fault_call"]) * 1e3)
+        if kv is not None and base is not None:
+            row["ev_to_hold_ms_ub"] = kv.get("fwd_hold_ev_to_hold_ms_max", "")
+    if kv is not None and base is not None:      # any hold, with or without a STOP_EVENT (a predicted hold has none)
+        row["hold_started"] = int(_kv_int(kv, "fwd_hold_frames") > _kv_int(base, "fwd_hold_frames"))
+        if row["hold_started"] and not ev["stall"]:
+            notes.append("forwarder hold with no stall STOP_EVENT (a predicted hold: the event was late or lost)")
+    if kv is not None and "fwd_hold_arm_releases" in kv and "fwd_hold_arm_releases" in kv_pre:
+        row["arm_releases"] = _kv_int(kv, "fwd_hold_arm_releases") - _kv_int(kv_pre, "fwd_hold_arm_releases")
+    # ── did the stroke run? ──
+    # a plan change that lowers the target by change_rev legitimately lowers the peak by as much (2026-12-05
+    # rehearsal: slow-top/D66/chg peaked 8.90 against a 9.40 top, a false HIJACK)
+    peak_floor = stroke.top - PEAK_TOL_REV - (a.change_rev if change else 0.0)
+    t_end = timing["t0"] + stroke.duration + PEAK_WINDOW_TAIL_S
+    hc = hand_checks(io.hand[hand_pre:], timing["arm_req"], timing["arm_reply"], timing["t0"], t_end,
+                     stroke.start, stroke.top)
+    for k, v in (("hand_at_arm_rev", hc["at_arm"]), ("hand_pre_t0_dev_rev", hc["pre_dev"]),
+                 ("hand_peak_rev", hc["peak"]), ("hand_end_rev", hc["end"])):
+        row[k] = "" if v is None else round(v, 3)
+    if row["status"] == "HIJACK":
+        row["stroke_ran"] = 0
+    elif hc["n"] == 0 or hc["at_arm"] is None:
+        row.update(status="NO-TELEMETRY", stroke_ran=0,
+                   note="no /hand_telemetry samples by the arm reply: the stroke cannot be verified")
+    elif hc["at_arm"] is not None and abs(hc["at_arm"] - stroke.start) > HAND_START_TOL_REV:
+        row.update(status="HIJACK", stroke_ran=0, note="Hand at %.3f rev at the arm reply, stroke start %.2f (tol %.2f)"
+                   % (hc["at_arm"], stroke.start, HAND_START_TOL_REV))
+    elif not ev["stall"] and not row["hold_started"] and row["status"] == "OK" and (hc["peak"] is None or hc["peak"] < peak_floor):
+        row.update(status="HIJACK", stroke_ran=0, note="no stall STOP and the Hand peaked at %s rev, expected at least %.2f "
+                   "(planned top %.2f%s, tol %.1f): the stroke did not run" % (
+                       "none" if hc["peak"] is None else "%.3f" % hc["peak"], peak_floor, stroke.top,
+                       " less the %.2f rev plan change" % a.change_rev if change else "", PEAK_TOL_REV))
+    else:
+        row["stroke_ran"] = 1
+    if notes:
+        row["note"] = (row["note"] + "; " if row["note"] else "") + "; ".join(notes)
     t_rel = time.monotonic() + 3.0
     while time.monotonic() < t_rel and io.kv.get("fwd_hold_active_hand", "0") != "0":
         io.spin(0.05)
@@ -892,35 +1071,9 @@ def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phas
     return row
 
 
-def stale_tail_instructions(row: dict, next_cell: Optional[int], top_stop: float) -> str:
-    nxt = ("python tools/probes/fw54_bench_stall.py --top-stop %g --grid stale-tail --tail-cell %d"
-           % (top_stop, next_cell)) if next_cell else "nothing: that was the last tail cell"
-    return "\n".join([
-        "STALE TAIL: %s faulted as EXPECTED (fault_state=%s). The probe has disarmed and stops here."
-        % (_cell(row), row.get("fault_state")),
-        "It did NOT clear errors and will NOT move the Hand. Before the next tail cell, the operator:",
-        "  1. Confirms the Hand is still and notes its position (console hand7 line or /robot_state).",
-        "  2. Keeps this .txt and .csv and notes fault_state from /link_status.",
-        "  3. Clears the latch: ros2 service call /clear_errors std_srvs/srv/Trigger",
-        "  4. If the Hand drive shows any error or MISSING_ESTIMATE, re-homes it before anything else:",
-        "     the home is USB-only and needs the launch DOWN: stop the launch, run",
-        "     python tests/hardware/bench_hand_frame_bench.py home, relaunch with the same launch line, wait 10 s.",
-        "  5. Parks it: ros2 service call /hand_move_to jugglebot_interfaces/srv/SetFloat \"{data: 0.3}\"",
-        "     and confirms 0.30 +- 0.02 rev and fault_state NONE.",
-        "  6. Runs: %s" % nxt])
-
-
 def run_real(a, io=None) -> int:
     stroke = BenchStroke(a.top_stop, a.peak_vel, a.accel)
-    tail = a.grid == "stale-tail"
     cells = grid(a.grid)
-    arg_refusals = []
-    if tail:
-        if not 1 <= a.tail_cell <= len(cells):
-            arg_refusals.append("--tail-cell %d: the stale tail has cells 1..%d" % (a.tail_cell, len(cells)))
-        cells = cells[a.tail_cell - 1:]
-    elif a.tail_cell != 1:
-        arg_refusals.append("--tail-cell is only for --grid stale-tail")
     bad = validate_frames(stroke)
     if io is None:                                         # pragma: no cover  (bench only)
         io = RosIO()
@@ -928,12 +1081,12 @@ def run_real(a, io=None) -> int:
         io.spin(0.05)
         if io.kv:
             break
-    refusals = arg_refusals + preflight(io.kv) + ["pump rejected " + b for b in bad[:3]]
+    refusals = preflight(io.kv) + ["pump rejected " + b for b in bad[:3]]
     refusals += funnel_refusals(a.pub_addr)
     print("stroke: %.2f -> %.2f rev (top stop %.2f), peak %.1f rev/s, accel %.0f, %.2f s; phases %s"
           % (stroke.start, stroke.top, a.top_stop, stroke.peak_vel, stroke.accel, stroke.duration,
              {k: round(v, 3) for k, v in stroke.phase_t.items()}))
-    print("grid %s: %d cell(s)%s" % (a.grid, len(cells), " (EXPECTS the SETPOINT_STALE E-stop)" if tail else ""))
+    print("grid %s: %d cell(s)" % (a.grid, len(cells)))
     if refusals:
         print("REFUSED:\n  " + "\n  ".join(refusals))
         return 2
@@ -947,29 +1100,23 @@ def run_real(a, io=None) -> int:
         return 2
     rows: List[dict] = []
     interrupted = False
-    mode = "bench-stale-tail" if tail else "bench"
+    mode = "bench"
     try:
         time.sleep(1.0)                                    # the forwarder's SUB (re)connects to the new PUB
         for i, (ph, d, ch) in enumerate(cells):
             row = real_cell(io, streamer, stroke, ph, d, ch, a)
             if streamer.error and row["status"] == "OK":
                 row.update(status="ABORT", note="setpoint streamer: %s" % streamer.error)
-            if tail and row["status"] == "OK":
-                if row["fault"] and "STALE" in str(row["fault_state"]).upper() and not row["latch"]:
-                    row["status"] = "STALE-EXPECTED"
-                elif row["fault"] or row["latch"]:
-                    row.update(status="ABORT", note="UNEXPECTED fault in the stale tail: %s" % row["fault_state"])
-                else:
-                    row["status"] = "NO-STALE"
             rows.append(row)
-            print("%-8s D=%3d %-5s %-14s stop=%s %s latch=%s fault=%s(%s) rearm=%s %s" % (
-                ph, d, "chg" if ch else "nochg", row["status"], row["stop"], row["stop_kind"], row["latch"],
-                row["fault"], row["fault_state"], row["rearm_ok"], row["note"]))
-            if row["status"] == "STALE-EXPECTED":
-                nxt = a.tail_cell + i + 1
-                print(stale_tail_instructions(row, nxt if nxt <= len(STALE_TAIL) else None, a.top_stop))
-                break
-            if row["status"] in ("ABORT", "NO-STALL") or (not tail and (row["latch"] or row["fault"])):
+            print("%-8s D=%3d %-5s %-12s stall_stop=%s %s disarm_stop=%s resume_at_arm=%s ran=%s peak=%s latch=%s "
+                  "fault=%s(%s) rearm=%s %s" % (
+                      ph, d, "chg" if ch else "nochg", row["status"], row["stop"], row["stop_kind"],
+                      row["disarm_stop"], row["resume_at_arm"], row["stroke_ran"], row["hand_peak_rev"],
+                      row["latch"], row["fault"], row["fault_state"], row["rearm_ok"], row["note"]))
+            if row["status"] in NON_OK_ABORT or row["latch"] or row["fault"]:
+                if row["status"] in ("HIJACK", "NO-TELEMETRY"):
+                    print("%s: the Hand was not where the stream put it (or could not be read). The probe has disarmed. "
+                          "Do NOT re-run: read the status, stand down, roll back." % row["status"])
                 print("ABORT CRITERION: stopping the run (see status / note / latch / fault)")
                 break
     except KeyboardInterrupt:
@@ -988,19 +1135,16 @@ def run_real(a, io=None) -> int:
             hold_until_disarmed(io, streamer, d_msg, d_n)
         streamer.close()
         csv_path, text, ok = write_outputs(rows, mode, a.out_dir, a.unchanged_bound_ms, planned=len(cells),
-                                           tail=tail, header_note=", INTERRUPTED" if interrupted else "")
+                                           header_note=", INTERRUPTED" if interrupted else "")
         print(text + "\n->", csv_path)
-    if interrupted or any(r["status"] in ("ABORT", "NO-STALL") for r in rows):
+    if interrupted or any(r["status"] in NON_OK_ABORT for r in rows):
         return 2
-    if not tail and any(int(r["latch"]) or int(r["fault"]) for r in rows):
+    if any(int(r["latch"]) or int(r["fault"]) for r in rows):
         return 2
     return 0 if ok else 1
 
 
 def run_dry(a) -> int:
-    if a.grid == "stale-tail":
-        print("REFUSED: the stale tail has no dry-run: the twin does not model the SETPOINT_STALE E-stop")
-        return 2
     stroke = BenchStroke(a.top_stop, a.peak_vel, a.accel)
     bad = validate_frames(stroke)
     refusals = preflight(twin_kv()) + ["pump rejected " + b for b in bad[:3]]
@@ -1031,16 +1175,12 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--peak-vel", type=float, default=40.0)
     ap.add_argument("--accel", type=float, default=hsc.STROKE_ACCEL_DEFAULT)
     ap.add_argument("--grid", choices=GRIDS, default="full",
-                    help="full (48 cells) / reduced (20), both D <= 160 ms; stale-tail (D 200, 240: EXPECTS "
-                         "the SETPOINT_STALE E-stop, stops after the first fault)")
-    ap.add_argument("--tail-cell", type=int, default=1,
-                    help="--grid stale-tail only: start at this tail cell (1-based), after the operator "
-                         "cleared the previous cell's expected fault")
+                    help="full (48 cells) / reduced (20), both D <= 160 ms")
     ap.add_argument("--svc-lead-ms", type=float, default=40.0, help="fault call issued this long before the phase instant")
     ap.add_argument("--change-rev", type=float, default=0.5, help="tentative-tail offset for plan_change=yes")
     ap.add_argument("--pub-addr", default="tcp://*:5557")
     ap.add_argument("--unchanged-bound-ms", type=int, default=BOUND_NO_STOP_UNCHANGED,
-                    help="criterion 2 bound (the twin puts the bench stroke's first unchanged STOP at 138-144 ms)")
+                    help="criterion 2 bound: no stall STOP up to this D with the plan unchanged (BUG-182 pass: 120)")
     ap.add_argument("--no-wire-check", action="store_true")
     ap.add_argument("--out-dir", default=None)
     return ap.parse_args(argv)
