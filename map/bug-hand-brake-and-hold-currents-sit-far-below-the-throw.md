@@ -2,9 +2,9 @@
 id: BUG-41
 kind: bug
 title: 'Hand brake and hold currents sit far below the throw envelope''s model (brake -14 to -20 A measured vs 35 to 40 A predicted; hold 1.5 vs 2.6 A): Kt, moving mass or friction is mis-modelled'
-status: backlog
+status: in_progress
 created: '2026-10-30'
-updated: '2026-11-24T13:19:43Z'
+updated: '2026-12-05T02:09:22Z'
 owners: []
 priority: medium
 effort: s
@@ -17,6 +17,7 @@ blocked_by: []
 links:
 - bug-launch-throw-with-the-ball-aboard-may-demand-more-than-the
 - idea-hand-end-of-stroke-bumper-and-first-the-planner-s-own-brake
+- logbook/2026-12-05-sitting-debrief.md
 filed_by: claude (jugglebot-f5, BUG-40 bag check 2026-10-30)
 night_skip: sitting
 night_skip_on: '2026-11-26'
@@ -75,6 +76,13 @@ Fit over 4117 clean strokes in 54 Hand captures (2026-11-03 to 2026-11-23), prob
 - record: the bench top stop, each run's CSV path, per acceleration the peak iq (up and brake), c1 and offsets with and without the ball, motor temperature before and after.
 - minutes: 30
 
+## Sitting result (2026-12-04)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-04-bench-hand, step 17) [derived: Step 17 was skipped and not flown. Step 16's stroke_cut command was refused before the Hand bring-up (--stroke-peak-vel 21 below the stage's minimum of 57), and the step 15 triangle captures hold no current column (temp/logs/hand_stream_triangle_20261205_115434.csv, _115531.csv).]
+
 ## Progress
 
 - 2026-11-25: capture fit over 4117 strokes: iq per unit acceleration is about half the model's (inertia or moving mass too high, friction 1.2 to 1.5 A); the ball's hold increment says the torque constant is close. Sitting section written (bench ramp series). Body section Capture fit (2026-11-25).
+- 2026-12-05: Fixed on main (a382e1ed): iq_measured and iq_setpoint in the CSV, a validate-only mode, rows at peak 57 and cut 52 flown as data (owner, 2026-12-05). Still needed: triangles again, three rows, the 71 g row.
+- 2026-12-05: Flown at the bench Sitting of 2026-12-05, verdict unresolved: the two slow triangles ran clean but the CSV held no current, and every stroke_cut row was refused (peak below the stage's 57 rev/s minimum).

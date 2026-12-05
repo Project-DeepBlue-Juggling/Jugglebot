@@ -2,9 +2,9 @@
 id: FEAT-73
 kind: feature
 title: Bench-validate FW 54 with injected delivery stalls on the bench Hand
-status: inbox
+status: in_progress
 created: '2026-11-29'
-updated: '2026-12-03T05:52:36Z'
+updated: '2026-12-05T02:08:54Z'
 owners: []
 priority: high
 effort: m
@@ -15,6 +15,7 @@ area: firmware
 blocked_by: []
 links:
 - plans/active/stream-delivery-contract.md
+- logbook/2026-12-05-sitting-debrief.md
 parent: stream-delivery-no-attempt-lost-to-a-host-delay
 filed_by: claude
 night_skip: sitting
@@ -45,6 +46,13 @@ Everything is on the held branch `offline/stall-fw56-int` (the stall work merged
 - record: the probe CSV and verdict under temp/probes; the FW 56 identity line; the measured top stop T; the reduced and full verdict pages (exit codes, any ABORT or NO-STALL row); the stale tail files and whether each tail cell was STALE-EXPECTED or NO-STALE; `fwd_lat_min_ms`, `fwd_lat_p50_ms` and `fwd_lat_max_ms`; the STOP event latency from the `firmware STOP_EVENT` lines; the smallest delay that stopped the Hand at each phase, with and without a plan change.
 - minutes: 90
 
+## Sitting result (2026-12-04)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-04-bench-hand, step 12) [derived: Step 12 was skipped and not flown. The reduced grid (step 11) aborted at its first cell three times, arm refused (no setpoint frame on :5557 within 0.5 s): temp/probes/fw54_bench_stall_bench_20261205_114914.csv, _114956.csv, _115002.csv; launch log ~/.ros/log/2026-12-05-11-45-34-587965-jetson-1411522/launch.log lines 321, 369, 379. No bench cell ran.]
+
 ## Progress
 
 - 2026-12-03: 2026-12-03: the stall work is merged over FW 55 on branch offline/stall-fw56-int (tip c86f26fb); it now builds FW 56, protocol 15, and the bench probe expects 56. Use that branch, not offline/stall-fw54-int. Full gate on it 2026-12-03: 12797 passed, 54 skipped, 1 xfailed; serial 18 passed. Not flashed; the bench verdict is still open, and the bench run should include a Stow.
+- 2026-12-05: Probe fixed and rehearsed against the real bridge node on branch sitting/fw56-bench-r2. Main grid capped at 160 ms, with a 200 and 240 ms stale tail flown last (owner, 2026-12-05). Still needed: reduced grid, full grid, tail.
+- 2026-12-05: Flown at the bench Sitting of 2026-12-05, verdict unresolved: no bench cell ran. FW 56 was flashed, identified and rolled back to FW 55; top stop measured 10.45 rev. The probe's arm was refused three times, because it stopped streaming inside the arm call.

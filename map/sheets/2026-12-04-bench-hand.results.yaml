@@ -1,3 +1,39 @@
+closed:
+  at: 2026-12-05 13:06
+  items:
+  - BUG-41
+  - FEAT-73
+confirmed:
+  at: 2026-12-05 13:06
+  changed: []
+derived:
+  12:
+    FEAT-73:
+      by: sitting-debrief 2026-12-05
+      criterion: no STOP for an injected delay up to 66 ms at any phase; no STOP up
+        to 136 ms at peak upward speed and 140 ms elsewhere with the plan unchanged;
+        in every cell no MAX_DEVIATION latch and no Fault, the hold begins within
+        25 ms of the STOP event, and the Hand recovers by disarm and re-arm with no
+        CLEAR_ERRORS.
+      evidence: 'Step 12 was skipped and not flown. The reduced grid (step 11) aborted
+        at its first cell three times, arm refused (no setpoint frame on :5557 within
+        0.5 s): temp/probes/fw54_bench_stall_bench_20261205_114914.csv, _114956.csv,
+        _115002.csv; launch log ~/.ros/log/2026-12-05-11-45-34-587965-jetson-1411522/launch.log
+        lines 321, 369, 379. No bench cell ran.'
+      verdict: inconclusive
+  17:
+    BUG-41:
+      by: sitting-debrief 2026-12-05
+      criterion: 'per run, up-stroke peak iq minus the up-going friction offset is
+        linear in acceleration: the three c1 values agree within 15 % and the fit
+        residual stays under 1.5 A. Verdict `pass` if ball-free c1 falls in 0.0035
+        to 0.0070 A per rev/s2 and the up-going offset in 1.0 to 2.5 A; outside that
+        the Item stays open with the model to re-identify.'
+      evidence: Step 17 was skipped and not flown. Step 16's stroke_cut command was
+        refused before the Hand bring-up (--stroke-peak-vel 21 below the stage's minimum
+        of 57), and the step 15 triangle captures hold no current column (temp/logs/hand_stream_triangle_20261205_115434.csv,
+        _115531.csv).
+      verdict: inconclusive
 schema: 2
 steps:
   1:
