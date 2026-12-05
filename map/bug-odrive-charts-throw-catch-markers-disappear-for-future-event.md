@@ -2,11 +2,10 @@
 id: BUG-150
 kind: bug
 title: ODrive Charts' Throw/Catch markers disappear for future events
-status: in_progress
+status: complete
 created: '2026-11-27'
 updated: '2026-12-01T16:28:46Z'
-owners:
-- night-shift
+owners: []
 priority: medium
 effort: s
 hardware: none
@@ -15,7 +14,8 @@ radius: local
 diagnosis: unknown
 area: gui
 blocked_by: []
-links: []
+links:
+- logbook/2026-11-28-chart-markers-for-future-events.md
 filed_by: harrison
 ---
 
