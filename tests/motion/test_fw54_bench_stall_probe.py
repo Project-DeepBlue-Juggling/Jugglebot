@@ -142,17 +142,30 @@ def _fresh_sub_gets_a_frame(addr, within_s=0.5):
 class FakeBridgeIO:
     """RosIO stand-in with the bridge's arm pre-check.  ``addr`` is the probe's PUB endpoint."""
 
-    def __init__(self, addr, fault_ok=True, count_delay=True, fault_state_on_stall=None, interrupt_at_move=None):
+    def __init__(self, addr, fault_ok=True, count_delay=True, fault_state_on_stall=None, interrupt_at_move=None,
+                 disarm_replies=(), interrupt_after_arm_s=None, on_spin=None):
         self.addr = addr
+        self.disarm_replies = list(disarm_replies)     # per disarm request: (ok, msg) or an exception class
+        self.interrupt_after_arm_s = interrupt_after_arm_s   # one Ctrl-C this long after the arm reply
+        self.on_spin = on_spin
+        self._fired = False
         self.kv = dict(fb.twin_kv(), fwd_fault_delays="0", fwd_fault_refused="0", fwd_hold_frames="0",
                        fwd_hold_active_hand="0", max_dev_value="0.0000", guard_fault_leg="none")
         self.log = []
         self.events = []
+        self.events_side = []                          # (kind, wall s, ok) kept out of the ordered event list
         self.fault_ok, self.count_delay = fault_ok, count_delay
         self.fault_state_on_stall = fault_state_on_stall
         self.interrupt_at_move = interrupt_at_move
 
     def spin(self, s=0.0):
+        if self.on_spin is not None:
+            self.on_spin(self)
+        if self.interrupt_after_arm_s is not None and not self._fired:
+            arms = self.events_side
+            if arms and time.time() >= arms[0][1] + self.interrupt_after_arm_s:
+                self._fired = True
+                raise KeyboardInterrupt
         time.sleep(s)
 
     def move_to(self, rev):
@@ -164,11 +177,18 @@ class FakeBridgeIO:
     def arm(self, on):
         t = time.time()
         if not on:
-            self.events.append(("disarm", t))
-            return True, "disarmed"
+            r = self.disarm_replies.pop(0) if self.disarm_replies else (True, "disarmed")
+            if isinstance(r, type) and issubclass(r, BaseException):
+                self.events.append(("disarm", t, None))
+                raise r
+            self.events.append(("disarm", t, r[0]))
+            return r
         addr = self.addr() if callable(self.addr) else self.addr
         ok = _fresh_sub_gets_a_frame(addr)
         self.events.append(("arm", t, ok))
+        self.arm_reply_t = time.time()
+        if ok:
+            self.events_side.append(("arm_reply", self.arm_reply_t, ok))
         return ok, ("armed" if ok else "no setpoint frame on :5557 within 0.5 s")
 
     def fault_call_async(self, ms):
@@ -285,18 +305,30 @@ def test_main_grids_stop_at_160_ms_and_the_stale_tail_is_separate():
     assert fb.main(["--dry-run", "--top-stop", "6.0", "--grid", "stale-tail"]) == 2   # the twin cannot model it
 
 
-def _free_addr():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return "tcp://127.0.0.1:%d" % port
+def _recording_streamer(monkeypatch):
+    """run_real binds its own PUB; bind it on an ephemeral port (tcp://127.0.0.1:*) and hand the
+    bound endpoint to the fake by recording the streamer run_real starts (no bind-close-reuse race)."""
+    made = []
+
+    class Rec(fb.SetpointStreamer):
+        closed_at = None
+
+        def start(self, timeout=5.0):
+            made.append(self)
+            return super().start(timeout)
+
+        def close(self):
+            super().close()
+            self.closed_at = time.time()
+
+    monkeypatch.setattr(fb, "SetpointStreamer", Rec)
+    return made, "tcp://127.0.0.1:*"
 
 
 def test_stale_tail_records_the_expected_fault_and_stops_without_clearing_or_moving(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(fb, "END_HOLD_S", 0.2)
-    addr = _free_addr()
-    io = FakeBridgeIO(addr, fault_state_on_stall="SETPOINT_STALE")
+    made, addr = _recording_streamer(monkeypatch)
+    io = FakeBridgeIO(lambda: made[-1].bound_addr, fault_state_on_stall="SETPOINT_STALE")
     a = fb.parse_args(["--top-stop", "6.0", "--grid", "stale-tail", "--pub-addr", addr, "--out-dir", str(tmp_path)])
     rc = fb.run_real(a, io=io)
     out = capsys.readouterr().out
@@ -310,8 +342,8 @@ def test_stale_tail_records_the_expected_fault_and_stops_without_clearing_or_mov
 
 def test_ctrl_c_writes_the_rows_collected_so_far_and_fails_the_verdict(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(fb, "END_HOLD_S", 0.2)
-    addr = _free_addr()
-    io = FakeBridgeIO(addr, interrupt_at_move=2)
+    made, addr = _recording_streamer(monkeypatch)
+    io = FakeBridgeIO(lambda: made[-1].bound_addr, interrupt_at_move=2)
     a = fb.parse_args(["--top-stop", "6.0", "--grid", "reduced", "--pub-addr", addr, "--out-dir", str(tmp_path)])
     rc = fb.run_real(a, io=io)
     out = capsys.readouterr().out
@@ -319,3 +351,146 @@ def test_ctrl_c_writes_the_rows_collected_so_far_and_fails_the_verdict(tmp_path,
     assert "(bench, 1 of 20 planned cells, INTERRUPTED): FAIL" in out
     rows = list(csv.DictReader(open(str(next(tmp_path.glob("fw54_bench_stall_bench_*.csv"))))))
     assert len(rows) == 1 and rows[0]["status"] == "OK"
+
+
+# ── 2026-12-05 audit fixes (P3): disarm confirmed with the stream on, Ctrl-C edges, broken stream, Knots ──
+def _max_gap(ts):
+    return max(b - a for a, b in zip(ts, ts[1:]))
+
+
+def _frames_between(sent, t_a, t_b):
+    return [t for (t, _e, _u, _v) in sent if t_a <= t <= t_b]
+
+
+def test_ctrl_c_while_armed_disarms_then_streams_then_stops(tmp_path, capsys, monkeypatch):
+    """Ctrl-C mid-stroke (armed), a SECOND Ctrl-C inside the disarm call, then run_real's final
+    disarm: every confirmed disarm is followed by >= POST_DISARM_S of stream, and the stream stops
+    only after the last one (before the fix the 2nd Ctrl-C skipped the cell's post-disarm stream and
+    run_real closed the socket the instant its final disarm returned)."""
+    monkeypatch.setattr(fb, "END_HOLD_S", 0.2)
+    monkeypatch.setattr(fb, "DISARM_RETRY_S", 0.1)
+    made, addr = _recording_streamer(monkeypatch)
+    io = FakeBridgeIO(lambda: made[-1].bound_addr, interrupt_after_arm_s=0.9,
+                      disarm_replies=[KeyboardInterrupt])
+    a = fb.parse_args(["--top-stop", "6.0", "--grid", "reduced", "--pub-addr", addr, "--out-dir", str(tmp_path)])
+    rc = fb.run_real(a, io=io)
+    out = capsys.readouterr().out
+    st = made[-1]
+    assert rc == 2 and "INTERRUPTED" in out, out
+    t_arm = io.events_side[0][1]
+    disarms = [e for e in io.events if e[0] == "disarm"]
+    assert disarms[0][1] > t_arm and disarms[0][2] is None            # the 2nd Ctrl-C landed in the disarm call
+    confirmed = [t for (_k, t, ok) in disarms if ok]
+    assert len(confirmed) >= 2, disarms                               # the cell's retry, then run_real's own
+    for t in confirmed:                                               # disarm, THEN stream, for each one
+        assert _frames_between(st.sent, t + 0.9 * fb.POST_DISARM_S, t + 10.0), (t, out)
+    ts = _frames_between(st.sent, t_arm, confirmed[-1] + 0.9 * fb.POST_DISARM_S + 0.2)
+    assert ts[-1] >= confirmed[-1] + 0.9 * fb.POST_DISARM_S and _max_gap(ts) < 0.200                                       # never a silent armed output
+    assert st.sent[-1][0] <= st.closed_at                             # THEN stop
+    assert [e[0] for e in io.events].count("move_to") == 1
+
+
+def test_a_refused_disarm_is_retried_while_the_stream_holds(monkeypatch):
+    monkeypatch.setattr(fb, "END_HOLD_S", 0.2)
+    monkeypatch.setattr(fb, "DISARM_RETRY_S", 0.2)
+    stroke = fb.BenchStroke(top_stop=6.0)
+    st = fb.SetpointStreamer("tcp://127.0.0.1:*").start()
+    io = FakeBridgeIO(lambda: st.bound_addr, disarm_replies=[(False, "busy")])
+    try:
+        row = fb.real_cell(io, st, stroke, "peak-up", 30, False, _args())
+        sent = list(st.sent)
+    finally:
+        st.close()
+    disarms = [e for e in io.events if e[0] == "disarm"]
+    assert [ok for (_k, _t, ok) in disarms] == [False, True], disarms
+    assert row["status"] == "OK" and "disarm confirmed at request 2" in row["note"], row
+    tm = row["_timing"]
+    ts = _frames_between(sent, tm["arm_reply"], disarms[-1][1] + 0.9 * fb.POST_DISARM_S + 0.2)
+    assert ts[-1] >= disarms[-1][1] + 0.9 * fb.POST_DISARM_S and _max_gap(ts) < 0.200
+    assert abs(sent[-1][3]) < 1e-9                                    # the end hold (v = 0) is what streamed
+
+
+def test_an_unconfirmed_disarm_holds_the_stream_until_a_confirmed_one(tmp_path, capsys, monkeypatch):
+    """Three refused requests in the cell, one more in run_real's final disarm, one in the operator
+    wait, then the operator's disarm from another terminal is confirmed: the stream never stops."""
+    monkeypatch.setattr(fb, "END_HOLD_S", 0.2)
+    monkeypatch.setattr(fb, "DISARM_RETRY_S", 0.1)
+    made, addr = _recording_streamer(monkeypatch)
+    no = (False, "no reply")
+    io = FakeBridgeIO(lambda: made[-1].bound_addr, disarm_replies=[no] * (2 * fb.DISARM_TRIES + 1))
+    a = fb.parse_args(["--top-stop", "6.0", "--grid", "reduced", "--pub-addr", addr, "--out-dir", str(tmp_path)])
+    rc = fb.run_real(a, io=io)
+    out = capsys.readouterr().out
+    st = made[-1]
+    assert rc == 2 and "SETPOINT OUTPUT MAY STILL BE ARMED" in out and "disarm confirmed" in out, out
+    rows = list(csv.DictReader(open(str(next(tmp_path.glob("fw54_bench_stall_bench_*.csv"))))))
+    assert len(rows) == 1 and rows[0]["status"] == "ABORT" and "DISARM NOT CONFIRMED after 3" in rows[0]["note"]
+    disarms = [e for e in io.events if e[0] == "disarm"]
+    assert [ok for (_k, _t, ok) in disarms] == [False] * (2 * fb.DISARM_TRIES + 1) + [True]
+    t_ok = disarms[-1][1]
+    ts = _frames_between(st.sent, io.events_side[0][1], t_ok + 0.9 * fb.POST_DISARM_S + 0.2)
+    assert ts[-1] >= t_ok + 0.9 * fb.POST_DISARM_S and _max_gap(ts) < 0.200
+    assert [e[0] for e in io.events].count("move_to") == 1
+
+
+def test_a_broken_stream_is_noticed_within_a_frame_and_disarms_at_once(monkeypatch):
+    monkeypatch.setattr(fb, "END_HOLD_S", 0.2)
+    stroke = fb.BenchStroke(top_stop=6.0)
+    broke = {}
+    real_deep = fb.deep_cmd
+
+    def deep(*args, **kw):
+        if broke:
+            broke.setdefault("first", time.time())
+            raise RuntimeError("injected frame build failure")
+        return real_deep(*args, **kw)
+
+    def on_spin(io):
+        if io.events_side and time.time() >= io.events_side[0][1] + 0.4:
+            broke.setdefault("set", True)
+
+    monkeypatch.setattr(fb, "deep_cmd", deep)
+    st = fb.SetpointStreamer("tcp://127.0.0.1:*").start()
+    io = FakeBridgeIO(lambda: st.bound_addr, on_spin=on_spin)
+    try:
+        row = fb.real_cell(io, st, stroke, "peak-up", 30, False, _args())
+    finally:
+        st.close()
+    assert row["status"] == "ABORT" and "setpoint streamer" in row["note"], row
+    assert row["_timing"]["disarm_req"] - broke["first"] < 0.050      # about one frame period, not the cell's end
+    assert [e[0] for e in io.events] == ["move_to", "arm", "disarm"]  # no stall requested on a dead stream
+
+
+def test_committed_knots_never_change_across_a_cell():
+    """Every Knot instant keeps its (position, velocity) across hold -> stroke -> end hold; with a plan
+    change only TENTATIVE Knots change (and some do: that is the experiment)."""
+    stroke = fb.BenchStroke(top_stop=10.45)
+    args = _args()
+    for phase in fb.PHASES:
+        for change in (False, True):
+            install = None
+            if change:
+                t_phase = stroke.phase_t[phase]
+                sgn = -1.0 if stroke.plan(t_phase)[0] > 0.5 * (stroke.start + stroke.top) else 1.0
+                install = fb.scp.Install(t_phase + 0.01, fb.bounded_change(
+                    stroke.plan, t_phase + 0.01, sgn * args.change_rev, lo=stroke.start, hi=stroke.top))
+            src = fb.CellSource(stroke, install)
+            g0, n_t0_known = 1_000.0, 40                     # t0 becomes known at slot 40 ...
+            seen, changed_tentative = {}, 0
+            for n in range(0, n_t0_known + 24 + int((stroke.duration + 1.0) / fb.T_KNOT)):
+                if n == n_t0_known:
+                    src.t0 = g0 + (n + 24) * fb.T_KNOT       # ... STROKE_LEAD_S (24 slots) ahead, as real_cell
+                f = src(g0 + n * fb.T_KNOT)
+                P = [f["hand_rev"], f["hand_next_rev"], f["hand_next2_rev"]] + f["hand_deep_rev"]
+                V = [f["hand_vel_rps"], f["hand_next_vel_rps"], f["hand_next2_vel_rps"]] + f["hand_deep_vel_rps"]
+                assert len(P) == fb.NK and f["committed_knots"] == fb.CK
+                for m in range(fb.NK):
+                    inst = n + m
+                    if inst in seen:
+                        (p0, v0, was_committed) = seen[inst]
+                        if (P[m], V[m]) != (p0, v0):
+                            assert not was_committed, (phase, change, n, m, p0, P[m])
+                            changed_tentative += 1
+                    seen[inst] = (P[m], V[m], (seen[inst][2] if inst in seen else False) or m < fb.CK)
+            assert (changed_tentative > 0) == change, (phase, change, changed_tentative)
+
