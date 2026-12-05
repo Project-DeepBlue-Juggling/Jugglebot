@@ -4,7 +4,7 @@ kind: bug
 title: 'Hand brake and hold currents sit far below the throw envelope''s model (brake -14 to -20 A measured vs 35 to 40 A predicted; hold 1.5 vs 2.6 A): Kt, moving mass or friction is mis-modelled'
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-05T02:09:22Z'
+updated: '2026-12-05T05:08:40Z'
 owners: []
 priority: medium
 effort: s
@@ -18,6 +18,7 @@ links:
 - bug-launch-throw-with-the-ball-aboard-may-demand-more-than-the
 - idea-hand-end-of-stroke-bumper-and-first-the-planner-s-own-brake
 - logbook/2026-12-05-sitting-debrief.md
+- logbook/2026-12-05b-sitting-debrief.md
 filed_by: claude (jugglebot-f5, BUG-40 bag check 2026-10-30)
 night_skip: sitting
 night_skip_on: '2026-11-26'
@@ -81,8 +82,18 @@ Fit over 4117 clean strokes in 54 Hand captures (2026-11-03 to 2026-11-23), prob
 - verdict: inconclusive
 - notes: (sheet 2026-12-04-bench-hand, step 17) [derived: Step 17 was skipped and not flown. Step 16's stroke_cut command was refused before the Hand bring-up (--stroke-peak-vel 21 below the stage's minimum of 57), and the step 15 triangle captures hold no current column (temp/logs/hand_stream_triangle_20261205_115434.csv, _115531.csv).]
 
+## Sitting result (2026-12-05 16:07)
+
+- verdict: inconclusive
+- notes (split into bullets):
+  - Here's the output: stage 'stroke_cut' done: 5 run(s), all PASS; max belt residual 0.5901 rev; worst send lateness 0.1 ms TALLY: 5 of 5 brakes flown, all PASS stroke_cut report (verdicts, counters, plan): /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_stroke_cut_20261205_154157_report.json cachediag: 15 windows, 0 episode(s) past -20,
+  - worst deficit 0.0 frames csv: /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_stroke_cut_20261205_154157.csv cachediag csv: /home/jetson/Desktop/Jugglebot/temp/logs/hand_stream_stroke_cut_20261205_154157_cachediag.csv (sheet 2026-12-05-bench-hand, step 23) [derived: temp/logs/hand_stream_triangle_20261205_153533.csv and _153613.csv: up-going offset 1.47 A (2 rev/s) and 1.28 A (6 rev/s),
+  - inside 1.0 to 2.5 A. temp/logs/hand_stream_stroke_cut_20261205_153826.csv (500), _153934 (1000), _154026 (2000), _154157 (1000 with the 71 g ball): ball-free c1 0.0070 (500 row, ramp mean) to 0.0103 (pooled peak) A per rev/s2, at or above the 0.0035 to 0.0070 window; per-stroke residual 3.3 to 3.8 A.
+  - Only the 500 row resolves: the CSV held one iq sample per 25 ms frame (about 5, 2 and 2 per ramp), so the 15 % agreement clause cannot be judged. Brake: median 4.6 A, max 18.3 A from 1 to 2 samples per stroke, a lower bound only.]
+
 ## Progress
 
 - 2026-11-25: capture fit over 4117 strokes: iq per unit acceleration is about half the model's (inertia or moving mass too high, friction 1.2 to 1.5 A); the ball's hold increment says the torque constant is close. Sitting section written (bench ramp series). Body section Capture fit (2026-11-25).
 - 2026-12-05: Fixed on main (a382e1ed): iq_measured and iq_setpoint in the CSV, a validate-only mode, rows at peak 57 and cut 52 flown as data (owner, 2026-12-05). Still needed: triangles again, three rows, the 71 g row.
 - 2026-12-05: Flown at the bench Sitting of 2026-12-05, verdict unresolved: the two slow triangles ran clean but the CSV held no current, and every stroke_cut row was refused (peak below the stage's 57 rev/s minimum).
+- 2026-12-05: Flown at the Sitting of 2026-12-05 (afternoon), verdict unresolved: offset 1.28 to 1.47 A in range, the ball adds the predicted current, c1 0.0070 to 0.0103 A per rev/s2 at or above the window. Only the 500 row resolves and the brake is a lower bound, because the CSV held one iq sample per 25 ms.

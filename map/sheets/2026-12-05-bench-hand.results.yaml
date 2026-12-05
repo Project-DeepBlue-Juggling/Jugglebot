@@ -1,3 +1,50 @@
+closed:
+  at: 2026-12-05 16:07
+  items:
+  - BUG-41
+  - FEAT-73
+confirmed:
+  at: 2026-12-05 16:07
+  changed:
+  - FEAT-73
+derived:
+  12:
+    FEAT-73:
+      by: sitting-debrief 2026-12-05
+      criterion: no STOP for an injected delay up to 66 ms at any phase; no STOP up
+        to 136 ms at peak upward speed and 140 ms elsewhere with the plan unchanged;
+        in every cell no MAX_DEVIATION latch and no Fault, the hold begins within
+        25 ms of the STOP event, and the Hand recovers by disarm and re-arm with no
+        CLEAR_ERRORS.
+      evidence: 'Owner flipped the derived fail to pass on 2026-12-05: the firmware
+        behaved as designed. Derived from the firmware STOP_EVENT lines in ~/.ros/log/2026-12-05-15-18-02-586814-jetson-1820044/launch.log
+        and the bag 2026-12-05_15-18-02 (full grid, 48 cells): no stall STOP at any
+        D up to 120 ms; first stall STOP at 140 ms (peak-up, down) and 160 ms (slow-top,
+        plan unchanged), as the twin predicted; no MAX_DEVIATION latch, no Fault;
+        hold within 9.7 ms. Recorded discrepancy against the literal text: down/D140/nochg
+        STOPs (the 140 ms bound sits 3 ms outside the 170 ms cover), and after 3 of
+        70 disarms the host forwarder kept a stale stop and the re-arm slewed the
+        Hand 0.30 to 2.376 rev (a host defect, filed separately). The probe''s own
+        stop column and its 30 ms first-STOP table are a counting artefact.'
+      verdict: pass
+  23:
+    BUG-41:
+      by: sitting-debrief 2026-12-05
+      criterion: 'per run, up-stroke peak iq minus the up-going friction offset is
+        linear in acceleration: the three c1 values agree within 15 % and the fit
+        residual stays under 1.5 A. Verdict `pass` if ball-free c1 falls in 0.0035
+        to 0.0070 A per rev/s2 and the up-going offset in 1.0 to 2.5 A; outside that
+        the Item stays open with the model to re-identify.'
+      evidence: 'temp/logs/hand_stream_triangle_20261205_153533.csv and _153613.csv:
+        up-going offset 1.47 A (2 rev/s) and 1.28 A (6 rev/s), inside 1.0 to 2.5 A.
+        temp/logs/hand_stream_stroke_cut_20261205_153826.csv (500), _153934 (1000),
+        _154026 (2000), _154157 (1000 with the 71 g ball): ball-free c1 0.0070 (500
+        row, ramp mean) to 0.0103 (pooled peak) A per rev/s2, at or above the 0.0035
+        to 0.0070 window; per-stroke residual 3.3 to 3.8 A. Only the 500 row resolves:
+        the CSV held one iq sample per 25 ms frame (about 5, 2 and 2 per ramp), so
+        the 15 % agreement clause cannot be judged. Brake: median 4.6 A, max 18.3
+        A from 1 to 2 samples per stroke, a lower bound only.'
+      verdict: inconclusive
 schema: 2
 steps:
   1:
