@@ -719,7 +719,8 @@ def test_a_failed_hold_clear_is_retried_on_the_tick(fwd_node):
 
 
 def test_a_rearm_before_the_release_leaves_the_hold_and_warns_once(fwd_node):
-    """A re-arm faster than two disarmed heartbeats: the hold stays (safe), one WARN."""
+    """A re-arm faster than two disarmed heartbeats: no hold_clear, one WARN (the forwarder's own
+    enable edge releases the hold: tests/teensy_link/test_stream_forwarder_hold.py (p))."""
     teensy, client, node, pub = fwd_node
     rec = _rec(node)
     sent = _record_sends(node)
@@ -841,9 +842,12 @@ def test_end_to_end_stop_event_hold_and_release_only_at_the_confirmed_disarm(fwd
     """Real forwarder, fake Teensy, an injected Legs STOP_EVENT on the forwarder's event port:
     frames are held at the event's final position (u0 = 0.5 on every Leg) while the emitter
     streams 0.2; node disarm; with a confirmed firmware disarm (two heartbeats) hold_clear is sent,
-    and the FIRST datagram after the re-arm's `enable` is the emitter's frame, never a hold frame;
-    without it (a re-arm before two disarmed heartbeats) the hold never lets an emitter frame
-    through. (Previous unit: the release followed the re-arm; changed, see the commit message.)"""
+    and the FIRST datagram after the re-arm's `enable` is the emitter's frame, never a hold frame.
+    Without it (a re-arm before two disarmed heartbeats) the same holds since 2026-12-05: the
+    forwarder's own enable edge releases every hold (HoldLogic.arm_edge, I-STREAM-2: a hold never
+    outlives its armed period; bench FEAT-73 held a stale stop into the next arm). Before that the
+    unconfirmed re-arm kept the hold. (Previous unit: the release followed the re-arm; changed, see
+    the commit message.)"""
     teensy, client, node, pub = fwd_node
     rec = _rec(node)
     port = int(node.get_parameter('stream_forwarder_event_port').value)
@@ -883,17 +887,13 @@ def test_end_to_end_stop_event_hold_and_release_only_at_the_confirmed_disarm(fwd
         assert node._hc_sent == []
     n2 = len(_setpoint_frames(teensy))
     node._start_setpoint_output()          # re-arm: `enable` (pump reset, SUB flush)
-    resumed = _publish_until(pub, cmd, lambda: len(_u0s(teensy, n2)) >= 1,
-                             timeout=5.0 if confirmed else 1.5)
-    if confirmed:
-        assert resumed
-        first = _u0s(teensy, n2)[0]
-        assert first == emit, 'the first datagram after enable must be the emitter frame, not a hold frame'
-        assert _wait_until(lambda: (node._fwd_poll() or True)
-                           and _link_kv(node)['fwd_hold_active_legs'] == '0', timeout=5.0)
-    else:
-        assert all(u == held for u in _u0s(teensy, n2))
-        assert emit not in _u0s(teensy, n2)
+    resumed = _publish_until(pub, cmd, lambda: len(_u0s(teensy, n2)) >= 1, timeout=5.0)
+    assert resumed
+    first = _u0s(teensy, n2)[0]
+    assert first == emit, 'the first datagram after enable must be the emitter frame, not a hold frame'
+    assert held not in _u0s(teensy, n2)
+    assert _wait_until(lambda: (node._fwd_poll() or True)
+                       and _link_kv(node)['fwd_hold_active_legs'] == '0', timeout=5.0)
 
 
 # ── audit fixes: arm refusal without the event socket, owed group_state across an arm ─────────────

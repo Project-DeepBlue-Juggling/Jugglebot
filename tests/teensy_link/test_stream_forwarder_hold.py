@@ -201,7 +201,8 @@ def test_e_without_hold_clear_or_group_state_a_hold_is_never_released():
     (teensy_bridge_node._fwd_hold_on_heartbeat) and group_state 'stop' only for a STOP record no event
     covered. Without them the forwarder's safe behaviour is: a stop that holds stays held for ever -- not by
     ticking time, not by RESUME events, duplicates, or a later (different) stop event -- and the hold
-    frames keep their 25 ms cadence. The only release is hold_clear."""
+    frames keep their 25 ms cadence. While armed, the only release is hold_clear (the other release is
+    the forwarder's next ENABLE edge, HoldLogic.arm_edge: tests (p))."""
     lg = sh.HoldLogic()
     lg.on_event(_rec(1, 1, gen.StopEventKind.TENT_REFUSAL_STOP, final=4.0, entry_us=1_000), 2_000)
     assert lg.hold[1]
@@ -610,3 +611,131 @@ def test_o_a_resume_with_no_hold_active_changes_nothing_but_the_stop_record():
     lg.on_event(_rec(2, 0, gen.StopEventKind.RESUME), now + 1_000)
     assert lg.pending[0] and lg.stop[0] is not None and lg.stats()['hold_active'][0] is True
     assert lg.on_frame(_flat_frame(now + 25_000), now + 10_000) is None      # still withheld
+
+
+# ── (p) the arm (enable) edge releases every hold; a stop from before it is never held ──────────────
+# Bench 2026-12-05 (FEAT-73, FW 56): the firmware's disarm-edge C2_STOP (entry 137-147 ms after the
+# bridge's DISARMED) landed AFTER the bridge's hold_clear cutoff (two disarmed heartbeats, 115-289 ms) in
+# 7 of 70 disarms. HoldLogic kept that stop; at the NEXT arm the probe's first frame (Hand at 0.30) failed
+# R2 against it and the forwarder streamed hold frames at the old final, so the firmware slewed the armed
+# Hand 0.30 -> 2.376 rev at 1 rev/s (cells 65, 68, 69). Timings below are race_repro.py's (unit2-A).
+_DIS = 10_000_000                  # the bridge's DISARMED, host wall us
+_STOP_ENTRY = _DIS + 144_000       # the disarm-edge C2_STOP entry (bench +137..+147 ms)
+_CUTOFF_EARLY = _DIS + 139_000     # the hold_clear cutoff BEFORE that entry (the race)
+_ARM = _DIS + 4_000_000            # the next cell's arm, ~4 s later
+
+
+def _rec_at(seq, group, kind, final, entry_us):
+    """_rec with the final on the group's own axes (Legs 0..5 or Hand 6)."""
+    z = (0.0,) * 7
+    fp = (0.0,) * 6 + (final,) if group == 1 else (final,) * 6 + (0.0,)
+    import dataclasses
+    return dataclasses.replace(_rec(seq, group, kind, entry_us=entry_us), entry_p=fp, final_p=fp, entry_v=z)
+
+
+def _producer_frame(stamp_us, legs=0.0, hand=0.30):
+    sp = _flat_frame(stamp_us, legs=legs, hand=hand, nk=7)
+    sp.committed_knots = 4
+    return sp
+
+
+def _enabled_forwarder(tmp_path, clock):
+    sf, fwd, parent, rx, port = _forwarder(tmp_path, wall_us=lambda: clock['t'])
+    fwd._pump = types.SimpleNamespace(reset=lambda: None)
+    return sf, fwd, parent, rx
+
+
+@pytest.mark.parametrize("group,final", [(1, 2.376), (1, 7.224), (0, 4.0)])
+def test_p_a_disarm_edge_stop_after_the_clear_never_holds_the_next_arm(tmp_path, group, final):
+    """The bench race through the forwarder's own ENABLE handler: the producer's 0.30 goes out, no hold."""
+    clock = {'t': _STOP_ENTRY + 3_000}
+    sf, fwd, parent, rx = _enabled_forwarder(tmp_path, clock)
+    try:
+        lg = fwd._hold
+        lg.hold_clear(_CUTOFF_EARLY, _CUTOFF_EARLY + 1_000)
+        lg.on_event(_rec_at(10, group, gen.StopEventKind.C2_STOP, final, _STOP_ENTRY), _STOP_ENTRY + 3_000)
+        assert lg.stop[group] is not None             # the bench state: the stop outlived the clear
+        clock['t'] = _ARM
+        fwd._handle({'t': sf.MSG_ENABLE})
+        assert fwd._enabled
+        assert lg.tick(_ARM + 1_000) is None           # no hold frame opens the armed period
+        sp = _producer_frame(_ARM + 5_000)
+        out = lg.on_frame(sp, _ARM + 2_000)
+        assert out is sp, "the producer's first frame must go out unchanged"
+        assert out.u0[6] == pytest.approx(0.30) and out.u0[0] == pytest.approx(0.0)
+        assert not any(lg.hold.values()) and lg.hold_frames == 0
+        assert lg.stats()['hold_active'] == [False, False]
+    finally:
+        parent.close()
+        rx.close()
+
+
+@pytest.mark.parametrize("group", (0, 1))
+def test_p_a_delayed_or_duplicated_pre_arm_stop_arriving_after_the_enable_is_ignored(tmp_path, group):
+    """The same stop delayed on the event socket past the enable (first copy, then a repeat copy, then a
+    late heartbeat group_state for it): its entry precedes the enable edge, so it is over."""
+    clock = {'t': _ARM}
+    sf, fwd, parent, rx = _enabled_forwarder(tmp_path, clock)
+    try:
+        lg = fwd._hold
+        lg.hold_clear(_CUTOFF_EARLY, _CUTOFF_EARLY + 1_000)
+        fwd._handle({'t': sf.MSG_ENABLE})
+        lg.on_event(_rec_at(10, group, gen.StopEventKind.C2_STOP, 2.376, _STOP_ENTRY), _ARM + 3_000)
+        lg.on_event(_rec_at(10, group, gen.StopEventKind.C2_STOP, 2.376, _STOP_ENTRY), _ARM + 5_000)
+        lg.on_event(_rec_at(11, group, gen.StopEventKind.REFUSAL, 2.376, _STOP_ENTRY), _ARM + 6_000)
+        lg.on_group_state({'group': group, 'phase': 'stop', 'snap_wall_us': _ARM + 50_000,
+                           'sr_entry_wall_us': _STOP_ENTRY, 'latched_any': False}, _ARM + 60_000)
+        assert lg.stop[group] is None and not lg.pending[group] and not lg.hold[group]
+        sp = _producer_frame(_ARM + 30_000)
+        assert lg.on_frame(sp, _ARM + 25_000) is sp
+        assert lg.stats()['hold_active'] == [False, False]
+    finally:
+        parent.close()
+        rx.close()
+
+
+@pytest.mark.parametrize("group,final", [(1, 7.224), (0, 4.0)])
+def test_p_a_stall_stop_inside_the_armed_period_is_still_held_until_the_disarm(tmp_path, group, final):
+    """The legitimate case the release must not weaken: a stall STOP whose entry lies after the enable
+    edge (here 2 ms after it, the tightest a real stop can be, and again mid-period) is held, every
+    frame of the armed period is a hold frame at its final, and the hold survives the DISABLE (nothing is
+    sent while disabled) until the next enable or a hold_clear past it."""
+    clock = {'t': _ARM}
+    sf, fwd, parent, rx = _enabled_forwarder(tmp_path, clock)
+    try:
+        lg = fwd._hold
+        fwd._handle({'t': sf.MSG_ENABLE})
+        # a refusal whose entry is just after the enable edge: held at once
+        lg.on_event(_rec_at(20, group, gen.StopEventKind.REFUSAL, final, _ARM + 2_000), _ARM + 4_000)
+        assert lg.hold[group] and lg.hold_final[group][6 if group else 0] == pytest.approx(final)
+        moving = _producer_frame(_ARM + 30_000, legs=1.0, hand=9.0)
+        out = lg.on_frame(moving, _ARM + 25_000)
+        ax = 6 if group else 0
+        assert out is not None and out.u0[ax] == pytest.approx(final) and out.v0[ax] == 0.0
+        # a stall C2_STOP mid-period, its event arriving 1 ms before the DISABLE: the hold takes its final
+        t_stop = _ARM + 1_500_000
+        lg.on_event(_rec_at(21, group, gen.StopEventKind.C2_STOP, final + 0.5, t_stop), t_stop + 3_000)
+        out = lg.on_frame(_producer_frame(t_stop + 30_000, legs=1.0, hand=9.0), t_stop + 25_000)
+        assert out is not None and out.u0[ax] == pytest.approx(final + 0.5)
+        n_hold = lg.hold_frames
+        assert n_hold >= 2
+        clock['t'] = t_stop + 4_000
+        fwd._handle({'t': sf.MSG_DISABLE})
+        assert lg.hold[group] and lg.stats()['hold_active'][group]
+        lg.hold_clear(_ARM - 1_000, t_stop + 200_000)   # a stale clear (cutoff before the hold): no release
+        assert lg.hold[group]
+    finally:
+        parent.close()
+        rx.close()
+
+
+def test_p_without_an_enable_a_hold_is_kept_and_without_a_stop_frames_pass():
+    """HoldLogic alone (no enable edge): the pre-existing rules stand. A stop with an entry after the
+    newest clear still holds the next frame; a stop before the clear is ignored."""
+    lg = sh.HoldLogic()
+    lg.hold_clear(_CUTOFF_EARLY, _CUTOFF_EARLY + 1_000)
+    lg.on_event(_rec_at(10, 1, gen.StopEventKind.C2_STOP, 2.376, _CUTOFF_EARLY - 5_000), _STOP_ENTRY)
+    assert lg.stop[1] is None and lg.events_preclear == 1
+    lg.on_event(_rec_at(11, 1, gen.StopEventKind.C2_STOP, 2.376, _STOP_ENTRY), _STOP_ENTRY + 3_000)
+    out = lg.on_frame(_producer_frame(_STOP_ENTRY + 30_000), _STOP_ENTRY + 25_000)
+    assert lg.hold[1] and out is not None and out.u0[6] == pytest.approx(2.376)

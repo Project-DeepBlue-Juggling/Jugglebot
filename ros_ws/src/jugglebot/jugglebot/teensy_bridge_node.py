@@ -6497,9 +6497,12 @@ class TeensyBridgeNode(Node):
         return kv
 
     # ── FW 56 hold glue (I-STREAM-2 proposed; teensy_link/stream_hold.py) ──────────────────────
-    # The forwarder holds a lane group the firmware STOPPED at the stop's final position and
-    # releases it ONLY on `hold_clear {arm_wall_us}`, and only a hold begun before that instant.
-    # This node sends it once per CONFIRMED firmware DISARM: two consecutive heartbeats with bit 3
+    # The forwarder holds a lane group the firmware STOPPED at the stop's final position. A hold
+    # lives at most one armed period: the forwarder releases EVERY hold at its own ENABLE edge and
+    # ignores any stop whose entry precedes that edge (HoldLogic.arm_edge; bench 2026-12-05: the
+    # firmware's disarm-edge STOP can land after this node's hold_clear cutoff, and was then held
+    # into the next arm). It also releases, on `hold_clear {arm_wall_us}`, a hold begun before that
+    # instant. This node sends hold_clear once per CONFIRMED firmware DISARM: two consecutive heartbeats with bit 3
     # (MPC_ACTIVE) clear while this node is disarmed too (_mpc_active false, so the forwarder is
     # disabled and sends nothing). The hold exists to stop the plan walking away from a stopped
     # group WHILE ARMED; once the firmware's output is off no frame can move anything, and the next
@@ -6507,11 +6510,13 @@ class TeensyBridgeNode(Node):
     # firmware's output-enable rise (leg_interp.cpp `out_en && !s_output_enabled_prev`) resets both
     # scheduled groups and the bit-15 latch and slews from the live encoder. Releasing AFTER the
     # re-arm would let the firmware open its output on a pure (fully committed) hold frame and spend
-    # that slew on it, so the emitter's first frame would be promoted as a step.
+    # that slew on it, so the emitter's first frame would be promoted as a step; arm_edge runs in the
+    # forwarder's ENABLE handler, before any frame of the new period, for the same reason.
     # release instant = time.time() at the second disarmed heartbeat's receipt: CLOCK_REALTIME, the
     # domain HoldLogic stamps hold_since with (the forwarder's time.time()). Never on a RESUME event,
     # never on the node's request alone, never while the firmware is armed; a re-arm faster than two
-    # disarmed heartbeats leaves the hold in place (one WARN, _fwd_hold_on_arm).
+    # disarmed heartbeats is released by the forwarder's enable edge all the same (one WARN,
+    # _fwd_hold_on_arm).
 
     def _fwd_event_addr(self):
         """(host, port) of the forwarder's STOP_EVENT socket: the host the link client binds
@@ -6551,8 +6556,9 @@ class TeensyBridgeNode(Node):
         return any(bool(x) for x in (s.get('hold_active') or ()))
 
     def _fwd_hold_on_arm(self) -> None:
-        """The node's 0->1 arm edge (flag on). A hold the firmware disarm did not release
-        (a re-arm faster than two disarmed heartbeats) STAYS: fail closed, one WARN."""
+        """The node's 0->1 arm edge (flag on). A hold the confirmed-disarm hold_clear did not
+        release (a re-arm faster than two disarmed heartbeats) is released by the forwarder's own
+        enable edge (HoldLogic.arm_edge); one WARN, because the firmware may not have seen the disarm."""
         with self._fwd_edge_lock:
             released = self._hc_released_since_disarm
             self._hc_released_since_disarm = False
@@ -6561,8 +6567,10 @@ class TeensyBridgeNode(Node):
             if not released and self._fwd_hold_any_active():
                 self.get_logger().warning(
                     'armed while the stream forwarder is still HOLDING a lane group: the re-arm '
-                    'came before two disarmed heartbeats confirmed the firmware disarm, so the '
-                    'hold stays (safe). Disarm and re-arm (/recover_lane) to release it.')
+                    'came before two disarmed heartbeats confirmed the firmware disarm. The '
+                    'forwarder releases the hold at this arm edge; if the firmware never saw the '
+                    'disarm its stopped group refuses the new frames. Disarm and re-arm '
+                    '(/recover_lane) if the lane does not play.')
 
     def _fwd_deliver_hold_clear(self, fp) -> None:
         """Send the owed hold_clear (caller holds _fwd_edge_lock). A failed send stays owed."""
@@ -7478,7 +7486,7 @@ class TeensyBridgeNode(Node):
         if self._stream_fwd_on and self._fwd_hold_any_active():
             res.message += (' — WARNING: the stream forwarder STILL reports a hold (the hold_clear was '
                             'not delivered or has not landed); that lane group stays held or withheld '
-                            'until a confirmed firmware disarm')
+                            'until the next arm edge or a confirmed firmware disarm')
         self.get_logger().warning(res.message)
         return res
 

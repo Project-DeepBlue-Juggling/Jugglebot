@@ -49,8 +49,10 @@ FW 56 (the stall work, formerly called FW 54) hold (U7, I-STREAM-2 proposed; the
 * Every pump-built frame goes through ``HoldLogic.on_frame`` (R2 pre-test / R3 hold), and
   ``HoldLogic.tick`` adds hold frames on the 25 ms cadence.  Disabled or link-not-allowed still
   sends nothing at all, holds included.
-* Control messages added: ``hold_clear`` {'arm_wall_us'} at the arm edge (the ONLY release of a
-  hold, and only of a hold that began before that instant), ``group_state`` (the parent's
+* ENABLE (the arm edge) releases every hold and drops every stop whose entry precedes it
+  (:meth:`HoldLogic.arm_edge`), before any frame of the new armed period is sent.
+* Control messages added: ``hold_clear`` {'arm_wall_us'} at the confirmed firmware disarm (releases
+  a hold that began before that instant), ``group_state`` (the parent's
   heartbeat-derived lane-group state, the backstop for lost events) and the bench-only
   ``fault_delay`` {'ms'}, refused unless the process was started with ``--allow-fault-injection``.
 """
@@ -338,6 +340,9 @@ class StreamForwarder:
             self._fwd_gap.restart()
             self._last_fwd_mono = None       # a new arm's open gap starts at its first forward
             self._last_fwd_wall = None
+            # I-STREAM-2: a hold never outlives its armed period. Released here, before _enabled
+            # lets any frame (hold or emitter) of the new period out.
+            self._hold.arm_edge(self._wall_us())
             self._enabled = True
         elif t == MSG_DISABLE:
             self._enabled = False

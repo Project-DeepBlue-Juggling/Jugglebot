@@ -34,10 +34,19 @@ Rules (design_stream_contract B.2):
   NOTHING: a stopped group needs no frame to stay safe (its own stop + hold, nothing refused, so
   the guard reads the interpolated stop curve), whereas any Knots synthesised for a PLAYING group
   would be a guess at a moving curve.  Pure holds repeat at the 25 ms cadence.
-* **Release.**  Only :meth:`hold_clear` (the parent's ``hold_clear`` control message at the arm
-  edge, carrying the arm edge's wall time) releases a hold, and only a hold that began BEFORE that
-  instant: a stale, delayed or duplicated message cannot release a hold taken after the edge.  A
-  RESUME event never releases a hold (the firmware's resume onto our own hold frame is expected).
+* **Release.**  A hold lives at most one armed period: **a hold can only originate from a STOP
+  whose entry lies inside the CURRENT armed period.**  The single enforcement point is
+  :meth:`arm_edge`, which the forwarder calls on ENABLE before any frame of the new period can be
+  sent: it releases EVERY hold and forgets every stop, pending group and prediction, and from then
+  on :meth:`on_event` / :meth:`on_group_state` ignore any stop, refusal or record whose entry
+  precedes that edge (a delayed or duplicated datagram of the previous period's disarm-edge STOP
+  included).  Bench 2026-12-05 (FEAT-73): the firmware's disarm-edge STOP landed after the
+  parent's ``hold_clear`` cutoff in 7 of 70 disarms, and the next arm was held at its stale final
+  (the Hand slewed 0.30 -> 2.376 rev while armed, 3 times).  :meth:`hold_clear` (the parent's
+  message at the CONFIRMED firmware disarm, carrying its wall time) additionally releases, while
+  disarmed, a hold that began BEFORE that instant: a stale, delayed or duplicated message cannot
+  release a hold taken after it.  A RESUME event never releases a hold (the firmware's resume onto
+  our own hold frame is expected).
 * **Exhaustion prediction (lost events).**  The forwarder knows the last frame it sent and the
   cover constants, so it predicts each group's exhaustion itself (``stamp + (N-1)T + grace``, the
   Hand's C1 decision ``(N-1)T + 14 ms`` when the last span runs up faster than 50 rev/s) and the
@@ -254,6 +263,7 @@ class HoldLogic:
         self.last_emitter: Optional[Setpoint] = None
         self.last_emitter_us: int = -10 ** 15
         self._last_clear_us: int = -10 ** 15
+        self._enable_us: int = -10 ** 15    # the newest arm (ENABLE) edge: nothing older is held
         # stats (cumulative)
         self.events_rx = 0
         self.events_bad = 0
@@ -267,6 +277,7 @@ class HoldLogic:
         self.hold_starts = 0
         self.predicted_activations = 0
         self.hold_clears = 0
+        self.arm_releases = 0               # arm edges that dropped a hold, stop or pending group
         self.ev_to_hold_ms: List[float] = []
 
     # ── inputs ────────────────────────────────────────────────────────────────────────────────
@@ -289,9 +300,9 @@ class HoldLogic:
             self.events_stale += 1           # a late copy of an older edge: the newer one stands
             return
         self._last_ev_seq[g] = rec.ev_seq
-        if int(rec.entry_wall_us) < self._last_clear_us:
-            # a late copy of a stop that began before the confirmed disarm: it is over, the arm edge
-            # dropped it.  entry_wall_us is the firmware wall clock, which is host CLOCK_REALTIME
+        if int(rec.entry_wall_us) < self._cutoff_us():
+            # a late copy of a stop that began before the confirmed disarm or before the current arm
+            # (enable) edge: it is over, the edge dropped it.  entry_wall_us is the firmware wall clock, which is host CLOCK_REALTIME
             # once the bridge is TIME_SYNCED (the same domain as the Setpoint stamps and as the
             # clear instant); sync error is milliseconds, a real post-clear stop needs an arm (>> ms).
             self.events_preclear += 1
@@ -323,7 +334,7 @@ class HoldLogic:
         cur = self.stop[g]
         if phase in ('stop', 'hold'):
             ent = msg.get('entry_wall_us', msg.get('sr_entry_wall_us'))
-            if ent is not None and int(ent) < self._last_clear_us:
+            if ent is not None and int(ent) < self._cutoff_us():
                 self.events_preclear += 1    # the record of a stop the arm edge already dropped
                 return
             if msg.get('final_p') is not None:
@@ -350,6 +361,31 @@ class HoldLogic:
             if pred is not None and snap > pred.entry_wall_us + STATE_MARGIN_US:
                 self._refuted_basis[g] = int(self.last_sent.t_origin_us)
                 self.pending[g] = False
+
+    def _cutoff_us(self) -> int:
+        """A stop whose entry precedes this instant is over (the newest clear or arm edge)."""
+        return max(self._last_clear_us, self._enable_us)
+
+    def arm_edge(self, enable_wall_us: int) -> None:
+        """The forwarder's ENABLE (arm) edge, the single enforcement point of "a hold can only
+        originate from a STOP whose entry lies inside the current armed period".  Unconditional (no
+        idempotence test on the wall clock): release EVERY hold, forget every stop, pending group and
+        prediction basis, and ignore from now on anything whose entry precedes ``enable_wall_us``.
+        The caller runs it before any frame of the new period can be sent, so the firmware's output
+        rise sees the producer's frame, never a hold frame from the previous period."""
+        self._enable_us = int(enable_wall_us)
+        if any(self.hold.values()) or any(self.pending.values()) or any(
+                c is not None for c in self.stop.values()):
+            self.arm_releases += 1
+        for g in self.stop:
+            self.stop[g] = None
+            self.hold[g] = False
+            self.hold_final[g] = None
+            self.pending[g] = False
+            self._trigger_us[g] = None
+            self._refuted_basis[g] = None
+        self.last_sent = None                # the firmware re-enters fresh at its output rise: no prediction
+        self.last_emitter = None
 
     def hold_clear(self, arm_wall_us: int, now_us: int) -> None:
         """The arm edge: release every hold (and forget every stop) that began BEFORE ``arm_wall_us``.
@@ -553,5 +589,6 @@ class HoldLogic:
             'hold_epochs': self.epochs,
             'hold_ev_to_hold_ms': (None if not lat else {'min': min(lat), 'max': max(lat), 'n': len(lat)}),
             'hold_predicted_activations': self.predicted_activations, 'hold_clears': self.hold_clears,
+            'hold_arm_releases': self.arm_releases,
         }
 

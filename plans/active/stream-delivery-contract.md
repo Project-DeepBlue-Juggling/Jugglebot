@@ -232,7 +232,10 @@ computed at entry. Forwarder: events handled before any frame; no frame that fai
 against the reported stop curve is sent; the stopped group is held at its final position, or
 withheld when that position is unknown; exhaustion is also predicted locally in case all three
 event datagrams are lost. The hold is released only on a confirmed firmware disarm (two disarmed
-heartbeats with the node disarmed), so the next arm runs the ordinary arm path with its slew. A
+heartbeats with the node disarmed), so the next arm runs the ordinary arm path with its slew.
+Amended 2026-12-05 after bench B1: the forwarder's enable edge also releases every hold and ignores
+any stop whose entry precedes it, because the firmware's disarm-edge STOP can land after the
+confirmed-disarm cutoff and was otherwise held into the next arm (I-STREAM-2). A
 hold ends the Attempt LANE_REFUSED and triggers lane recovery; the recovery disarm dwell is 0.4 s.
 Committed Knots are capped at 4 in firmware and config. Built on the held branch
 `offline/stall-fw54-int`; one audit pass found and fixed two blocking defects (logbook
