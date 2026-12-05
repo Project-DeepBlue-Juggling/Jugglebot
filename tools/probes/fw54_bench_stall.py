@@ -39,6 +39,13 @@ check that the hold released and fault_state is NONE (recovery by re-arm alone, 
 An abort criterion stops the whole run and disarms; the CSV and verdict are written for the rows
 collected so far on an abort or a Ctrl-C.
 
+THE STREAM NEVER STOPS WHILE THE OUTPUT MAY BE ARMED, on any exit path: every disarm is requested
+with the stream on and is followed by ``POST_DISARM_S`` of stream; a refused or unanswered disarm is
+retried (``DISARM_TRIES``); if it is still unconfirmed the probe prints an operator block and keeps
+streaming the hold, retrying, until a confirmed disarm or the operator's Ctrl-C.  A Ctrl-C during a
+disarm or its stream is deferred.  A broken publisher thread is noticed within one 10 ms spin and
+the probe disarms at once (no stream can follow then; the firmware's SETPOINT_STALE E-stop is the net).
+
 GRIDS (owner 2026-12-05).  ``--grid full`` (48 cells: 3 phases x D 30..160 ms x plan change no/yes)
 and ``--grid reduced`` (20 cells) hold only D <= 160 ms.  ``--grid stale-tail`` (2 cells, D = 200
 then 240, run LAST and only on request) EXPECTS the firmware SETPOINT_STALE E-stop (250 ms; the wire
@@ -99,6 +106,8 @@ STROKE_LEAD_S = 0.6              # hold frames between the arm REPLY and the str
 PRE_ARM_STREAM_S = 0.6           # hold streamed before the arm call (the bridge wants a frame within 0.5 s)
 END_HOLD_S = 1.0                 # end hold streamed (armed) after the stroke, before the disarm
 POST_DISARM_S = 0.5              # hold streamed after the disarm; the next HAND_MOVE_TO waits this long
+DISARM_TRIES = 3                 # disarm requests per cell before the run holds the stream for the operator
+DISARM_RETRY_S = 1.0             # stream-holding pause between disarm requests
 BOUND_NO_STOP_ANY = 66           # D <= this: no STOP at any phase
 BOUND_NO_STOP_UNCHANGED = 140    # D <= this: no STOP when the plan did not change
 HOLD_WITHIN_MS = FRAME_PERIOD_MS
@@ -516,6 +525,10 @@ class RosIO:                                              # pragma: no cover  (b
         return self._fault.call_async(q)
 
 
+class StreamBroken(RuntimeError):
+    """The publisher thread can no longer stream (frame build/send error, or the thread died)."""
+
+
 class SetpointStreamer:
     """The ONLY owner of the :5557 PUB socket: its own thread creates, binds, sends on and closes it
     (ZMQ sockets are not thread-safe; the main thread never touches it).  It publishes at most one
@@ -542,6 +555,23 @@ class SetpointStreamer:
 
     def set_source(self, src: Optional[Callable[[float], dict]]):
         self._src = src                    # one reference store: atomic for the reading thread
+
+    @property
+    def source(self) -> Optional[Callable[[float], dict]]:
+        return self._src
+
+    def broken(self) -> Optional[str]:
+        """Why the stream cannot be trusted to hold an armed output (None = streaming as asked)."""
+        if self.error:
+            return self.error
+        if self._ready.is_set() and not self._th.is_alive() and not self._stop.is_set():
+            return "the publisher thread has died"
+        return None
+
+    def check(self):
+        why = self.broken()
+        if why:
+            raise StreamBroken(why)
 
     def slot_at_or_after(self, t: float) -> float:
         n = math.ceil((t - self.g0) / T_KNOT - 1e-9)
@@ -592,8 +622,18 @@ class SetpointStreamer:
 class CellSource:
     """One cell's frames as a function of the slot instant.  Before ``t0`` is set: a TRUE hold at the
     stroke start (every Knot = start, v = 0).  After: frame kf = (epoch - t0)/T_KNOT of the stroke plan,
-    which itself reads start/v=0 for t <= 0 and its terminal value after the stroke, so the hold, the
-    stroke and the end hold are samples of ONE plan and committed Knots never change between frames."""
+    Knot m at plan time (kf + m)*T_KNOT (``scp.frame_knots``).
+
+    What holds, Knot by Knot (pinned by ``test_committed_knots_never_change_across_a_cell``): a Knot
+    INSTANT carries the same position and velocity in every frame that carries it, through hold ->
+    stroke -> end hold, committed and tentative alike.  The hold -> stroke join is exact, not merely
+    continuous: the plan (``hand_stroke_cut.stroke_profile``) reads exactly (start, 0) for
+    t <= ``PRE_HOLD_S`` (0.5 s), and t0 lies at least ``STROKE_LEAD_S`` (0.6 s, 24 slots) after the
+    arm reply, so a frame built after t0 is known has kf <= -24 and all 7 of its Knots at t < 0: the
+    hold frame's values.  The end hold is the plan's terminal value in every frame.  The one change is
+    the plan-change cell's, and it is the experiment: frames stamped from the install instant on carry
+    the change only in Knots at >= install + CK*T_KNOT, which every earlier frame carried as TENTATIVE
+    Knots, so a COMMITTED Knot never changes value."""
 
     def __init__(self, stroke: BenchStroke, install: Optional["scp.Install"] = None):
         self.stroke, self.install = stroke, install
@@ -609,6 +649,16 @@ class CellSource:
         return deep_cmd(self.stroke.plan, kf, int(round(epoch_s * 1e6)), install=self.install)
 
 
+class HoldSource:
+    """A true hold: every Knot at ``rev``, v = 0, a = 0 (run_real's belt-and-braces disarm streams it)."""
+
+    def __init__(self, rev: float):
+        self.rev = float(rev)
+
+    def __call__(self, epoch_s: float) -> dict:
+        return deep_cmd(lambda t: (self.rev, 0.0), 0, int(round(epoch_s * 1e6)))
+
+
 def _spin_until(io, t_wall: float, sample: Optional[Callable[[], None]] = None):
     while True:
         left = t_wall - time.time()
@@ -617,6 +667,106 @@ def _spin_until(io, t_wall: float, sample: Optional[Callable[[], None]] = None):
         io.spin(min(0.01, left))
         if sample is not None:
             sample()
+
+
+def _wait(io, seconds: float):
+    """Spin rclpy for ``seconds`` (sleep if rclpy is gone).  A Ctrl-C propagates."""
+    end = time.time() + seconds
+    while True:
+        left = end - time.time()
+        if left <= 0:
+            return
+        try:
+            io.spin(min(0.01, left))
+        except Exception:                          # noqa: BLE001  (rclpy torn down: just wait)
+            time.sleep(min(0.01, left))
+
+
+def _stream_for(io, seconds: float) -> bool:
+    """The publisher thread streams on while this waits ``seconds``.  A Ctrl-C here is DEFERRED (the
+    return value says one came): this wait is what makes a disarm safe, so it is never cut short."""
+    end = time.time() + seconds
+    interrupted = False
+    while time.time() < end:
+        try:
+            _wait(io, end - time.time())
+        except KeyboardInterrupt:
+            interrupted = True
+            print("Ctrl-C deferred: the stream keeps holding the Hand until %.1f s after the disarm" % seconds)
+    return interrupted
+
+
+def disarm_streaming(io, tries: Optional[int] = None) -> Tuple[bool, str, int, bool]:
+    """Disarm WHILE the stream runs.  A refused, unanswered, raising or Ctrl-C'd request is retried,
+    up to ``tries`` (``DISARM_TRIES``) requests ``DISARM_RETRY_S`` apart, the stream holding throughout;
+    a confirmed one is followed by ``POST_DISARM_S`` more of stream (the bridge stages the disarm to its
+    next 10 Hz heartbeat).  It NEVER stops the stream: the caller stops it only on a confirmed disarm.
+    Returns (confirmed, last reply message, requests sent, a Ctrl-C was deferred)."""
+    tries = DISARM_TRIES if tries is None else tries
+    interrupted, msg, n = False, "", 0
+    for n in range(1, tries + 1):
+        try:
+            ok, msg = io.arm(False)
+        except KeyboardInterrupt:
+            interrupted, ok, msg = True, False, "interrupted by Ctrl-C (the request may be in flight)"
+        except Exception as e:                     # noqa: BLE001
+            ok, msg = False, "raised %r" % (e,)
+        if ok:
+            interrupted |= _stream_for(io, POST_DISARM_S)
+            return True, msg, n, interrupted
+        print("DISARM request %d of %d not confirmed (%s); the stream keeps holding the Hand" % (n, tries, msg))
+        if n < tries:
+            interrupted |= _stream_for(io, DISARM_RETRY_S)
+    return False, msg, n, interrupted
+
+
+def armed_held_text(streamer: SetpointStreamer, msg: str, n: int) -> str:
+    src = streamer.source
+    try:
+        held = "%.2f rev" % src(time.time() + 3600.0)["hand_rev"] if src is not None else "?"
+    except Exception:                              # noqa: BLE001
+        held = "?"
+    bar = "!" * 100
+    return "\n".join([
+        bar,
+        "SETPOINT OUTPUT MAY STILL BE ARMED: %d disarm request(s) not confirmed (last: %s)." % (n, msg),
+        "This probe KEEPS STREAMING the cell's plan, which ends in a hold at %s (v = 0), so the Hand" % held,
+        "stays held; it retries the disarm every %.0f s and never stops the stream by itself. Operator:" % DISARM_RETRY_S,
+        "  1. Disarm from another terminal:",
+        "       ros2 service call /set_setpoint_output std_srvs/srv/SetBool \"{data: false}\"",
+        "     The launch console prints 'setpoint output DISARMED'; this probe's next retry then confirms and it exits.",
+        "  2. If that call gets no reply either, or the Hand moves: press the E-stop button.",
+        "  3. Only after 1 or 2, Ctrl-C here. Ctrl-C stops the stream: an output still armed then trips the",
+        "     firmware's SETPOINT_STALE E-stop within 250 ms.",
+        bar])
+
+
+def hold_until_disarmed(io, streamer: SetpointStreamer, msg: str, n: int) -> bool:
+    """The output may still be armed and the stream is what holds the Hand: keep it streaming, retry
+    the disarm every ``DISARM_RETRY_S``, and return only on a confirmed disarm (after ``POST_DISARM_S``
+    more of stream) or the operator's Ctrl-C.  A broken stream holds nothing: say so, return at once."""
+    print(armed_held_text(streamer, msg, n))
+    while True:
+        why = streamer.broken()
+        if why:
+            print("THE SETPOINT STREAM IS BROKEN (%s): it holds nothing. The firmware's SETPOINT_STALE E-stop "
+                  "is the net; press the E-stop button if the Hand moves." % why)
+            return False
+        try:
+            _wait(io, DISARM_RETRY_S)
+            try:
+                ok, m = io.arm(False)
+            except Exception as e:                 # noqa: BLE001
+                ok, m = False, "raised %r" % (e,)
+        except KeyboardInterrupt:
+            print("Ctrl-C: the operator stops the stream with the output possibly ARMED; the firmware's "
+                  "SETPOINT_STALE E-stop takes over within 250 ms.")
+            return False
+        if ok:
+            print("disarm confirmed (%s); streaming %.1f s more, then stopping" % (m, POST_DISARM_S))
+            _stream_for(io, POST_DISARM_S)
+            return True
+        print("disarm still not confirmed (%s); still streaming the hold" % m)
 
 
 def _kv_int(kv: Dict[str, str], key: str) -> int:
@@ -628,7 +778,12 @@ def _kv_int(kv: Dict[str, str], key: str) -> int:
 
 def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phase: str, delay_ms: int,
               change: bool, a) -> dict:
-    """One armed cell (see the module docstring).  The row carries ``_timing`` (wall s) for the tests."""
+    """One armed cell (see the module docstring).  The row carries ``_timing`` (wall s) for the tests.
+
+    Exit invariant: once the arm has been requested, the stream stops only after a CONFIRMED disarm
+    plus ``POST_DISARM_S`` of stream.  An unconfirmed disarm leaves the cell's source streaming (row
+    ABORT, "DISARM NOT CONFIRMED") for run_real's finally, which holds it until a confirmed disarm or
+    the operator's Ctrl-C.  A Ctrl-C during the disarm or its stream is deferred and re-raised after."""
     row = dict(phase=phase, delay_ms=delay_ms, plan_change=int(change), status="OK", stop=0, stop_kind="",
                hold_started=0, ev_to_hold_ms_ub="", dev_max_rev="", latch_dev_rev="", latch=0,
                refusal_latch=0, fault=0, fault_state="", rearm_ok=0, fwd_lat_max_ms="",
@@ -649,70 +804,84 @@ def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phas
     src = CellSource(stroke, install)
     refusal = [False]
 
+    def watch():                                   # a broken stream is noticed within one 10 ms spin
+        streamer.check()
+
     def sample():
+        watch()
         if io.kv.get("sched_hold_latched") == "1":
             refusal[0] = True
 
-    arm_sent = disarmed = False
+    arm_sent = deferred_ctrl_c = False
     streamer.set_source(src)                       # the hold starts streaming now
     try:
-        _spin_until(io, time.time() + PRE_ARM_STREAM_S)
+        _spin_until(io, time.time() + PRE_ARM_STREAM_S, watch)
         timing["arm_req"] = time.time()
         arm_sent = True
         ok, msg = io.arm(True)                     # the thread keeps streaming the hold through the call
         timing["arm_reply"] = time.time()
+        watch()
         if not ok:
             row.update(status="ABORT", note="arm refused: %s" % msg)
-            return row
-        src.t0 = timing["t0"] = streamer.slot_at_or_after(timing["arm_reply"] + STROKE_LEAD_S)
-        base = dict(io.kv)
-        log0 = len(io.log)
-        _spin_until(io, src.t0 + t_phase - a.svc_lead_ms / 1e3, sample)
-        fut = io.fault_call_async(float(delay_ms))
-        timing["fault_call"] = time.time()
-        _spin_until(io, src.t0 + stroke.duration + END_HOLD_S, sample)   # the end hold is still streaming
-        kv = dict(io.kv)
-        reply = fut.result() if (fut is not None and fut.done()) else None
-        d_delays = _kv_int(kv, "fwd_fault_delays") - _kv_int(base, "fwd_fault_delays")
-        if reply is None or not reply.success or d_delays != 1:
-            row.update(status="NO-STALL", note="stall not confirmed: /fwd_fault_delay %s, fwd_fault_delays delta %d "
-                       "(want 1), fwd_fault_refused %s; excluded from the stall criteria" % (
-                           "no reply" if reply is None else ("ok" if reply.success else "REFUSED: %s" % reply.message),
-                           d_delays, kv.get("fwd_fault_refused", "?")))
-        ev = [m for (_, m) in io.log[log0:] if "STOP_EVENT" in m]
-        if ev:
-            e, parts = ev[0], ev[0].split()
-            # 'firmware STOP_EVENT #<seq> <group> <kind>: entry <wall s>, final [..] rev, latched N, event->forwarder X ms'
-            row["stop"] = 1
-            row["stop_kind"] = ("C1" if "C1" in e else "C2" if "C2" in e
-                                else (parts[4].rstrip(":") if len(parts) > 4 else "?"))
-            try:
-                row["stop_final_p"] = float(e.split("final [")[1].split("]")[0].split()[-1])
-                row["stop_event_lat_ms"] = float(e.rsplit("event->forwarder", 1)[1].split()[0])
-                row["stop_stroke_t"] = round(float(e.split("entry ")[1].split(",")[0]) - src.t0, 3)
-            except (IndexError, ValueError):
-                pass
-            row["hold_started"] = int(_kv_int(kv, "fwd_hold_frames") > _kv_int(base, "fwd_hold_frames"))
-            row["ev_to_hold_ms_ub"] = kv.get("fwd_hold_ev_to_hold_ms_max", "")
-        row["latch_dev_rev"] = kv.get("max_dev_value", "")
-        row["fwd_lat_max_ms"] = kv.get("fwd_lat_max_ms", "")
-        row["refusal_latch"] = int(refusal[0])
-        fs = str(kv.get("fault_state", "NONE"))
-        row["fault_state"] = fs
-        row["fault"] = int(fs.upper() not in ("NONE", "OK", ""))
-        row["latch"] = int("MAX_DEV" in fs.upper() or kv.get("guard_fault_leg", "none") not in ("none", "-1", ""))
-        timing["disarm_req"] = time.time()
-        io.arm(False)                              # disarm WHILE the end hold streams
-        disarmed = True
-        _spin_until(io, time.time() + POST_DISARM_S)
+        else:
+            src.t0 = timing["t0"] = streamer.slot_at_or_after(timing["arm_reply"] + STROKE_LEAD_S)
+            base = dict(io.kv)
+            log0 = len(io.log)
+            _spin_until(io, src.t0 + t_phase - a.svc_lead_ms / 1e3, sample)
+            fut = io.fault_call_async(float(delay_ms))
+            timing["fault_call"] = time.time()
+            _spin_until(io, src.t0 + stroke.duration + END_HOLD_S, sample)   # the end hold is still streaming
+            kv = dict(io.kv)
+            reply = fut.result() if (fut is not None and fut.done()) else None
+            d_delays = _kv_int(kv, "fwd_fault_delays") - _kv_int(base, "fwd_fault_delays")
+            if reply is None or not reply.success or d_delays != 1:
+                row.update(status="NO-STALL", note="stall not confirmed: /fwd_fault_delay %s, fwd_fault_delays delta %d "
+                           "(want 1), fwd_fault_refused %s; excluded from the stall criteria" % (
+                               "no reply" if reply is None else ("ok" if reply.success else "REFUSED: %s" % reply.message),
+                               d_delays, kv.get("fwd_fault_refused", "?")))
+            ev = [m for (_, m) in io.log[log0:] if "STOP_EVENT" in m]
+            if ev:
+                e, parts = ev[0], ev[0].split()
+                # 'firmware STOP_EVENT #<seq> <group> <kind>: entry <wall s>, final [..] rev, latched N, event->forwarder X ms'
+                row["stop"] = 1
+                row["stop_kind"] = ("C1" if "C1" in e else "C2" if "C2" in e
+                                    else (parts[4].rstrip(":") if len(parts) > 4 else "?"))
+                try:
+                    row["stop_final_p"] = float(e.split("final [")[1].split("]")[0].split()[-1])
+                    row["stop_event_lat_ms"] = float(e.rsplit("event->forwarder", 1)[1].split()[0])
+                    row["stop_stroke_t"] = round(float(e.split("entry ")[1].split(",")[0]) - src.t0, 3)
+                except (IndexError, ValueError):
+                    pass
+                row["hold_started"] = int(_kv_int(kv, "fwd_hold_frames") > _kv_int(base, "fwd_hold_frames"))
+                row["ev_to_hold_ms_ub"] = kv.get("fwd_hold_ev_to_hold_ms_max", "")
+            row["latch_dev_rev"] = kv.get("max_dev_value", "")
+            row["fwd_lat_max_ms"] = kv.get("fwd_lat_max_ms", "")
+            row["refusal_latch"] = int(refusal[0])
+            fs = str(kv.get("fault_state", "NONE"))
+            row["fault_state"] = fs
+            row["fault"] = int(fs.upper() not in ("NONE", "OK", ""))
+            row["latch"] = int("MAX_DEV" in fs.upper() or kv.get("guard_fault_leg", "none") not in ("none", "-1", ""))
+    except StreamBroken as e:
+        row.update(status="ABORT", note="setpoint streamer: %s (disarmed at once: the stream could not hold "
+                                        "the Hand; the firmware's SETPOINT_STALE E-stop is the net)" % e)
     finally:
-        if arm_sent and not disarmed:              # refused arm, Ctrl-C or an error: disarm, still streaming
-            try:
-                io.arm(False)
-            except Exception as e:                 # noqa: BLE001  (say it; the firmware staleness E-stop is the net)
-                print("DISARM FAILED (%r): press the E-stop button if the Hand moves" % (e,))
-            time.sleep(POST_DISARM_S)
-        streamer.set_source(None)                  # disarmed: stopping the stream is harmless
+        if arm_sent:                               # disarm WHILE the cell's plan (its end hold) still streams
+            timing["disarm_req"] = time.time()
+            d_ok, d_msg, d_n, deferred_ctrl_c = disarm_streaming(io)
+            timing["disarm_done"] = time.time()
+            if d_ok:
+                streamer.set_source(None)          # disarmed and drained: stopping the stream is harmless
+                if d_n > 1:
+                    row["note"] = (row["note"] + "; " if row["note"] else "") + "disarm confirmed at request %d" % d_n
+            else:                                  # the stream stays ON; run_real's finally holds it
+                row.update(status="ABORT", note=(row["note"] + "; " if row["note"] else "")
+                           + "DISARM NOT CONFIRMED after %d request(s): %s" % (d_n, d_msg))
+        else:
+            streamer.set_source(None)              # never armed: stopping the stream is harmless
+    if deferred_ctrl_c:
+        raise KeyboardInterrupt
+    if row["status"] == "ABORT":
+        return row
     t_rel = time.monotonic() + 3.0
     while time.monotonic() < t_rel and io.kv.get("fwd_hold_active_hand", "0") != "0":
         io.spin(0.05)
@@ -733,8 +902,9 @@ def stale_tail_instructions(row: dict, next_cell: Optional[int], top_stop: float
         "  1. Confirms the Hand is still and notes its position (console hand7 line or /robot_state).",
         "  2. Keeps this .txt and .csv and notes fault_state from /link_status.",
         "  3. Clears the latch: ros2 service call /clear_errors std_srvs/srv/Trigger",
-        "  4. If the Hand drive shows any error or MISSING_ESTIMATE, re-homes it before anything else",
-        "     (python tests/hardware/bench_hand_frame_bench.py home).",
+        "  4. If the Hand drive shows any error or MISSING_ESTIMATE, re-homes it before anything else:",
+        "     the home is USB-only and needs the launch DOWN: stop the launch, run",
+        "     python tests/hardware/bench_hand_frame_bench.py home, relaunch with the same launch line, wait 10 s.",
         "  5. Parks it: ros2 service call /hand_move_to jugglebot_interfaces/srv/SetFloat \"{data: 0.3}\"",
         "     and confirms 0.30 +- 0.02 rev and fault_state NONE.",
         "  6. Runs: %s" % nxt])
@@ -804,12 +974,18 @@ def run_real(a, io=None) -> int:
                 break
     except KeyboardInterrupt:
         interrupted = True
-        print("INTERRUPTED: the cell in flight was disarmed; writing the rows collected so far")
+        print("INTERRUPTED: disarming with the stream still on, then writing the rows collected so far")
     finally:
-        try:
-            io.arm(False)                                  # belt and braces; the cells disarm themselves
-        except Exception as e:                             # noqa: BLE001
-            print("final disarm failed: %r" % (e,))
+        # Belt and braces, and the one place an unconfirmed disarm is resolved.  A source still
+        # installed means a cell left the output possibly ARMED (its disarm unconfirmed, or the cell cut
+        # short): keep streaming it.  Otherwise stream a true hold at the last commanded position.
+        # Either way: disarm, stream POST_DISARM_S more, and only then close the socket.
+        if streamer.source is None:
+            streamer.set_source(HoldSource(streamer.sent[-1][2] if streamer.sent else stroke.start))
+        d_ok, d_msg, d_n, d_int = disarm_streaming(io)
+        interrupted = interrupted or d_int
+        if not d_ok:
+            hold_until_disarmed(io, streamer, d_msg, d_n)
         streamer.close()
         csv_path, text, ok = write_outputs(rows, mode, a.out_dir, a.unchanged_bound_ms, planned=len(cells),
                                            tail=tail, header_note=", INTERRUPTED" if interrupted else "")
