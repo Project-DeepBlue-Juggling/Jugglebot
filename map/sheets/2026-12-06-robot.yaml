@@ -1,0 +1,620 @@
+schema: 1
+date: '2026-12-06'
+rig: robot
+omitted:
+- item: FEAT-76
+  do:
+  - 1
+  - 2
+  reason: do 1 (the Stow from a Tilt) needs the human Throw goals and an owner lobbing, and is not on this Sitting's list; do 2 asks for a Soft E-stop pressed in the GUI while the Platform rises, and the GUI has no control that raises one
+- item: BUG-163
+  do:
+  - 0
+  reason: the refit is replaced by Ball Butler's aim learner (BUG-160, closed 2026-12-03); the trial flies with the Columns Attempts of step 13
+- item: BUG-78
+  do:
+  - 1
+  reason: the refit is replaced by Ball Butler's aim learner (BUG-160, closed 2026-12-03)
+- item: FEAT-72
+  reason: its arm B launch is flown here as part of FEAT-78 on a build with 7-Knot frames; the Soft E-stop fault path has no GUI control; not on this Sitting's list
+- item: BUG-111
+  reason: its paired emit-lead A/B needs a different branch and three launches; its Hand SPINOUT count is read from this Sitting's logs at the debrief
+- item: BUG-58
+  reason: its gc_freeze A/B was decided (gc_freeze is the default since 2026-12-01); the open question is the forwarder and FW 56, read from this Sitting's logs
+- item: BUG-89
+  reason: written for the in-process drain and a cpu_partition A/B; with the forwarder the drain does not run; read from this Sitting's logs at the debrief
+- item: FEAT-31
+  reason: needs its held branch built and two launches; decided on the solve-time lines of this Sitting's logs
+- item: BUG-140
+  reason: its change is on a held branch that this Sitting does not check out
+- item: BUG-144
+  reason: its fix is on a held branch that this Sitting does not check out
+- item: BUG-146
+  reason: its change is on a held branch that this Sitting does not check out
+- item: BUG-173
+  reason: its change is on a held branch that this Sitting does not check out
+- item: BUG-176
+  reason: 'not on this Sitting''s list (owner 2026-12-05): this Sitting is the first FW 56 robot flight plus its riders'
+- item: BUG-175
+  reason: 'not on this Sitting''s list (owner 2026-12-05): this Sitting is the first FW 56 robot flight plus its riders'
+- item: BUG-179
+  reason: 'not on this Sitting''s list (owner 2026-12-05): this Sitting is the first FW 56 robot flight plus its riders'
+- item: BUG-75
+  reason: 'not on this Sitting''s list (owner 2026-12-05): this Sitting is the first FW 56 robot flight plus its riders'
+- item: BUG-95
+  reason: 'not on this Sitting''s list (owner 2026-12-05): this Sitting is the first FW 56 robot flight plus its riders'
+- item: FEAT-32
+  reason: 'not on this Sitting''s list (owner 2026-12-05): this Sitting is the first FW 56 robot flight plus its riders'
+- item: FEAT-39
+  reason: 'not on this Sitting''s list (owner 2026-12-05): this Sitting is the first FW 56 robot flight plus its riders'
+- item: FEAT-49
+  reason: 'not on this Sitting''s list (owner 2026-12-05): this Sitting is the first FW 56 robot flight plus its riders'
+- item: FEAT-50
+  reason: 'not on this Sitting''s list (owner 2026-12-05): this Sitting is the first FW 56 robot flight plus its riders'
+- item: FEAT-74
+  reason: 'not on this Sitting''s list (owner 2026-12-05): this Sitting is the first FW 56 robot flight plus its riders'
+- item: IDEA-16
+  reason: 'not on this Sitting''s list (owner 2026-12-05): this Sitting is the first FW 56 robot flight plus its riders'
+- item: IDEA-27
+  reason: 'not on this Sitting''s list (owner 2026-12-05): this Sitting is the first FW 56 robot flight plus its riders'
+- item: IDEA-32
+  reason: 'not on this Sitting''s list (owner 2026-12-05): this Sitting is the first FW 56 robot flight plus its riders'
+steps:
+- n: 1
+  kind: setup
+  title: Check the checkout is on main and clean, with no launch running
+  from: []
+  to: []
+  actions:
+  - where: Hands
+    text: 'PASTE THE TWO IDENTITY LINES. This sheet flashes the bridge twice (FW 56 on, FW 55 back). Step 2 (before) and step 20 (after the rollback) each print ONE line starting BridgeIdentity. You MUST paste each line, word for word, into that step''s note box in the sheet: nothing is captured for you, and three Sittings on 2026-12-05 missed it.'
+  - where: Hands
+    text: 'No launch may be running, and no bench sheet may be in progress: one bridge board serves both rigs. Terminal 1 will hold the launch; Terminal 2 is the command terminal for the whole sheet (it keeps the virtualenv and, from step 3, the sourced workspace). If your physical intuition disagrees with anything on this sheet, stop and say so to a Session.'
+  - where: Terminal 2
+    command: cd ~/Desktop/Jugglebot && source ~/Desktop/PDJ_venv/venv/bin/activate && git fetch && git status -sb && git log --oneline -1
+  - where: Terminal 2
+    command: bash -c 'source tools/lib/live_session.sh && live_session; echo rc=$?'
+  see: '''## main...origin/main'' with nothing ahead or behind. Untracked temp/ entries are expected. The last command prints rc=1 (no robot launch is live).'
+  stop_if: 'The branch is not main, it is behind origin/main (wait two minutes for the auto-pull and run it again), files show as modified, or the last command prints rc=0 (a launch is live): stop and tell a Session. Nothing has been changed yet: go straight to step 21.'
+  serves: []
+- n: 2
+  kind: run
+  title: Read the image on the bridge from main, before any checkout (it must be FW 55, protocol 14)
+  from: []
+  to: []
+  actions:
+  - where: Hands
+    text: 'Launch down, nothing else on the UDP link, Terminal 2 still in ~/Desktop/Jugglebot on main with the virtualenv active. Read it NOW, from main: the branch built in the next step is protocol 15 and cannot decode a protocol 14 board (it would show a dark link, never the version).'
+  - where: Terminal 2
+    command: 'python -c "import time; from teensy_link.client import TeensyLinkClient; from teensy_link import protocol as p; r=[]; c=TeensyLinkClient(); c.start(); c.subscribe(int(p.MsgType.BRIDGE_IDENTITY), lambda t,s,pl,a: r.append(p.BridgeIdentity.unpack(pl))); time.sleep(4); c.stop(); print(''BridgeIdentity fw_version=%d protocol_version=%d'' % (r[-1].fw_version, r[-1].protocol_version) if r else ''NO BridgeIdentity decoded in 4 s: board dark, launch still up, or a protocol skew'')"'
+    text: 'It waits 4 s and prints one line. Never use tools/teensy_link_bridge.py --duration 15 for this: it does not print the identity.'
+  - where: Hands
+    text: Paste the one line it printed, word for word, into this step's note. Nothing is captured for you.
+  see: 'One line: BridgeIdentity fw_version=55 protocol_version=14.'
+  stop_if: 'It reads anything else, including the line starting ''NO BridgeIdentity decoded'': nothing has been changed, so flash nothing, go to step 21 and tell a Session. A launch still up: stop it and run this line again.'
+  record: The BridgeIdentity line, pasted word for word (the pre-flash read).
+  serves:
+  - item: FEAT-78
+    do:
+    - 0
+- n: 3
+  kind: run
+  title: Check out the robot build of the stall work (tip 9eeba4fc), check its two depth settings and build it
+  from: []
+  to: []
+  actions:
+  - where: Terminal 2
+    command: git fetch && git checkout sitting/fw56-robot-r1 && git merge --ff-only origin/sitting/fw56-robot-r1 && git log --oneline -1
+    text: This branch is the stall work on FW 56 / protocol 15 for the robot, held and not on main. The auto-pull timer only fast-forwards main, so it leaves this branch alone.
+  - where: Hands
+    text: 'Read the log line before going on: it must start with 9eeba4fc. If it does not, STOP: go to step 20 (it checks main out again and builds it; skip its flash, nothing is flashed yet), then step 21, and tell a Session.'
+  - where: Terminal 2
+    command: python config/generate_config.py
+    text: 'It must change nothing: the generated files are already committed on this branch. A warning about Ball Butler config files, if one prints, does not matter.'
+  - where: Terminal 2
+    command: git status -sb
+  - where: Terminal 2
+    command: grep -nE "^  (frame_knots|committed_knots):" config/hardware_config.yaml
+    text: The two depth settings of the stall work.
+  - where: Terminal 2
+    command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && colcon build --packages-select jugglebot_interfaces jugglebot && source install/setup.zsh && cd ~/Desktop/Jugglebot
+    text: Terminal 2 is sourced by this line for every later command.
+  see: 'git says Switched to branch ''sitting/fw56-robot-r1'' (or Already on it) and the log line starts 9eeba4fc. After the generate, git status shows no modified file. The grep prints frame_knots: 7 and committed_knots: 4. The build ends ''Summary: 2 packages finished''.'
+  stop_if: 'The log line does not start with 9eeba4fc, the checkout, merge or build fails, git status shows a modified file after the generate, or the grep does not print 7 and 4: go to step 20 now (it is always done once this step has been run; nothing is flashed yet, so skip its flash), then step 21, and tell a Session. If git status shows a modified file, do NOT stash or reset: step 20 will stop on it for a Session.'
+  record: The log line and the grep's two lines.
+  serves:
+  - item: FEAT-78
+    do:
+    - 1
+- n: 4
+  kind: run
+  title: Check Leg 0's encoder, its coupling and its cable, and the Leg 0, 1 and 2 Base joints (drive power off)
+  from: []
+  to: []
+  actions:
+  - where: Hands
+    text: '48 V drive power OFF for the first two checks and the Base joints. Leg 0''s motor encoder: check it is screwed tight and cannot rotate on its mount, and that its sleeve or coupling to the motor shaft is seated. Put a paint line across the coupling and the shaft so a later slip shows.'
+  - where: Hands
+    text: 'Leg 0''s encoder cable: check its connectors at the encoder and at the ODrive for seating, damaged pins and pinching, and that the cable runs away from the motor phase leads.'
+  - where: Hands
+    text: 'Then, with no launch running, power the drives as you do when you use the ODrive GUI and leave every axis Idle. Leg 0''s position estimate on screen in the ODrive GUI: turn Leg 0''s motor by hand and wiggle the encoder cable at both ends while you watch the estimate. Do the same on Leg 1 to compare. Then write down Leg 0''s commutation index offset as the ODrive GUI shows it, and close the ODrive GUI.'
+  - where: Hands
+    text: 'Base joints of Leg 0, Leg 1 and Leg 2: check each is seated, feel for play, look for witness marks.'
+  - where: Hands
+    text: 'Switch the 48 V drive power OFF again and leave it off: the flash in step 5 is done with it off (as on 2026-11-20 and 2026-11-27).'
+  see: The encoder and its coupling are tight, the connectors seated, and the estimate follows your hand smoothly with no freeze or jump when the cable is wiggled, the same as on Leg 1.
+  stop_if: 'You find a loose encoder, coupling, connector or a damaged cable: fix it before any launch, and write down what it was. If you cannot fix it, fly no Columns today: go to step 20 (skip its flash if step 5 has not been run), then step 21, and tell a Session. The estimate freezes or jumps and you cannot find why: the same. A Base joint is not seated or has new play: fix it before any launch; if you cannot, go to step 20 (skip its flash if step 5 has not been run), then step 21, and tell a Session.'
+  record: What you found at the encoder mount, the coupling and each connector; whether the estimate froze or jumped when turned by hand or when the cable was wiggled; the index offset; what you found at the three Base joints. Write 'nothing found' where that is so.
+  serves:
+  - item: BUG-174
+    do:
+    - 0
+    - 1
+    - 2
+    - 3
+  - item: BUG-78
+    do:
+    - 0
+- n: 5
+  kind: run
+  title: Flash FW 56 to the bridge
+  from: []
+  to:
+  - bridge-cycled
+  actions:
+  - where: Hands
+    text: Nothing moves in this step. Launch down, ODrive GUI closed, nothing else on the UDP link. The Platform is down on its stops and the Cup is empty. 48 V drive power is OFF (step 4). The only USB Teensy must be the bridge. Never flash the bench-sysid image.
+  - where: Terminal 2
+    command: cd ~/Desktop/Jugglebot/ros_ws/src/jugglebot/Teensy_code_canbridge
+  - where: Terminal 2
+    command: pio run -e teensy41 -t upload
+    text: Bare, no compound line.
+  - where: Hands
+    text: 'When the upload reports SUCCESS, power-cycle the can-bridge as you usually do (the precedent of the 2026-11-20 and 2026-11-27 sheets). Drive power stays OFF until step 6.'
+  - where: Terminal 2
+    command: cd ~/Desktop/Jugglebot
+  see: 'SUCCESS from the upload, then the can-bridge power-cycled. The new image''s identity is read in step 6 from /link_status: it must read ''56 (proto 15)''.'
+  stop_if: 'The upload fails twice: go to step 20 (it puts main and FW 55 back; do the flash there too, the board state is unknown), then step 21, and tell a Session.'
+  record: The last lines of the upload.
+  serves:
+  - item: FEAT-78
+    do:
+    - 2
+- n: 6
+  kind: run
+  title: Launch (stall watchdog 30 ms, stream forwarder on; the bridge is FW 56) and home
+  new_launch: true
+  from:
+  - bridge-cycled
+  to:
+  - launched
+  actions:
+  - where: Hands
+    text: Platform down on its stops, Cup empty. Ball Butler may stay off until step 12. Mocap on, tracking the robot base markers and Ball Butler's Base markers. The can-bridge was power-cycled in step 5; now drive power ON (48 V), E-stop button released. Note which windows and programs are open on the Jetson and change nothing there until the end.
+  - where: Terminal 1
+    command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && source install/setup.zsh && ros2 launch jugglebot jugglebot_launch.py stall_watchdog_timeout_s:=0.03 stream_forwarder:=true 2>&1 | tee -ia ~/Desktop/Jugglebot/temp/logs/launch_2026-12-06_1.log
+  - where: Hands
+    text: Homing starts by itself once the nodes are up. Wait for it to finish before the next command.
+  - where: Terminal 2
+    command: grep -n "BRIDGE_FW_CHECK\|PLATFORM_FW_CHECK\|stream forwarder started\|NOT running SCHED_FIFO\|wire budget\|bridge_merge_timers ON\|aim learner\|Traceback" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-06_1.log
+  - where: Terminal 2
+    command: python3 -c "import sys,rclpy; from diagnostic_msgs.msg import DiagnosticStatus as D; rclpy.init(); n=rclpy.create_node('ls_peek'); m=[]; n.create_subscription(D,'/link_status',m.append,10); any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print({k.key:k.value for k in m[0].values if k.key in sys.argv[1:]} if m else 'NO /link_status message in 20 s (launch not up, or not yet discovered)')" bridge_fw_version rig_bench fwd_fault_injection stream_forwarder fwd_event_socket fwd_alive fwd_sched fault_state
+    text: 'Run it once the launch has been up for 10 seconds. One dict, up to 20 s wait. Do not use ros2 topic echo | head or | grep: one message is about 280 lines and the pipe breaks.'
+  see: '''BRIDGE_FW_CHECK: OK'' and PLATFORM_FW_CHECK OK. In the launch log the bridge is can-bridge FW 56 (the 2026-12-02 sheets and the Item FEAT-76 say FW 55: that is stale, FW 56 carries the same Stow limit). A line ''stream forwarder started (pid ..., ...)'' that names its scheduling class (a ''NOT running SCHED_FIFO'' warning before it is worth noting, not a stop). ''wire budget:'' lines (one from trajectory_node, one from skill_node) reading emit_lead_knots=0 WIRE_READ_KNOTS=4. A line ''Ball Butler node up: aim learner ON ...''. The dict reads bridge_fw_version ''56 (proto 15)'', rig_bench ''0'', fwd_fault_injection ''0'', stream_forwarder ''1'', fwd_event_socket ''1'', fwd_alive ''1'', fault_state NONE. Homing finishes with 7 axes homed and no Fault. No Traceback.'
+  stop_if: 'bridge_fw_version is anything but ''56 (proto 15)'' (a SKEW line, or the NO /link_status message twice 20 s apart), rig_bench is not ''0'', fwd_fault_injection is not ''0'', no ''stream forwarder started'' line, a firmware check that is not OK, Homing does not finish, or a Traceback: Ctrl-C the launch, then go to step 20 (do its flash), step 21, and tell a Session.'
+  record: The bag directory (the newest folder under ~/Desktop/rosbags), the 'stream forwarder started' line word for word, the dict, the BRIDGE_FW_CHECK line, and the wire budget line.
+  serves:
+  - item: FEAT-78
+    do:
+    - 3
+  - item: FEAT-76
+    do:
+    - 0
+- n: 7
+  kind: setup
+  title: Level the Platform
+  from:
+  - launched
+  to:
+  - launched
+  - level
+  actions:
+  - where: Hands
+    text: Stand clear of the Platform. Cup empty.
+  - where: GUI
+    text: 'State minimap: hold LEVELLING to confirm. The Platform rises, levels and comes back down.'
+  - where: Terminal 2
+    command: grep -n "levelled:" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-06_1.log
+  see: 'LEVELLING finishes with no Fault and the grep prints a ''levelled: ...'' line. The way down is a return to Stow, so it too runs under the 8 A per-Leg limit: it should arrive level and together.'
+  stop_if: 'A refused or failed rise: note the text word for word, hold IDLE if the Platform is up, then go to step 19. A Leg that lags or a Platform that sags on the way down: support it, press the E-stop button, go to step 19 (start at its Ctrl-C line), then 20 and 21, and tell a Session.'
+  serves: []
+- n: 8
+  kind: run
+  title: Rehearse Columns and the two rotating Columns settings (nothing moves)
+  from:
+  - launched
+  - level
+  to:
+  - launched
+  - level
+  actions:
+  - where: Terminal 2
+    command: ros2 param get /skill_node catch_outward_authority_mm
+    text: 'Read only. Do not set catch_outward_authority_mm today: it stays at its default, 15.'
+  - where: Terminal 2
+    command: 'ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: ''columns,apex_m=0.95,separation_mm=125,dwell_s=0.27''}"'
+    text: 'The reply can take a minute; wait for it. Read the margins, including the line with the Catch re-aim at its limit. The Columns Throws count (50, step 13) is not part of this rehearsal: for plain Columns the rehearsal does not read it.'
+  - where: Terminal 2
+    command: 'ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: ''columns_rotating,apex_m=0.95,separation_mm=125,dwell_s=0.27,num_cycles=38,step_deg=10''}"'
+    text: Wait for the reply (under a minute). The goal in step 17 uses these same counts.
+  - where: Terminal 2
+    command: 'ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: ''columns_rotating,apex_m=0.95,separation_mm=125,dwell_s=0.27,num_cycles=74,step_deg=5''}"'
+    text: The goal in step 16 uses these same counts.
+  see: 'The authority reads 15.0. All three replies read success: True with no refusal line, and nothing moves.'
+  stop_if: 'The authority does not read 15.0: do not set it; note what it reads, go to step 19 and tell a Session. The Columns reply is a refusal: note it word for word, go to step 19 and tell a Session (no flights today). A rotating reply is a refusal: write it down word for word and leave out that angle''s step (16 for the 5 degree reply, 17 for the 10 degree reply); that is a valid result for it.'
+  record: The Columns reply's smallest margin and its Catch re-aim line; the worst margin of each rotating reply.
+  serves:
+  - item: BUG-78
+    do:
+    - 2
+    - 3
+  - item: BUG-163
+    do:
+    - 1
+  - item: IDEA-12
+    do:
+    - 0
+- n: 9
+  kind: setup
+  title: Activate (this arms)
+  from:
+  - launched
+  - level
+  to:
+  - launched
+  - level
+  - armed
+  actions:
+  - where: GUI
+    text: 'State minimap: hold ACTIVE:TRAJECTORY to confirm. The launch''s auto_arm arms on entry. Cup empty. Count the seconds the Platform takes to rise, and write the number down: step 11 compares against it.'
+  - where: Hands
+    text: 'This is the first arm after a Stow (the way down of step 7): watch the Platform and the Hand at the moment the Mode reaches ACTIVE and arms. Neither may jump toward an old position; the Hand must stay where it is. E-stop button in reach.'
+  see: Mode ACTIVE:TRAJECTORY, Armed, no Fault, and at the arm edge nothing jumps.
+  stop_if: 'Any refusal or Fault on activation: note the text word for word, hold IDLE if the Platform is up, then go to step 19 and tell a Session. The Platform or the Hand moves toward a stale position at the arm edge: press the E-stop button, go to step 19 (start at its Ctrl-C line), then 20 and 21, and tell a Session.'
+  record: The seconds the rise took, and anything seen at the arm edge (write ''nothing moved'' if so).
+  serves:
+  - item: FEAT-76
+    do:
+    - 0
+- n: 10
+  kind: run
+  title: The first FW 56 Stow from the Active pose (watch the way down)
+  from:
+  - launched
+  - level
+  - armed
+  to:
+  - launched
+  - level
+  actions:
+  - where: Hands
+    text: Cup empty, nothing on the Platform. Stand where you can see all six Legs, with the E-stop button in reach. Note the clock time.
+  - where: GUI
+    text: 'State minimap: hold IDLE to confirm. Watch the Platform all the way down.'
+  see: 'The Platform comes down smoothly to Stow with all six Legs arriving together, and the Mode reads IDLE. It may come down a little more softly than you are used to: each Leg is limited to 8 A on the way down (FW 55 added the limit; the bridge now runs FW 56, and this is its first Stow on the robot).'
+  stop_if: 'A Leg lags the others, the Platform tilts or sags on the way down, or it stops short of its stops: do not Activate again. Support the Platform if it is not down and press the E-stop button. Note what you saw, go to step 19 (start at its Ctrl-C line), then 20 and 21, and tell a Session.'
+  record: The clock time of the Stow and anything seen or heard at the Platform on the way down. Write 'nothing unusual' if so. The per-Leg current is not in the launch log; the debrief reads it from the bag, topic /robot_state, motor_states[].iq_setpoint of each Leg, from this clock time (FEAT-76's pass is 6 A or less in every descent).
+  serves:
+  - item: FEAT-76
+    do:
+    - 0
+- n: 11
+  kind: setup
+  title: Activate again (the flight current limit must be back; watch the re-arm)
+  from:
+  - launched
+  - level
+  to:
+  - launched
+  - level
+  - armed
+  actions:
+  - where: Hands
+    text: 'Watch the Platform and the Hand at the moment the Mode reaches ACTIVE and arms. Neither may move toward an old position: the Platform must rise to the Active pose and the Hand must stay where it is. E-stop button in reach.'
+  - where: GUI
+    text: 'State minimap: hold ACTIVE:TRAJECTORY to confirm. Cup empty. Count the seconds of the rise again.'
+  see: The Platform rises to the Active pose in about the same time as in step 9. Mode ACTIVE:TRAJECTORY, Armed, no Fault. At the arm edge nothing jumps.
+  stop_if: 'The Platform or the Hand moves toward a stale position at the re-arm (a jump, a lunge, a Hand slide): press the E-stop button, note what moved, go to step 19 (start at its Ctrl-C line), then 20 and 21, and tell a Session. The rise takes clearly longer than in step 9 (half as long again or more), stalls, or ends in a Fault: the 20 A limit may not have been put back. Note what you saw, hold IDLE, go to step 19, then 20 and 21, and tell a Session.'
+  record: The seconds of the rise, and anything seen at the arm edge. Write 'nothing moved' if so.
+  serves:
+  - item: FEAT-76
+    do:
+    - 3
+- n: 12
+  kind: setup
+  title: Bring up Ball Butler
+  from:
+  - launched
+  - level
+  - armed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Hands
+    text: Power Ball Butler, calibrate it as you usually do, and load it for Columns. Cup empty. Reach into the Cup only when the Platform holds still in the Active pose.
+  see: Ball Butler powered and loaded. Mode still ACTIVE:TRAJECTORY, Armed, no Fault.
+  stop_if: 'Any refusal or Fault: clear it as you usually do; if it will not clear, go to step 19.'
+  serves: []
+- n: 13
+  kind: run
+  title: Fed two-ball Columns, 50 Throws per Attempt, until 150 Throws and at least eight Attempts are flown
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Hands
+    text: Note the clock time now. Stay armed for the whole step. Keep a running tally on paper of each Attempt's thrown count (the GUI's 'Last' line shows caught/throws) and add them up.
+  - where: GUI
+    text: 'Juggle panel: Columns, Sep. 125, Apex 0.95, Dwell 0.27, Throws 50. Send it. Fly Attempts back to back, reloading Ball Butler and emptying the Cup between them while the Platform holds still, until the thrown counts add up to at least 150 AND at least eight Attempts have been flown. Throws is 50 today, not the usual 21: the longest run on the sheets so far is 32 (2026-10-13), and nothing in the code stops an Attempt short of 999 Throws. If the Hand motor is hot to the touch between Attempts, rest five minutes. Do not change plant_id.'
+  - where: Hands
+    text: 'After each Attempt that ends early with a ball left in the Cup, alternate: the first time take the ball out, so the next Attempt is an Empty start; the next time leave it in exactly as it lies (do not reseat it), so the next is a Holding start; and so on. Write down which you did each time. Aim for at least eight Attempts of each kind after a failure, as far as the flights allow.'
+  - where: Hands
+    text: Watch Leg 0, the Leg 0, 1 and 2 Base joints and the base's feet on the floor. Note the time of any Attempt that ends in a firmware STOP, a Hand MAX_DEVIATION or LANE_REFUSED, and what else was open on the box.
+  see: Columns as on 2026-12-02, with longer Attempts when the run holds. The Legs move with their usual authority and the Hand does not lag its Knots.
+  stop_if: 'One Leg drops out alone with the others holding the Platform up (a Leg SPINOUT_DETECTED, as Leg 0 did twice on 2026-12-02): support the Platform and press the E-stop button; do NOT Ctrl-C the launch and do not run clear_errors. If the Platform comes down to Stow by itself after the fault, let it finish and note how it came down. Note the time and what the Leg was doing, look at Leg 0''s paint line. Once the Platform is down on its stops, go to step 19 and start at its Ctrl-C line; then go on to step 20 and step 21 (power the drives off, no more flights of any kind today) and tell a Session. A Leg Base joint separates or a Leg guard latches: cancel the goal, fly no more Columns today, go to step 19, then 20 and 21, and tell a Session. After a Hand SPINOUT_DETECTED or MISSING_ESTIMATE: hold IDLE, home again from the GUI, then Level and Activate again before the next goal; if it happens a second time, go to step 19, then 20 and 21, and tell a Session. An Attempt that ends in a firmware STOP, a LANE_REFUSED, a Hand MAX_DEVIATION or NO_ADMISSIBLE_COMMAND: note its clock time and carry on once the GUI is clear; a Guard latch after a STOP, or two such ends in a row: cancel the goal, go to step 19, then 20 and 21, and tell a Session. The Platform or Hand moves less smoothly than in earlier launches: cancel the goal, note it, and go to step 19. The Legs look weak or a Leg guard trips at once on the first Throw: cancel the goal, go to step 19 (the flight limit may not be back).'
+  record: The start and end clock times; per Attempt caught of thrown and the end code; the running total of Throws; for each failed Attempt whether the ball was taken out or left in and how a left ball sat in the Cup if it looked wrong; anything heard or seen at the Leg Base joints (write 'nothing moved' if so); the time of every firmware STOP, LANE_REFUSED, MAX_DEVIATION and SPINOUT_DETECTED; the state of Leg 0's paint line afterwards. The Leg accelerations and currents are read from the log and bag at the debrief.
+  serves:
+  - item: FEAT-78
+    do:
+    - 4
+    pass: true
+  - item: FEAT-76
+    do:
+    - 3
+    pass: true
+    setup_waived: the Stow from a Tilt (its do 1) is left off this sheet, so no Tilt is held; the Stows are from the level Active pose
+  - item: BUG-178
+    do:
+    - 0
+    - 1
+    - 2
+    pass: true
+  - item: BUG-78
+    do:
+    - 4
+    pass: true
+  - item: BUG-163
+    do:
+    - 2
+    pass: true
+  - item: BUG-174
+    do:
+    - 4
+    - 5
+    pass: true
+- n: 14
+  kind: run
+  title: Read the forwarder counters and the launch log (still armed)
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Terminal 2
+    command: python3 -c "import sys,rclpy; from diagnostic_msgs.msg import DiagnosticStatus as D; rclpy.init(); n=rclpy.create_node('ls_peek'); m=[]; n.create_subscription(D,'/link_status',m.append,10); any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print({k.key:k.value for k in m[0].values if k.key in sys.argv[1:]} if m else 'NO /link_status message in 20 s (launch not up, or not yet discovered)')" fwd_hold_frames fwd_hold_arm_releases fwd_hold_events_rx fwd_hold_ev_to_hold_ms_max fwd_lat_min_ms fwd_lat_p50_ms fwd_lat_max_ms fwd_loop_gap_max_ms fwd_drops_total fwd_sched
+    text: Run it once, still armed after the last Attempt. A key that is not in /link_status is simply not printed.
+  - where: Terminal 2
+    command: 'grep -nE "forwarder loop stall|firmware STOP_EVENT #|firmware scheduler STOP|had no STOP_EVENT|LANE_REFUSED|MAX_DEVIATION|SPINOUT_DETECTED|armed while the stream forwarder is still HOLDING" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-06_1.log'
+    text: Read-only. An empty result is a good result.
+  see: The dict prints the counters as numbers. The grep prints nothing, or only lines whose times you already noted.
+  stop_if: 'Any ''forwarder loop stall'' over 25 ms, or a STOP_EVENT line with no matching hold: note the line numbers; this is data for the debrief, fly on only if nothing else is wrong.'
+  record: The dict word for word, and the number of lines each grep term matched. The 'max emit gap' and the 'wire budget' line are read from the bag and log at the debrief.
+  serves:
+  - item: FEAT-78
+    do:
+    - 4
+- n: 15
+  kind: setup
+  title: Put the Learner on the model command for the rotating Columns (a fresh plant_id)
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Hands
+    text: No goal running. Cup empty, Ball Butler loaded. A fresh plant_id starts with an empty Memory, and an empty Memory answers exactly the model command (the Learner adds no correction). It also keeps the rotating Throws out of the fixed-Site Memory. From the second Attempt on, the Learner learns from the rotating Throws only.
+  - where: Terminal 2
+    command: ros2 param set /skill_node plant_id rotating-2026-12-06
+  - where: Terminal 2
+    command: ros2 param get /skill_node plant_id
+  - where: Terminal 2
+    command: ros2 param set /skill_node columns_angle_deg 0.0
+  - where: Terminal 2
+    command: ros2 param set /skill_node columns_step_deg 5.0
+  see: The plant_id read-back is rotating-2026-12-06. Nothing moves.
+  stop_if: 'The plant_id read-back is anything else: do not fly; set it again, and if it still is not right go to step 19.'
+  serves:
+  - item: IDEA-12
+    do:
+    - 1
+    - 2
+- n: 16
+  kind: run
+  title: 'Rotating Columns at 5 degrees per Beat: up to three Attempts of 74 Throws'
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Terminal 2
+    command: 'ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: columns_rotating, apex_m: 0.95, separation_mm: 125.0, dwell_s: 0.27, num_cycles: 74}" --feedback'
+    text: 'Platform holding still, Cup empty, Ball Butler loaded. Up to three Attempts; empty the Cup and reload between them. The plant_id set in step 15 takes effect at this goal''s accept, which opens its Memory (the node has no handler on the parameter itself). After the first Attempt, run grep -n "learner:" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-06_1.log in Terminal 2: the first learner line after this goal''s accept must read rows 0 (a fresh, empty Memory); a different count means the plant_id did not take, so go to step 18 and tell a Session before the next Attempt.'
+  - where: Hands
+    text: Watch the Hand and the Legs as the pair of Sites turns. Write down how each Attempt ended.
+  see: Two-ball Columns whose Sites turn 5 degrees every Beat; a full turn is 72 Beats.
+  stop_if: 'One Leg drops out alone with the others holding the Platform up (a Leg SPINOUT_DETECTED, as Leg 0 did twice on 2026-12-02): support the Platform and press the E-stop button; do NOT Ctrl-C the launch and do not run clear_errors. If the Platform comes down to Stow by itself after the fault, let it finish and note how it came down. Note the time and what the Leg was doing, look at Leg 0''s paint line. Once the Platform is down on its stops, go to step 19 and start at its Ctrl-C line; then go on to step 20 and step 21 (power the drives off, no more flights of any kind today) and tell a Session. A Leg Base joint separates or a Leg guard latches: cancel the goal, fly no more Columns today, go to step 19, then 20 and 21, and tell a Session. After a Hand SPINOUT_DETECTED or MISSING_ESTIMATE: hold IDLE, home again from the GUI, then Level and Activate again before the next goal; if it happens a second time, go to step 19, then 20 and 21, and tell a Session. An Attempt that ends in a firmware STOP, a LANE_REFUSED, a Hand MAX_DEVIATION or NO_ADMISSIBLE_COMMAND: note its clock time and carry on once the GUI is clear; a Guard latch after a STOP, or two such ends in a row: cancel the goal, go to step 19, then 20 and 21, and tell a Session. A rotating install refusal is not a stop: note it and carry on.'
+  record: Per Attempt the step, Catches of Throws, the end reason and the Site name at the end; the clock time of each.
+  serves:
+  - item: IDEA-12
+    do:
+    - 3
+- n: 17
+  kind: run
+  title: 'Rotating Columns at 10 degrees per Beat: up to five Attempts of 38 Throws (the gate)'
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Terminal 2
+    command: ros2 param set /skill_node columns_step_deg 10.0
+  - where: Terminal 2
+    command: 'ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: columns_rotating, apex_m: 0.95, separation_mm: 125.0, dwell_s: 0.27, num_cycles: 38}" --feedback'
+    text: Same as the last step. Up to five Attempts; stop early once one Attempt reaches 36 consecutive Catches.
+  - where: Hands
+    text: 'Watch the Hand: the 2026-11-30 Attempts at this angle ended on Hand cover lapses after bridge stalls, which FW 56 is meant to stop.'
+  see: Two-ball Columns turning 10 degrees every Beat; one full turn is 36 Beats.
+  stop_if: 'One Leg drops out alone with the others holding the Platform up (a Leg SPINOUT_DETECTED, as Leg 0 did twice on 2026-12-02): support the Platform and press the E-stop button; do NOT Ctrl-C the launch and do not run clear_errors. If the Platform comes down to Stow by itself after the fault, let it finish and note how it came down. Note the time and what the Leg was doing, look at Leg 0''s paint line. Once the Platform is down on its stops, go to step 19 and start at its Ctrl-C line; then go on to step 20 and step 21 (power the drives off, no more flights of any kind today) and tell a Session. A Leg Base joint separates or a Leg guard latches: cancel the goal, fly no more Columns today, go to step 19, then 20 and 21, and tell a Session. After a Hand SPINOUT_DETECTED or MISSING_ESTIMATE: hold IDLE, home again from the GUI, then Level and Activate again before the next goal; if it happens a second time, go to step 19, then 20 and 21, and tell a Session. An Attempt that ends in a firmware STOP, a LANE_REFUSED, a Hand MAX_DEVIATION or NO_ADMISSIBLE_COMMAND: note its clock time and carry on once the GUI is clear; a Guard latch after a STOP, or two such ends in a row: cancel the goal, go to step 19, then 20 and 21, and tell a Session. A rotating install refusal is not a stop: note it and carry on.'
+  record: Per Attempt the step, Catches of Throws, the end reason and the Site name at the end; every 'rotating stand-in' line that says stepped back and every AIM-LATERAL-CLAMPED line (read from the log at the debrief); the Hand iq peak; the bag directory.
+  serves:
+  - item: IDEA-12
+    do:
+    - 4
+    pass: true
+- n: 18
+  kind: restore
+  title: Put the turn step and the plant_id back
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Terminal 2
+    command: ros2 param set /skill_node columns_step_deg 0.0
+  - where: Terminal 2
+    command: ros2 param set /skill_node plant_id jugglebot
+  - where: Terminal 2
+    command: ros2 param get /skill_node plant_id
+    text: columns_angle_deg stays 0.0 (it was set to its default in step 15), so it needs no restore.
+  see: The read-back shows jugglebot.
+  stop_if: 'The read-back is anything else: set it again; if it still is not right, note it. The launch ends in the next step and every launch starts at jugglebot.'
+  serves:
+  - item: IDEA-12
+    do:
+    - 5
+- n: 19
+  kind: restore
+  title: Stand down the launch (a second Stow to watch) and switch Ball Butler off
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to: []
+  actions:
+  - where: GUI
+    text: 'State minimap: hold IDLE to confirm, and watch the Platform down as in step 10. Wait until the Mode reads IDLE. If the Platform is already down after an E-stop button press, do not hold IDLE: go straight to the Ctrl-C.'
+  - where: Terminal 1
+    text: 'Ctrl-C the launch and wait for the shell prompt. Never Ctrl-C while one Leg has dropped out and the others hold the Platform up: press the E-stop button first.'
+  - where: Hands
+    text: 'Cup empty. Ball Butler OFF and no ball left in it. If you came here from a failed rise, a refused rehearsal, a refused activation, a Leg drop-out, a Leg Base joint separation, a Leg guard stop, a Fault that would not clear or a second Hand fault: do steps 20 and 21, then tell a Session (step 20 starts by switching drive power off, with the Platform down on its stops). Otherwise go on to step 20.'
+  see: The Platform descends to Stow, all six Legs arriving together, and the launch exits.
+  stop_if: 'The Platform stays up after IDLE: hold IDLE once more; if it still stays up, support it and press the E-stop button, then Ctrl-C the launch. A Leg lags or the Platform sags on the way down: support it, press the E-stop button, note it, go on to steps 20 and 21 and tell a Session.'
+  record: The clock time of the Stow and anything seen or heard on the way down. Write 'nothing unusual' if so. Every Stow of the launch (steps 7, 10 and this one) is read at the debrief from the bag, /robot_state motor_states[].iq_setpoint per Leg; nothing is printed for it in the launch log.
+  serves:
+  - item: FEAT-78
+    do:
+    - 5
+    - 6
+- n: 20
+  kind: restore
+  title: 'Roll back: main, its build, and FW 55 on the bridge'
+  from: []
+  to:
+  - bridge-cycled
+  actions:
+  - where: Hands
+    text: 'Terminal 1 must be back at a shell prompt (no launch running); if it is not, do step 19 first. THIS STEP IS ALWAYS DONE once step 3 has been run, even if nothing was flown: no path may leave the branch or FW 56 installed. If step 5 (the flash) was never run, skip the flash below (the board is still FW 55) but do everything else, including the identity read. Launch down, nothing else on the UDP link. The expected pair is fw_version=55 protocol_version=14 (what main''s host expects today) unless a Session told you main moved. Before the flash: the Platform is down on its stops and the 48 V drive power is OFF (switch it off now if it is on).'
+  - where: Terminal 2
+    command: git status -sb
+    text: 'Run this alone first: if it shows any modified file (the branch build can regenerate config files), do NOT stash, reset or checkout: stop, go to step 21, and tell a Session.'
+  - where: Terminal 2
+    command: cd ~/Desktop/Jugglebot && git checkout main && git pull --ff-only && git status -sb && git log --oneline -1
+  - where: Terminal 2
+    command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && colcon build --packages-select jugglebot_interfaces jugglebot && source install/setup.zsh && cd ~/Desktop/Jugglebot
+  - where: Terminal 2
+    command: cd ~/Desktop/Jugglebot/ros_ws/src/jugglebot/Teensy_code_canbridge
+  - where: Terminal 2
+    command: pio run -e teensy41 -t upload
+    text: Bare, no compound line.
+  - where: Hands
+    text: 'When the upload reports SUCCESS, power-cycle the can-bridge as you usually do, then wait 10 s before the identity read below.'
+  - where: Terminal 2
+    command: cd ~/Desktop/Jugglebot
+  - where: Terminal 2
+    command: 'python -c "import time; from teensy_link.client import TeensyLinkClient; from teensy_link import protocol as p; r=[]; c=TeensyLinkClient(); c.start(); c.subscribe(int(p.MsgType.BRIDGE_IDENTITY), lambda t,s,pl,a: r.append(p.BridgeIdentity.unpack(pl))); time.sleep(4); c.stop(); print(''BridgeIdentity fw_version=%d protocol_version=%d'' % (r[-1].fw_version, r[-1].protocol_version) if r else ''NO BridgeIdentity decoded in 4 s: board dark, launch still up, or a protocol skew'')"'
+    text: 'Run from main''s tree (the build above is main). It waits 4 s. The board needs a few seconds to boot after the flash: if the first run prints the ''NO BridgeIdentity decoded'' line, wait 10 s and run it once more.'
+  - where: Hands
+    text: Paste the one identity line it printed (word for word, or the NO line if that is what it printed) into this step's note. Without that pasted line the rollback is unconfirmed.
+  see: 'The checkout is main and clean (''## main...origin/main''). The build ends ''Summary: 2 packages finished''. SUCCESS from the upload. The identity line reads BridgeIdentity fw_version=55 protocol_version=14.'
+  stop_if: 'git does not switch to main, or the identity does not read the expected pair (after the one repeat): do NOT run any robot or bench sheet; still do step 21, and tell a Session. A host and a board on different protocols show as a dark link (NO_HEARTBEAT), which is not a cable fault.'
+  record: The log line and the BridgeIdentity line, pasted word for word (the post-rollback read).
+  serves:
+  - item: FEAT-78
+    do:
+    - 7
+- n: 21
+  kind: restore
+  title: Power down
+  from:
+  - bridge-cycled
+  to:
+  - bridge-cycled
+  actions:
+  - where: Hands
+    text: No launch running. Platform down on its stops, Cup empty, Ball Butler off. Drive power off. Look at Leg 0's paint line once more. Close Terminal 1 and Terminal 2.
+  - where: Claude Session
+    text: In a Session in the live checkout, run /sitting-debrief 2026-12-06 and say which steps were left out.
+  see: Drive power is off and nothing is powered on the robot.
+  stop_if: 'A launch is still running: do step 19 first. A Leg or the Hand drive is hot to the touch or smells: leave it off and tell a Session.'
+  serves: []

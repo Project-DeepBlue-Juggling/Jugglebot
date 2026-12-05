@@ -1164,7 +1164,9 @@ def test_a_moved_landing_is_re_sent_and_a_refused_re_send_does_not_end_the_attem
     """The tracker refining a landing re-aims the committed catch; a refusal of
     that RE-aim leaves the committed catch standing, which is strictly better
     than no catch, so the attempt continues."""
-    sch = _schedule(sites)
+    # catch_window_s=0.6: the second ask below keeps over 0.20 s after its
+    # splice, clear of the SECOND-WINDOW fence (BUG-75, 2026-11-29).
+    sch = _schedule(sites, catch_window_s=0.6)
     land0 = _fit_landing(pos_mm=sites[1].catch_site_mm(), vel_mm_s=LAND_VEL,
                        t_land_abs_s=sch.skills[1].t_abs_s)
     moved = _fit_landing(pos_mm=sites[1].catch_site_mm() + np.array([12.0, 0, 0]),
@@ -1202,7 +1204,9 @@ def test_re_aim_lines_carry_the_signed_robot_frame_direction_of_the_ask(sites):
     (WITHIN-TOLERANCE) line.  Mutation: drop the `_reaim_dir_suffix(...)`
     from any of the three formats (or swap dx/dy, or flip the subtraction)
     and the matching assertion fails."""
-    sch = _schedule(sites)
+    # catch_window_s=0.6: the second ask below keeps over 0.20 s after its
+    # splice, clear of the SECOND-WINDOW fence (BUG-75, 2026-11-29).
+    sch = _schedule(sites, catch_window_s=0.6)
     site = sites[1].catch_site_mm()
     t_land = sch.skills[1].t_abs_s
     land0 = _fit_landing(pos_mm=site, vel_mm_s=LAND_VEL, t_land_abs_s=t_land)
@@ -1292,7 +1296,9 @@ def test_one_catch_may_spend_no_more_than_the_re_send_cap(sites):
     whole splice budget: each re-solve costs 25-130 ms on the loaded Jetson
     (six ``SPLICE_TOO_LATE`` at the 2026-09-17 23:49 sitting), so after
     ``resend_max_per_catch`` re-aims the committed catch stands."""
-    sch = _schedule(sites)
+    # catch_window_s=0.6: the second ask below keeps over 0.20 s after its
+    # splice, clear of the SECOND-WINDOW fence (BUG-75, 2026-11-29).
+    sch = _schedule(sites, catch_window_s=0.6)
     inst = _FakeInstaller()
     land0 = _fit_landing(pos_mm=sites[1].catch_site_mm(), vel_mm_s=LAND_VEL,
                          t_land_abs_s=sch.skills[1].t_abs_s)
@@ -2631,13 +2637,13 @@ def test_a_shadow_landing_throw_still_bypasses_the_learner(sites):
 
 
 def test_an_entry_hop_throw_writes_no_memory_row_but_reports_normally(sites):
-    """The hop entry's THROW 0 shares `shadow_landing`'s NO-MEMORY-ROW
+    """The Holding start's THROW 0 shares `shadow_landing`'s NO-MEMORY-ROW
     treatment (a cross-site throw from the feed site would pool with that
     site's vertical column throws in the learner's memory and corrupt
     both) but NONE of its possession-latch override: this ball is caught
     in the ordinary way, so `caught` reads normally and the OUTCOME line
     is reported exactly like any other throw's, just tagged so an operator
-    can tell it was the hop entry."""
+    can tell it was the Holding start."""
     p1, p2 = sites
     t_release = ROS_T0
     t_land = t_release + FLIGHT_S
@@ -2674,7 +2680,7 @@ def test_an_entry_hop_throw_writes_no_memory_row_but_reports_normally(sites):
     assert experiences == []
     outcome = [ln for ln in lines if 'OUTCOME' in ln][0]
     assert 'caught=True' in outcome
-    assert 'hop entry' in outcome
+    assert 'Holding start' in outcome
 
 
 # ── one sensor, one row per tick (2026-09-16, the audit on the R2/R3 columns
@@ -4402,6 +4408,97 @@ def test_resend_live_catch_declines_before_the_solve_inside_the_contact_window(
 
 
 # ---------------------------------------------------------------------------
+# BUG-75 (2026-11-29) -- a SECOND re-aim with under 0.20 s left after its
+# splice is declined before the solve (SECOND-WINDOW)
+# ---------------------------------------------------------------------------
+
+def _second_reaim_rig(sites, first_remaining_s):
+    """A committed CATCH, re-aimed at most once: the fit moves the landing
+    50 mm and a tick at ``remaining`` = ``first_remaining_s`` (time between
+    the re-send's raw splice and touch-down) asks for the FIRST re-aim; pass
+    ``None`` to skip it.  Returns ``(executor, installer, box, t_at)`` with
+    ``t_at(remaining)`` the tick instant that leaves that much window, and
+    ``box['landing']`` moved 50 mm from the installed aim, so the next tick
+    asks: a second re-aim, or with ``None`` the first."""
+    sch = _schedule(sites, catch_window_s=0.6)
+    catch_skill = sch.skills[1]
+    t_land = float(catch_skill.t_abs_s)
+    assert float(catch_skill.lead_s) == pytest.approx(sc.LEAD_S)
+    site = sites[1].catch_site_mm()
+
+    def fit(dx):
+        return _fit_landing(pos_mm=site + np.array([dx, 0.0, 0.0]),
+                            vel_mm_s=LAND_VEL, t_land_abs_s=t_land)
+
+    def t_at(remaining):
+        return t_land - sc.LEAD_S - remaining
+
+    box = {'landing': fit(0.0)}
+    inst = _FakeInstaller()
+    x = ex.SkillExecutor(sch, inst, tracker=lambda b: box['landing'])
+    x.tick(sch.skills[0].dispatch_s())
+    x.tick(catch_skill.dispatch_s())
+    assert len(inst.calls) == 2
+    if first_remaining_s is not None:
+        box['landing'] = fit(50.0)
+        x.tick(t_at(first_remaining_s))
+        assert len(inst.calls) == 3 and x._resend_counts[1] == 1
+        box['landing'] = fit(0.0)
+    else:
+        box['landing'] = fit(50.0)
+    return x, inst, box, t_at
+
+
+def test_the_second_reaim_window_is_the_measured_020_s():
+    """The number is the owner's TKT-113 choice; it sits above the
+    contact-window fence, so between 0.125 and 0.20 s the new fence is the
+    one that binds (below 0.125 s CONTACT-WINDOW declines first)."""
+    assert ex.RESEND_SECOND_MIN_WINDOW_S == pytest.approx(0.20)
+    assert ex.RESEND_SECOND_MIN_WINDOW_S > ex.CUP_CONTACT_WINDOW_LEAD_S
+
+
+def test_a_late_second_reaim_is_declined_before_the_solve(sites):
+    """0.19 s left after the splice, one re-aim already installed: no
+    installer call, no cap count, the catch stays live, one SECOND-WINDOW
+    line (once per catch)."""
+    x, inst, box, t_at = _second_reaim_rig(sites, first_remaining_s=0.30)
+    n0 = len(inst.calls)
+    lines = x.tick(t_at(0.19))
+    assert len(inst.calls) == n0
+    assert len([ln for ln in lines
+                if 'RESEND-SKIPPED SECOND-WINDOW skill 1' in ln]) == 1
+    assert x._resend_counts[1] == 1
+    assert x._live_catch is not None
+    later = x.tick(t_at(0.16))
+    assert len(inst.calls) == n0
+    assert not any('SECOND-WINDOW' in ln for ln in later)
+
+
+def test_a_second_reaim_with_window_to_spare_still_solves(sites):
+    """0.21 s left: the fence does not bind and the second re-aim is
+    installed, as before."""
+    x, inst, box, t_at = _second_reaim_rig(sites, first_remaining_s=0.30)
+    n0 = len(inst.calls)
+    lines = x.tick(t_at(0.21))
+    assert len(inst.calls) == n0 + 1
+    assert x._resend_counts[1] == 2
+    assert any('re-aim 2 of 2' in ln for ln in lines)
+    assert not any('SECOND-WINDOW' in ln for ln in lines)
+
+
+def test_a_late_first_reaim_is_not_fenced_by_the_second_window(sites):
+    """The fence is for SECOND re-aims only: a first ask with the same
+    0.19 s left still reaches the solve (CONTACT-WINDOW at 0.125 s is its
+    fence)."""
+    x, inst, box, t_at = _second_reaim_rig(sites, first_remaining_s=None)
+    n0 = len(inst.calls)
+    lines = x.tick(t_at(0.19))
+    assert len(inst.calls) == n0 + 1
+    assert x._resend_counts[1] == 1
+    assert not any('SECOND-WINDOW' in ln for ln in lines)
+
+
+# ---------------------------------------------------------------------------
 # R4 reload (Unit U3): Skill.landing_prior / hold_tilt / rest_tilt /
 # rest_site_mm threading -- fake-installer, no real solve (plan § 0 D4).
 # ---------------------------------------------------------------------------
@@ -5322,7 +5419,7 @@ _BBFED_ARRIVAL_MM_S = np.array([1058.0, 475.0, -5507.0])
 
 
 def _bbfed_schedule(sites, dx_mm: float = 0.0, dy_mm: float = 0.0,
-                    hop_entry: bool = False):
+                    holding_start: bool = False):
     """A `compile_columns(feed=...)` schedule at the R5 operating point (apex
     ~0.9 m, dwell 0.30 s, 6 throws), BB's real arrival landing at P2 offset
     by `(dx_mm, dy_mm)` -- the announced-landing displacement Ball Butler's
@@ -5333,7 +5430,7 @@ def _bbfed_schedule(sites, dx_mm: float = 0.0, dy_mm: float = 0.0,
     landing_mm = p2.catch_site_mm() + np.array([dx_mm, dy_mm, 0.0])
     feed = sc.LandingPrior(pos_mm=landing_mm, vel_mm_s=_BBFED_ARRIVAL_MM_S,
                            t_land_abs_s=T0_ABS)
-    return sc.compile_columns(pattern, feed=feed, hop_entry=hop_entry)
+    return sc.compile_columns(pattern, feed=feed, holding_start=holding_start)
 
 
 def test_plan_columns_first_cycle_accepts_the_nominal_bb_feed(
@@ -5373,13 +5470,13 @@ def test_plan_columns_first_cycle_refuses_a_feed_displaced_toward_the_far_site(
     assert 'LIMIT_VEL' in result, result
 
 
-def test_plan_columns_first_cycle_accepts_the_hop_entry(limits, geom, sites):
-    """The hop entry (owner decision, 2026-10-05, R5 sitting-6 prep): THROW
+def test_plan_columns_first_cycle_accepts_the_holding_start(limits, geom, sites):
+    """The Holding start (owner decision, 2026-10-05, R5 sitting-6 prep): THROW
     0 releases cross-site, from the feed site (P2) where the bridge REST now
     parks ball A, straight into the level-pinned feed CATCH at the SAME
     site -- no transit needed at all, so this plans at least as cleanly as
     the nominal (undisplaced) transit-entry case above."""
-    schedule = _bbfed_schedule(sites, hop_entry=True)
+    schedule = _bbfed_schedule(sites, holding_start=True)
     throw0 = next(s for s in schedule.skills if s.kind == sg.THROW)
     p1, p2 = sites
     assert throw0.entry_hop is True
@@ -5405,7 +5502,7 @@ def test_plan_columns_first_cycle_needs_a_throw_and_a_feed_catch(sites):
 # Brief H (2026-10-11, bag 2026-10-11_11-27-53): a receive_tilt-pinned catch
 # only matches the arrival along the cup axis now (`unified_cycle.
 # _events_for`) -- before the fix the matched-velocity TARGET stayed the
-# raw arrival, so a level-pinned hop-entry feed catch still chased a hard
+# raw arrival, so a level-pinned Holding start feed catch still chased a hard
 # sideways arrival with the platform (89% of the jerk cap, ~4 Hz ring).
 # Mirrors `plan_columns_first_cycle`'s own construction exactly (same
 # THROW/CATCH terminal builders, same `_terminal_on_segment_clock` origin),
@@ -5418,7 +5515,7 @@ _A1_ARRIVAL_MM_S = np.array([1279.0, 545.0, -3280.0])
 
 @pytest.fixture(scope='module')
 def a1_hop_fed_catch(limits_r5, sites_r5, geom):
-    """The hop-entry feed CATCH for A1's arrival -- apex 0.90 m, dwell
+    """The Holding start feed CATCH for A1's arrival -- apex 0.90 m, dwell
     ``R5_DWELL_S``, separation ``R5_SEPARATION_MM``, the R5 catch-high
     sitting limits (``limits_r5``) -- matching ``f_matrix.txt``'s FIX=1
     VEL=1279,545,-3280 LAND=0,0 row (scratchpad, Brief H) exactly."""
@@ -5427,7 +5524,7 @@ def a1_hop_fed_catch(limits_r5, sites_r5, geom):
                          n_throws=6, phantom_balls=(0,))
     feed = sc.LandingPrior(pos_mm=p2.catch_site_mm(), vel_mm_s=_A1_ARRIVAL_MM_S,
                            t_land_abs_s=T0_ABS)
-    schedule = sc.compile_columns(pattern, feed=feed, hop_entry=True)
+    schedule = sc.compile_columns(pattern, feed=feed, holding_start=True)
     dry = ex.SkillExecutor(schedule, ex._never_install)
     throw_idx, throw_skill = next((i, s) for i, s in enumerate(schedule.skills)
                                   if s.kind == sg.THROW)
@@ -5469,7 +5566,7 @@ def test_a_level_pinned_hop_fed_catch_matches_a1s_arrival_axially_not_laterally(
     at the pre-fix commit) A1's arrival read cup |dxy| touchdown->release
     10.71 mm and |vxy| at touchdown 320.97 mm/s -- within rounding of the
     offline ``f_matrix.txt`` FIX=0 VEL=1279,545,-3280 LAND=0,0 row (10.32 mm
-    / 321 mm/s, a slightly different hop-entry construction) -- the legs
+    / 321 mm/s, a slightly different Holding start construction) -- the legs
     chasing a 23-26 deg sideways arrival. After: 0.215 mm / 9.52 mm/s.
     Projecting the matched-velocity TARGET onto the pinned cup axis
     (``tg.cup_axis(rx, ry)``, in ``unified_cycle._events_for``) collapses
@@ -9014,3 +9111,56 @@ def test_the_empty_cup_relabel_changes_no_motion_or_bookkeeping(sites):
     assert new.done == old.done
     assert len(exps_new) == len(exps_old)
     assert [e.t_abs_s for e in exps_new] == [e.t_abs_s for e in exps_old]
+
+
+def _end_by_refusal_then_run_out(sites, observer, tracker):
+    """A single THROW dispatched, the lane refused BEFORE its release, then
+    ticked well past the finalise window (BUG-167). Returns (x, experiences,
+    all log lines)."""
+    p1, _p2 = sites
+    sch = _single_throw_schedule(p1, ball_id=0, t_release=ROS_T0)
+    state = {'refused': False}
+    experiences = []
+    x = ex.SkillExecutor(
+        sch, _FakeInstaller(), tracker=tracker, observer=observer,
+        observations=lambda t: _obs(hand_lane_refused=state['refused']),
+        on_experience=experiences.append)
+    lines = list(x.tick(sch.skills[0].dispatch_s()))
+    state['refused'] = True
+    t = ROS_T0 - 0.2
+    while t < ROS_T0 + sc.flight_s(APEX_M) + 3.0:
+        lines.extend(x.tick(t))
+        t += 0.025
+    return x, experiences, lines
+
+
+def test_a_throw_that_never_released_after_a_lane_refused_end_is_not_counted(
+        sites):
+    """BUG-167 (2026-11-30): a Throw dispatched before a LANE_REFUSED end but
+    scheduled to release after it never left the Hand (the cup still reads
+    SEATED, the previous ball); it used to finalise CAUGHT off that SEATED
+    read. No release evidence at the end: no ThrowReport (so no Catch, no
+    drop, no ledger count), no Memory row, and the OUTCOME line says why."""
+    x, experiences, lines = _end_by_refusal_then_run_out(
+        sites, observer=lambda b, t: bp.EVIDENCE_SEATED,
+        tracker=lambda b: None)
+    assert x.attempt_ended and x.end_code == ex.LANE_REFUSED
+    assert x.reports == []
+    assert experiences == []
+    assert any('never released' in ln for ln in lines), lines
+    assert x.done
+
+
+def test_a_throw_released_before_the_end_is_still_counted_after_it(sites):
+    """The control: the same refused end, but the cup read EMPTY after the
+    SEATED read at the release (the ball left) -- the release is confirmed
+    AFTER the end too (`_confirm_releases_after_end`), so the Throw keeps its
+    report."""
+    def observer(b, t):
+        return (bp.EVIDENCE_SEATED if t <= ROS_T0 + ex.RELEASE_SEAT_EPS_S
+                else bp.EVIDENCE_EMPTY)
+    x, _experiences, lines = _end_by_refusal_then_run_out(
+        sites, observer=observer, tracker=lambda b: None)
+    assert x.end_code == ex.LANE_REFUSED
+    assert len(x.reports) == 1, lines
+    assert x.reports[0].caught is False       # the ball flew; the cup never saw it

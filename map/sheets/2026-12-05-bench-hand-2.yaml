@@ -1,0 +1,365 @@
+schema: 1
+date: '2026-12-05'
+rig: bench-hand
+steps:
+- n: 1
+  kind: setup
+  title: Check the checkout is on main, with the launch down
+  from: []
+  to: []
+  actions:
+  - where: Hands
+    text: 'No launch may be running and the robot must not be flying a robot sheet at the same time: one bridge board serves both rigs. Bench Hand on the bridge (CAN2, drive node 6). Terminal 1 is the command terminal for the whole sheet; Terminal 2 will hold the launches. If your physical intuition disagrees with anything on this sheet, stop and say so to a Session.'
+  - where: Terminal 1
+    command: cd ~/Desktop/Jugglebot && source ~/Desktop/PDJ_venv/venv/bin/activate && git fetch && git status -sb && git log --oneline -1
+  - where: Terminal 1
+    command: bash -c 'source tools/lib/live_session.sh && live_session; echo rc=$?'
+  see: '''## main...origin/main'' with nothing ahead or behind. Untracked temp/ entries are expected. The last command prints rc=1 (no robot launch is live).'
+  stop_if: 'The branch is not main, or it is behind origin/main (wait two minutes for the auto-pull and run it again), or files show as modified, or the last command prints rc=0 (a launch is live): stop and tell a Session.'
+  serves: []
+- n: 2
+  kind: run
+  title: Read the image on the board from main, before any checkout (it must be FW 55, protocol 14)
+  from: []
+  to: []
+  actions:
+  - where: Hands
+    text: 'Launch down, nothing else on the UDP link, Terminal 1 still in ~/Desktop/Jugglebot on main with the virtualenv active. This must be read NOW, from main: the branch built in the next step is protocol 15 and cannot decode a protocol 14 board (it would show a dark link, never the version). fw 55 / protocol 14 is what the BOARD itself must print today, whatever main expects.'
+  - where: Terminal 1
+    command: 'python -c "import time; from teensy_link.client import TeensyLinkClient; from teensy_link import protocol as p; r=[]; c=TeensyLinkClient(); c.start(); c.subscribe(int(p.MsgType.BRIDGE_IDENTITY), lambda t,s,pl,a: r.append(p.BridgeIdentity.unpack(pl))); time.sleep(4); c.stop(); print(''BridgeIdentity fw_version=%d protocol_version=%d'' % (r[-1].fw_version, r[-1].protocol_version) if r else ''NO BridgeIdentity decoded in 4 s: board dark, launch still up, or a protocol skew'')"'
+    text: 'It waits 4 s and prints one line. Never use tools/teensy_link_bridge.py --duration 15 for this: it does not print the identity.'
+  - where: Hands
+    text: Paste the one line it printed (word for word) into this step's note. Nothing is captured for you.
+  see: 'One line: BridgeIdentity fw_version=55 protocol_version=14.'
+  stop_if: 'It reads anything else, including the line starting ''NO BridgeIdentity decoded'' (board dark, a launch still up, or a protocol skew): nothing has been changed yet, so flash nothing, go to step 15 (power-down; if the 45 V supply is not on yet, there is nothing to switch off) and tell a Session. A launch still up: stop it and run this line again.'
+  record: The BridgeIdentity line, pasted word for word into the note (the pre-flash read).
+  serves:
+  - item: BUG-182
+    do:
+    - 0
+- n: 3
+  kind: run
+  title: Check out the bench build of the stall work (tip a38070d8) and build it
+  from: []
+  to: []
+  actions:
+  - where: Terminal 1
+    command: git fetch && git checkout sitting/fw56-bench-r3 && git merge --ff-only origin/sitting/fw56-bench-r3 && git log --oneline -1
+    text: This branch is the stall work on FW 56 / protocol 15 with the BUG-182 forwarder fix and the corrected probe, held and not on main. It already carries frame_knots 7 and committed_knots 4, so there is no file to edit. The auto-pull timer only fast-forwards main, so it does not touch this branch.
+  - where: Hands
+    text: 'Read the log line before going on: it must start with a38070d8. If it does not, STOP: go to step 14 (it checks main out again and builds it; nothing is flashed yet, so skip its upload) then step 15, and tell a Session.'
+  - where: Terminal 1
+    command: python config/generate_config.py
+    text: 'It must change nothing here: the generated files are already committed on this branch. A warning about Ball Butler config files, if one prints, does not matter.'
+  - where: Terminal 1
+    command: git status -sb
+  - where: Terminal 1
+    command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && colcon build --packages-select jugglebot_interfaces jugglebot && source install/setup.zsh && cd ~/Desktop/Jugglebot
+    text: Terminal 1 is sourced by this line for every later ros2 command.
+  see: 'git says Switched to branch ''sitting/fw56-bench-r3'' (or Already on it), then Already up to date (or a fast-forward), and the log line starts a38070d8. After the generate, git status shows no modified file. The build ends ''Summary: 2 packages finished''.'
+  stop_if: 'The log line does not start with a38070d8, or the checkout, merge or build fails, or git status shows a modified file after the generate: go to step 14 now (it is always done once this step has been run; nothing has been flashed yet, so skip its upload), then step 15, and tell a Session. If git status shows a modified file, do NOT stash or reset: step 14 will stop on it for a Session.'
+  record: The log line.
+  serves:
+  - item: BUG-182
+    do:
+    - 1
+- n: 4
+  kind: setup
+  title: Power the bench Hand and read its status
+  from: []
+  to: []
+  actions:
+  - where: Hands
+    text: 'ODrive USB to the Jetson through the isolator, not the Win10 PC. Cup empty. E-stop button in hand. Switch the 45 V supply on. It stays on until the last step: switching it off loses the Hand''s home.'
+  - where: Terminal 1
+    command: python tests/hardware/bench_hand_frame_bench.py status
+  see: One line reading state 1 (IDLE), err 0x0, node 6, and vbus near 45 V. The same line gives the position as pos, in rev; every later status reads it.
+  stop_if: 'Any other node or state, or err not 0x0: go to step 14 (checkout and build only; nothing was flashed), then step 15 (switches the 45 V supply off), and tell a Session.'
+  record: The status line.
+  serves: []
+- n: 5
+  kind: run
+  title: Home onto the bottom stop, then measure the top stop by hand
+  from: []
+  to: []
+  actions:
+  - where: Hands
+    text: 'E-stop button in hand: the home drives the Hand.'
+  - where: Terminal 1
+    command: python tests/hardware/bench_hand_frame_bench.py home
+  - where: Hands
+    text: With the drive IDLE after the home, slide the carriage up to the top stop by hand and hold it there.
+  - where: Terminal 1
+    command: python tests/hardware/bench_hand_frame_bench.py status
+    text: 'Read pos: this is the top stop, T. Write it down. Never use a remembered value.'
+  - where: Terminal 1
+    text: Type T= followed by that number and press Enter, for example T=10.45 (no spaces). Every later command reads it as $T. If you ever open a new terminal, set it again there.
+  - where: Terminal 1
+    command: echo top stop $T
+  - where: Hands
+    text: Lower the carriage by hand all the way down onto the bottom stop and let go.
+  - where: Terminal 1
+    command: python tests/hardware/bench_hand_frame_bench.py status
+    text: 'The zero check: nothing later checks the Hand''s zero for you.'
+  see: The Hand drives DOWN at 3 rev/s and ends IDLE on the bottom stop at -0.10 rev, printing HOME OK. At the top stop pos reads about 10.40 rev, and the echo prints your number. Back on the bottom stop pos reads -0.10 rev again, within 0.05.
+  stop_if: 'It moves up during the home (press the E-stop button, then step 14, then step 15, and tell a Session), or the tool prints an abort (the same). Your T is more than 0.3 rev from 10.40: stop here, write T in this step''s note, go to step 14 (roll back; nothing is flashed, so skip its upload), then step 15, and tell a Session. Do NOT go on to the flash. The last status does not read -0.10 within 0.05: run the home again ONCE and repeat the step; a second miss: step 14, then step 15, and tell a Session.'
+  record: The home line and T.
+  serves:
+  - item: BUG-182
+    do:
+    - 2
+- n: 6
+  kind: run
+  title: The whole procedure on the twin, for your top stop (nothing moves)
+  from: []
+  to: []
+  actions:
+  - where: Hands
+    text: Nothing moves. Keep the box quiet (no test suite, build or sweep running). The wire check at the end of each run is on loopback only (no board traffic).
+  - where: Terminal 1
+    command: python tools/probes/fw54_bench_stall.py --dry-run --top-stop $T --grid reduced | tee -i ~/Desktop/Jugglebot/temp/logs/fw54_b1_dry_reduced.txt; echo probe exit ${pipestatus[1]}
+    text: The reduced grid (20 cells) on the twin. It writes temp/probes/fw54_bench_stall_dryrun_*.csv and .txt. Exit 0 is expected.
+  - where: Terminal 1
+    command: python tools/probes/fw54_bench_stall.py --dry-run --top-stop $T | tee -i ~/Desktop/Jugglebot/temp/logs/fw54_b1_dry_full.txt; echo probe exit ${pipestatus[1]}
+    text: 'The same without --grid: the full grid (48 cells). Exit 0 is expected.'
+  see: 'Both end with the wire check ''-> ok'', ''probe exit 0'' and a verdict header reading PASS (the bench tree, T = 10.40, run 2026-12-05): ''(dryrun, 20 of 20 planned cells): PASS'' and ''(dryrun, 48 of 48 planned cells): PASS''. ALL FOUR criterion lines read PASS in both: every planned cell ran OK and its stroke ran; no stall STOP for D <= 120 ms at any phase with the plan unchanged; no MAX_DEVIATION latch and no Fault in ANY cell; recovery by disarm and re-arm alone. The first stall STOP delay table (ms, no plan change / plan change) reads peak-up 140 / 140 and slow-top 160 / 140, and the full run adds down 140 / 140; worst twin guard deviation 0.524 rev (guard 2.5). The INFO line ''Hand group refusal latch'' lists 4 cells (reduced) or 8 (full), all D140 or D160: not a MAX_DEVIATION latch and not a criterion. The disarm-edge, RESUME-at-arm and arm-release INFO lines read n/a (twin) or not reported, and ''forwarder holds with NO stall STOP event'' reads none. Within 0.3 rev of 10.40 the cells and numbers may move by one grid step; the SHAPE must hold (header PASS, all four criteria PASS, first stall STOP at D = 140 or 160).'
+  stop_if: 'Stop (flash nothing) if the header reads FAIL, any criterion line FAILs, any cell is not OK, a stall STOP appears at D <= 120 with the plan unchanged, any MAX_DEVIATION latch or Fault appears, or the wire check does not end ''-> ok'': go to step 14 now (it is always done once step 3 has been run; skip its upload, nothing is flashed), then step 15, and tell a Session. Same rule as step 5: if your T is more than 0.3 rev from 10.40: stop here, write T in this step''s note, go to step 14 (roll back; nothing is flashed, so skip its upload), then step 15, and tell a Session. Do NOT go on to the flash; the dry-run is only compared cell for cell when T is within 0.3 rev of 10.40.'
+  record: The two dry-run .txt paths under temp/logs and the first stall STOP delay table for each.
+  serves:
+  - item: BUG-182
+    do:
+    - 3
+- n: 7
+  kind: run
+  title: Flash FW 56 to the bridge
+  from: []
+  to:
+  - bridge-cycled
+  actions:
+  - where: Hands
+    text: Nothing moves in this step. Launch down. Cup empty. The 45 V supply stays on. Flashing the bridge does not move the Hand's zero (the bench home lives in the drive). The only USB Teensy must be the bridge. Never flash the bench-sysid image.
+  - where: Terminal 1
+    command: cd ~/Desktop/Jugglebot/ros_ws/src/jugglebot/Teensy_code_canbridge
+  - where: Terminal 1
+    command: pio run -e teensy41 -t upload
+    text: Bare, no compound line.
+  - where: Terminal 1
+    command: cd ~/Desktop/Jugglebot
+  see: 'SUCCESS from the upload. The new image''s identity is read in the next step from /link_status (this branch''s host cannot be asked any other way): it must read ''56 (proto 15)''.'
+  stop_if: 'The upload fails twice: go to step 14 (it puts main and FW 55 back; always done once step 3 has been run), then step 15, skip steps 8 to 12 and tell a Session.'
+  record: The last lines of the upload.
+  serves:
+  - item: BUG-182
+    do:
+    - 4
+- n: 8
+  kind: run
+  title: 'Two launch checks: fault injection is refused without its marker, and is off by default'
+  new_launch: true
+  from:
+  - bridge-cycled
+  to:
+  - bridge-cycled
+  actions:
+  - where: Hands
+    text: E-stop button in hand. The Hand must not move in either launch.
+  - where: Terminal 2
+    command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && source install/setup.zsh && source ~/Desktop/PDJ_venv/venv/bin/activate && ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true stream_forwarder_fault_injection:=true 2>&1 | tee -ia ~/Desktop/Jugglebot/temp/logs/launch_2026-12-05_r3_0.log
+    text: 'First launch: the bridge node must refuse to start. If no REFUSED line appears within 30 s, Ctrl-C and go to step 13 (then 14, 15). Otherwise Ctrl-C the launch once you have seen the refusal and wait for the prompt.'
+  - where: Terminal 2
+    command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && source install/setup.zsh && ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true 2>&1 | tee -ia ~/Desktop/Jugglebot/temp/logs/launch_2026-12-05_r3_1.log
+    text: 'Second launch: leave it up for the next two commands. The robot''s nodes start too. With only the Hand on the bus the orchestrator waits 30 s for the six Legs and then shows FAULT (Boot timeout) in the GUI: that is expected on this rig, it never homes and never moves the Hand. Do not press Recover and do not touch the state minimap.'
+  - where: Terminal 1
+    command: python3 -c "import sys,rclpy; from diagnostic_msgs.msg import DiagnosticStatus as D; rclpy.init(); n=rclpy.create_node('ls_peek'); m=[]; n.create_subscription(D,'/link_status',m.append,10); any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print({k.key:k.value for k in m[0].values if k.key in sys.argv[1:]} if m else 'NO /link_status message in 20 s (launch not up, or not yet discovered)')" fwd_fault_injection bridge_fw_version
+    text: 'Run it once the launch has been up for 10 seconds, in Terminal 1 (workspace sourced, virtualenv active). It waits up to 20 s and prints one dict. Do not use ros2 topic echo | head or | grep: one message is about 280 lines and the pipe breaks.'
+  - where: Terminal 1
+    command: ros2 service list | grep -c fwd_fault
+    text: It must print 0.
+  - where: Terminal 2
+    text: Ctrl-C the second launch and wait for the shell prompt.
+  see: 'First launch: a line with stream_forwarder_fault_injection=''true'' REFUSED, and the bridge node exits. Second launch: the dict reads {''fwd_fault_injection'': ''0'', ''bridge_fw_version'': ''56 (proto 15)''} (key order varies) and the count prints 0. This is where the flash is proven: ''56 (proto 15)''. The Hand does not move in either launch.'
+  stop_if: 'The first launch does not refuse; the count is not 0; fwd_fault_injection is not ''0''; bridge_fw_version is anything but ''56 (proto 15)''; or the line starting ''NO /link_status'' prints twice 20 s apart: Ctrl-C the launch, then go to step 13 (stand the launch down), then step 14 (roll back; it is always done once step 3 has been run), then step 15, and tell a Session, skipping steps 9 to 12. The Hand moves at any point: press the E-stop button, then the same.'
+  record: The REFUSED line word for word, and the dict.
+  serves:
+  - item: BUG-182
+    do:
+    - 4
+- n: 9
+  kind: run
+  title: Launch for the bench rows (forwarder on, fault injection armed, no planner) and read the link
+  new_launch: true
+  from:
+  - bridge-cycled
+  to:
+  - bridge-cycled
+  - launched
+  actions:
+  - where: Hands
+    text: E-stop button in hand. The Hand must not move in this step.
+  - where: Terminal 1
+    command: uptime
+    text: 'FLY WITH THE BOX QUIET: no test suite, build, sweep or other heavy job running. The 1-minute load average must be under about 4. Frame gaps while armed grew to 64 to 72 ms under heavy load in rehearsal, and the D = 160 cells have only about 25 ms of margin to the 250 ms stale bound.'
+  - where: Terminal 2
+    command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && source install/setup.zsh && source ~/Desktop/PDJ_venv/venv/bin/activate && ros2 launch jugglebot jugglebot_launch.py stream_forwarder:=true stream_forwarder_fault_injection:=bench-only-i-understand bench_stream_probe:=true 2>&1 | tee -ia ~/Desktop/Jugglebot/temp/logs/launch_2026-12-05_r3_2.log
+    text: 'The 45 V supply stays on (switching it off here would lose the Hand''s home, and the firmware reports the bench rig only while it hears the Hand drive). With bench_stream_probe nothing on the host plans or streams. As in the previous step the GUI shows FAULT (Boot timeout) after 30 s: expected, leave it. Keep the E-stop button in hand.'
+  - where: Terminal 3
+    command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && source install/setup.zsh && source ~/Desktop/PDJ_venv/venv/bin/activate
+    text: Open a third terminal and run this line, then leave it idle at its prompt. It is where the manual disarm is typed if a probe step ever prints 'SETPOINT OUTPUT MAY STILL BE ARMED' (Terminal 1 is busy with the probe and Terminal 2 holds the launch). It is on this branch's build.
+  - where: Terminal 1
+    command: python3 -c "import sys,rclpy; from diagnostic_msgs.msg import DiagnosticStatus as D; rclpy.init(); n=rclpy.create_node('ls_peek'); m=[]; n.create_subscription(D,'/link_status',m.append,10); any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print({k.key:k.value for k in m[0].values if k.key in sys.argv[1:]} if m else 'NO /link_status message in 20 s (launch not up, or not yet discovered)')" fwd_fault_injection bridge_fw_version rig_bench stream_forwarder fwd_event_socket fault_state
+    text: Run it once the launch has been up for 10 seconds. One dict, up to 20 s wait.
+  - where: Terminal 1
+    command: grep -n "BRIDGE_FW_CHECK\|FAULT INJECTION ARMED\|Traceback" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-05_r3_2.log
+  see: 'uptime load under about 4. The dict reads bridge_fw_version ''56 (proto 15)'', rig_bench ''1'', fwd_fault_injection ''1'', stream_forwarder ''1'', fwd_event_socket ''1'', fault_state ''NONE''. In the log: ''BRIDGE_FW_CHECK: OK'' and a WARN ''FAULT INJECTION ARMED''. The Hand does not move.'
+  stop_if: 'Load above about 4: wait for it to fall (find and stop the job) before the launch; if it will not fall, tell a Session. Any dict value differs, or a Traceback: go to step 13 (stand the launch down), then step 14 (roll back; it is always done once step 3 has been run), then step 15, and tell a Session, skipping steps 10 to 12. rig_bench is not ''1'': the same, and touch nothing else (the firmware does not read the rig as the bench). The Hand moves: press the E-stop button, then the same.'
+  record: The bag directory (run 'ls -t ~/Desktop/rosbags | head -1' in Terminal 1), the dict, and the uptime line.
+  serves:
+  - item: BUG-182
+    do:
+    - 4
+- n: 10
+  kind: run
+  title: Park the Hand at the stroke start and run the probe preflight (powered)
+  from:
+  - bridge-cycled
+  - launched
+  to:
+  - bridge-cycled
+  - launched
+  actions:
+  - where: Hands
+    text: E-stop button in hand FIRST, Cup empty, nothing near the Hand. Box quiet (no test suite, build or sweep running).
+  - where: Terminal 1
+    command: 'ros2 service call /hand_move_to jugglebot_interfaces/srv/SetFloat "{data: 0.3}"'
+    text: 'One call only. It brings the Hand into Closed-loop and moves it to 0.30 rev. The reply must say arrived. No reply within 10 s: Ctrl-C, treat it as not arrived and do not repeat it. A GUI FAULT (Boot timeout) from the launch is expected here and does not stop this call.'
+  - where: Terminal 1
+    command: python tests/hardware/bench_hand_frame_bench.py status
+    text: 'Read only, over the drive''s USB link: it reads the Hand''s position.'
+  - where: Terminal 1
+    command: python tools/probes/fw54_bench_stall.py --validate-only --top-stop $T
+  see: 'The Hand moves slowly to 0.30 rev and holds; status reads pos 0.30 within 0.02. The probe prints the stroke and ''validate-only: all preflight checks pass''.'
+  stop_if: 'The move reply is not arrived, the Hand does not hold, or pos is not 0.30 within 0.02: press the E-stop button if it is moving, then go to step 13 (stand the launch down), then step 14 (roll back; it is always done once step 3 has been run), then step 15, and tell a Session, skipping steps 11 and 12. The preflight lists refusals: write down every one, then the same.'
+  record: The move reply, the Hand position, and the preflight's stroke line.
+  serves:
+  - item: BUG-182
+    do:
+    - 5
+- n: 11
+  kind: run
+  title: 'Reduced grid: 20 cells of injected delivery stalls (D up to 160 ms)'
+  from:
+  - bridge-cycled
+  - launched
+  to:
+  - bridge-cycled
+  - launched
+  actions:
+  - where: Hands
+    text: 'E-stop button in hand FIRST, then: Cup empty, nothing near the Hand, box quiet. The probe arms and disarms the Setpoint output itself and strokes the Hand once per cell (about 6 s per cell, 2 to 2.5 min in all). Do not touch Terminal 2.'
+  - where: Terminal 1
+    command: uptime
+    text: 'Check the load once more before the first cell: the 1-minute load average must be under about 4 (no test suite, build or sweep running). The D = 160 cells have only about 25 ms of margin to the 250 ms stale bound.'
+  - where: Terminal 1
+    command: python tools/probes/fw54_bench_stall.py --top-stop $T --grid reduced | tee -i ~/Desktop/Jugglebot/temp/logs/fw54_b1_reduced.txt; echo probe exit ${pipestatus[1]}
+  see: 'The Hand strokes up to about 9.40 rev and returns for each cell; in a stalled cell it stops and holds, then recovers by the probe''s own disarm and re-arm. After each cell the next stroke runs to its planned top from the 0.30 rev start (no slew to an old position). The page header reads ''(bench, 20 of 20 planned cells): PASS''; the four criterion lines read PASS: ''every one of the 20 planned cells ran OK and its stroke ran (no ABORT, HIJACK, NO-STALL or missing cell)'', ''no stall STOP for D <= 120 ms at any phase with the plan unchanged'', ''no MAX_DEVIATION latch and no Fault in ANY cell'', ''recovery by disarm and re-arm alone (no CLEAR_ERRORS) in every cell''. The last line is ''probe exit 0''. The INFO lines (disarm-edge STOPs, RESUME events seen at an arm, arm edges that released a hold, forwarder holds with NO stall STOP event, stall STOPs and holds) are the record, not failures; one disarm-edge STOP per cell is the firmware''s normal lane cover expiring at rest. The probe names its CSV and verdict .txt under temp/probes. The first criterion line is the judge of the stroke (it checks the Hand peaked within 0.2 rev of the plan after each re-arm, with no hold from an earlier armed period).'
+  stop_if: '''probe exit 1'' with any criterion FAILing (let the page finish, record it, then go to step 13 (stand the launch down), then step 14 (roll back; it is always done once step 3 has been run), then step 15, and tell a Session, skipping step 12), or ''probe exit 2'' with any non-OK cell. Stop the grid and go to the abandon path on: ABORT (a refused Hand move or arm, a fault, a MAX_DEVIATION latch, a STOP that ends past the top stop: read the row''s note, never retry blind, and a refused Hand move is never retried); NO-STALL (the stall never happened; do NOT re-run blind); HIJACK (the Hand was not where the stream put it: the probe has ALREADY disarmed, so Ctrl-C is not needed; read the Hand''s place with ''python tests/hardware/bench_hand_frame_bench.py status'', write down where the Hand is and the row''s note, do NOT re-run, keep the .txt, the .csv and the console, and press the E-stop button only if it is still moving); NO-TELEMETRY (no Hand sample: do not re-run); any Fault (a row with fault=1, including a D = 160 cell hitting SETPOINT_STALE: the Hand is stopped, do NOT clear errors and re-run blind); a MAX_DEVIATION latch; Hand current above the cap. In every case: go to step 13 (stand the launch down), then step 14 (roll back; it is always done once step 3 has been run), then step 15, and tell a Session. After any Hand MISSING_ESTIMATE the Hand must be homed again (launch down) before anything else. If the probe prints ''SETPOINT OUTPUT MAY STILL BE ARMED'' (a disarm was not confirmed after 3 requests): the probe keeps streaming a hold at the Hand''s last position, so do exactly what the block says, in this order: (1) in TERMINAL 3 (opened in step 9; Terminal 1 is busy with the probe and Terminal 2 holds the launch) run ''ros2 service call /set_setpoint_output std_srvs/srv/SetBool "{data: false}"''; (2) if that call gets no reply either, or the Hand moves, press the E-stop button; (3) only after 1 or 2, Ctrl-C the probe in Terminal 1 (a Ctrl-C while the output is still armed ends in the SETPOINT_STALE E-stop within 250 ms). The launch console prints ''setpoint output DISARMED''. If it prints ''THE SETPOINT STREAM IS BROKEN'': the output is starving, press the E-stop button at once. Then go to step 13 (stand the launch down), then step 14 (roll back; it is always done once step 3 has been run), then step 15, and tell a Session. A Ctrl-C of the probe disarms with the stream still on and the Hand finishes its stroke (up to about 1.8 s of motion): keep clear. If the exit is 0 but the header is not PASS, or the exit is 1 with all four criteria PASS, treat it as a stop too: step 13, 14, 15, and do not fly step 12.'
+  record: The verdict .txt and CSV paths under temp/probes, the header and the four criterion lines, the exit code, and the uptime line; touch the motor and note whether it is warm.
+  serves:
+  - item: BUG-182
+    do:
+    - 6
+- n: 12
+  kind: run
+  title: 'Full grid: 48 cells (3 phases, 8 delays up to 160 ms, with and without a plan change)'
+  from:
+  - bridge-cycled
+  - launched
+  to:
+  - bridge-cycled
+  - launched
+  actions:
+  - where: Hands
+    text: E-stop button in hand FIRST. Only if the reduced grid ended with exit 0 and header PASS. If the motor is hot to the touch, wait until it has cooled. Box quiet. About 5 to 5.5 min.
+  - where: Terminal 1
+    command: python tools/probes/fw54_bench_stall.py --top-stop $T | tee -i ~/Desktop/Jugglebot/temp/logs/fw54_b1_full.txt; echo probe exit ${pipestatus[1]}
+  - where: Terminal 1
+    command: python3 -c "import sys,rclpy; from diagnostic_msgs.msg import DiagnosticStatus as D; rclpy.init(); n=rclpy.create_node('ls_peek'); m=[]; n.create_subscription(D,'/link_status',m.append,10); any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print({k.key:k.value for k in m[0].values if k.key in sys.argv[1:]} if m else 'NO /link_status message in 20 s (launch not up, or not yet discovered)')" fwd_lat_min_ms fwd_lat_p50_ms fwd_lat_max_ms fault_state
+    text: The forwarder latencies and the fault state, as one dict (up to 20 s wait).
+  - where: Terminal 1
+    command: grep -n "firmware STOP_EVENT" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-05_r3_2.log | tail -5
+  see: 'The header reads ''(bench, 48 of 48 planned cells): PASS'' and the four criterion lines read PASS (every one of the 48 planned cells ran OK and its stroke ran; no stall STOP for D <= 120 ms at any phase with the plan unchanged; no MAX_DEVIATION latch and no Fault in ANY cell; recovery by disarm and re-arm alone). The last line is ''probe exit 0''. Cells with D above 120 or a plan change may STOP: that is data, printed as the first stall STOP delay table. The INFO lines carry the BUG-182 record (disarm-edge STOPs, RESUME events seen at an arm, arm edges that released a hold, forwarder holds with NO stall STOP event). The dict gives fwd_lat_min_ms, fwd_lat_p50_ms, fwd_lat_max_ms and fault_state NONE; the log lines give the STOP_EVENT latency. The first criterion line is the judge of the stroke (it checks the Hand peaked within 0.2 rev of the plan after each re-arm, with no hold from an earlier armed period).'
+  stop_if: 'A criterion FAILing (let the probe finish if it carries on, note the cell; the row then reads as failed, then go to step 13 (stand the launch down), then step 14 (roll back; it is always done once step 3 has been run), then step 15, and tell a Session). Stop the grid and go to the abandon path on: ABORT (a refused Hand move or arm, a fault, a MAX_DEVIATION latch, a STOP that ends past the top stop: read the row''s note, never retry blind, and a refused Hand move is never retried); NO-STALL (the stall never happened; do NOT re-run blind); HIJACK (the Hand was not where the stream put it: the probe has ALREADY disarmed, so Ctrl-C is not needed; read the Hand''s place with ''python tests/hardware/bench_hand_frame_bench.py status'', write down where the Hand is and the row''s note, do NOT re-run, keep the .txt, the .csv and the console, and press the E-stop button only if it is still moving); NO-TELEMETRY (no Hand sample: do not re-run); any Fault (a row with fault=1, including a D = 160 cell hitting SETPOINT_STALE: the Hand is stopped, do NOT clear errors and re-run blind); a MAX_DEVIATION latch; Hand current above the cap. In every case: go to step 13 (stand the launch down), then step 14 (roll back; it is always done once step 3 has been run), then step 15, and tell a Session. After any Hand MISSING_ESTIMATE the Hand must be homed again (launch down) before anything else. If the probe prints ''SETPOINT OUTPUT MAY STILL BE ARMED'' (a disarm was not confirmed after 3 requests): the probe keeps streaming a hold at the Hand''s last position, so do exactly what the block says, in this order: (1) in TERMINAL 3 (opened in step 9; Terminal 1 is busy with the probe and Terminal 2 holds the launch) run ''ros2 service call /set_setpoint_output std_srvs/srv/SetBool "{data: false}"''; (2) if that call gets no reply either, or the Hand moves, press the E-stop button; (3) only after 1 or 2, Ctrl-C the probe in Terminal 1 (a Ctrl-C while the output is still armed ends in the SETPOINT_STALE E-stop within 250 ms). The launch console prints ''setpoint output DISARMED''. If it prints ''THE SETPOINT STREAM IS BROKEN'': the output is starving, press the E-stop button at once. Then go to step 13 (stand the launch down), then step 14 (roll back; it is always done once step 3 has been run), then step 15, and tell a Session. The final dict shows fault_state other than NONE, or the line starting ''NO /link_status'' twice: step 13, 14, 15 and tell a Session.'
+  record: 'The verdict .txt and CSV paths under temp/probes, the exit code, the bag directory, T, the dict (fwd_lat values), and the ''firmware STOP_EVENT'' log lines. Nothing needs computing by hand: the debrief derives from the CSV and the logs the count of disarm stops that arrived after the hold-clear cutoff and what each next cell did, the first stall STOP delay per phase, and whether the slow-top 100 ms plan-change cell took a hold. Just keep every file.'
+  serves:
+  - item: BUG-182
+    do:
+    - 7
+    pass: true
+    setup_waived: the probe arms and disarms the Setpoint output itself for each cell, so the step does not start Armed
+- n: 13
+  kind: restore
+  title: Stand the launch down
+  from:
+  - bridge-cycled
+  - launched
+  to:
+  - bridge-cycled
+  actions:
+  - where: Terminal 2
+    text: 'Ctrl-C the launch and wait for the shell prompt (skip this if no launch is running). The Hand goes limp; it may slide down: keep fingers clear (E-stop button in hand). If a grid was aborted, a probe may still be running in Terminal 1: Ctrl-C it first (only after the SETPOINT OUTPUT MAY STILL BE ARMED block, if it printed one, has been followed).'
+  - where: Terminal 1
+    command: python tests/hardware/bench_hand_frame_bench.py status
+  see: 'The launch exits. status reads state 1 (IDLE), err 0x0. The bench rig has only the Hand, so no return to Stow is possible here: the Stow current limit stays unflown until the robot Sitting.'
+  stop_if: 'status shows an error: note it and go on to step 14 (the flash there clears a latched bridge); if a Hand MISSING_ESTIMATE or drive error was reported, do not fly the Hand again before it is homed (launch down).'
+  record: The status line.
+  serves:
+  - item: BUG-182
+    do:
+    - 8
+- n: 14
+  kind: restore
+  title: 'Roll back: main, its build, and FW 55 on the bridge'
+  from:
+  - bridge-cycled
+  to:
+  - bridge-cycled
+  actions:
+  - where: Hands
+    text: 'Terminal 2 must be back at a shell prompt (no launch running); if it is not, do step 13 first. THIS STEP IS ALWAYS DONE once step 3 has been run, even if nothing was flown: no path may leave the branch or FW 56 installed. Launch down, nothing else on the UDP link. If step 7 (the flash) was never run, skip the upload below (the board is still FW 55) but do everything else, including the identity read. If you came here from an abort, a Hand fault or an E-stop button press, or the motor is hot: do the roll-back, then tell a Session. The expected pair is fw_version=55 protocol_version=14 (what main''s host expects today) unless a Session told you main moved.'
+  - where: Terminal 1
+    command: cd ~/Desktop/Jugglebot && git checkout main && git pull --ff-only && git status -sb && git log --oneline -1
+    text: 'Before this line, run ''git status -sb'' alone: if it shows any modified file (the branch build can regenerate config files), do NOT stash, reset or checkout: stop, then step 15, and tell a Session. Otherwise go on only if this line printed Switched to branch ''main'' (or Already on ''main'') and the status line reads ''## main...origin/main''.'
+  - where: Terminal 1
+    command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && colcon build --packages-select jugglebot_interfaces jugglebot && source install/setup.zsh
+  - where: Terminal 1
+    command: cd ~/Desktop/Jugglebot/ros_ws/src/jugglebot/Teensy_code_canbridge
+  - where: Terminal 1
+    command: pio run -e teensy41 -t upload
+    text: Bare, no compound line.
+  - where: Terminal 1
+    command: cd ~/Desktop/Jugglebot
+  - where: Terminal 1
+    command: 'python -c "import time; from teensy_link.client import TeensyLinkClient; from teensy_link import protocol as p; r=[]; c=TeensyLinkClient(); c.start(); c.subscribe(int(p.MsgType.BRIDGE_IDENTITY), lambda t,s,pl,a: r.append(p.BridgeIdentity.unpack(pl))); time.sleep(4); c.stop(); print(''BridgeIdentity fw_version=%d protocol_version=%d'' % (r[-1].fw_version, r[-1].protocol_version) if r else ''NO BridgeIdentity decoded in 4 s: board dark, launch still up, or a protocol skew'')"'
+    text: 'Run from main''s tree (the build above is main). It waits 4 s. The board needs a few seconds to boot after the flash: if the first run prints the ''NO BridgeIdentity decoded'' line, wait 10 s and run it once more.'
+  - where: Hands
+    text: Paste the one identity line it printed (word for word, or the NO line if that is what it printed) into this step's note. Without that pasted line the rollback is unconfirmed.
+  see: 'The checkout is main and clean. The build ends ''Summary: 2 packages finished''. SUCCESS from the upload. The identity line reads BridgeIdentity fw_version=55 protocol_version=14.'
+  stop_if: 'git does not switch to main, or the identity does not read the expected pair (after the one repeat): do NOT run the robot sheet; still do step 15, and tell a Session. A host and a board on different protocols show as a dark link (NO_HEARTBEAT), which is not a cable fault.'
+  record: The log line and the BridgeIdentity line, pasted word for word (the post-rollback read).
+  serves:
+  - item: BUG-182
+    do:
+    - 9
+- n: 15
+  kind: restore
+  title: Power down the bench Hand
+  from:
+  - bridge-cycled
+  to:
+  - bridge-cycled
+  actions:
+  - where: Hands
+    text: 'Terminal 2 must be at a shell prompt (no launch running). Switch the 45 V supply off. The Hand is then no longer homed: home it again at the next bench Sitting. Cup empty, the E-stop button released only when nobody is near the Hand. Close Terminals 2 and 3 (they still have the branch workspace sourced).'
+  see: The supply is off and nothing is powered on the bench.
+  stop_if: 'A launch is still running: do step 13 first. The Hand drive is hot to the touch or smells: leave it off and tell a Session.'
+  serves: []

@@ -73,7 +73,14 @@ _SKIPPED = {('Schedule', 'source')}
 #: (the fixture has no such key), while any non-``None`` value IS serialised and
 #: shows up as a difference: a Columns Schedule that started setting it would
 #: fail the golden, which is the point.
-_OMITTED_WHEN_NONE = {('Skill', 'catch_open_abs_s')}
+_OMITTED_WHEN_NONE = {('Skill', 'catch_open_abs_s'),
+                      ('Skill', 'fixed_tilt')}   # IDEA-16, 2026-12-01: human_catch's constant-attitude Catch
+
+#: The same rule for a field whose "unset" is a value, not ``None``: omitted
+#: only while it equals that default, so any Columns Skill that started
+#: carrying another value fails the golden. ``Skill.banking_scale`` (FEAT-74
+#: P6, 2026-12-01) is human_catch's Banking scale; 1.0 is every Skill before it.
+_OMITTED_AT_DEFAULT = {('Skill', 'banking_scale'): 1.0}
 
 
 def ser(v):
@@ -98,6 +105,9 @@ def ser(v):
                 continue
             value = getattr(v, f.name)
             if value is None and (name, f.name) in _OMITTED_WHEN_NONE:
+                continue
+            if ((name, f.name) in _OMITTED_AT_DEFAULT
+                    and value == _OMITTED_AT_DEFAULT[(name, f.name)]):
                 continue
             out[f.name] = ser(value)
         return out
@@ -270,12 +280,12 @@ def compile_case(inp) -> sc.Schedule:
     if clock == 't0_wall':
         return sc.compile_columns(pattern, t0_abs_s=_T0_WALL)
     if clock == 't0_hop':
-        return sc.compile_columns(pattern, t0_abs_s=_T0_WALL, hop_entry=True)
+        return sc.compile_columns(pattern, t0_abs_s=_T0_WALL, holding_start=True)
     if clock == 'feed':
         return sc.compile_columns(pattern, feed=_feed(pattern))
     if clock == 'feed_hop':
         return sc.compile_columns(pattern, feed=_feed(pattern),
-                                  hop_entry=True)
+                                  holding_start=True)
     if clock == 'both':
         return sc.compile_columns(pattern, t0_abs_s=_T0_WALL,
                                   feed=_feed(pattern))

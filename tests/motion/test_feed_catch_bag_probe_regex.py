@@ -1,6 +1,7 @@
 """The feed-catch bag probe's REJECTED_NO_BALL regex reads both the old
 `self_toss (reload) ENDED (...)` log shape and BUG-77's
-`self_toss ENDED (...) ... entered by a Feed` shape. Compiled from the
+`self_toss ENDED (...) ... entered by a Feed` shape (old suffix) and its
+`... · Empty start` successor (the Empty start suffix of 2026-12-03). Compiled from the
 file's own text so nothing hardware-side is imported."""
 from __future__ import annotations
 
@@ -23,4 +24,6 @@ def test_both_end_line_shapes_match():
     assert rx.search('self_toss (reload) ENDED (REJECTED_NO_BALL)')
     assert rx.search('self_toss ENDED (REJECTED_NO_BALL): no ball · 0/0 '
                      'caught · entered by a Feed')
+    assert rx.search('self_toss ENDED (REJECTED_NO_BALL): no ball · 0/0 '
+                     'caught · Empty start')
     assert not rx.search('self_toss ENDED (MISSED_CATCH)')

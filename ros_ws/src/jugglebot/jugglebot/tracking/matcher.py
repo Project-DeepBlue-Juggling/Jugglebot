@@ -109,6 +109,7 @@ class BallTracker:
         excluded_label_prefixes: Optional[Tuple[str, ...]] = None,
         detect_human_throws: bool = False,
         human_throw_exclusion_box: Optional[Tuple[float, float, float, float]] = None,
+        human_throw_min_start_z_mm: Optional[float] = None,
         flight_fit_min_samples: int = 12,
         flight_fit_residual_mm: float = 12.0,
         flight_fit_freeze_above_plane_mm: float = 250.0,
@@ -263,6 +264,17 @@ class BallTracker:
             None if human_throw_exclusion_box is None
             else tuple(float(v) for v in human_throw_exclusion_box)  # type: ignore[assignment]
         )
+
+        # BUG-175: height floor, mm in the mocap frame. A human-throw candidate
+        # whose FIRST sample is below it is never buffered: a Ball resting on the
+        # robot Base (or a floor marker) is not a Throw, and 105 slow tracks of it
+        # made a human_catch goal wait on phantoms (Sitting 2026-12-02). Human-throw
+        # path only, exactly like the box above -- announced balls, the Cup and the
+        # Platform never pass through `_detect_parabolic`, so "no height floor"
+        # in `_match_announced_balls` stays true. None = off.
+        self.human_throw_min_start_z_mm: Optional[float] = (
+            None if human_throw_min_start_z_mm is None
+            else float(human_throw_min_start_z_mm))
 
         # --- Landing: gravity-fixed batch fit (2026-09-17) ---
         # One `FlightFit` per CONFIRMED ball, fed the RAW matched marker in
@@ -903,6 +915,9 @@ class BallTracker:
                 # Butler frame box (BUG-92).
                 if self._in_human_throw_exclusion_box(mpos):
                     continue
+                floor = self.human_throw_min_start_z_mm
+                if floor is not None and mpos[2] < floor:
+                    continue  # BUG-175: too low to be a Throw
                 tid = self._next_track_id
                 self._next_track_id += 1
                 track = _MarkerTrack()

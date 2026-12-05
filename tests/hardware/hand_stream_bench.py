@@ -400,7 +400,71 @@ _cache = {"telem": None, "telem_mono": 0.0, "diag": {}, "hb": None,
           # stroke_cut's full-rate recorder: (wall s, rev) per telemetry frame
           # and per HAND_CMD_ECHO while a cut window is open, None otherwise.
           # The 40 Hz loop would sample the stop's peak 25 ms apart.
-          "rec": None}
+          "rec": None,
+          # BUG-41 native-rate iq recorder: a list of per-Diagnostic tuples
+          # (see _on_diag) while a stage is running, None otherwise; iq_t0 is
+          # the wall instant the stage CSV's t column is zeroed at.
+          "iqrec": None, "iq_t0": None}
+
+
+IQ_COLUMNS = ["t", "seq", "iq_measured", "iq_setpoint", "axis_state",
+              "pos_rev", "vel_rps", "tel_t_teensy_us", "repeat"]
+
+
+def _iq_begin(t0_wall):
+    """Open the iq recorder at the wall instant the stage CSV's t is zeroed."""
+    with _lock:
+        _cache["iq_t0"] = float(t0_wall)
+        _cache["iqrec"] = []
+
+
+def _iq_take():
+    """Close the recorder, return (rows, t0) or ([], None)."""
+    with _lock:
+        rows = _cache["iqrec"] or []
+        t0 = _cache["iq_t0"]
+        _cache["iqrec"] = None
+    return rows, t0
+
+
+def iq_sidecar_path(csv_path):
+    """<csv stem>_iq.csv beside the stage CSV."""
+    stem = csv_path[:-4] if str(csv_path).endswith(".csv") else str(csv_path)
+    return stem + "_iq.csv"
+
+
+def write_iq_sidecar(path, rows, t0):
+    """One row per received Hand Diagnostic frame, t = receive wall - t0 (the
+    main CSV's zero), written AFTER the stage. ``repeat`` is 1 when both
+    currents equal the previous row's (the firmware re-sent a cached sample),
+    so a fit can drop it. Returns the median / p90 / count of the frame period
+    in seconds (None, None, n when fewer than two rows)."""
+    ts = []
+    prev = None
+    with open(path, "w", newline="") as fh:
+        wr = csv.writer(fh)
+        wr.writerow(IQ_COLUMNS)
+        for (t_rx, seq, iqm, iqs, st, pos, vel, t_us) in rows:
+            t = t_rx - t0
+            rep = 1 if prev == (iqm, iqs) else 0
+            prev = (iqm, iqs)
+            ts.append(t)
+            wr.writerow([f"{t:.4f}", seq, f"{iqm:.4f}", f"{iqs:.4f}", st,
+                         "" if pos is None else f"{pos:.5f}",
+                         "" if vel is None else f"{vel:.3f}",
+                         "" if t_us is None else t_us, rep])
+    gaps = sorted(b - a for a, b in zip(ts, ts[1:]))
+    if not gaps:
+        return None, None, len(ts)
+    return gaps[len(gaps) // 2], gaps[int(0.9 * (len(gaps) - 1))], len(ts)
+
+
+def iq_sidecar_line(path, med, p90, n):
+    if med is None:
+        return f"iq csv: {path} ({n} frame(s); too few for a period)"
+    return (f"iq csv: {path} ({n} Hand Diagnostic frames, median period "
+            f"{med * 1e3:.1f} ms, p90 {p90 * 1e3:.1f} ms; the bridge sends one only "
+            f"when iq_setpoint moves > 0.5 A or at 1 Hz, so a flat stretch is sparse)")
 
 
 def _on_telem(mt, seq, payload, addr):
@@ -415,8 +479,20 @@ def _on_telem(mt, seq, payload, addr):
 
 def _on_diag(mt, seq, payload, addr):
     d = Diagnostic.unpack(payload)
+    t_rx = time.time()      # host receive wall clock: the main CSV's clock
     with _lock:
         _cache["diag"][int(d.axis_id)] = d
+        # BUG-41 native-rate recorder: ONE tuple append per Hand Diagnostic
+        # frame, on this RX thread, under the lock the line above already holds.
+        # No file I/O and no extra thread; the 40 Hz send loop never sees it.
+        rec = _cache["iqrec"]
+        if rec is not None and int(d.axis_id) == HAND:
+            tm = _cache["telem"]
+            rec.append((t_rx, int(seq), float(d.iq_measured),
+                        float(d.iq_setpoint), int(d.axis_state),
+                        None if tm is None else float(tm.pos_rev[HAND]),
+                        None if tm is None else float(tm.vel_rps[HAND]),
+                        None if tm is None else int(tm.t_teensy_us)))
 
 
 def _on_hb(mt, seq, payload, addr):
@@ -1187,6 +1263,7 @@ def _run_stroke_cut(args, client, pump, sched_cmd, w, drain_cd, plan, start):
     moving leaves the hand at input_pos + vel_ff/pos_gain."""
     T = SEG_T
     t_wall0 = time.time()
+    _iq_begin(t_wall0)        # native-rate iq sidecar, same zero as this CSV's t
     segs = []                 # (g0, kind, fn(local_s) -> rev): what the FIRMWARE plays
     g = 0
     max_dev = 0.0
@@ -1257,7 +1334,9 @@ def _run_stroke_cut(args, client, pump, sched_cmd, w, drain_cd, plan, start):
                     "" if hb is None else int(hb.lead_clamp_mask),
                     "", "" if dlive is None else int(dlive.axis_state),
                     "" if tm_snap is None else f"{enc_age:.6f}",
-                    f"{ref:.5f}" if kind == 'cut' else ""])
+                    f"{ref:.5f}" if kind == 'cut' else "",
+                    "" if dlive is None else f"{float(dlive.iq_measured):.4f}",
+                    "" if dlive is None else f"{float(dlive.iq_setpoint):.4f}"])
         drain_cd()
         return None
 
@@ -1573,7 +1652,34 @@ def main():
                     help="send CLEAR_ERRORS (all axes) and exit — the recovery verb "
                          "after a latched guard E-STOP (no stream, no arm)")
     ap.add_argument("--csv", default=None, help="per-tick CSV (default: auto under temp/logs/)")
+    ap.add_argument("--validate-only", action="store_true",
+                    help="stroke_cut: build the plan from --assume-start and the "
+                         "stage flags, print the plan lines (or EVERY refusal) and "
+                         "exit 0 (plans) or 2 (refused) BEFORE any link, socket, "
+                         "bridge or time-sync wait. Nothing is commanded")
+    ap.add_argument("--assume-start", type=float, default=None, metavar="REV",
+                    help="--validate-only: the Hand start position (rev) to plan from")
     args = ap.parse_args()
+    if args.validate_only:
+        if args.stage != "stroke_cut":
+            ap.error("--validate-only only applies to --stage stroke_cut")
+        if args.assume_start is None:
+            ap.error("--validate-only needs --assume-start REV")
+        args.stroke_peak_vel, args.cut_at_vel = SC.stroke_cut_defaults(
+            args.cut_mode, args.stroke_peak_vel, args.cut_at_vel)
+        try:
+            vplan = SC.plan_from_args(args, args.assume_start)
+        except SC.StrokeCutRefusal as e:
+            print(f"REFUSED: stroke_cut from the assumed start "
+                  f"{args.assume_start:+.4f} rev (validate-only; nothing was "
+                  f"commanded):")
+            for r in e.reasons:
+                print(f"  • {r}")
+            return 2
+        for ln in SC.plan_lines(vplan, args.assume_start):
+            print(ln)
+        print("validate-only: the plan is accepted (nothing was commanded).")
+        return 0
     if args.trip_guard:
         if args.stage != "gap":
             ap.error("--trip-guard only applies to --stage gap")
@@ -1617,12 +1723,8 @@ def main():
                      f"triangle starts up to {TRI_HANDBACK_MAX_S:g} s after "
                      f"the arm)")
     if args.stage == "stroke_cut":
-        if args.stroke_peak_vel is None:
-            args.stroke_peak_vel = (SC.SLOW_PEAK_DEFAULT if args.cut_mode == "slow"
-                                    else 70.0)
-        if args.cut_at_vel is None:
-            args.cut_at_vel = (0.9 * args.stroke_peak_vel if args.cut_mode == "slow"
-                               else 55.0)
+        args.stroke_peak_vel, args.cut_at_vel = SC.stroke_cut_defaults(
+            args.cut_mode, args.stroke_peak_vel, args.cut_at_vel)
         # Any positive count (2026-11-20). The old [1, 10] bound carried no
         # recorded reason (0516f9d4); the stage now stops by itself at the first
         # non-PASS brake, fault or sched_refused instead (_run_stroke_cut).
@@ -1728,6 +1830,7 @@ def main():
     tri_cut = None                      # the --tri-cut plan, set after the bring-up
     csv_f = None
     cd_f = None
+    csv_path = None
     try:
         # ── Telemetry + identity ─────────────────────────────────────────────
         t0 = time.time()
@@ -1872,10 +1975,7 @@ def main():
             if pre_start is None:
                 pre_start = start
             try:
-                pre_plan = SC.plan_stroke_cut(pre_start, args.stroke_top,
-                                              args.cut_mode, args.stroke_peak_vel,
-                                              args.cut_at_vel, args.stroke_accel,
-                                              sc_limit)
+                pre_plan = SC.plan_from_args(args, pre_start)
             except SC.StrokeCutRefusal as e:
                 print(f"ABORT: stroke_cut refused from the baseline "
                       f"{pre_start:+.4f} rev (before the hand bring-up; "
@@ -2008,9 +2108,7 @@ def main():
                 print(tri_cut_plan_line(tri_cut))
         elif args.stage == "stroke_cut":
             try:
-                sc_plan = SC.plan_stroke_cut(start, args.stroke_top, args.cut_mode,
-                                             args.stroke_peak_vel, args.cut_at_vel,
-                                             args.stroke_accel, sc_limit)
+                sc_plan = SC.plan_from_args(args, start)
             except SC.StrokeCutRefusal as e:
                 print(f"ABORT: stroke_cut refused from the post-bring-up position "
                       f"{start:+.4f} rev (the hand is ENERGISED and holding there):")
@@ -2152,7 +2250,7 @@ def main():
         # 2026-09-04.
         w.writerow(["t", "cmd_rev", "enc_rev", "vel_rps", "echo_rev",
                     "fault", "lead_mask", "recon_mm", "axis_state", "enc_age",
-                    "pred_rev"])
+                    "pred_rev", "iq_measured", "iq_setpoint"])
         # CacheDiag companion CSV — the T-H1 drop-episode instrument (1 Hz
         # windowed enc_frames deficits, the headroom runbook row-21 recipe).
         cd_path = csv_path[:-4] + "_cachediag.csv" if csv_path.endswith(".csv") \
@@ -2204,6 +2302,7 @@ def main():
 
         # ── The streamed run ─────────────────────────────────────────────────
         t_start = time.time()               # wall — echoes time-align against this
+        _iq_begin(t_start)                  # native-rate iq sidecar, same zero as t
         t_start_mono = time.monotonic()
         next_t = t_start
         max_dev = 0.0
@@ -2557,7 +2656,15 @@ def main():
                         "" if tm_snap is None else f"{enc_age:.6f}",
                         # pred_rev — the modelled firmware target, populated on
                         # moving_gap's withheld ticks only (empty elsewhere).
-                        "" if mg_pred is None else f"{mg_pred:.5f}"])
+                        "" if mg_pred is None else f"{mg_pred:.5f}",
+                        # iq_measured / iq_setpoint (A): the cached axis-6
+                        # DIAGNOSTIC's q-axis current, APPENDED last (BUG-41).
+                        # A cached telemetry sample taken as-is, never
+                        # interpolated: new roughly every 9-10 ms, so a 25 ms
+                        # row repeats or skips samples. FROZEN outside closed
+                        # loop (axis_state 8). Empty until one has arrived.
+                        "" if dlive is None else f"{float(dlive.iq_measured):.4f}",
+                        "" if dlive is None else f"{float(dlive.iq_setpoint):.4f}"])
             _drain_cd()                     # 1 Hz CacheDiag rows → companion CSV
 
             next_t += period
@@ -2655,6 +2762,14 @@ def main():
         if armed:
             client.set_heartbeat_flags(0)   # disarm — firmware gates output off
             time.sleep(0.2)
+        # Native-rate iq sidecar: written AFTER the stage, never inside the loop.
+        iq_rows, iq_t0 = _iq_take()
+        if csv_path and iq_t0 is not None:
+            try:
+                iq_path = iq_sidecar_path(csv_path)
+                print(iq_sidecar_line(iq_path, *write_iq_sidecar(iq_path, iq_rows, iq_t0)))
+            except Exception as e:      # never mask the stage's own exit
+                print(f"WARNING: could not write the iq sidecar: {e!r}")
         if csv_f:
             csv_f.close()
         if cd_f:

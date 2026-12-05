@@ -26,6 +26,13 @@ Design (each choice closes a way the instrument could itself hurt the stream):
   same lock the re-arm takes: the C thread can never write into a closed (and
   possibly reused) file descriptor.
 
+Short timeouts (2026-11-29): at the 30 ms setting a FALSE dump on a real 20-25 ms
+stall is expected and harmless (the dump count is capped and the tmpfs file is
+truncated after every report); the deterministic margin on normal loop gaps (16 ms
+max) is pinned in ``tests/ros/test_stall_watchdog.py``: re-arms are at most
+gap + one period (21 ms) apart against the 30 ms timeout. The default report cap
+changed from 20 to 200 files per process the same day.
+
 Process-global: faulthandler supports one ``dump_traceback_later`` timer per
 process, so at most one :class:`StallWatchdog` may run per process.
 
@@ -42,7 +49,21 @@ from typing import Callable, Optional
 
 DEFAULT_TIMEOUT_S = 0.15
 DEFAULT_PERIOD_S = 0.05
-DEFAULT_MAX_REPORTS = 20
+DEFAULT_MAX_REPORTS = 200           # files per process (was 20 until 2026-11-29)
+# The re-arm period is derived from the timeout: the default 150 ms keeps its 50 ms
+# (a third); a shorter timeout re-arms every timeout/6, so a watched-loop freeze of
+# about the timeout is dumped (last re-arm <= one period after the freeze began, the
+# timer then runs out one timeout later) while the loop's normal 16 ms gaps leave
+# re-arms at most 21 ms apart (9 ms under the 30 ms timeout; pinned by the tests).
+SHORT_TIMEOUT_PERIOD_DIV = 6.0
+
+
+def derive_period_s(timeout_s: float) -> float:
+    """Re-arm period (and heartbeat-age threshold) for ``timeout_s``."""
+    timeout_s = float(timeout_s)
+    if timeout_s >= DEFAULT_TIMEOUT_S:
+        return DEFAULT_PERIOD_S
+    return timeout_s / SHORT_TIMEOUT_PERIOD_DIV
 TMPFS_DIR = '/dev/shm'
 
 
@@ -62,12 +83,14 @@ class StallWatchdog:
 
     def __init__(self, out_dir: str, tag: str,
                  timeout_s: float = DEFAULT_TIMEOUT_S,
-                 period_s: float = DEFAULT_PERIOD_S,
+                 period_s: Optional[float] = None,
                  heartbeat: Optional[Callable[[], Optional[float]]] = None,
                  log_warn: Optional[Callable[[str], None]] = None,
                  max_reports: int = DEFAULT_MAX_REPORTS,
                  names_every: int = 20,
                  clock: Callable[[], float] = time.monotonic):
+        if period_s is None:
+            period_s = derive_period_s(timeout_s)
         if not (timeout_s > 2.0 * period_s > 0.0):
             raise ValueError('timeout_s must exceed 2 x period_s > 0 '
                              f'(got timeout_s={timeout_s}, period_s={period_s})')
@@ -92,6 +115,8 @@ class StallWatchdog:
         self._names = {}                   # thread ident -> name, refreshed every names_every ticks
         self._names_every = max(1, int(names_every))
         self._ticks = 0
+        self._capped_cancelled = False     # timer cancelled once the report cap is reached
+        self._capped_in_stall = False      # a watched-loop stall already warned about (capped)
         self.stalls = 0                    # dumps caught
         self.reports = []                  # paths written
         self.tmp_dir = None
@@ -165,6 +190,9 @@ class StallWatchdog:
                     self._log_warn(f'stall watchdog {self.tag}: heartbeat raised {e!r}; '
                                    'treating it as unknown')
         self._max_gap_s = max(self._max_gap_s, gap, hb or 0.0)
+        if len(self.reports) >= self.max_reports:
+            self._tick_capped(gap, hb)
+            return
         size = os.fstat(self._file.fileno()).st_size
         if size > self._reported:
             if size != self._pending:
@@ -177,10 +205,57 @@ class StallWatchdog:
             return  # the watched loop is stuck: let the timer run out
         self._arm()
 
+    def _tick_capped(self, gap: float, hb: Optional[float]) -> None:
+        """The report cap is reached: no more files will be written, so the stack
+        capture is skipped too (the faulthandler timer is cancelled, not re-armed):
+        a dump nobody keeps is work added to a process whose stalls this measures
+        (2026-12-02: "not written: cap of 200 reports reached" on every stall). A
+        stall is still counted and warned about, from this thread's own tick gap and
+        the watched loop's heartbeat age, once per stall."""
+        with self._lock:
+            if not self._closed and not self._capped_cancelled:
+                self._capped_cancelled = True
+                faulthandler.cancel_dump_traceback_later()
+        stuck = hb is not None and hb >= self.timeout_s
+        stalled = gap >= self.timeout_s or (stuck and not self._capped_in_stall)
+        self._capped_in_stall = stuck
+        if not stalled:
+            return
+        self.stalls += 1
+        gap_ms = max(gap, hb or 0.0) * 1e3
+        self._max_gap_s = 0.0
+        self._log_warn(
+            f'stall watchdog: {self.tag} stalled (largest gap {gap_ms:.1f} ms, timeout '
+            f'{self.timeout_s * 1e3:.0f} ms); stack capture skipped: cap of '
+            f'{self.max_reports} reports reached')
+
+    def _rewind(self) -> None:
+        """Empty the tmpfs file after a report so repeated dumps never grow it.
+
+        The timer IS armed when this runs (the tick that first saw the dump re-armed
+        it), so it is cancelled before the truncate and re-armed right after, inside
+        the lock: the C thread cannot write into the file mid-truncate, and the blind
+        window is truncate + lseek on tmpfs (microseconds), far under one period. The
+        slow part of a report (the disk write in ``_report``) comes after the re-arm.
+        """
+        with self._lock:
+            if self._closed:
+                return
+            faulthandler.cancel_dump_traceback_later()
+            try:
+                self._file.truncate(0)
+                os.lseek(self._file.fileno(), 0, os.SEEK_SET)
+                self._reported = 0
+                self._pending = -1
+            except OSError:
+                pass
+            faulthandler.dump_traceback_later(self.timeout_s, repeat=False, file=self._file)
+
     def _report(self, size: int) -> None:
         self.stalls += 1
         dump = os.pread(self._file.fileno(), size - self._reported, self._reported)
         self._reported = size
+        self._rewind()
         gap_ms = self._max_gap_s * 1e3
         self._max_gap_s = 0.0
         path = None

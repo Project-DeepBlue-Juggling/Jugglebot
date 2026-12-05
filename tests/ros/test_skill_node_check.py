@@ -146,7 +146,16 @@ def _expected(**over):
         receive_tilt_set=False, receive_tilt_rad=[0.0, 0.0],
         rest_tilt_set=False, rest_tilt_rad=[0.0, 0.0],
         bump_delta_xy_mm=[0.0, 0.0], t_dispatch_s=0.0,
-        planner_mode=None, carry_zvd=None, check_only=False)
+        planner_mode=None, carry_zvd=None, check_only=False,
+        # FEAT-74 P6: the four new fields stay at their rosidl defaults for
+        # every terminal without a Tilt or a partial Banking, so the request
+        # is field for field what main sent before they existed.
+        fixed_tilt_set=False, fixed_tilt_rad=[0.0, 0.0],
+        banking_scale_set=False, banking_scale=0.0,
+        # FEAT-77 (2026-12-05): the ONE field a default request gained: every
+        # request asserts the release shape the Attempt was nominated with
+        # (the step by default), so a mid-Attempt switch is refused by name.
+        release_acc_step='true')
     base.update(over)
     return base
 
@@ -187,3 +196,120 @@ def test_installer_request_is_field_for_field_what_it_was(make, over):
     assert chk.pop('check_only') is True
     exp.pop('check_only')
     assert chk == exp
+
+
+@pytest.mark.parametrize('scale', [0.5, 0.0])
+def test_a_partial_banking_catch_rides_the_wire(scale):
+    """FEAT-74 P6 (owner decision 4): ``CatchTerminal.banking_scale`` is on
+    the wire, flag-gated; 1.0 leaves both fields at their rosidl defaults."""
+    import dataclasses
+    node, client = _node_with_client(response=_response())
+    kind, term = _catch()
+    node._installer(kind, dataclasses.replace(term, banking_scale=scale),
+                    100.0, ball_id=0)
+    req = client.calls[-1]
+    assert (req.banking_scale_set, req.banking_scale) == (True, scale)
+    assert req.fixed_tilt_set is False
+    node._installer(kind, term, 100.0, ball_id=0)      # 1.0: today's request
+    assert (client.calls[-1].banking_scale_set,
+            client.calls[-1].banking_scale) == (False, 0.0)
+
+
+def test_a_fixed_tilt_catch_rides_the_wire():
+    import dataclasses
+    node, client = _node_with_client(response=_response())
+    kind, term = _catch()
+    node._installer(kind, dataclasses.replace(
+        term, fixed_tilt=(0.04, -0.05)), 100.0, ball_id=0)
+    req = client.calls[-1]
+    assert req.fixed_tilt_set is True
+    assert list(req.fixed_tilt_rad) == [0.04, -0.05]
+    assert req.receive_tilt_set is False and req.banking_scale_set is False
+
+
+class _OldRequest(InstallSegment.Request):
+    """A Request built from a pre-P6 interface: no slot for the new fields."""
+
+    def __init__(self):
+        super().__init__()
+        for name in ('fixed_tilt_set', 'fixed_tilt_rad',
+                     'banking_scale_set', 'banking_scale'):
+            self.__dict__.pop(name)
+
+
+@pytest.mark.parametrize('field, code', [
+    ('fixed_tilt', 'FIXED_TILT_NOT_ON_WIRE'),
+    ('banking_scale', 'BANKING_SCALE_NOT_ON_WIRE')])
+def test_a_stale_interface_type_refuses_the_field_before_the_wire(
+        field, code, monkeypatch):
+    """The jugglebot package rebuilt against a jugglebot_interfaces that was
+    not: the built Request has no slot for the field. Refused, nothing sent
+    (install and check alike); a default terminal is unaffected."""
+    import dataclasses
+    monkeypatch.setattr(sn.InstallSegment, 'Request', _OldRequest)
+    node, client = _node_with_client(response=_response())
+    kind, term = _catch()
+    over = ({'fixed_tilt': (0.04, -0.05)} if field == 'fixed_tilt'
+            else {'banking_scale': 0.0})
+    bad = dataclasses.replace(term, **over)
+    res = node._installer(kind, bad, 100.0, ball_id=0)
+    assert (res.accepted, res.code) == (False, code)
+    v = node._checker(kind, bad, 100.0, ball_id=0)
+    assert (v.ok, v.code, v.evaluated) == (False, code, False)
+    assert client.calls == []
+    node._installer(kind, term, 100.0, ball_id=0)
+    assert len(client.calls) == 1
+
+
+# ── FEAT-74 P6 follow-up: the version-skew guard and the cached type probe ──
+
+@pytest.mark.parametrize('over', [{'fixed_tilt': (0.04, -0.05)},
+                                  {'banking_scale': 0.0}])
+def test_an_unconfirmed_tilt_or_scale_is_tilt_not_honoured(over):
+    """An emitter older than the interface accepts the CATCH without naming
+    the decoded fields: the install result and the check are refused
+    ``TILT_NOT_HONOURED`` (the ``CHECK_NOT_HONOURED`` shape)."""
+    import dataclasses
+    node, client = _node_with_client(response=_response(
+        message='checked CATCH from a fresh origin: margin 0.250', margin=0.25))
+    client.honour_p6 = False
+    kind, term = _catch()
+    bad = dataclasses.replace(term, **over)
+    res = node._installer(kind, bad, 100.0, ball_id=0)
+    assert (res.accepted, res.code) == (False, sn.TILT_NOT_HONOURED)
+    v = node._checker(kind, bad, 100.0, ball_id=0)
+    assert (v.ok, v.code, v.evaluated) == (False, sn.TILT_NOT_HONOURED, False)
+    client.honour_p6 = True                       # a current emitter
+    assert node._installer(kind, bad, 100.0, ball_id=0).accepted is True
+    v = node._checker(kind, bad, 100.0, ball_id=0)
+    assert v.ok is True and v.code == 'OK'
+
+
+def test_a_default_catch_needs_no_confirmation():
+    node, client = _node_with_client(response=_response(message='installed'))
+    client.honour_p6 = False
+    kind, term = _catch()
+    res = node._installer(kind, term, 100.0, ball_id=0)
+    assert res.accepted is True and res.message == 'installed'
+
+
+def test_the_request_type_is_probed_once_per_class(monkeypatch):
+    """Pins the ``_request_fields`` cache: the field probe of a Request class
+    runs ONCE (one miss), every later request hits the cache. FEAT-77's
+    ``release_acc_step`` stale-build guard asks on every install, and a CATCH
+    carrying a Tilt or a partial Banking asks the same cached entry. It does
+    not pin that the default path skips the probe: it no longer does."""
+    import dataclasses
+    sn._request_fields.cache_clear()
+    node, client = _node_with_client(response=_response())
+    for make in (_throw, _catch, _catch_throw, _rest):
+        kind, term = make()
+        node._installer(kind, term, 100.0, ball_id=0)
+    info = sn._request_fields.cache_info()
+    assert (info.misses, info.hits) == (1, 3)     # one probe, four requests
+    kind, term = _catch()
+    for _ in range(3):
+        node._installer(kind, dataclasses.replace(term, banking_scale=0.5),
+                        100.0, ball_id=0)
+    info = sn._request_fields.cache_info()
+    assert (info.misses, info.hits) == (1, 3 + 3 * 2)

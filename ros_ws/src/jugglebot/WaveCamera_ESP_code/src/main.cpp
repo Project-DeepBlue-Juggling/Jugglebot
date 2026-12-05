@@ -63,7 +63,7 @@ void setup() {
                  FW_VERSION, WIRE_VERSION, ESP.getChipRevision(), (unsigned long)ESP.getCpuFreqMHz(),
                  (unsigned)EDGE_RING_CAPACITY, (unsigned long)CONSOLE_BAUD);
     if (!pins_ok) console::out("ERR", "edge capture setup failed; check pin configuration");
-    // CAN mode (wave_camera_can_adapter.md s5.1): level mode, camera UART bridged, CAN owns GPI2.
+    // CAN mode (wave_camera_can_adapter.md s5.1, s5.6): edge mode, camera UART bridged, CAN owns GPI2.
     record_ctrl::begin();
     uart_link::set_rx(PIN_CAM_P3);
     const bool can_ok = can_link::begin();
@@ -72,7 +72,7 @@ void setup() {
                       (unsigned long)CAN_BITRATE_BPS, PIN_CAN_TX, PIN_CAN_RX, (unsigned long)HEARTBEAT_RATE_HZ,
                       (unsigned long)INFO_PAGE_PERIOD_MS);
     heartbeat::begin(esp_timer_get_time());
-    console::out("INFO", "disarmed; rec mode level; uart rx bridged on %u; CAN owns gpi2. Type help.", PIN_CAM_P3);
+    console::out("INFO", "disarmed; rec mode edge; uart rx bridged on %u; CAN owns gpi2. Type help.", PIN_CAM_P3);
 }
 
 void loop() {

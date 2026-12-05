@@ -34,8 +34,14 @@
 ### `balls`
 
 - **publishers:** `ball_tracker_node`
-- **subscribers:** `skill_node`
+- **subscribers:** `ball_butler_node`, `skill_node`
 - **type:** `jugglebot_interfaces.msg.BallStateArray`
+
+### `bb/aim_learner_status`
+
+- **publishers:** `ball_butler_node`
+- **subscribers:** `skill_node`
+- **type:** `std_msgs.msg.String`
 
 ### `bb/axis_estimates`
 
@@ -86,6 +92,12 @@
 - **type:** `std_msgs.msg.String`
 
 ### `cache_diag`
+
+- **publishers:** `teensy_bridge_node`
+- **subscribers:** _none_
+- **type:** `diagnostic_msgs.msg.DiagnosticStatus`
+
+### `camera/auto_record`
 
 - **publishers:** `teensy_bridge_node`
 - **subscribers:** _none_
@@ -235,6 +247,12 @@
 - **publishers:** `spacemouse_handler`
 - **subscribers:** `trajectory_node`
 - **type:** `jugglebot_interfaces.msg.PlatformPoseCommand`
+
+### `plumb_line/gravity_world_xy`
+
+- **publishers:** `mocap_node`
+- **subscribers:** `ball_tracker_node`
+- **type:** `geometry_msgs.msg.Vector3Stamped`
 
 ### `profile`
 
@@ -406,6 +424,12 @@
 - **clients:** `skill_node`
 - **type:** `jugglebot_interfaces.srv.BallButlerThrow`
 
+### `camera/auto_record_attempts`
+
+- **servers:** `teensy_bridge_node`
+- **clients:** _none_
+- **type:** `std_srvs.srv.SetBool`
+
 ### `camera/clear_faults`
 
 - **servers:** `teensy_bridge_node`
@@ -525,6 +549,12 @@
 - **servers:** `teensy_bridge_node`
 - **clients:** _none_
 - **type:** `jugglebot_interfaces.srv.SetString`
+
+### `plumb_line/accept`
+
+- **servers:** `mocap_node`
+- **clients:** _none_
+- **type:** `std_srvs.srv.Trigger`
 
 ### `reboot_odrives`
 
@@ -664,6 +694,8 @@ broken wire cannot hide among them.
 - `bb/reset` — service with no clients
 - `bb/start_accuracy_calibration` — service with no clients
 - `cache_diag` — topic with no subscribers
+- `camera/auto_record` — topic with no subscribers
+- `camera/auto_record_attempts` — service with no clients
 - `camera/clear_faults` — service with no clients
 - `camera/heartbeat` — topic with no subscribers
 - `camera/record_event` — topic with no subscribers
@@ -693,6 +725,7 @@ broken wire cannot hide among them.
 - `platform_imu/set_rate` — service with no clients
 - `platform_imu/set_upload_after_attempt` — service with no clients
 - `platform_imu/upload` — service with no clients
+- `plumb_line/accept` — service with no clients
 - `profile` — topic with no subscribers
 - `qtm_clock_offset_sec` — topic with no subscribers
 - `reboot_odrives` — service with no clients

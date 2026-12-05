@@ -137,7 +137,7 @@ def test_the_worker_keeps_the_40hz_grid_while_the_in_process_solve_starves_it():
         # caller stops the emitter thread for 35-400 ms: the caller's stall, not
         # the worker's lateness. Measured 2026-11-14: 3/3 failures unmodified,
         # 3/3 passes with gc disabled process-wide, same tree. Freeze the heap
-        # for the measurement, as the node's opt-in gc_freeze cure does.
+        # for the measurement, as the node's gc_freeze cure does.
         gc.collect()
         gc.freeze()
         hold = _calibrated_gil_hold(150.0)

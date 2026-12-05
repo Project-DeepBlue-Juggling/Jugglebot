@@ -96,6 +96,7 @@ static void full_reset(uint8_t present_mask) {
   g_sib_deactivate = false;
   present_only(present_mask);
   activate_init();
+  cs_record_limits(false);   // I-FW-23 frames: asserted by the "I-FW-23:" cases only
 }
 
 // FW 53 U8: a CLOSED_LOOP heartbeat received NOW for every Leg in `mask`, keeping
@@ -2019,4 +2020,65 @@ TEST_CASE("U8: a slow engage (post-settle IDLE, no error) waits; CLOSED_LOOP com
     for (uint8_t i = 0; i < NUM_LEGS; ++i) CHECK(activate_result(i) == ACTIVATE_FAILED);
     CHECK(leg_held_mask() == 0);
   }
+}
+
+// ── I-FW-23 (FEAT-76): the return-to-Stow current limit, ACTIVATE's half ────────
+//  ACTIVATE's SETUP sends every Leg the flight current limit (so no rise starts at
+//  the Stow limit, even after a bus loss or a bridge reboot left one lowered), and
+//  the RETURN after a mid-rise abort descends under the Stow limit, restored by the
+//  shared descent monitor. Mutations caught: the SETUP push removed; the RETURN
+//  lowering removed; the restore removed from stow_descent_step.
+static float lim_curr_of(const CsSentFrame& f) { float c; memcpy(&c, &f.buf[4], 4); return c; }
+static int last_lim(uint8_t leg) {
+  int r = -1;
+  for (size_t k = 0; k < cs_sent_count(); ++k)
+    if (cs_sent_at(k).id == ODrive::encode_set_vel_curr_limits(leg, 0.0f, 0.0f).id) r = (int)k;
+  return r;
+}
+
+TEST_CASE("I-FW-23: ACTIVATE SETUP sends every Leg the flight limit, clearing a stale lowered bit") {
+  homed(0x3F);
+  cs_record_limits(true);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) REQUIRE(stow_limit_lower_tx(i));   // a descent left them low
+  REQUIRE(stow_limit_mask() == 0x3F);
+  cs_clear_sent();
+  to_monitor(JbUdp::RpcArgs::AXIS_ALL);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    const int k = last_lim(i);
+    REQUIRE(k >= 0);
+    CHECK(lim_curr_of(cs_sent_at((size_t)k)) == doctest::Approx(ODriveDefaults::LEG_CURR_LIMIT_A));
+    CHECK(n_cmd(ODriveCmd::set_vel_curr_limits, i) == 1);
+  }
+  CHECK(n_cmd(ODriveCmd::set_vel_curr_limits, HAND_AXIS) == 0);
+  CHECK(stow_limit_mask() == 0);
+}
+
+TEST_CASE("I-FW-23: the RETURN descends under the Stow limit; arrival restores the flight limit") {
+  homed(0x3F);
+  cs_record_limits(true);
+  to_monitor(JbUdp::RpcArgs::AXIS_ALL);
+  abort_mid_rise(0x3F);                                        // RETURN, Stow targets sent
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    const int k = last_lim(i);
+    REQUIRE(k >= 0);
+    CHECK(lim_curr_of(cs_sent_at((size_t)k)) == doctest::Approx(JBOp::STOW_LEG_CURR_LIMIT_A));
+    CHECK(n_cmd(ODriveCmd::set_vel_curr_limits, i) == 1);
+  }
+  CHECK(stow_limit_mask() == 0x3F);
+  cs_advance(10000);
+  cs_clear_sent();
+  activate_step();                                             // a RUNNING tick: no resend
+  CHECK(n_cmd(ODriveCmd::set_vel_curr_limits) == 0);
+  cs_set_guard_estop(false);
+  cs_advance(10000);
+  legs_confirmed(0x3F, ST_CL, STOW_OFF_POSE_REV, 0.0f);       // arrived at Stow
+  cs_clear_sent();
+  activate_step();
+  CHECK_FALSE(activate_active());
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    const int k = last_lim(i);
+    REQUIRE(k >= 0);
+    CHECK(lim_curr_of(cs_sent_at((size_t)k)) == doctest::Approx(ODriveDefaults::LEG_CURR_LIMIT_A));
+  }
+  CHECK(stow_limit_mask() == 0);
 }

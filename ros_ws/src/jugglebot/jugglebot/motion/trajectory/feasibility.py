@@ -119,7 +119,7 @@ CUP_CONTACT_ACC = 'CUP_CONTACT_ACC'
 #
 # Origins.  AMENDED 2026-10-19 (owner): 45 deg, judged from the stroke end.  The
 # 15:23 columns sitting was refused 4 of 7 attempts (plus 2 re-aims) on ONE knot,
-# touch-down + 1 of the cross-site self-toss catch after the hop-entry transit,
+# touch-down + 1 of the cross-site self-toss catch after the Holding start transit,
 # reading 31.6-41.7 deg: the centred estimator there straddles touch-down, where
 # the hand stroke starts braking the ball INTO the cup while the platform sheds
 # the transit's lateral velocity - a transient R5 flew through 32 consecutive
@@ -1484,7 +1484,7 @@ def _cup_stroke_end_knot(cycle_plan, evidence, k_last=None) -> int:
     planner brakes at ~440 rev/s^2, not the hand_acc_limit (3900 rev/s^2 then, 4500 since 2026-11-01), so the
     limit-derived span is 13 ms - under one knot - against the 6-8 braking knots
     measured 2026-10-19 (k_b / k_end: reload held-axis LANDING 20 / 28; R5
-    hop-entry fed skill 2 12 / 19; rung-1 carry dwell 0.50 36 / 42).
+    Holding start fed skill 2 12 / 19; rung-1 carry dwell 0.50 36 / 42).
     """
     k_c = int(evidence.knot)
     n = int(cycle_plan.n_knots)
@@ -1527,8 +1527,8 @@ def _cup_seating_check(cycle_plan, detail: bool = False):
     (``catch_k + 1 .. last contact knot``), and ``min_cup_seating_az_g`` is the
     minimum over that whole span.  Measured 2026-10-19 (the five real plans, the
     minimum ``a_z + g`` over the BRAKING knots only): reload LANDING clean and
-    ball-17 capture 1.334 g (knot 27), hop-entry skill 2 1.437 g (knot 17),
-    hop-entry feed catch (skill 1) 0.743 g (knot 12), rung-1 dwell 0.50 1.168 g
+    ball-17 capture 1.334 g (knot 27), Holding start skill 2 1.437 g (knot 17),
+    Holding start feed catch (skill 1) 0.743 g (knot 12), rung-1 dwell 0.50 1.168 g
     (knot 36), columns catch-carry-throw 1.170 g (knot 36) - all well above the
     floor, so keeping the floor over the braking knots costs those plans nothing.
     A carry that overlaps the braking stroke is not judged on the CONE there - the

@@ -2,9 +2,9 @@
 id: TKT-109
 kind: ticket
 title: 'BUG-146 on night-shift/2026-11-28-BUG-146: relax BUG-152''s knot-0 test to a tolerance on the later Hand rates, feed the spline the old start rate, or drop the branch?'
-status: open
+status: complete
 created: '2026-11-29'
-updated: '2026-11-28T16:24:19Z'
+updated: '2026-11-28T23:46:28Z'
 owners: []
 priority: medium
 effort: xs
@@ -37,3 +37,7 @@ The branch's clamped spline couples the whole series to its pinned start rate. S
 1: the branch is consistent with main and ready for its Sitting. 2: the same, with a small Knot-1 step at every at-rest start. 3: the Item reopens without a branch.
 
 Recommendation: 1, because the moved rates are five orders below the Hand's limits and option 2 brings back the discontinuity BUG-146 exists to remove.
+
+## Answer
+
+Agreed. Go with Option 1

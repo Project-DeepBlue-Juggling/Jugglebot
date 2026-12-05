@@ -1915,9 +1915,9 @@ def test_the_production_default_carry_reads_the_holdless_seating(monkeypatch, ge
 
 @functools.lru_cache(maxsize=1)
 @_release_step_off
-def _hop_entry_skill2_plan():
+def _holding_start_skill2_plan():
     """The class window of the 2026-10-19 15:23 refusals, re-built offline: the
-    columns hop-entry fed schedule's skill-2 CATCH (Ball 1 at the far site P1,
+    columns Holding start fed schedule's skill-2 CATCH (Ball 1 at the far site P1,
     reached by the transit from the feed site), planned from skill 1's (the BB
     feed catch, A1's arrival) release state with the bag's refused command's
     landing offset (+7.6, -4.9) mm.  Construction = ``test_skills_executor``'s
@@ -1938,7 +1938,7 @@ def _hop_entry_skill2_plan():
                          n_throws=6, phantom_balls=(0,))
     feed = sc.LandingPrior(pos_mm=p2.catch_site_mm(), vel_mm_s=tse._A1_ARRIVAL_MM_S,
                            t_land_abs_s=tse.T0_ABS)
-    schedule = sc.compile_columns(pattern, feed=feed, hop_entry=True)
+    schedule = sc.compile_columns(pattern, feed=feed, holding_start=True)
     dry = ex.SkillExecutor(schedule, ex._never_install)
     sk = schedule.skills
     ti = next(i for i, s_ in enumerate(sk) if s_.kind == sg.THROW)
@@ -1982,14 +1982,14 @@ def _with_pose_x_spike(plan, knot, dx_mm, col=0):
 
 
 def test_the_stroke_end_is_read_off_the_realised_hand():
-    """``_cup_stroke_end_knot`` on the 15:23 class window (``_hop_entry_skill2_plan``):
+    """``_cup_stroke_end_knot`` on the 15:23 class window (``_holding_start_skill2_plan``):
     touch-down at catch_k 11 with the hand at ~ -48 rev/s; the stroke speed peaks
     at knot 12 (48.88 rev/s) and falls every knot to 4.31 rev/s at knot 18; the
     hand REVERSES at knot 19 (+6.94) -> stroke end 19.  The second clause (the
     speed stops falling) ends it early: the same plan with knot 16's speed raised
     above knot 15's ends at 16.  A hand at rest through touch-down has nothing to
     brake -> catch_k + 1.  Measured 2026-10-19."""
-    plan, _limits, _geom = _hop_entry_skill2_plan()
+    plan, _limits, _geom = _holding_start_skill2_plan()
     e = plan.catch_evidence[0]
     assert e.knot == 11
     assert feas._cup_stroke_end_knot(plan, e) == 19
@@ -2010,7 +2010,7 @@ def test_a_braking_knot_outside_the_cone_passes_a_post_stroke_one_refuses(geom):
     """The 2026-10-19 refusal class, regression.  A real solve cannot be steered
     past 45 deg at touch-down + 1 offline (the class window reads 16.5-21.7 deg
     there over landing offsets up to 30 mm), so the plan is HAND-BUILT from the
-    real one (``_hop_entry_skill2_plan``, stroke end 19) with a one-knot pose-x
+    real one (``_holding_start_skill2_plan``, stroke end 19) with a one-knot pose-x
     spike (``_with_pose_x_spike``), loose limits so only the cup checks speak:
 
     * spike 10 mm at knot 12 (= catch_k + 1): touch-down + 1 reads 62.46 deg on
@@ -2021,7 +2021,7 @@ def test_a_braking_knot_outside_the_cone_passes_a_post_stroke_one_refuses(geom):
     Numbers measured 2026-10-19 (asserted below).  RE-PINNED 2026-10-31 (hold 0.100
     -> 0.000 default + floor 0.06 rev): braking 20.16 -> 15.32, spike 62.46 ->
     62.15, judged 52.74 -> 50.76 deg (still > 45)."""
-    plan, _limits, _geom = _hop_entry_skill2_plan()
+    plan, _limits, _geom = _holding_start_skill2_plan()
     loose = _oval_limits(1e5, 1e8, 1e10, 1e7)
     base = feas.validate_cycle(plan, loose, geom)
     assert base.code == 'OK' and base.cup_stroke_end_k == (19,)
@@ -2048,7 +2048,7 @@ def test_a_window_that_is_all_braking_is_not_judged(geom):
     are ``None``; the braking knots' worst reading (20.16 deg) is still on
     record (15.32 deg since 2026-10-31, was 20.16: hold 0.1 -> 0 default + floor
     0.06 rev).  Hand-built from the real plan (contact range edited only)."""
-    plan, _limits, _geom = _hop_entry_skill2_plan()
+    plan, _limits, _geom = _holding_start_skill2_plan()
     (k0, _k1), = plan.contact_knots
     cut = CyclePlan(plan.pose, plan.pose_vel, plan.hand_rev, plan.hand_vel_rps,
                     plan.dt, catch_k=plan.catch_k, contact_knots=((k0, 15),),
@@ -2069,7 +2069,7 @@ def _hand_rebuilt(plan, hv):
     """``plan`` with its hand channel replaced by velocity ``hv`` (one value per
     knot) and the matching trapezoid-integrated position, so ``hand_at`` at
     touch-down reads ~``hv`` - a HAND-BUILT CyclePlan (pose / contact window /
-    catch evidence are the real hop-entry skill-2 plan's), because the planner
+    catch evidence are the real Holding start skill-2 plan's), because the planner
     never emits a catch whose hand does not brake."""
     hv = np.asarray(hv, dtype=float)
     rev = np.concatenate(([0.0], np.cumsum(0.5 * (hv[1:] + hv[:-1]) * plan.dt)))
@@ -2080,7 +2080,7 @@ def _hand_rebuilt(plan, hv):
 
 def test_a_hand_that_never_brakes_is_judged_from_touch_down_plus_one(geom):
     """The exemption is for BRAKING only (owner, 2026-10-19).  Hand-built from the
-    real hop-entry skill-2 plan (``_hand_rebuilt``: only the hand channel is
+    real Holding start skill-2 plan (``_hand_rebuilt``: only the hand channel is
     replaced).  After touch-down the stroke speed is
 
     * CONSTANT (-20 rev/s), or
@@ -2093,7 +2093,7 @@ def test_a_hand_that_never_brakes_is_judged_from_touch_down_plus_one(geom):
     whole window was exempt.)  The real plan is unchanged at 19, and a window
     cut before the speed peak's fall (``k_last`` = the peak knot) is judged from
     ``catch_k + 1`` too."""
-    plan, _limits, _geom = _hop_entry_skill2_plan()
+    plan, _limits, _geom = _holding_start_skill2_plan()
     e = plan.catch_evidence[0]
     kc, n = e.knot, plan.n_knots
     ks = np.arange(n)
@@ -2120,13 +2120,13 @@ def test_a_hand_that_never_brakes_is_judged_from_touch_down_plus_one(geom):
 
 def test_a_braking_knot_below_the_floor_is_still_refused_though_its_cone_is_exempt(geom):
     """The 0.30 g floor keeps its ORIGINAL span (owner, 2026-10-19: the decision
-    was about the cone).  Hand-built from the real hop-entry skill-2 plan (stroke
+    was about the cone).  Hand-built from the real Holding start skill-2 plan (stroke
     end 19, braking knots 12-18) with a 10 mm pose-z spike at knot 14, a BRAKING
     knot: the centred a_z+g there is far under 0.30 g, so ``_cup_seating_check``
     names ``CUP_SEATING_FLOOR`` at a braking knot, while the (wild) cone reading
     on the same braking knots is exempt (recorded as ``max_cup_braking_deg``,
     ``cone_reason`` None) and the judged span is untouched."""
-    plan, _limits, _geom = _hop_entry_skill2_plan()
+    plan, _limits, _geom = _holding_start_skill2_plan()
     base_deg, base_az, _, base_floor, _ = feas._cup_seating_check(plan, detail=True)
     assert base_floor is None and base_az > feas.CUP_SEATING_FLOOR_G
     spiked = _with_pose_x_spike(plan, 14, 10.0, col=2)
@@ -2301,7 +2301,7 @@ def test_batched_cup_geometry_is_the_planners_own():
 # HAND_STROKE at the hop-start CATCH — Sitting 2026-11-01 (I-PLAN-15)
 #
 # 9 installs refused HAND_STROKE at -0.000 .. -0.004 rev, every one the
-# hop-entry skill-2 CATCH at t = 0.488 s, the exact middle of a 25 ms span.
+# Holding start skill-2 CATCH at t = 0.488 s, the exact middle of a 25 ms span.
 # The cup QP boxed the slider at its KNOTS only; the catch-to-throw reversal
 # rides the box floor (band floor + 2 mm inset = 0.0614 rev) and the cubic
 # between two floor knots dips ~a·dt²/8 under them.  Fixed twice over: the
@@ -2320,11 +2320,11 @@ def test_the_planner_bounds_the_same_samples_the_gate_checks():
 
 
 @_release_step_off
-def _hop_entry_skill2_pose_plan():
-    """The 2026-11-01 refused window, rebuilt offline: the columns hop-entry fed
+def _holding_start_skill2_pose_plan():
+    """The 2026-11-01 refused window, rebuilt offline: the columns Holding start fed
     schedule's skill-2 CATCH under the SHIPPED ``pose`` planner at the Sitting's
     operating point (apex 0.95 m, separation 125 mm, dwell 0.27 s, 350/5000/
-    200000 + hand 3900).  Same construction as :func:`_hop_entry_skill2_plan`
+    200000 + hand 3900).  Same construction as :func:`_holding_start_skill2_plan`
     (seeded at the feed catch's release state), without the landing offset.
     ``(plan, limits, geom)``."""
     from tests.motion import test_skills_executor as tse
@@ -2339,7 +2339,7 @@ def _hop_entry_skill2_pose_plan():
                          n_throws=6, phantom_balls=(0,))
     feed = sc.LandingPrior(pos_mm=p2.catch_site_mm(), vel_mm_s=tse._A1_ARRIVAL_MM_S,
                            t_land_abs_s=tse.T0_ABS)
-    schedule = sc.compile_columns(pattern, feed=feed, hop_entry=True)
+    schedule = sc.compile_columns(pattern, feed=feed, holding_start=True)
     dry = ex.SkillExecutor(schedule, ex._never_install)
     sk = schedule.skills
     ti = next(i for i, s_ in enumerate(sk) if s_.kind == sg.THROW)
@@ -2394,14 +2394,14 @@ def test_the_hop_start_catch_no_longer_dips_between_knots(monkeypatch):
     accepts.  The knots keep the 2 mm box floor.
     """
     monkeypatch.setattr(cc, 'Z_BOX_SAMPLES_PER_KNOT', 1)
-    old, _, _ = _hop_entry_skill2_pose_plan()
+    old, _, _ = _holding_start_skill2_pose_plan()
     old_q, old_dense = _hand_minima(old)
     # the counterfactual: the test sees the class (> 0.03 rev under the floor)
     assert old_dense < _BOX_FLOOR_REV - 0.03, (old_q, old_dense)
     assert float(old.hand_rev.min()) == pytest.approx(_BOX_FLOOR_REV, abs=2e-3)
 
     monkeypatch.setattr(cc, 'Z_BOX_SAMPLES_PER_KNOT', 4)
-    plan, limits, geom = _hop_entry_skill2_pose_plan()
+    plan, limits, geom = _holding_start_skill2_pose_plan()
     q_min, dense_min = _hand_minima(plan)
     sag_rev = (cc.HAND_ACC_LIMIT_RPS2 * (plan.dt / feas._CYCLE_SAMPLES_PER_KNOT) ** 2
                / 8.0)                           # 0.019 rev @ 3900, 0.022 @ 4500

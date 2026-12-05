@@ -316,18 +316,51 @@ def generate_launch_description():
     # silently ignores unknown launch args, so apply_aim_correction:=true was
     # a no-op and ball_butler_node started "(disabled)".
     apply_aim_correction = LaunchConfiguration('apply_aim_correction')
+    # Default FALSE since 2026-11-30 (BUG-160): the 2026-10-09 table now ADDS
+    # about 30 mm of shortfall (pooled median |dx| 23.9 mm with it, 10.5 mm
+    # without); the online aim learner below replaces it on every Feed. The
+    # table and its loader stay for the BallButler accuracy-calibration
+    # workflow. Both on: ball_butler_node logs an ERROR and runs the learner
+    # alone (never stacked).
     apply_aim_correction_arg = DeclareLaunchArgument(
         'apply_aim_correction',
-        default_value='true',   # production spatial-accuracy path (validated 2026-06-18)
-        description='Load + apply the deployed throw aim-correction affine '
+        default_value='false',
+        description='Load + apply the 2026-10-09 throw aim-correction affine '
                     'in ball_butler_node (resources/throw_affine_correction.json). '
-                    'Default true: it is the production spatial-accuracy path; pair with '
-                    'the temporal release-latency offset (BB_OP_THROW_RELEASE_LATENCY_MS).',
+                    'Default false (BUG-160): superseded by bb_aim_learner; kept for '
+                    'the accuracy-calibration workflow. Never stacked with the learner.',
+    )
+
+    # Ball Butler's online aim learner (BUG-160, jugglebot/bb_aim_learner.py):
+    # one capped offset per target, learned Feed by Feed from the Tracker's
+    # Fit; the announced landing stays the uncorrected target. false = the
+    # off switch (the command is then exactly the pre-learner one).
+    bb_aim_learner = LaunchConfiguration('bb_aim_learner')
+    bb_aim_learner_arg = DeclareLaunchArgument(
+        'bb_aim_learner',
+        default_value='true',
+        description="Ball Butler's online aim learner (BUG-160): g 0.3, cap 40 mm, "
+                    'state in temp/runtime/bb_aim/. false = off, the pre-learner command.',
     )
 
     # Pre-release platform hold (R4, 2026-09-29): seconds before every release
     # that the platform stops translating. Default 0 since 2026-10-31 (no hold);
     # 0.1 re-flies the hold for an A/B sitting.
+    # The Hand's release shape (C-HAND-5, 2026-12-04): true = the stepped
+    # release (the launch default 2026-11-02 to 2026-12-05), false = the
+    # continuous release (flown through 2026-11-01, and the launch default
+    # again since 2026-12-05 by owner decision after the FEAT-77 A/B). The
+    # node's own parameter default and unified_cycle.RELEASE_ACC_STEP stay
+    # true; this argument is what the robot flies. `ros2 param set
+    # /trajectory_node release_acc_step true` switches it live between goals.
+    release_acc_step = LaunchConfiguration('release_acc_step')
+    release_acc_step_arg = DeclareLaunchArgument(
+        'release_acc_step',
+        default_value='false',   # NOT unified_cycle.RELEASE_ACC_STEP (true)
+        description='trajectory_node: the Hand release shape. false = '
+                    'continuous (default since 2026-12-05, FEAT-77); true = '
+                    'stepped (the default 2026-11-02 to 2026-12-05).',
+    )
     pre_release_hold_s = LaunchConfiguration('pre_release_hold_s')
     pre_release_hold_s_arg = DeclareLaunchArgument(
         'pre_release_hold_s',
@@ -362,6 +395,13 @@ def generate_launch_description():
                     'boot-arming had zero preconditions and self-E-STOPd '
                     '(SETPOINT_STALE). The bridge logs an ERROR if true and stays '
                     'disarmed. Arming is runtime-only via /set_setpoint_output.')
+    record_each_attempt = LaunchConfiguration('record_each_attempt')
+    record_each_attempt_arg = DeclareLaunchArgument(
+        'record_each_attempt', default_value='false',
+        description='Record each Attempt on the Wave camera from launch (the GUI '
+                    'checkbox / camera/auto_record_attempts toggles it at run time): '
+                    'start at the Attempt\'s motion start, stop 2 s after its end. '
+                    'wave_camera_can_adapter.md s8.1.')
     auto_arm = LaunchConfiguration('auto_arm')
     auto_arm_arg = DeclareLaunchArgument(
         'auto_arm', default_value='true',
@@ -405,6 +445,22 @@ def generate_launch_description():
                     'stalls over 150 ms, and logs one WARN naming the file. '
                     'Diagnostic only; stall_watchdog:=false turns it off.')
 
+    # 2026-11-29 stall instrumentation: the watchdog's timeout and the setpoint-loop
+    # stall log threshold, as launch arguments (defaults = the node's own).
+    # stall_watchdog_timeout_s:=0.03 catches 30-35 ms freezes (re-arm period is
+    # derived from it); the setpoint thread's gaps over setpoint_stall_log_ms are
+    # logged with their own end time.
+    stall_watchdog_timeout_s = LaunchConfiguration('stall_watchdog_timeout_s')
+    stall_watchdog_timeout_arg = DeclareLaunchArgument(
+        'stall_watchdog_timeout_s', default_value='0.15',
+        description='Stall watchdog timeout in seconds (default 0.15; 0.03 to catch '
+                    '30-35 ms stalls). Only read when stall_watchdog is true.')
+    setpoint_stall_log_ms = LaunchConfiguration('setpoint_stall_log_ms')
+    setpoint_stall_log_arg = DeclareLaunchArgument(
+        'setpoint_stall_log_ms', default_value='20.0',
+        description='teensy_bridge_node logs one INFO line per setpoint-loop gap over '
+                    'this many ms ("setpoint loop stall: gap ... ending at <epoch>").')
+
     # BUG-129 experiment, two separate switches; the stall watchdog counts
     # whether the freezes continue (logbook 2026-11-23-bridge-shm-clean-at-launch).
     # shm_clean, default ON: before any node starts, remove the Fast DDS
@@ -429,14 +485,43 @@ def generate_launch_description():
                     'node keeps shared memory.')
     shm_actions = OpaqueFunction(function=_shm_actions)
 
-    # BUG-58 opt-in cures for the 40 Hz stream stalls (both DEFAULT OFF; the
-    # probe Sitting decides which, if either, becomes the default).
+    # BUG-58 cures for the 40 Hz stream stalls. gc_freeze is DEFAULT ON since
+    # 2026-12-01 (owner; `gc_freeze:=false` turns it off); cpu_partition stays
+    # opt-in (default off).
     gc_freeze = LaunchConfiguration('gc_freeze')
     gc_freeze_arg = DeclareLaunchArgument(
-        'gc_freeze', default_value='false',
-        description='BUG-58: true -> trajectory_node and teensy_bridge_node '
-                    'gc.collect()+gc.freeze() after init and raise the gc '
-                    'thresholds (no gen2 pause over the 70 ms firmware cover).')
+        'gc_freeze', default_value='true',
+        description='BUG-58: true (default since 2026-12-01) -> trajectory_node '
+                    'and teensy_bridge_node gc.collect()+gc.freeze() after init '
+                    'and raise the gc thresholds (no gen2 pause over the 70 ms '
+                    'firmware cover). gc_freeze:=false turns it off.')
+    stream_forwarder = LaunchConfiguration('stream_forwarder')
+    stream_forwarder_arg = DeclareLaunchArgument(
+        'stream_forwarder', default_value='false',
+        description='I-STREAM-3 (U6b): true -> teensy_bridge_node forwards the 40 Hz '
+                    ':5557 Knot stream from the teensy_link.stream_forwarder PROCESS '
+                    '(no rclpy, no shared GIL) instead of its in-process setpoint '
+                    'thread. false (default) = the in-process path, unchanged. '
+                    'It never falls back silently: a forwarder that cannot start '
+                    'stops the node.')
+    bridge_gil_switch_interval_ms = LaunchConfiguration('bridge_gil_switch_interval_ms')
+    bridge_gil_switch_interval_ms_arg = DeclareLaunchArgument(
+        'bridge_gil_switch_interval_ms', default_value='0',
+        description='FEAT-72 arm C (BUG-58): >0 -> teensy_bridge_node calls '
+                    'sys.setswitchinterval(ms/1000) once before its executor spins, '
+                    'so its setpoint thread waits at most about that long per GIL '
+                    'hand-off (Python default 5 ms). Accepted 0.5..5; anything else '
+                    'logs an ERROR and keeps the default. 0 (default) = off, unchanged.')
+    bridge_merge_timers = LaunchConfiguration('bridge_merge_timers')
+    bridge_merge_timers_arg = DeclareLaunchArgument(
+        'bridge_merge_timers', default_value='true',
+        description='FEAT-72 arm D (BUG-58): true -> teensy_bridge_node merges its '
+                    'static default-group timers per period into one executor timer '
+                    'each (100 / 10 / 1 Hz), callbacks in their unmerged order, so a 10 Hz '
+                    'or 1 Hz instant wakes the executor once instead of several times. '
+                    'One INFO line names the merge. true is the default since 2026-12-02 '
+                    '(owner; Sitting 2026-12-02 arm D against arm A). '
+                    'bridge_merge_timers:=false = one timer per callback.')
     cpu_partition = LaunchConfiguration('cpu_partition')
     cpu_partition_arg = DeclareLaunchArgument(
         'cpu_partition', default_value='false',
@@ -588,7 +673,8 @@ def generate_launch_description():
     ball_butler_node = Node(
         package='jugglebot',
         executable='ball_butler_node',
-        parameters=[{'apply_aim_correction': apply_aim_correction}],
+        parameters=[{'apply_aim_correction': apply_aim_correction,
+                     'aim_learner': bb_aim_learner}],
         prefix=_low_priority,   # see _low_priority above
     )
 
@@ -615,6 +701,8 @@ def generate_launch_description():
         # with it applied (sitting 7b, n=22). `ros2 param set` still
         # overrides it live; [0.0, 0.0] turns it off for an A/B.
         parameters=[{'pre_release_hold_s': pre_release_hold_s,
+                     'release_acc_step': PythonExpression(
+                         ["'", release_acc_step, "'.lower() == 'true'"]),
                      'level_trim_deg': [0.0945, 0.3678],
                      'gc_probe': PythonExpression(["'", gc_probe, "' == 'true'"]),
                      'gc_freeze': PythonExpression(["'", gc_freeze, "' == 'true'"]),
@@ -691,6 +779,7 @@ def generate_launch_description():
         parameters=[{
             'teensy_ip': teensy_ip,
             'enable_setpoint_output': enable_setpoint_output,
+            'camera_auto_record_attempts': record_each_attempt,
             # Hand torque-FF operating gain, ADOPTED 2026-09-16 after the R3
             # apex-ladder A/B (tests/hardware/session_skills_r3_apex_ladder.md):
             # K=0.7 closed the hand meas/cmd gap from 1.05-1.22x (K=0) to
@@ -702,8 +791,15 @@ def generate_launch_description():
             # TEMPORARY (BUG-57 diagnostic capture): '' = off.
             'gc_probe': PythonExpression(["'", gc_probe, "' == 'true'"]),
             'gc_freeze': PythonExpression(["'", gc_freeze, "' == 'true'"]),       # BUG-58
+            'stream_forwarder': PythonExpression(["'", stream_forwarder, "' == 'true'"]),  # U6b
             'stall_watchdog': PythonExpression(["'", stall_watchdog, "' == 'true'"]),  # BUG-129
+            'stall_watchdog_timeout_s': PythonExpression(["float('", stall_watchdog_timeout_s, "')"]),
+            'setpoint_stall_log_ms': PythonExpression(["float('", setpoint_stall_log_ms, "')"]),
             'cpu_partition': PythonExpression(["'", cpu_partition, "' == 'true'"]),
+            'bridge_gil_switch_interval_ms': PythonExpression(
+                ["float('", bridge_gil_switch_interval_ms, "')"]),   # FEAT-72 arm C
+            'bridge_merge_timers': PythonExpression(
+                ["'", bridge_merge_timers, "' == 'true'"]),   # FEAT-72 arm D
             'hand_capture_dir': PythonExpression([
                 "'", os.path.expanduser('~/Desktop/Jugglebot/temp/hand_capture'),
                 "' if '", hand_capture, "' == 'true' else ''"]),
@@ -836,6 +932,8 @@ def generate_launch_description():
             # 2026-10-19 14:24 sitting's move timeline had to be REPLAYED from
             # /mocap_data because neither was recorded.
             '/robot_frame',
+            '/plumb_line/gravity_world_xy',   # latched plumb-line gravity vector (FEAT-27)
+            '/bb/aim_learner_status',         # latched Ball Butler aim learner state, republished per Feed (BUG-160)
             '/mocap/status',
             '/orchestrator_state',
             '/control_mode_topic',
@@ -875,6 +973,7 @@ def generate_launch_description():
             '/platform_imu/status',
             '/camera/heartbeat',
             '/camera/record_event',
+            '/camera/auto_record',
             '/camera_diag',
             '/bb/odrive_diag',
             '/bb/axis_estimates',
@@ -1013,13 +1112,21 @@ def generate_launch_description():
         record_arg,
         friction_ff_enable_arg,
         apply_aim_correction_arg,
+        bb_aim_learner_arg,
         pre_release_hold_s_arg,
+        release_acc_step_arg,
         teensy_ip_arg,
         enable_setpoint_output_arg,
+        record_each_attempt_arg,
         auto_arm_arg,
         gc_probe_arg,  # BUG-58 diagnostic
         stall_watchdog_arg,  # BUG-129 diagnostic
-        gc_freeze_arg,      # BUG-58 opt-in cures (default off)
+        stall_watchdog_timeout_arg,
+        setpoint_stall_log_arg,
+        gc_freeze_arg,      # BUG-58 gc_freeze (default ON since 2026-12-01)
+        stream_forwarder_arg,  # I-STREAM-3 / U6b (default off)
+        bridge_gil_switch_interval_ms_arg,  # FEAT-72 arm C (default 0 = off)
+        bridge_merge_timers_arg,  # FEAT-72 arm D (default ON since 2026-12-02)
         cpu_partition_arg,
         hand_capture_arg,  # TEMPORARY (BUG-57 diagnostic capture)
         shm_clean_arg,     # BUG-129 experiment

@@ -214,8 +214,16 @@ The approach part of a CATCH Segment that reaches the Landing and takes the ball
 The fixed horizontal reference height (configured; 830 mm today) at which a Landing is defined and Apex is measured. Not the Platform's height.
 
 **Hop**:
-A one-ball Pattern in which the Hand throws from one Site and catches at the other, so the Cup crosses between Sites once per Throw. The hop entry is a Hop used as the opener of a fed Columns Attempt.
+A one-ball Pattern in which the Hand throws from one Site and catches at the other, so the Cup crosses between Sites once per Throw. A Holding start opens with a Hop.
 _Avoid_: transit (for the whole pattern)
+
+**Empty start**:
+The opening of a fed Attempt whose Cup is empty: Ball Butler's Feed of Ball 1 comes first. Named for the state of the Hand as the Attempt begins.
+_Avoid_: feed entry
+
+**Holding start**:
+The opening of a fed Attempt whose Cup already holds Ball 1: the Hand throws it to the other Site as a Hop while Ball Butler feeds Ball 2. Named for the state of the Hand as the Attempt begins.
+_Avoid_: hop entry
 
 **Oval**:
 The Pattern in which each caught ball is carried back in the Cup to the throw Site inside the Dwell and thrown again; the first Pattern where the Cup translates while loaded. Columns carries nothing.

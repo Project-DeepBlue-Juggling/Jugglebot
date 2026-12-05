@@ -464,7 +464,7 @@ def test_the_nomination_entry_matches_the_flown_compile(pattern, entry):
     assert node._nomination_config(pattern, 0.9, 125.0, 0.27).entry == entry
     # the one flag both the compile (`_install_columns_schedule`) and the
     # config read
-    assert sn._FED_COLUMNS_HOP_ENTRY is True
+    assert sn._FED_COLUMNS_HOLDING_START is True
 
 
 def test_nominate_request_dwell_is_used_and_zero_is_the_pattern_default():
@@ -529,3 +529,216 @@ def test_accept_never_walks_the_aim_figure_and_the_service_does_not_while_busy()
                       lambda *a, **k: walked.append(1)):
         res = _nominate_req(node, 'hop,apex_m=0.9,separation_mm=250')
     assert walked == [] and 'unavailable' in res.message
+
+
+def test_the_nomination_refuses_an_outward_authority_above_fifteen_by_name():
+    """BUG-78 (owner 2026-11-29): a ``catch_outward_authority_mm`` above 15
+    (here as a launch override would bring it, straight into the parameter
+    table, past the set callback) is refused at the goal accept and by
+    ``skills/nominate`` BEFORE any solve, by name; 15 nominates as before.
+    (The executor builds clamp it too: ``test_skill_node.py``.)"""
+    nom.clear_cache()
+    node, _client = _ready_node('outward_cap')
+    cfg = node._nomination_config('hop', 0.9, 250.0, 0.27)
+    for bad in (15.1, 25.0):
+        node._params['catch_outward_authority_mm'] = bad
+        res = node._nominate(cfg)
+        assert not res.ok and res.report is None, bad
+        assert 'CATCH_OUTWARD_AUTHORITY_TOO_LARGE' in res.summary
+        assert 'hop refused' in res.summary
+        acc = sn.SkillNode._nominate_at_accept(node, 'hop', 0.9, 250.0, 0.27)
+        assert acc is not None and acc.success is False
+        assert 'CATCH_OUTWARD_AUTHORITY_TOO_LARGE' in acc.message
+    node._params['catch_outward_authority_mm'] = 15.0
+    assert node._nominate(cfg).ok
+    assert sn.SkillNode._nominate_at_accept(
+        node, 'hop', 0.9, 250.0, 0.27) is None
+
+
+# ── FEAT-74 P6: the held Tilt and the Banking scale in a nomination ──────────
+
+def _hc_configs(node):
+    seen = []
+    real = node._nominate
+
+    def spy(config, **kw):
+        seen.append(config)
+        return real(config, **kw)
+    node._nominate = spy
+    return seen
+
+
+def test_nominate_human_catch_takes_tilt_and_banking_keys_for_that_call_only():
+    """``human_catch,tilt_deg=4,tilt_az_deg=36,banking_scale=0`` rehearses a
+    tilted goal without ``ros2 param set``; a PRESENT 0 is 0 (a level or
+    Banking-off rehearsal), and nothing is written."""
+    assert jr.parse_juggle_request(
+        'human_catch,tilt_deg=4,tilt_az_deg=36,banking_scale=0',
+        extra_keys=jr.NOMINATE_EXTRA_FIELDS)[1] == {
+            'tilt_deg': 4.0, 'tilt_az_deg': 36.0, 'banking_scale': 0.0}
+    node, _ = _node_with_client()
+    seen = _hc_configs(node)
+    resp = _nominate_req(node, 'human_catch,tilt_deg=4,tilt_az_deg=36,'
+                               'banking_scale=0')
+    assert resp.success is True, resp.message
+    c = seen[-1]
+    assert (c.hc_tilt_deg, c.hc_tilt_az_deg, c.hc_banking_scale) == (
+        4.0, 36.0, 0.0)
+    assert 'held Tilt 4.0 deg toward az 36 deg' in resp.message
+    assert node._params['human_catch_tilt_deg'] == 0.0      # nothing written
+    node._params['human_catch_tilt_deg'] = 8.0
+    node._params['human_catch_banking_scale'] = 0.5
+    _nominate_req(node, 'human_catch,tilt_deg=0')
+    c = seen[-1]
+    assert (c.hc_tilt_deg, c.hc_banking_scale) == (0.0, 0.5)
+
+
+def test_goal_acceptance_nominates_with_the_nodes_tilt_and_banking():
+    """I-ADMIT-2: the goal's nomination config carries the parameters, so a
+    tilted goal is planned as its whole chain before motion."""
+    node, _ = _node_with_client()
+    node._params['human_catch_tilt_deg'] = 4.0
+    node._params['human_catch_tilt_az_deg'] = 216.0
+    node._params['human_catch_banking_scale'] = 0.0
+    c = node._nomination_config('human_catch', 0.9, 100.0, 0.27)
+    assert (c.hc_tilt_deg, c.hc_tilt_az_deg, c.hc_banking_scale) == (
+        4.0, 216.0, 0.0)
+    pat = nom.build_pattern(c, 1)
+    assert pat.tilted and pat.banking_scale == 0.0
+
+
+def test_the_tilt_parameters_default_to_today():
+    node, _ = _node_with_client()
+    assert node._params['human_catch_tilt_deg'] == 0.0
+    assert node._params['human_catch_tilt_az_deg'] == 36.0
+    assert node._params['human_catch_banking_scale'] == 1.0
+    assert 'human_catch_banking_ladder' not in node._params
+    pol = node._hc_policy(1)
+    assert pol.tilted is False and pol.banking_scale == 1.0
+    assert pol.banking_ladder is False
+
+
+
+@pytest.mark.parametrize('data', ['columns,tilt_deg=10',
+                                  'columns,banking_scale=0',
+                                  'hop,tilt_az_deg=36,tilt_deg=4'])
+def test_the_human_catch_keys_are_refused_for_other_patterns(data):
+    node, _ = _node_with_client()
+    resp = _nominate_req(node, data)
+    assert resp.success is False
+    assert resp.message.startswith('nominate request refused:')
+    assert 'only for human_catch' in resp.message
+
+
+@pytest.mark.parametrize('data', ['human_catch,tilt_deg=13',
+                                  'human_catch,banking_scale=2'])
+def test_an_out_of_range_override_is_a_clean_compile_refusal(data):
+    node, _ = _node_with_client()
+    resp = _nominate_req(node, data)
+    assert resp.success is False
+    first, *rest = resp.message.split('\n')
+    assert first.startswith('nomination REFUSED: human_catch')
+    assert rest and rest[0].startswith('COMPILE:')
+
+
+# ── FEAT-77: the goal nominates with trajectory_node's release shape ──────────
+
+def _shape_status(value):
+    st = _status()
+    st.release_acc_step = value
+    return st
+
+
+@pytest.mark.parametrize('wire, want', [('', None), ('true', True),
+                                        ('false', False)])
+def test_the_goal_latches_the_release_shape_off_the_status_and_nominates_with_it(
+        tmp_path, wire, want):
+    """One read per goal, inside the start lock; '' (no status field) is the
+    module default, which nominates exactly as before."""
+    from jugglebot.motion import unified_cycle as uc
+    calls = []
+
+    def stub(config, limits=None, *a, **kw):
+        calls.append(config)
+        return SimpleNamespace(ok=True, summary=lambda: 'nomination OK: stub',
+                               lines=lambda: [], solves=3)
+    node, _ = _ready_node('shape_%s' % (wire or 'absent'))
+    node._on_traj_status(_shape_status(wire))
+    with patch.object(sn.nom, 'nominate', stub), \
+         patch.object(sn, '_REPO_ROOT', str(tmp_path)):
+        assert node._start_pattern(_hop_goal(separation_mm=250.0)).success
+    expect = bool(uc.RELEASE_ACC_STEP) if want is None else want
+    assert calls[0].release_acc_step is expect
+    assert node._release_acc_step_goal is expect
+
+
+def test_a_status_change_mid_goal_does_not_move_the_latch():
+    """The nomination and every request of one Attempt agree: the latch holds
+    while a goal runs even when trajectory_node's status moves (its own
+    RELEASE_ACC_STEP refusal then names the switch); between Attempts the
+    live value is read."""
+    node, _ = _node_with_client()
+    node._on_traj_status(_shape_status('false'))
+    node._release_acc_step_goal = node._traj_release_acc_step()
+    node._executor = object()                    # a goal is running
+    node._on_traj_status(_shape_status('true'))
+    assert node._release_acc_step() is False
+    assert node._nomination_config('hop', 0.9, 250.0, 0.27).release_acc_step \
+        is False
+    node._executor = None                        # between Attempts
+    assert node._release_acc_step() is True
+
+
+def test_nominate_between_attempts_rehearses_the_live_continuous_shape():
+    """`skills/nominate` plans with trajectory_node's live shape and says so
+    only off the default; the default reply is unchanged."""
+    node, _ = _node_with_client()
+    node._on_traj_status(_shape_status('true'))
+    step = _nominate_req(node, 'columns,apex_m=1.15,separation_mm=125,dwell_s=0.27')
+    assert 'release_acc_step' not in step.message
+    node._on_traj_status(_shape_status('false'))
+    cont = _nominate_req(node, 'columns,apex_m=1.15,separation_mm=125,dwell_s=0.27')
+    assert step.success is True, step.message
+    assert cont.success is False
+    assert 'continuous release (release_acc_step=false)' in cont.message
+    assert 'HAND_LIMIT_ACC' in cont.message and '4658.11' in cont.message
+
+
+class _Rec:
+    def __init__(self):
+        self.warnings = []
+
+    def warning(self, msg, *a, **kw):
+        self.warnings.append(msg)
+
+    def __getattr__(self, name):
+        return lambda *a, **kw: None
+
+
+def _warn_check(node, where='goal start'):
+    rec = _Rec()
+    node.get_logger = lambda: rec
+    node._warn_if_release_shape_unconfirmed(where)
+    return rec.warnings
+
+
+def test_an_unconfirmed_release_shape_is_warned_once_and_a_fresh_one_is_silent():
+    """FEAT-77 visibility: the module default stands in silently-no-more.
+    Empty field, no status yet and a stale status each warn once naming the
+    assumed value and the reason; a fresh 'true' / 'false' logs nothing."""
+    from jugglebot.motion import unified_cycle as uc
+    assumed = 'release_acc_step=%s' % ('true' if uc.RELEASE_ACC_STEP else 'false')
+    node, _ = _node_with_client()
+    node._traj_status_mono = 0.0                      # never received
+    w = _warn_check(node)
+    assert len(w) == 1 and 'no trajectory/status' in w[0] and assumed in w[0]
+    node._on_traj_status(_shape_status(''))           # fresh, empty field
+    w = _warn_check(node)
+    assert len(w) == 1 and 'field is empty' in w[0] and assumed in w[0]
+    node._on_traj_status(_shape_status('true'))
+    node._traj_status_mono -= sn._TRAJ_STATUS_STALE_S + 2.0   # stale
+    w = _warn_check(node, 'skills/nominate')
+    assert len(w) == 1 and 'old' in w[0] and 'skills/nominate' in w[0]
+    for wire in ('true', 'false'):
+        node._on_traj_status(_shape_status(wire))
+        assert _warn_check(node) == []

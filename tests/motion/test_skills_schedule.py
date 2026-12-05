@@ -10,6 +10,7 @@ Plan: ``plans/archived/two-ball-skill-stack.md`` § 2.4.
 from __future__ import annotations
 
 import dataclasses
+import pickle
 
 import numpy as np
 import pytest
@@ -218,7 +219,7 @@ def _live_builds(sites, pattern):
     return (
         sc.compile_columns(pattern, t0_abs_s=10.0),
         sc.compile_columns(pattern, feed=_feed_for(sites, pattern),
-                           hop_entry=True),
+                           holding_start=True),
         sc.compile_one_ball(sc.OneBallPattern(sites=sites, apex_m=0.95,
                                               dwell_s=0.27, n_throws=10),
                             10.0),
@@ -745,9 +746,9 @@ def test_compile_columns_without_feed_no_skill_carries_receive_tilt(cols):
 
 
 # ---------------------------------------------------------------------------
-# R5 sitting 6 prep (owner decision, 2026-10-05): the HOP ENTRY --
-# `compile_columns(..., hop_entry=True)`. `scratchpad/s6/design.md` Decision 1.
-# The `entry='transit'` selector was retired 2026-10-14; `hop_entry=False` is
+# R5 sitting 6 prep (owner decision, 2026-10-05): the Holding start --
+# `compile_columns(..., holding_start=True)`. `scratchpad/s6/design.md` Decision 1.
+# The `entry='transit'` selector was retired 2026-10-14; `holding_start=False` is
 # just the plain self-toss THROW 0 (the free-`t0_abs_s` / one-ball shape).
 
 def _feed_for(cols, pattern, t_land_offset=500.0):
@@ -760,7 +761,7 @@ def test_compile_columns_entry_hop_requires_feed(cols):
     """A free-``t0_abs_s`` schedule has no real feed ball to park THROW 0
     for."""
     with pytest.raises(ValueError, match='feed'):
-        sc.compile_columns(_pattern(cols), t0_abs_s=10.0, hop_entry=True)
+        sc.compile_columns(_pattern(cols), t0_abs_s=10.0, holding_start=True)
 
 
 def test_compile_columns_hop_throw0_released_at_the_feed_site(cols):
@@ -770,7 +771,7 @@ def test_compile_columns_hop_throw0_released_at_the_feed_site(cols):
     ``t0``."""
     pattern = _pattern(cols, n_throws=3)
     feed = _feed_for(cols, pattern)
-    hop = sc.compile_columns(pattern, feed=feed, hop_entry=True)
+    hop = sc.compile_columns(pattern, feed=feed, holding_start=True)
     throw0 = hop.skills[0]
     assert throw0.kind == sc.THROW
     assert throw0.ball_id == 0
@@ -782,15 +783,15 @@ def test_compile_columns_hop_throw0_released_at_the_feed_site(cols):
 
 
 def test_compile_columns_hop_vs_self_toss_identical_except_throw0(cols):
-    """Hop and plain self-toss (`hop_entry=False`) schedules compiled from the SAME feed are identical
+    """Hop and plain self-toss (`holding_start=False`) schedules compiled from the SAME feed are identical
     except THROW 0's ``site``/``entry_hop`` -- every event time, every other
     skill's site, the folds, the leads, the Stop and the closing REST are
     all untouched (``compile_columns``'s own docstring: "Every other skill
     ... is IDENTICAL")."""
     pattern = _pattern(cols, n_throws=4)
     feed = _feed_for(cols, pattern)
-    hop = sc.compile_columns(pattern, feed=feed, hop_entry=True)
-    transit = sc.compile_columns(pattern, feed=feed, hop_entry=False)
+    hop = sc.compile_columns(pattern, feed=feed, holding_start=True)
+    transit = sc.compile_columns(pattern, feed=feed, holding_start=False)
     assert len(hop.skills) == len(transit.skills)
     throw0_hop, throw0_transit = hop.skills[0], transit.skills[0]
     assert throw0_hop.kind == sc.THROW and throw0_transit.kind == sc.THROW
@@ -819,7 +820,7 @@ def test_compile_columns_hop_catch_after_throw0_lands_at_as_own_site(cols):
     ``i=2`` is ball A's self-toss from the SAME site)."""
     pattern = _pattern(cols, n_throws=4)
     feed = _feed_for(cols, pattern)
-    hop = sc.compile_columns(pattern, feed=feed, hop_entry=True)
+    hop = sc.compile_columns(pattern, feed=feed, holding_start=True)
     ball0_catches = [s for s in hop.skills
                     if s.kind == sc.CATCH and s.ball_id == 0]
     assert ball0_catches
@@ -829,10 +830,10 @@ def test_compile_columns_hop_catch_after_throw0_lands_at_as_own_site(cols):
 
 def test_compile_columns_1ball_fed_phantom_a_hop_throw0_is_entry_hop(cols):
     """``columns_1ball_fed`` (ball A a phantom) hops exactly like a real
-    ball A -- ``phantom_balls`` and ``hop_entry`` are orthogonal knobs."""
+    ball A -- ``phantom_balls`` and ``holding_start`` are orthogonal knobs."""
     pattern = _pattern(cols, n_throws=3, phantom_balls=(0,))
     feed = _feed_for(cols, pattern)
-    hop = sc.compile_columns(pattern, feed=feed, hop_entry=True)
+    hop = sc.compile_columns(pattern, feed=feed, holding_start=True)
     throw0 = hop.skills[0]
     assert throw0.kind == sc.THROW and throw0.ball_id == 0
     assert throw0.entry_hop is True
@@ -2087,7 +2088,7 @@ def test_equal_apexes_compile_todays_schedule_bit_for_bit(n, feed):
     if feed:
         kw = dict(feed=sc.LandingPrior(pos_mm=np.array([62.5, 0.0, 830.0]),
                                        vel_mm_s=np.array([0.0, 0.0, -4000.0]),
-                                       t_land_abs_s=12.3), hop_entry=True)
+                                       t_land_abs_s=12.3), holding_start=True)
     else:
         kw = dict(t0_abs_s=10.0)
     base = sc.compile_columns(_hl_pattern(0.95, None, n=n), **kw)
@@ -2194,8 +2195,8 @@ def _p3b_schedules():
     one = st.columns_sites(150.0)
     return {
         'columns': sc.compile_columns(pat, t0_abs_s=10.0),
-        'columns_hop_entry': sc.compile_columns(pat, feed=_feed_for(cols, pat),
-                                                hop_entry=True),
+        'columns_holding_start': sc.compile_columns(pat, feed=_feed_for(cols, pat),
+                                                holding_start=True),
         'columns_highlow': sc.compile_columns(hl, t0_abs_s=10.0),
         'columns_1ball': sc.compile_columns(dataclasses.replace(
             pat, phantom_balls=(1,)), t0_abs_s=10.0),
@@ -2251,3 +2252,30 @@ def test_assign_leads_reads_the_shared_predicate(monkeypatch, cols):
     schedule = sc.compile_columns(pattern, t0_abs_s=10.0)
     assert all(s.lead_s != sc.HANDOFF_LEAD_S for s in schedule.skills)
     assert all(ns.seed_from is None for ns in sc.nominal_segments(schedule))
+
+
+# ---------------------------------------------------------------------------
+# FEAT-74 P3: the held Tilt on human_catch's opening / RETURN REST.
+
+def test_compile_reload_wait_rest_tilt_none_or_level_is_bit_for_bit(cols):
+    base = sc.compile_reload_wait(cols[0], 1.5, 3.0)
+    for level in (None, (0.0, 0.0)):
+        got = sc.compile_reload_wait(cols[0], 1.5, 3.0, rest_tilt=level)
+        assert pickle.dumps(got.skills) == pickle.dumps(base.skills)
+        assert got.skills[0].rest_tilt is None
+
+
+def test_compile_reload_wait_rest_tilt_ends_the_rest_at_the_tilt(cols):
+    tilt = (0.05, -0.03)
+    got = sc.compile_reload_wait(cols[0], 1.5, 3.0, rest_tilt=tilt)
+    assert got.skills[0].rest_tilt == tilt
+    assert got.skills[0].kind == sc.REST
+
+
+def test_compile_human_catch_fixed_tilt_none_is_the_level_catch():
+    args = ((-50.0, 0.0, 830.0), (0.0, 0.0, -4580.0), 10.6, 10.0, 0.05)
+    a = sc.compile_human_catch(*args)
+    b = sc.compile_human_catch(*args, fixed_tilt=None)
+    c = sc.compile_human_catch(*args, fixed_tilt=(0.0, 0.0))
+    assert (pickle.dumps(a.skills) == pickle.dumps(b.skills)
+            == pickle.dumps(c.skills))

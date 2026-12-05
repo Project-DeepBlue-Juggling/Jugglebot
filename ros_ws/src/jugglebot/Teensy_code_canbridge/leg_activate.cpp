@@ -321,6 +321,10 @@ static void send_return_targets() {
   for (uint8_t i = 0; i < NUM_LEGS; ++i) {
     const uint8_t bit = (uint8_t)(1u << i);
     if (!(s_ret_unsent & bit)) continue;
+    // I-FW-23 (FEAT-76): the return descends under the Stow current limit, sent
+    // once per Leg ahead of its Stow target (a retried target does not resend it);
+    // stow_descent_step restores the flight limit at every end but BUS_DOWN.
+    if (!(stow_limit_mask() & bit)) (void)stow_limit_lower_tx(i);
     if (can_jugglebot_send(ODrive::encode_leg_setpoint(i, STOW_OFF_POSE_REV, 0.0f, 0.0f)))
       s_ret_unsent = (uint8_t)(s_ret_unsent & (uint8_t)~bit);
   }
@@ -790,6 +794,12 @@ void activate_step() {
       // the Leg's CL-command time for the Stow predicate and leg_dropped_out.
       ok = (odrive_set_state_tx(i, ODriveState::CLOSED_LOOP, TxCls::OTHER, Who::LADDER)
                 == DeResult::SENT) && ok;
+      // I-FW-23 (FEAT-76): every rise starts at the flight current limit, whatever
+      // the lowered bit says. It closes the two ways a Leg could leave a Stow
+      // descent still at STOW_LEG_CURR_LIMIT_A: a bus loss mid-descent (no restore
+      // frame can go out) and a bridge reboot mid-descent (the bit is lost). The
+      // Leg is at Stow here, so the order after CLOSED_LOOP costs nothing.
+      if (i < NUM_LEGS) ok = stow_limit_flight_tx(i) && ok;
       if (!ok) { abort_ladder(now, JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_ABORTED); return; }
       axes[i].controller_mode = (uint8_t)ODriveControlMode::POSITION;   // commanded-mode record
       axes[i].input_mode      = (uint8_t)ODriveInputMode::TRAP_TRAJ;    // (axis_state.h)

@@ -49,7 +49,9 @@ import math
 import os
 import re
 import struct
+import queue
 import threading
+from types import SimpleNamespace
 import time
 from collections import deque, namedtuple
 
@@ -129,13 +131,15 @@ from teensy_link import rpc_args
 from teensy_link.rpc import HandMoveToUnavailable, RpcTimeout
 from teensy_link.fault_logic import LinkLossLatch
 from jugglebot import stream_tuning as _tuning
+from jugglebot import timer_merge as _timer_merge
 from teensy_link.gap_monitor import (
-    EMPTY_STATS, HAND_C1_COVER_MS, SCHED_COVER_LEG_MS, SCHED_COVER_MS,
-    DownlinkLossTracker, EpisodeLatch, GapTracker)
+    EMPTY_STATS, GapStats, HAND_C1_COVER_MS, SCHED_COVER_LEG_MS, SCHED_COVER_MS,
+    DownlinkLossTracker, EpisodeLatch, GapTracker, StallRing)
 from teensy_link.hand_feedback_watch import HandFeedbackWatch
 from jugglebot import platform_imu_gate as _imu_gate
 from jugglebot.reference_loss import ReferenceLossWatch
 from jugglebot.state_machine import leg_idle_blockers
+from jugglebot.leg_reference import shutdown_standing_text
 from teensy_link.platform_imu import (PlatformImuService, UploadConfig as _ImuUploadConfig,
                                       format_upload_end as _imu_format_upload_end,
                                       read_gap_check as _imu_read_gap_check,
@@ -161,6 +165,7 @@ from jugglebot.can import catching_cone
 from jugglebot.can.ball_butler_status import BallButlerStatus
 from jugglebot.can import odrive
 from jugglebot.can import wave_camera
+from jugglebot.can import camera_auto_record
 from jugglebot.can.motor_state import MotorStateTracker
 from jugglebot import mocap_status as mocap_st
 import jugglebot.hardware_config as hw
@@ -870,6 +875,7 @@ _RX_AGE_NONE = -2 ** 31
 _SCHED_HIST_LEN = 11            # 10 heartbeat windows (~1 s) + the baseline
 _SCHED_DISARM_EDGE_S = 0.5      # a STOP this soon after the 1->0 fall is "at" it
 _SP_DROP_WINDOW_S = 1.0         # a :5557 drain drop this recent is named by the STOP WARN (= the gap window)
+_STALL_LOG_LINES_PER_TICK = 16   # stall-ring INFO lines per 10 Hz tick; the rest is counted in one line
 # FEAT-41 (FW 40 / PROTOCOL_VERSION 12): the firmware's downlink ledger. Until
 # FW 39 the stream socket held ONE packet, so a host heartbeat landing in the
 # same 1 ms firmware tick as a setpoint overwrote it (about 1.5 % of setpoints,
@@ -1337,6 +1343,47 @@ def _enum_name(enum_cls, value: int) -> str:
         return f"v{value}"
 
 
+class _ForwardedPump(SetpointPump):
+    """Node-side mirror of the stream forwarder's pump (``stream_forwarder:=true``).
+
+    The pump that builds frames runs in the forwarder process. This object keeps the
+    attributes the node's readers use (``frames_built``, ``_prev_pos``,
+    ``hand_ff_gain``, ``torque_ff_ramp_scale()`` ...), refreshed from the forwarder's
+    10 Hz stats, and turns each mutator the node calls into the matching edge message
+    (``pump_reset`` / ``torque_ramp`` / ``hand_ff``). It never builds a frame.
+    """
+
+    _notify = None        # set by the node: callable(t, **fields) -> bool (False = not delivered)
+    _reset_gen = 0        # node-side reset generation, sent with pump_reset, echoed in stats
+
+    def _tell(self, t, **fields):
+        n = self._notify
+        if n is not None:
+            return n(t, **fields)
+        return None
+
+    def reset(self):
+        super().reset()
+        if self._notify is None:
+            return                  # construction / flag-on spawn not done: no forwarder to tell
+        # A stats message the forwarder built BEFORE it processed this reset still carries
+        # the old _prev_pos / last_u0; the node ignores stats older than this generation.
+        self._reset_gen += 1
+        if self._tell('pump_reset', gen=self._reset_gen) is False:
+            self._reset_gen -= 1    # never delivered: the forwarder's own state stands
+
+    def restart_torque_ramp(self):
+        super().restart_torque_ramp()
+        self._tell('torque_ramp')
+
+    def set_hand_ff_gain(self, k):
+        super().set_hand_ff_gain(k)
+        self._tell('hand_ff', k=float(self.hand_ff_gain))
+
+    def build(self, cmd, t_origin_us):
+        raise RuntimeError('frames are built in the stream forwarder process')
+
+
 class _SetpointCommandSource:
     """SUB-only connection to the setpoint command PUB (trajectory_node) (tcp://127.0.0.1:5557).
 
@@ -1392,6 +1439,11 @@ class _SetpointCommandSource:
 
     def recv_latest(self) -> dict | None:
         """Drain the SUB and return the latest setpoint command dict, or None.
+
+        TWIN: ``teensy_link.stream_forwarder.drain_newest`` is the same newest-only
+        drain for the forwarder process (``stream_forwarder:=true``). The two are kept
+        independent on purpose (the A/B needs both paths selectable);
+        ``tests/ros/test_teensy_bridge_node_stream_forwarder.py`` asserts they agree.
 
         Newest-only by design: under the stamped-knot protocol (FW 22) each frame
         carries three knots (u0, u1, u2) of the same plan and the firmware itself
@@ -1522,6 +1574,10 @@ class TeensyBridgeNode(Node):
             When injected, the node does NOT take ownership — it will not stop
             the client on shutdown (the test fixture owns its lifecycle).
     """
+
+    # stream_forwarder:=true: an undelivered disable / link(False) to a LIVE forwarder is
+    # retried every 10 Hz tick; past this it is killed (a dead forwarder is the safe state).
+    _FWD_UNREACH_KILL_S = 0.5
 
     def __init__(self, client: TeensyLinkClient | None = None,
                  setpoint_source=None, boot_state_read: bool = True,
@@ -1887,6 +1943,12 @@ class TeensyBridgeNode(Node):
         self._loop_gap = GapTracker(window_s=1.0, idle_s=5.0)
         self._fwd_gap_latch = EpisodeLatch(SCHED_COVER_MS)
         self._gap_snap = (EMPTY_STATS, EMPTY_STATS)   # (forward, loop)
+        # 2026-11-29: loop stalls over setpoint_stall_log_ms are recorded with their
+        # own wall-clock end time by the setpoint thread (no logging there) and
+        # logged by the 10 Hz timer (_drain_stall_ring). Observability only.
+        self.declare_parameter('setpoint_stall_log_ms', 20.0)
+        self._stall_ring = StallRing(
+            threshold_s=float(self.get_parameter('setpoint_stall_log_ms').value) * 1e-3)
         # 2026-11-13 debrief: frames the :5557 drain discarded (newest-only
         # forward). Written ONLY by the setpoint thread (_note_setpoint_drops),
         # read by the 10 Hz timer: the total is an int and the last drop is one
@@ -2149,6 +2211,13 @@ class TeensyBridgeNode(Node):
         self._hand_fb_watch = HandFeedbackWatch()
         self._hfw_last_frames = None
         self._hand_capture_start(self.get_parameter('hand_capture_dir').value)
+        # FEAT-72 arm D (BUG-58), node default OFF, launch default ON since 2026-12-02: true -> the static default-group
+        # timers (every _default_group_timer call below) are merged per period
+        # into one executor timer each, built once after the last of them
+        # (jugglebot.timer_merge). Off: _default_group_timer is create_timer.
+        self.declare_parameter('bridge_merge_timers', False)
+        self._timer_merge = (_timer_merge.TimerMerge()
+                             if bool(self.get_parameter('bridge_merge_timers').value) else None)
         # BUG-58: opt-in GC pause probe (default off: nothing installed).
         self._gc_probe = None
         self.declare_parameter('gc_probe', False)
@@ -2156,7 +2225,7 @@ class TeensyBridgeNode(Node):
             from jugglebot import gc_probe as _gcp
             self._gc_probe = _gcp.GcProbe()
             self._gc_probe.install()
-            self.create_timer(1.0, self._gc_probe_tick)   # 1 Hz, not the 500 Hz path
+            self._default_group_timer(1.0, self._gc_probe_tick)   # 1 Hz, not the 500 Hz path
         # BUG-129: stall watchdog (default off here; the launch turns it on). When
         # the whole process, or the setpoint loop alone, stops for longer than
         # stall_watchdog_timeout_s, a GIL-free faulthandler timer writes every
@@ -2164,6 +2233,32 @@ class TeensyBridgeNode(Node):
         # under temp/logs/. Its own 20 Hz thread re-arms it: nothing on the
         # setpoint path. Started in _stall_watchdog_start below.
         self._stall_wd = None
+        # U6b (I-STREAM-3): forward the :5557 stream from the stream_forwarder
+        # PROCESS instead of the in-process setpoint thread. Default OFF: with it
+        # off nothing below is constructed and the node is byte-for-byte as before.
+        self.declare_parameter('stream_forwarder', False)
+        self.declare_parameter('stream_forwarder_sub_addr', 'tcp://127.0.0.1:5557')
+        self._stream_fwd_on = bool(self.get_parameter('stream_forwarder').value)
+        self._fwd = None                      # ForwarderProcess (flag on only)
+        # Guards _fwd_stats/_fwd_win/_fwd_hist/_fwd_lat and the seen counters (written by
+        # the 10 Hz timer AND service threads, read by the snapshot). Short sections, never
+        # held across a call that can block (the control socket is non-blocking). Re-entrant:
+        # _fwd_poll holds it across _fwd_apply_stats.
+        self._fwd_lock = threading.RLock()
+        self._fwd_edge_lock = threading.RLock()   # edge sends vs the 10 Hz safety-edge retry
+        self._fwd_unreach_since = None        # first failed safety-edge send not yet delivered
+        self._fwd_last_fwd_mono = None        # the forwarder's last forward (STOP verdict open gap)
+        self._fwd_dead_logged = False
+        self._fwd_enabled_sent = False
+        self._fwd_link_sent = None
+        self._fwd_base = {'built': 0, 'rejected': 0, 'without_ff': 0}
+        self._fwd_seen_forwarded = 0
+        self._fwd_seen_dropped = 0
+        self._fwd_base_drops = 0
+        self._fwd_win = deque()               # (mono, loop_max_ms, fwd_max_ms, loop_n, fwd_n)
+        self._fwd_hist = {}                   # cumulative loop-gap > edge counts
+        self._fwd_stats = None                # newest stats dict
+        self._fwd_lat = None                  # newest latency summary seen
         self.declare_parameter('stall_watchdog', False)
         self.declare_parameter('stall_watchdog_timeout_s', 0.15)
         self.declare_parameter('stall_watchdog_dir', '')   # '' = <repo>/temp/logs
@@ -2535,7 +2630,7 @@ class TeensyBridgeNode(Node):
         self._hand_fan_cbgroup = ReentrantCallbackGroup()
         self.create_service(SetHandFan, 'hand_fan/set', self._svc_hand_fan_set,
                             callback_group=self._hand_fan_cbgroup)
-        self.create_timer(self._HAND_FAN_PUBLISH_PERIOD_S, self._hand_fan_status_tick)
+        self._default_group_timer(self._HAND_FAN_PUBLISH_PERIOD_S, self._hand_fan_status_tick)
         self.create_service(Trigger, 'camera/record_start', self._svc_wave_record_start,
                             callback_group=self._wave_cbgroup)
         self.create_service(Trigger, 'camera/record_stop', self._svc_wave_record_stop,
@@ -2544,6 +2639,7 @@ class TeensyBridgeNode(Node):
                             callback_group=self._wave_cbgroup)
         self.create_timer(1.0 / proto.WAVE_INTENT_RATE_HZ, self._wave_intent_tick,
                           callback_group=self._wave_cbgroup)
+        self._setup_camera_auto_record()
 
         # F4/Q2 — mocap_node's QTM view, the DATA-path half of bb/calibrate's
         # preconditions (see the module note above). Read-only: it feeds
@@ -2574,29 +2670,32 @@ class TeensyBridgeNode(Node):
             callback_group=self._bb_throw_cbgroup)
 
         # ── Timers (publish on the executor thread) ────────────
-        self.create_timer(0.01, self._publish_robot_state)     # 100 Hz (telem rate)
-        self.create_timer(0.01, self._publish_hand_telemetry)  # 100 Hz
-        self.create_timer(0.1, self._publish_link_status)      # 10 Hz (heartbeat rate)
-        self.create_timer(0.1, self._publish_bb_heartbeat)     # 10 Hz BB (matches CAN1 rate)
-        self.create_timer(0.01, self._drain_cone_catch_events) # 100 Hz cone events (cheap when idle)
-        self.create_timer(0.1, self._publish_cone_heartbeat)   # 10 Hz cone (matches the cone heartbeat)
-        self.create_timer(0.01, self._drain_wave_record_events)  # 100 Hz camera events (cheap when idle)
-        self.create_timer(0.1, self._publish_wave_heartbeat)   # 10 Hz camera (matches WAVE_HEARTBEAT)
-        self.create_timer(1.0, self._publish_wave_diag)        # 1 Hz camera_diag (WAVE_INFO pages)
-        self.create_timer(0.01, self._publish_bb_axis_estimates)  # 100 Hz drain (BB pitch/hand est.)
-        self.create_timer(0.01, self._publish_leg_cmd_executed)   # 100 Hz drain (Teensy post-clamp leg cmd)
+        self._default_group_timer(0.01, self._publish_robot_state)     # 100 Hz (telem rate)
+        self._default_group_timer(0.01, self._publish_hand_telemetry)  # 100 Hz
+        self._default_group_timer(0.1, self._publish_link_status)      # 10 Hz (heartbeat rate)
+        self._default_group_timer(0.1, self._publish_bb_heartbeat)     # 10 Hz BB (matches CAN1 rate)
+        self._default_group_timer(0.01, self._drain_cone_catch_events) # 100 Hz cone events (cheap when idle)
+        self._default_group_timer(0.1, self._publish_cone_heartbeat)   # 10 Hz cone (matches the cone heartbeat)
+        self._default_group_timer(0.01, self._drain_wave_record_events)  # 100 Hz camera events (cheap when idle)
+        self._default_group_timer(0.1, self._publish_wave_heartbeat)   # 10 Hz camera (matches WAVE_HEARTBEAT)
+        self._default_group_timer(1.0, self._publish_wave_diag)        # 1 Hz camera_diag (WAVE_INFO pages)
+        self._default_group_timer(0.01, self._publish_bb_axis_estimates)  # 100 Hz drain (BB pitch/hand est.)
+        self._default_group_timer(0.01, self._publish_leg_cmd_executed)   # 100 Hz drain (Teensy post-clamp leg cmd)
         # 1 Hz is ample for a ~30 s (worst case 500 ms) anchor cadence, and keeps
         # a queue that is empty 99 % of the time off the 100 Hz timer group.
-        self.create_timer(1.0, self._publish_clock_diag)          # 1 Hz drain (per-anchor clock diag)
+        self._default_group_timer(1.0, self._publish_clock_diag)          # 1 Hz drain (per-anchor clock diag)
         # Matches the frame's own 1 Hz emit cadence: at most one sample is ever
         # waiting, so the queue exists for thread hand-off, not for buffering.
-        self.create_timer(1.0, self._publish_cache_diag)          # 1 Hz drain (encoder-cache census)
+        self._default_group_timer(1.0, self._publish_cache_diag)          # 1 Hz drain (encoder-cache census)
         # Matches the frame's own 1 Hz emit cadence, as with /cache_diag above.
-        self.create_timer(1.0, self._publish_ring_diag)           # 1 Hz drain (RX-ring occupancy census)
-        self.create_timer(0.5, self._publish_bb_odrive)        # 2 Hz BB ODrive diag (CAN1 ~1 Hz src)
-        self.create_timer(1.0, self._publish_profile)          # 1 Hz (profile rate)
-        self.create_timer(1.0, self._publish_udp_diag)         # 1 Hz per-type UDP census
-        self.create_timer(1.0, self._health_check)             # 1 Hz link watchdog
+        self._default_group_timer(1.0, self._publish_ring_diag)           # 1 Hz drain (RX-ring occupancy census)
+        self._default_group_timer(0.5, self._publish_bb_odrive)        # 2 Hz BB ODrive diag (CAN1 ~1 Hz src)
+        self._default_group_timer(1.0, self._publish_profile)          # 1 Hz (profile rate)
+        self._default_group_timer(1.0, self._publish_udp_diag)         # 1 Hz per-type UDP census
+        self._default_group_timer(1.0, self._health_check)             # 1 Hz link watchdog
+        # FEAT-72 arm D: switch on, create the merged timers here, before the
+        # blocking-RPC timers below (no-op with the switch off).
+        self._build_merged_timers()
         self.create_timer(1.0, self._version_check_poll,
                           callback_group=self._blocking_rpc_cbgroup)  # 1 Hz firmware-version handshake (no-op once resolved)
         self.create_timer(1.0, self._bb_version_check_poll,
@@ -2622,7 +2721,7 @@ class TeensyBridgeNode(Node):
         # knot spacing.
         _ff_ramp_frames = int(math.ceil(
             float(hw.DYNAMICS_TORQUE_FF_RAMP_S) / float(hw.JB_TRAJ_KNOT_DT_S)))
-        self._sp_pump = SetpointPump(
+        _sp_pump_kw = dict(
             mm_to_rev=hw.GEOM_MM_TO_REV,
             num_legs=p.NUM_LEGS, max_step_rev=hw.JB_OP_MAX_POSITION_STEP_REV,
             # Hand step gate: the ONE derivation chain (hand_vel_limit_rps ×
@@ -2642,6 +2741,12 @@ class TeensyBridgeNode(Node):
             # Hand torque-FF (C2FF, U3a) — see the hand_torque_ff_gain param
             # block above.
             hand_ff_gain=_initial_hand_ff_gain)
+        self._sp_pump_kw = _sp_pump_kw
+        # Flag ON: the pump that BUILDS frames lives in the forwarder process; this
+        # node-side object mirrors it (same validation, same attributes the readers
+        # use) and turns every mutator call into the matching edge message.
+        self._sp_pump = (_ForwardedPump if self._stream_fwd_on
+                         else SetpointPump)(**_sp_pump_kw)
         if hw.DYNAMICS_TORQUE_FF_ENABLED:
             self.get_logger().warn(
                 'LEG TORQUE FEEDFORWARD IS ENABLED '
@@ -2907,7 +3012,7 @@ class TeensyBridgeNode(Node):
         # banner — the launch says whether the INSTALLED copy is stale, this
         # says which file this process actually got.
         self.get_logger().debug("config identity — " + hardware_config_identity())
-        # BUG-58 gc_freeze (opt-in, default OFF): init is complete; the
+        # BUG-58 gc_freeze (node default OFF, launch default ON since 2026-12-01): init is complete; the
         # forwarder thread starts at arm, after this.
         self.declare_parameter('gc_freeze', False)
         if bool(self.get_parameter('gc_freeze').value):
@@ -2915,8 +3020,78 @@ class TeensyBridgeNode(Node):
             self.get_logger().info(
                 'BUG-58 gc_freeze ON: teensy_bridge_node froze %d objects, '
                 'gc thresholds %r' % (n, th))
+        # FEAT-72 arm C (BUG-58): the GIL switch interval, applied by main() just
+        # before the executor spins (_apply_gil_switch_interval). 0 (default) = the
+        # Python default stays, nothing is called or logged, and /link_status
+        # carries no gil_switch_interval_ms key.
+        self.declare_parameter('bridge_gil_switch_interval_ms', 0.0)
+        self._gil_switch_ms = None            # interval in force once a non-zero value was asked
+        # U6b: spawned from this (the long-lived main) thread: PR_SET_PDEATHSIG is per
+        # spawning thread. Raises when the flag is on and the forwarder cannot start.
+        if self._stream_fwd_on:
+            self._fwd_start_initial()
         # BUG-129: last statement of __init__, after everything the heartbeat reads exists.
         self._stall_watchdog_start()
+
+    def _default_group_timer(self, period_s, callback):
+        """A static timer in the node's default callback group (FEAT-72 arm D).
+
+        Switch off (``bridge_merge_timers`` false, the node default; the launch default is true since 2026-12-02): exactly
+        ``self.create_timer(period_s, callback)``, today's call. Switch on: the
+        callback is registered with the :class:`~jugglebot.timer_merge.TimerMerge`
+        and created by :meth:`_build_merged_timers`. Only for timers created once in
+        ``__init__`` whose handle nobody keeps: nothing may cancel, reset or destroy
+        a merged timer, because it no longer exists on its own.
+        """
+        if self._timer_merge is None:
+            return self.create_timer(period_s, callback)
+        self._timer_merge.add(period_s, callback)
+        return None
+
+    def _build_merged_timers(self) -> None:
+        """FEAT-72 arm D: create one timer per period for the registered callbacks, once.
+
+        No-op with the switch off. On: one INFO line naming the counts, so a launch
+        log proves which arm flew.
+        """
+        if self._timer_merge is None:
+            return
+        merged, dispatchers, plain = self._timer_merge.build(self.create_timer)
+        self.get_logger().info(
+            'FEAT-72 bridge_merge_timers ON: %d default-group timers merged into %d '
+            'dispatchers (periods %s s); %d left as plain timers'
+            % (merged, dispatchers,
+               ', '.join('%g' % p for p, cbs in self._timer_merge.plan() if len(cbs) > 1),
+               plain))
+
+    def _apply_gil_switch_interval(self, setter=None, getter=None) -> None:
+        """FEAT-72 arm C: set ``sys.setswitchinterval`` from ``bridge_gil_switch_interval_ms``.
+
+        Called ONCE by :func:`main` before the executor spins. The interval is
+        process-global and takes effect at once for every thread (the RX and
+        watchdog threads already run; the setpoint thread starts at arm). 0 = do
+        nothing, no log line. In ``[0.5, 5]`` ms: applied, one INFO line. Anything
+        else: one ERROR line and the Python default stays. With a non-zero value
+        /link_status carries ``gil_switch_interval_ms`` (the interval in force), so
+        a bag names the arm. A shorter interval only bounds how long a thread that
+        WANTS the GIL waits before the holder is asked to drop it; it changes no
+        guard, cover, timer rate or callback group.
+        """
+        ms = self.get_parameter('bridge_gil_switch_interval_ms').value
+        outcome, in_force_ms, text = _tuning.apply_switch_interval(ms, setter, getter)
+        if outcome == _tuning.SWITCH_DEFAULT:
+            return
+        self._gil_switch_ms = in_force_ms
+        if outcome == _tuning.SWITCH_APPLIED:
+            self.get_logger().info(
+                'FEAT-72 bridge_gil_switch_interval_ms ON: GIL switch interval %s '
+                '(in force %.3f ms; Python default 5 ms)' % (text, in_force_ms))
+        else:
+            self.get_logger().error(
+                'FEAT-72 bridge_gil_switch_interval_ms REJECTED (%s): the GIL switch '
+                'interval stays %.3f ms; accepted range %.1f..%.1f ms, 0 = off'
+                % (text, in_force_ms, _tuning.SWITCH_INTERVAL_MIN_MS,
+                   _tuning.SWITCH_INTERVAL_MAX_MS))
 
     # ═══════════════════════════════════════════════════════════
     # RX-thread frame callbacks — keep these short (stash + return)
@@ -3152,10 +3327,10 @@ class TeensyBridgeNode(Node):
 
     def _setup_platform_imu(self):
         import json as _json  # noqa: F401  (used by the upload service)
-        # Default ON at every node start by the owner's ask (the GUI toggle is NOT persisted): a restart
-        # re-enables the post-Attempt upload and with it the gate's refusal of motion-starting commands
-        # while an upload runs. Documented in ros_ws/docs/platform_imu_protocol.md section 6.
-        self.declare_parameter('imu_upload_after_attempt', True)
+        # Default OFF at every node start (owner, 2026-12-01; it was ON until then). The GUI toggle is NOT
+        # persisted: a restart turns the post-Attempt upload off again, and with it the gate's refusal of
+        # motion-starting commands while an upload runs. Documented in ros_ws/docs/platform_imu_protocol.md section 6.
+        self.declare_parameter('imu_upload_after_attempt', False)
         # A Fault / Soft E-stop freezes the ring at once but starts the READ stream this many seconds later
         # (and, while Armed, up to fault_hold_max_s) so it never competes with the deactivate response.
         # Clamped to 0..60 s so the gate's 180 s busy ceiling still covers delay + a typical 20-50 s upload.
@@ -4972,6 +5147,8 @@ class TeensyBridgeNode(Node):
             seen = age_us is not None
             stale = seen and age_us > self._heartbeat_timeout_s * 1e6
             self._link_latch.update(stale=bool(stale), seen=bool(seen))
+            if self._link_latch.link_lost:
+                self._fwd_link(False)    # never command a dead link: tell the forwarder at once
 
             if self._link_latch.link_lost and not self._last_link_lost:
                 self.get_logger().error(
@@ -4997,6 +5174,7 @@ class TeensyBridgeNode(Node):
                 # two-layer design). SAFE — it only forgets the prior frame, never
                 # relaxes a bound.
                 self._sp_pump.reset()
+                self._fwd_link(True)     # AFTER the reset, as process_setpoint sees it today
                 # Cold-start refresh: on a confirmed UDP-link reconnect, re-read the Platform
                 # Teensy's cold-start state (it is the authoritative store; a
                 # reconnect only triggers a re-read, never INFERS reference state).
@@ -5585,8 +5763,12 @@ class TeensyBridgeNode(Node):
             # _prev_pos from a prior session/pose). Same rationale as the reconnect
             # reset; the firmware MAX_DEVIATION gate is the complementary layer.
             self._sp_pump.reset()
+        if not active:
+            self._fwd_set_enabled(False)   # flag off: no-op. Before the wire flag drops, like the thread join today.
         self._mpc_active = bool(active)
         self._client.set_heartbeat_flags(_FLAG_MPC_ACTIVE if active else 0)
+        if active:
+            self._fwd_set_enabled(True)    # after the flag is staged, like the thread start today
         # Enable is the safety-relevant transition (warning); disable is benign.
         # Two DISTINCT call sites, not one line behind a severity-switching bound
         # method: Foxy's rcutils logger caches severity per source line and raises
@@ -5613,6 +5795,25 @@ class TeensyBridgeNode(Node):
         leg path since (see the ``_SetpointCommandSource`` docstring above,
         and the launch file — motor_guard stopped launching 2026-08-01).
         """
+        if self._fwd is not None:
+            # U6b: the forwarder process owns :5557 and the forwarding loop. The arm
+            # pre-check's source (if the node opened it) was only the precondition read.
+            if (setpoint_source is not None
+                    and setpoint_source is not self._injected_setpoint_source):
+                try:
+                    setpoint_source.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            self._sp_source = None
+            self._set_mpc_active(True)
+            self._fwd_gap.reset()
+            self._loop_gap.reset()
+            self._stall_ring.reset()
+            self._fwd_gap_latch = EpisodeLatch(SCHED_COVER_MS)
+            with self._fwd_lock:
+                self._fwd_win.clear()
+                self._fwd_last_fwd_mono = None     # a new arm's open forward gap starts at 0
+            return
         if setpoint_source is not None:
             self._sp_source = setpoint_source
         else:
@@ -5626,6 +5827,7 @@ class TeensyBridgeNode(Node):
         # starved-bridge gap (false WARNs, 2026-11-02 S1/S2 debrief).
         self._fwd_gap.reset()
         self._loop_gap.reset()
+        self._stall_ring.reset()
         self._fwd_gap_latch = EpisodeLatch(SCHED_COVER_MS)
         self._sp_stop.clear()
         self._sp_thread = threading.Thread(
@@ -5758,6 +5960,8 @@ class TeensyBridgeNode(Node):
             self._set_mpc_active(False)
         except Exception:  # noqa: BLE001
             self._mpc_active = False
+            self._fwd_set_enabled(False)
+        self._fwd_confirm_disabled()
         if self._sp_source is not None:
             # Ownership: an injected setpoint source belongs to the test fixture
             # (same convention as the injected client — see the __init__ docstring
@@ -5769,6 +5973,413 @@ class TeensyBridgeNode(Node):
                 except Exception:  # noqa: BLE001
                     pass
             self._sp_source = None
+
+    # ═══════════════════════════════════════════════════════════
+    # Stream forwarder process (U6b, I-STREAM-3) — flag `stream_forwarder`, default OFF
+    # ═══════════════════════════════════════════════════════════
+    # With the flag ON the :5557 -> can-bridge forwarding runs in
+    # teensy_link/stream_forwarder.py (a child process, no rclpy, no GIL shared with this
+    # executor). Every place this node mutates forwarding state is an edge message:
+    #   _set_mpc_active 0->1 / 1->0 (+ the two direct `_mpc_active = False` fallbacks)
+    #       -> _fwd_set_enabled -> enable / disable
+    #   _link_latch.command_allowed() change (_health_check) -> _fwd_link -> link
+    #   self._sp_pump.reset()            (reconnect, 0->1 edge)  -> pump_reset
+    #   self._sp_pump.restart_torque_ramp() (/recover, /recover_lane) -> torque_ramp
+    #   self._sp_pump.set_hand_ff_gain() (param callback)        -> hand_ff
+    # The three pump calls reach the forwarder through _ForwardedPump, so no call site
+    # changed. With the flag OFF every _fwd_* method below is a no-op.
+
+    @staticmethod
+    def _plain(v):
+        """msgpack-safe copy of a pump kwarg (sequences -> list of floats)."""
+        if isinstance(v, (bool, int, float, str)):
+            return v
+        return [float(x) for x in v]
+
+    def _fwd_stall_file(self) -> str:
+        if not bool(self.get_parameter('stall_watchdog').value):
+            return ''
+        out_dir = str(self.get_parameter('stall_watchdog_dir').value or '')
+        if not out_dir:
+            import teensy_link as _tl
+            out_dir = os.path.join(os.path.dirname(os.path.dirname(
+                os.path.abspath(_tl.__file__))), 'temp', 'logs')
+        os.makedirs(out_dir, exist_ok=True)
+        return os.path.join(out_dir, 'stream_forwarder_stall.txt')
+
+    def _fwd_spawn(self, pdeathsig: bool = True) -> None:
+        """Spawn + configure the forwarder. Raises on failure.
+
+        ``pdeathsig=False`` on the respawn-at-arm path: PR_SET_PDEATHSIG follows the
+        spawning THREAD, and that path runs on an executor thread that may exit (the
+        child would be killed with it). Control-socket EOF and the child's parent-pid
+        check still end it when the node dies."""
+        from teensy_link.stream_forwarder import ForwarderProcess
+        peer = getattr(self._client, '_peer_stream', None) or (p.TEENSY_IP, p.PORT_STREAM)
+        fp = ForwarderProcess(
+            sub_addr=str(self.get_parameter('stream_forwarder_sub_addr').value),
+            teensy_addr=(str(peer[0]), int(peer[1])),
+            stall_file=self._fwd_stall_file(),
+            extra_args=['--stall-report-ms', '%g' % (self._stall_ring.threshold_s * 1e3)],
+            pdeathsig=bool(pdeathsig))
+        self._fwd = fp
+        self._sp_pump._notify = self._fwd_send
+        self._sp_pump._reset_gen = 0          # the new child counts from 0 too
+        with self._fwd_lock:
+            self._fwd_dead_logged = False
+            self._fwd_enabled_sent = False
+            self._fwd_link_sent = None
+            self._fwd_stats = None
+            self._fwd_seen_forwarded = 0
+            self._fwd_seen_dropped = 0
+            self._fwd_unreach_since = None
+            self._fwd_last_fwd_mono = None
+            self._fwd_win.clear()
+        cfg = {k: self._plain(v) for k, v in self._sp_pump_kw.items()}
+        cfg['hand_ff_gain'] = float(self._sp_pump.hand_ff_gain)   # the live value, not the boot one
+        fp.send('config', pump=cfg)
+        self._fwd_link(bool(self._link_latch.command_allowed()))
+
+    def _fwd_start_initial(self, pdeathsig: bool = True) -> None:
+        """Startup: spawn, and prove it is up (first stats) or refuse to start."""
+        try:
+            self._fwd_spawn(pdeathsig=pdeathsig)
+            fp = self._fwd
+            deadline = time.monotonic() + 15.0
+            while time.monotonic() < deadline:
+                got = fp.drain_stats()
+                if got:
+                    self._fwd_apply_stats(got[-1], time.monotonic())
+                    break
+                if fp.eof or not fp.alive():
+                    raise RuntimeError('the forwarder exited during startup')
+                time.sleep(0.02)
+            else:
+                raise RuntimeError('the forwarder sent no stats within 15 s')
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().error(
+                'stream_forwarder:=true but the stream forwarder could NOT be started: %r. '
+                'REFUSING TO START: there is no silent fallback to the in-process path '
+                '(an A/B arm that silently ran the other path is worse than no run).' % (e,))
+            try:
+                if self._fwd is not None:
+                    self._fwd.kill()
+            except Exception:  # noqa: BLE001
+                pass
+            self._fwd = None
+            raise RuntimeError('stream_forwarder:=true but the forwarder could not be started: %r' % (e,))
+        self._fwd_log_started()
+
+    def _fwd_log_started(self) -> None:
+        sched = str((self._fwd_stats or {}).get('sched', '?'))
+        if not sched.startswith('FIFO'):
+            self.get_logger().warning(
+                'stream forwarder is NOT running SCHED_FIFO (scheduling class %s, pid %d): '
+                'the forwarding loop can be pre-empted like any normal process; a stall '
+                'here is not the GIL, check the box load and the rt priority grant'
+                % (sched, self._fwd.pid))
+        self.get_logger().info('stream forwarder started (pid %d, %s): :5557 forwarding runs '
+                               'in that process, not in this node' % (self._fwd.pid, sched))
+
+    def _fwd_send(self, t: str, **fields) -> bool:
+        """One edge message to the forwarder. Never raises, never blocks meaningfully."""
+        fp = self._fwd
+        if fp is None or fp.eof:
+            return False
+        try:
+            fp.send(t, **fields)
+            return True
+        except OSError as e:
+            # A failed control send is a failed EDGE: say which. The safety-relevant ones
+            # (disable, link False) are retried every 10 Hz tick (_fwd_retry_safety_edges).
+            self.get_logger().error('stream forwarder control send (%s) FAILED, edge not '
+                                    'delivered: %s' % (t, e))
+            if (t == 'disable' or (t == 'link' and fields.get('allowed') is False)) \
+                    and self._fwd_unreach_since is None:
+                self._fwd_unreach_since = time.monotonic()
+            return False
+
+    def _fwd_link(self, allowed: bool) -> None:
+        """``_link_latch.command_allowed()`` edge -> ``link`` (idempotent)."""
+        if self._fwd is None or self._fwd_link_sent == bool(allowed):
+            return
+        with self._fwd_edge_lock:
+            if self._fwd_send('link', allowed=bool(allowed)):
+                self._fwd_link_sent = bool(allowed)
+
+    def _fwd_set_enabled(self, on: bool) -> None:
+        """``_mpc_active`` edge -> ``enable`` / ``disable`` (idempotent)."""
+        if self._fwd is None or self._fwd_enabled_sent == bool(on):
+            return
+        with self._fwd_edge_lock:
+            if on:
+                self._fwd_link(bool(self._link_latch.command_allowed()))
+            if self._fwd_send('enable' if on else 'disable'):
+                self._fwd_enabled_sent = bool(on)
+
+    def _fwd_confirm_disabled(self, timeout_s: float = 0.25) -> None:
+        """Bounded wait for the forwarder to report ``enabled == False`` (the in-process
+        path joins its thread here, so a frame cannot follow the disarm)."""
+        fp = self._fwd
+        if fp is None or fp.eof:
+            return
+        end = time.monotonic() + timeout_s
+        while time.monotonic() < end:
+            for s in fp.drain_stats():
+                self._fwd_apply_stats(s, time.monotonic())
+                if not s.get('enabled'):
+                    return
+            time.sleep(0.005)
+        self.get_logger().warning('stream forwarder did not confirm DISABLED within %.0f ms '
+                                  '(a frame may still follow; the firmware gates on mpc_active)'
+                                  % (timeout_s * 1e3))
+
+    def _fwd_ensure_running(self) -> tuple:
+        """Arm precondition: a live forwarder, respawned here (disarmed) if it died."""
+        fp = self._fwd
+        if fp is not None and not fp.eof and fp.alive():
+            return True, ''
+        self.get_logger().warning(
+            'stream forwarder is not running; respawning it now at arm, from a DISARMED '
+            'state (it is never respawned mid-Attempt)')
+        v = self._sp_pump
+        self._fwd_base = {'built': int(v.frames_built), 'rejected': int(v.frames_rejected),
+                          'without_ff': int(v.frames_without_ff)}
+        self._fwd_base_drops = int(self._sp_drops_total)
+        try:
+            if fp is not None:
+                fp.kill()
+            self._fwd = None
+            self._fwd_start_initial(pdeathsig=False)   # executor thread: PDEATHSIG would follow it
+        except Exception as e:  # noqa: BLE001
+            return False, 'stream forwarder could not be respawned: %s — refuse to arm' % (e,)
+        return True, ''
+
+    def _fwd_shutdown(self) -> None:
+        fp = self._fwd
+        if fp is None:
+            return
+        try:
+            self._fwd_send('shutdown')
+            if not fp.wait(1.0):
+                self.get_logger().warning('stream forwarder did not exit on shutdown; killing it')
+        finally:
+            try:
+                fp.kill()
+            except Exception:  # noqa: BLE001
+                pass
+            self._fwd = None
+
+    def _fwd_poll(self) -> None:
+        """Consume the forwarder's stats (non-blocking; 10 Hz timer or any caller)."""
+        fp = self._fwd
+        if fp is None or not self._fwd_lock.acquire(blocking=False):
+            return
+        try:
+            now = time.monotonic()
+            for s in fp.drain_stats():
+                self._fwd_apply_stats(s, now)
+            self._fwd_retry_safety_edges(fp, now)
+            if (fp.eof or not fp.alive()) and not self._fwd_dead_logged:
+                self._fwd_dead_logged = True
+                # Two call sites, fixed severities (Foxy rcutils caches severity per line).
+                if self._mpc_active:
+                    self.get_logger().error(
+                        'stream forwarder process (pid %d) EXITED / control socket EOF while '
+                        'ARMED: the 40 Hz stream is no longer forwarded. Leaving the armed '
+                        'state as it is when frames stop (the firmware cover STOP, then its '
+                        '250 ms stale-setpoint E-stop, are the safe state). NOT respawning '
+                        'mid-Attempt; it is respawned at the next arm from a disarmed state.'
+                        % fp.pid)
+                else:
+                    self.get_logger().warning(
+                        'stream forwarder process (pid %d) exited while disarmed; it is '
+                        'respawned at the next arm.' % fp.pid)
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().error('stream forwarder stats error: %r' % (e,),
+                                    throttle_duration_sec=5.0)
+        finally:
+            self._fwd_lock.release()
+
+    def _fwd_retry_safety_edges(self, fp, now: float) -> None:
+        """10 Hz: re-send an undelivered ``disable`` / ``link(False)`` (the safety-relevant
+        edges). If the child is alive but still unreachable after ``_FWD_UNREACH_KILL_S``,
+        kill it: a dead forwarder is the safe state (the firmware STOPs, then E-stops on a
+        silent stream), a live one that cannot be told to stop is not. Non-blocking."""
+        if fp.eof or not fp.alive():
+            return
+        failed = None
+        with self._fwd_edge_lock:
+            pend = []
+            if self._fwd_enabled_sent and not self._mpc_active:
+                pend.append('disable')
+            if self._fwd_link_sent is not False and not self._link_latch.command_allowed():
+                pend.append('link')
+            for t in pend:
+                try:
+                    if t == 'disable':
+                        fp.send('disable')
+                        self._fwd_enabled_sent = False
+                    else:
+                        fp.send('link', allowed=False)
+                        self._fwd_link_sent = False
+                except OSError as e:
+                    failed = t
+                    self.get_logger().error(
+                        'stream forwarder control send (%s) FAILED again on retry: %s' % (t, e),
+                        throttle_duration_sec=1.0)
+        if failed is None:
+            self._fwd_unreach_since = None
+            return
+        if self._fwd_unreach_since is None:
+            self._fwd_unreach_since = now
+        elif now - self._fwd_unreach_since >= self._FWD_UNREACH_KILL_S:
+            self.get_logger().error(
+                'stream forwarder (pid %d) is alive but unreachable: the %s edge could not be '
+                'delivered for %.0f ms; killing it (a dead forwarder is the safe state: the '
+                'firmware STOPs, then E-stops, on a silent stream)'
+                % (fp.pid, failed, (now - self._fwd_unreach_since) * 1e3))
+            fp.kill()
+
+    def _fwd_apply_stats(self, s: dict, now: float) -> None:
+        with self._fwd_lock:
+            self._fwd_apply_stats_locked(s, now)
+
+    def _fwd_apply_stats_locked(self, s: dict, now: float) -> None:
+        self._fwd_stats = s
+        v = self._sp_pump
+        b = self._fwd_base
+        v.frames_built = b['built'] + int(s.get('frames_built', 0))
+        v.frames_rejected = b['rejected'] + int(s.get('frames_rejected', 0))
+        v.frames_without_ff = b['without_ff'] + int(s.get('frames_without_ff', 0))
+        # Stats built before the forwarder processed our latest pump_reset still carry the
+        # old _prev_pos / last_u0: ignore those two (everything else is monotonic or advisory).
+        fresh = int(s.get('reset_gen', 0)) >= int(getattr(v, '_reset_gen', 0))
+        if fresh:
+            pp = s.get('pump_prev_pos')
+            v._prev_pos = None if pp is None else list(pp)
+        v._ff_frames = int(s.get('ff_frames', 0))
+        if s.get('enabled'):
+            self._fwd_last_fwd_mono = s.get('last_fwd_mono')
+        lg = s.get('loop_gap') or {}
+        fmax = float(s.get('fwd_gap_max_ms') or 0.0)
+        lmax = float(lg.get('max_ms') or 0.0)
+        # GapTracker's idle rule: a spacing >= idle_s is a stream restart, not a gap.
+        fmax = fmax if fmax < 1000.0 else 0.0
+        lmax = lmax if lmax < 5000.0 else 0.0
+        self._fwd_win.append((now, lmax, fmax, int(lg.get('n', 0)), int(s.get('forwarded', 0))))
+        for k, val in lg.items():
+            if k.startswith('gt'):
+                self._fwd_hist[k] = self._fwd_hist.get(k, 0) + int(val)
+        if s.get('lat_ms'):
+            self._fwd_lat = s['lat_ms']
+        ft = int(s.get('forwarded_total', 0))
+        delta = ft - self._fwd_seen_forwarded
+        if fresh:                      # a stale message's forwards are counted by the next fresh one
+            self._fwd_seen_forwarded = ft
+        u0 = s.get('last_u0')
+        if fresh and delta > 0 and u0 is not None:
+            with self._lock:           # /leg_setpoint_echo stash (read by the 100 Hz timer)
+                self._last_accepted_u0 = tuple(float(x) for x in u0)
+                self._last_accepted_u0_mono = now
+                self._last_accepted_u0_seq += delta
+        self._note_forwarder_drops(s, now)
+        # One INFO line per loop stall, stamped with the stall's OWN end time (recorded in
+        # the forwarder), in the in-process line's format: laid against solve times.
+        for epoch, gap_ms, fwd_ms in (s.get('stalls') or ())[:_STALL_LOG_LINES_PER_TICK]:
+            fwd_txt = '' if fwd_ms is None else ' (forward gap %.1f ms)' % fwd_ms
+            self.get_logger().info(
+                'forwarder loop stall: gap %.1f ms ending at %.6f%s' % (gap_ms, epoch, fwd_txt))
+        if s.get('stalls_lost'):
+            self.get_logger().info(
+                'forwarder loop stall: %d older event(s) overwritten before they were logged'
+                % int(s['stalls_lost']))
+
+    def _note_forwarder_drops(self, s: dict, now: float) -> None:
+        """The drain-drop WARN, from the forwarder's ``last_drop`` (same text and rate
+        limit as ``_note_setpoint_drops``)."""
+        try:
+            dt = int(s.get('dropped_total', 0))
+            delta = dt - self._fwd_seen_dropped
+            self._fwd_seen_dropped = dt
+            self._sp_drops_total = getattr(self, '_fwd_base_drops', 0) + dt
+            if delta <= 0:
+                return
+            ld = s.get('last_drop') or {}
+            n = int(ld.get('n') or delta)
+            self._sp_last_drop = (now, n, ld.get('seq_first'), ld.get('seq_last'),
+                                  ld.get('lag_ms'), ld.get('fwd_seq'), ld.get('fwd_lag_ms'))
+            if not self._mpc_active:
+                return
+            if now - self._sp_drop_warn_mono < 1.0:
+                self._sp_drop_suppressed += delta
+                return
+            more = self._sp_drop_suppressed + max(0, delta - n)
+            self._sp_drop_warn_mono = now
+            self._sp_drop_suppressed = 0
+            self.get_logger().warning(self._drop_warn_text(
+                n, ld.get('seq_first'), ld.get('seq_last'), ld.get('stamp_us'),
+                ld.get('lag_ms'), ld.get('fwd_seq'), ld.get('fwd_lag_ms'),
+                self._sp_drops_total, more))
+        except Exception:  # noqa: BLE001 -- diagnostic only
+            return
+
+    def _fwd_gap_snapshot(self, now: float):
+        """(forward, loop) GapStats over the last 1 s of forwarder windows."""
+        with self._fwd_lock:
+            w = self._fwd_win
+            while w and w[0][0] < now - 1.0:
+                w.popleft()
+            if not w:
+                return EMPTY_STATS, EMPTY_STATS
+            lmax = max(x[1] for x in w)
+            fmax = max(x[2] for x in w)
+            ln = sum(x[3] for x in w)
+            fn = sum(x[4] for x in w)
+        # p99 is not carried by the stats (max per 100 ms window); the max stands in for it.
+        return GapStats(fn, fmax, fmax), GapStats(ln, lmax, lmax)
+
+    def _fwd_open_gap_ms(self, now_mono: float) -> float:
+        """Time since the last forward (ms) for the STOP verdict: the in-process tracker
+        with the flag off; the forwarder's reported last-forward time (CLOCK_MONOTONIC is
+        shared between processes) with it on. 0.0 before the first forward of an arm."""
+        if self._fwd is None:
+            return self._fwd_gap.open_gap_ms(now_mono)
+        with self._fwd_lock:
+            last = self._fwd_last_fwd_mono
+        return 0.0 if last is None else max(0.0, (now_mono - float(last)) * 1e3)
+
+    def _fwd_link_status_values(self) -> list:
+        """The forwarder's additive /link_status keys (flag on only)."""
+        with self._fwd_lock:
+            s = self._fwd_stats or {}
+            lat = self._fwd_lat or {}
+            hist = dict(self._fwd_hist)
+        fp = self._fwd
+
+        def f(x, fmt='%.1f'):
+            return 'n/a' if x is None else fmt % x
+        kv = [
+            KeyValue(key='stream_forwarder', value='1'),
+            KeyValue(key='fwd_alive', value=str(int(bool(fp is not None and not fp.eof
+                                                         and fp.alive())))),
+            KeyValue(key='fwd_pid', value=str(fp.pid if fp is not None else 0)),
+            KeyValue(key='fwd_sched', value=str(s.get('sched', 'n/a'))),
+            KeyValue(key='fwd_seq', value=str(int(s.get('setpoint_seq', 0)))),
+            KeyValue(key='fwd_enabled', value=str(int(bool(s.get('enabled'))))),
+            KeyValue(key='fwd_drops_total', value=str(int(self._sp_drops_total))),
+            KeyValue(key='fwd_rejected_total', value=str(int(s.get('rejected_total', 0)))),
+            KeyValue(key='fwd_send_errors_total', value=str(int(s.get('send_errors_total', 0)))),
+            KeyValue(key='fwd_loop_gap_max_ms', value=f'{self._gap_snap[1].max_ms:.1f}'),
+            KeyValue(key='fwd_fwd_gap_max_ms', value=f'{self._gap_snap[0].max_ms:.1f}'),
+            KeyValue(key='fwd_lat_min_ms', value=f(lat.get('min'))),
+            KeyValue(key='fwd_lat_p50_ms', value=f(lat.get('p50'))),
+            KeyValue(key='fwd_lat_max_ms', value=f(lat.get('max'))),
+        ]
+        for e in (5, 10, 25, 50):
+            kv.append(KeyValue(key='fwd_loop_gap_gt%d' % e,
+                               value=str(int(hist.get('gt%d' % e, 0)))))
+        return kv
 
     def _svc_set_setpoint_output(self, request, response):
         """SetBool: arm (true) / disarm (false) the 40 Hz setpoint downlink."""
@@ -5810,6 +6421,13 @@ class TeensyBridgeNode(Node):
     def _arm_setpoint_output_locked(self) -> tuple:
         if self._mpc_active:
             return True, 'setpoint output already enabled'
+
+        # (0) U6b: the forwarder process must be alive. A dead one is respawned HERE,
+        # from a disarmed state, never mid-Attempt; a respawn that fails refuses the arm.
+        if self._stream_fwd_on:
+            ok, why = self._fwd_ensure_running()
+            if not ok:
+                return False, why
 
         # (a) Teensy link up + a fresh heartbeat (never arm onto a dead/silent link).
         age_us = self._link_age_us()
@@ -6024,6 +6642,7 @@ class TeensyBridgeNode(Node):
         while True:
             if abort_check is not None:
                 abort_check()
+            self._fwd_poll()                  # flag on: refresh the mirror's _prev_pos (no-op off)
             u0 = self._sp_pump._prev_pos      # last accepted u0 (None until first send)
             with self._lock:
                 telem = self._latest_telemetry
@@ -6586,7 +7205,9 @@ class TeensyBridgeNode(Node):
     def _setpoint_loop(self):
         """Dedicated thread: drain the 40 Hz setpoint command → pack Teensy-side knots → gate → send."""
         while not self._sp_stop.is_set():
-            self._loop_gap.record(time.monotonic())
+            _t = time.monotonic()
+            self._loop_gap.record(_t)
+            self._stall_ring.observe(_t, self._fwd_gap.last_unlocked())   # no lock, no I/O
             try:
                 cmd = self._sp_source.recv_latest()
             except Exception as e:  # noqa: BLE001
@@ -6640,21 +7261,26 @@ class TeensyBridgeNode(Node):
             more = self._sp_drop_suppressed
             self._sp_drop_warn_mono = t
             self._sp_drop_suppressed = 0
-            ep = newest.get('knot_epoch_us')
-            seqs = ('%s' % newest.get('seq') if n == 1
-                    else '%s..%s' % (oldest.get('seq'), newest.get('seq')))
-            self.get_logger().warning(
-                'setpoint drain dropped %d older frame(s) (newest-only forward): '
+            self.get_logger().warning(self._drop_warn_text(
+                n, oldest.get('seq'), newest.get('seq'), newest.get('knot_epoch_us'),
+                drop_lag, cmd.get('seq'), fwd_lag, self._sp_drops_total, more))
+        except Exception:  # noqa: BLE001 -- diagnostic only
+            return
+
+    @staticmethod
+    def _drop_warn_text(n, seq_first, seq_last, stamp_us, drop_lag, fwd_seq, fwd_lag,
+                        total, more) -> str:
+        """The one format of the drain-drop WARN (in-process and forwarder paths)."""
+        seqs = ('%s' % seq_last if n == 1 else '%s..%s' % (seq_first, seq_last))
+        return ('setpoint drain dropped %d older frame(s) (newest-only forward): '
                 'dropped seq %s, stamp %s, lag %s at drain; forwarded seq %s, '
                 'lag %s; total %d (%d more since the last such line)'
                 % (n, seqs,
-                   'n/a' if ep is None else '%.6f' % (float(ep) / 1e6),
+                   'n/a' if stamp_us is None else '%.6f' % (float(stamp_us) / 1e6),
                    'n/a' if drop_lag is None else '%.1f ms' % drop_lag,
-                   cmd.get('seq'),
+                   fwd_seq,
                    'n/a' if fwd_lag is None else '%.1f ms' % fwd_lag,
-                   self._sp_drops_total, more))
-        except Exception:  # noqa: BLE001 -- diagnostic only
-            return
+                   total, more))
 
     def _sp_drop_note(self, now_mono: float) -> tuple:
         """``(recent, text)`` for the STOP WARNs: whether the :5557 drain
@@ -7228,7 +7854,7 @@ class TeensyBridgeNode(Node):
             self._sched_fall_mono = None   # once per fall
         self._sched_stops_warn_mono = t
         fwd, loop = self._gap_snap
-        open_ms = self._fwd_gap.open_gap_ms(time.monotonic())
+        open_ms = self._fwd_open_gap_ms(time.monotonic())   # flag off: _fwd_gap, as before
         # A Hand C1 stop (FW 37, fast upstroke) fires at the 50 ms cover + the
         # short C1 grace, not at the 70 ms Hand lane cover (legs 80 ms): judge against that.
         c1 = self._sched_c1_delta() > 0
@@ -7313,12 +7939,38 @@ class TeensyBridgeNode(Node):
         for line in lines:
             self.get_logger().warning('firmware ' + line + '; ' + drop_note)
 
+    def _drain_stall_ring(self) -> None:
+        """Log one INFO line per recorded setpoint-loop stall (10 Hz timer).
+
+        The line carries the stall's own end time (epoch s), not the log time.
+        """
+        events, lost = self._stall_ring.drain()
+        for epoch, gap_ms, fwd_ms in events[:_STALL_LOG_LINES_PER_TICK]:
+            fwd = '' if fwd_ms is None else ' (forward gap %.1f ms)' % fwd_ms
+            self.get_logger().info(
+                'setpoint loop stall: gap %.1f ms ending at %.6f%s' % (gap_ms, epoch, fwd))
+        if len(events) > _STALL_LOG_LINES_PER_TICK:
+            self.get_logger().info(
+                'setpoint loop stall: %d further event(s) not listed (cap %d lines per tick)'
+                % (len(events) - _STALL_LOG_LINES_PER_TICK, _STALL_LOG_LINES_PER_TICK))
+        if lost:
+            self.get_logger().info(
+                'setpoint loop stall: %d older event(s) overwritten before they were logged' % lost)
+
     def _update_gap_snapshot(self) -> None:
         """Snapshot the forwarding-gap monitors (10 Hz timer) and WARN once per
         episode when the forward or loop gap exceeds the firmware STOP cover."""
+        try:
+            self._drain_stall_ring()
+        except Exception:  # noqa: BLE001 -- a diagnostic must not skip the cover WARN below
+            pass
         now = time.monotonic()
-        fwd = self._fwd_gap.snapshot(now)
-        loop = self._loop_gap.snapshot(now, with_p99=False)
+        if self._fwd is not None:
+            self._fwd_poll()
+            fwd, loop = self._fwd_gap_snapshot(now)
+        else:
+            fwd = self._fwd_gap.snapshot(now)
+            loop = self._loop_gap.snapshot(now, with_p99=False)
         self._gap_snap = (fwd, loop)
         if (self._mpc_active
                 and self._fwd_gap_latch.update(max(fwd.max_ms, loop.max_ms))):
@@ -7336,6 +7988,9 @@ class TeensyBridgeNode(Node):
         ``mpc_active`` flag we are sending, so an operator can confirm at a
         glance that setpoint output is disabled.
         """
+        # FEAT-72: wall time this 10 Hz callback started (the bag's receive time is
+        # the END of it, after ~590 lines): the stall-phase probe's tick reference.
+        tick_wall = time.time()
         try:
             with self._lock:
                 hb = self._latest_heartbeat
@@ -7708,6 +8363,13 @@ class TeensyBridgeNode(Node):
                 # read from the same tick to tell those apart.
                 KeyValue(key='seq_gaps', value=str(stats.seq_gaps)),
             ]
+            if self._fwd is not None:
+                values += self._fwd_link_status_values()
+            if self._gil_switch_ms is not None:   # FEAT-72 arm C (absent = Python default)
+                values.append(KeyValue(key='gil_switch_interval_ms',
+                                       value='%.3f' % self._gil_switch_ms))
+            # FEAT-72 stall-phase evidence (tools/probes/bridge_stall_phase.py).
+            values.append(KeyValue(key='tick_wall_s', value='%.6f' % tick_wall))
             if hb is not None:
                 values += [
                     KeyValue(key='bus1_health',
@@ -11096,19 +11758,212 @@ class TeensyBridgeNode(Node):
             self.get_logger().error(f'camera intent tick error: {e}',
                                     throttle_duration_sec=5.0)
 
+    # ── Record each Attempt (camera_auto_record; wave_camera_can_adapter.md s8.1) ──
+    # The policy is node-side so it holds with the GUI closed and for every goal
+    # source. skill_node only PUBLISHES skills/attempt (motion_start / juggle_end /
+    # juggle_refused moved=1) and never waits on this node, so no camera reply can
+    # delay motion; here the subscriber only feeds the policy and queues its
+    # decisions, and one worker thread runs them (record_start blocks up to
+    # _WAVE_ACK_TIMEOUT_S) and ticks the 2 s tail.
+
+    #: The worker's queue wait, i.e. the tail's stop granularity.
+    _CAM_AUTO_TICK_S = 0.05
+
+    def _setup_camera_auto_record(self):
+        # Default OFF at every node start (not persisted); the GUI checkbox shows
+        # what camera/auto_record reports, so a reload shows the truth.
+        self.declare_parameter('camera_auto_record_attempts', False)
+        self.declare_parameter('camera_auto_record_tail_s', camera_auto_record.TAIL_S)
+        tail = float(self.get_parameter('camera_auto_record_tail_s').value)
+        self._cam_auto_lock = threading.Lock()
+        self._cam_auto = camera_auto_record.AutoRecordPolicy(
+            enabled=bool(self.get_parameter('camera_auto_record_attempts').value),
+            tail_s=min(max(tail, 0.0), 30.0))
+        self.cam_auto_status_pub = self.create_publisher(
+            DiagnosticStatus, 'camera/auto_record', 10)
+        self.create_subscription(DiagnosticStatus, 'skills/attempt', self._cam_auto_on_attempt,
+                                 10, callback_group=self._wave_cbgroup)
+        self.create_service(SetBool, 'camera/auto_record_attempts', self._svc_cam_auto_set,
+                            callback_group=self._wave_cbgroup)
+        # camera/auto_record's 1 Hz publish rides the worker loop, not an executor
+        # timer, so the bridge's timer set (FEAT-72 bridge_merge_timers) is unchanged.
+        self._cam_auto_last_status = 0.0
+        self._cam_auto_queue = queue.Queue()
+        # Arrival index of the last WAVE_REC_EVENT fed to the policy; set to the
+        # current index just before an auto START, so only events after it count.
+        self._cam_auto_evt_mark = 0
+        self._cam_auto_stop = threading.Event()
+        self._cam_auto_thread = threading.Thread(
+            target=self._cam_auto_worker, name='camera_auto_record', daemon=True)
+        self._cam_auto_thread.start()
+
+    def _cam_auto_view(self):
+        """The policy's CameraView from the latest heartbeat (STARTING counts as recording)."""
+        connected = self._wave_connected()
+        with self._wave_cv:
+            hb = self._wave_hb
+        return camera_auto_record.CameraView(
+            connected=connected, camera_on=hb.camera_on, console_owns=hb.console_owns,
+            fault_state=hb.state == wave_camera.WaveState.FAULT,
+            recording=hb.state in (wave_camera.WaveState.RECORDING,
+                                   wave_camera.WaveState.STARTING),
+            recording_live=hb.state == wave_camera.WaveState.RECORDING,
+            cmd_seq_echo=int(hb.cmd_seq_echo))
+
+    def _cam_auto_observe(self):
+        """Feed the policy every REC_EVENT since the mark, then the heartbeat:
+        ownership drops (silently) the moment the adapter stops reporting
+        auto's take (camera_auto_record case (b))."""
+        with self._wave_cv:
+            fresh = [(i, e) for i, e in self._wave_recent_events if i > self._cam_auto_evt_mark]
+            self._cam_auto_evt_mark = max([self._cam_auto_evt_mark] + [i for i, _ in fresh])
+        view = self._cam_auto_view()
+        for _, evt in fresh:
+            with self._cam_auto_lock:
+                result = self._cam_auto.on_rec_event(evt.kind_name, evt.cmd_seq_echo,
+                                                     evt.recording_seq)
+            self._cam_auto_apply(result)
+        with self._cam_auto_lock:
+            result = self._cam_auto.observe(view)
+        self._cam_auto_apply(result)
+
+    def _cam_auto_apply(self, result, publish=True):
+        """Log a policy result and queue its decisions for the worker."""
+        decisions, logs = result
+        for level, text in logs:
+            if level == 'warn':
+                self.get_logger().warning(text)
+            else:
+                self.get_logger().info(text)
+        for d in decisions:
+            self._cam_auto_queue.put(d)
+        if publish and (decisions or logs):
+            self._publish_cam_auto_status()
+
+    def _cam_auto_on_attempt(self, msg):
+        """skills/attempt subscriber: feed the policy, never raise."""
+        try:
+            fields = {kv.key: kv.value for kv in (msg.values or [])}
+            view = self._cam_auto_view()
+            with self._cam_auto_lock:
+                result = self._cam_auto.on_attempt_event(
+                    str(msg.name), fields, time.monotonic(), view)
+            self._cam_auto_apply(result)
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().warning(f'camera auto-record: attempt event swallowed: {e}')
+
+    def _cam_auto_run(self, decision):
+        """Run one Decision: the same path as the REC/STOP services."""
+        res = SimpleNamespace(success=False, message='')
+        if decision.kind == camera_auto_record.START:
+            with self._wave_cv:
+                self._cam_auto_evt_mark = self._wave_event_index
+            acks = []
+            self._wave_record(True, res, ack_out=acks)
+            ack = acks[-1] if acks else None
+            clip_missing = ack is not None and wave_camera.is_clip_missing_start(ack)
+            with self._cam_auto_lock:
+                result = self._cam_auto.on_start_result(
+                    bool(res.success), str(res.message), clip_missing,
+                    cmd_seq=ack.cmd_seq_echo if ack is not None else None,
+                    rec_seq=(ack.recording_seq if ack is not None
+                             and ack.kind == wave_camera.WaveEventKind.START else None))
+            self._cam_auto_apply(result)
+        else:
+            # Re-check ownership against the latest events and heartbeat right
+            # before stopping: on the EDGE-only adapter a stop is a toggle
+            # pulse, so a stop for a take that already ended would restart it.
+            self._cam_auto_observe()
+            with self._cam_auto_lock:
+                send, logs = self._cam_auto.begin_stop()
+            self._cam_auto_apply(([], logs))
+            if not send:
+                return
+            self._wave_record(False, res)
+            if not res.success:
+                self.get_logger().warning(
+                    f'camera auto-record: STOP for {decision.label} failed: {res.message}')
+
+    def _cam_auto_step(self, timeout_s):
+        """One worker iteration: run a queued decision (if any), then tick."""
+        try:
+            decision = self._cam_auto_queue.get(timeout=timeout_s)
+        except queue.Empty:
+            decision = None
+        try:
+            if decision is not None:
+                self._cam_auto_run(decision)
+            self._cam_auto_observe()
+            now = time.monotonic()
+            with self._cam_auto_lock:
+                result = self._cam_auto.tick(now)
+            self._cam_auto_apply(result)
+            if now - self._cam_auto_last_status >= 1.0:
+                self._publish_cam_auto_status()
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().error(f'camera auto-record worker error: {e}',
+                                    throttle_duration_sec=5.0)
+        finally:
+            if decision is not None:
+                self._cam_auto_queue.task_done()
+
+    def _cam_auto_worker(self):
+        while not self._cam_auto_stop.is_set():
+            self._cam_auto_step(self._CAM_AUTO_TICK_S)
+
+    def _svc_cam_auto_set(self, req, res):
+        """camera/auto_record_attempts (SetBool): the 'Record each Attempt' toggle.
+        OFF never cuts a take already running; ON clears the CLIP_MISSING warning."""
+        with self._cam_auto_lock:
+            result = self._cam_auto.set_enabled(bool(req.data))
+        self._cam_auto_apply(result)
+        res.success = True
+        res.message = 'record each Attempt: %s' % ('ON' if req.data else 'OFF')
+        return res
+
+    def _publish_cam_auto_status(self):
+        """camera/auto_record (1 Hz and on change): values enabled/state/attempt/
+        tail_s/warning; WARN with the warning as message while one is latched."""
+        try:
+            with self._cam_auto_lock:
+                snap = self._cam_auto.snapshot()
+            msg = DiagnosticStatus()
+            msg.name = 'camera_auto_record'
+            msg.hardware_id = 'wave_camera'
+            msg.level = DiagnosticStatus.WARN if snap['warning'] else DiagnosticStatus.OK
+            msg.message = snap['warning'] or ('ON' if snap['enabled'] == '1' else 'OFF')
+            msg.values = [KeyValue(key=k, value=str(v)) for k, v in snap.items()]
+            self.cam_auto_status_pub.publish(msg)
+            self._cam_auto_last_status = time.monotonic()
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().error(f'camera auto-record status publish error: {e}',
+                                    throttle_duration_sec=5.0)
+
+    def _cam_auto_manual(self, record):
+        try:
+            with self._cam_auto_lock:
+                result = self._cam_auto.on_manual(bool(record))
+            self._cam_auto_apply(result)
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().warning(f'camera auto-record: manual hook swallowed: {e}')
+
     def _svc_wave_record_start(self, req, res):
         """camera/record_start — set desired=1, bump cmd_seq, send one WAVE_CMD
         now and wait for the REC_EVENT echoing that seq. Success on START
         (reason NONE; CLIP_MISSING succeeds with a WARNING in the message) or on
         REFUSED/NO_CHANGE (already recording). On any failure or timeout desired
-        goes back to 0, so the robot is never recording without a confirmation."""
+        goes back to 0, so the robot is never recording without a confirmation.
+        A manual REC releases any auto take (camera_auto_record) to the operator."""
+        self._cam_auto_manual(True)
         return self._log_service_outcome(
             'camera/record_start', self._wave_record(True, res))
 
     def _svc_wave_record_stop(self, req, res):
         """camera/record_stop — set desired=0, bump cmd_seq, send one WAVE_CMD
         now and wait for the matching REC_EVENT. Success on STOP or on
-        REFUSED/NO_CHANGE (already stopped). desired stays 0 either way."""
+        REFUSED/NO_CHANGE (already stopped). desired stays 0 either way.
+        A manual STOP wins over an auto take: the Attempt is not restarted."""
+        self._cam_auto_manual(False)
         return self._log_service_outcome(
             'camera/record_stop', self._wave_record(False, res))
 
@@ -11168,7 +12023,7 @@ class TeensyBridgeNode(Node):
             self._wave_cmd_seq = (self._wave_cmd_seq + 1) & 0xFF
             return self._wave_cmd_seq
 
-    def _wave_record(self, want_record: bool, res):
+    def _wave_record(self, want_record: bool, res, ack_out=None):
         if not self._wave_connected():
             if want_record:
                 with self._wave_cv:
@@ -11203,6 +12058,8 @@ class TeensyBridgeNode(Node):
                            f'{self._WAVE_ACK_TIMEOUT_S:.1f} s'
                            + ('; desired reset to 0' if want_record else ''))
             return res
+        if ack_out is not None:
+            ack_out.append(evt)
         success, text = wave_camera.evaluate_ack(want_record, evt)
         if want_record and not success:
             self._wave_set_intent(0)
@@ -11823,13 +12680,11 @@ class TeensyBridgeNode(Node):
         if fault == int(FaultState.NONE):
             return
         name = _enum_name(FaultState, fault)
-        self.get_logger().error(
-            "SHUTDOWN: ROBOT DISARMED BUT STILL STANDING — a latched Teensy guard "
-            f"(fault_state={name}) made the profiled DEACTIVATE impossible. "
-            "mpc_active is 0 (no setpoint output) so the platform will NOT move, but "
-            "it is NOT stowed. CLEAR_ERRORS is required to release the guard: run "
-            "'ros2 service call /clear_errors std_srvs/srv/Trigger' then re-run "
-            "deactivate, OR lower the legs manually before removing power.")
+        try:
+            leg_states = self._present_leg_states()   # cache read, no I/O
+        except Exception:  # noqa: BLE001 — a message must never raise
+            leg_states = None
+        self.get_logger().error(shutdown_standing_text(name, leg_states))
 
     def on_shutdown(self):
         """Ordered, bounded, best-effort safe-shutdown, THEN transport teardown.
@@ -11867,6 +12722,12 @@ class TeensyBridgeNode(Node):
              impossible → loud 'disarmed but standing, CLEAR_ERRORS required'.
           4. Transport teardown (only stops the client if we created it).
         """
+        # Record each Attempt: stop the worker first (no auto start/stop during
+        # teardown; a take still running auto-stops at the adapter after 3 s
+        # without intents).
+        stop = getattr(self, '_cam_auto_stop', None)
+        if stop is not None:
+            stop.set()
         self.get_logger().info("Shutting down TeensyBridgeNode...")
         # BUG-47: tell any in-flight homing callback to stop (see _home_abort_requested).
         # An Event.set() puts nothing on the wire; the disarm below is still first.
@@ -11885,6 +12746,7 @@ class TeensyBridgeNode(Node):
                 self._set_mpc_active(False)
             except Exception:  # noqa: BLE001
                 self._mpc_active = False
+                self._fwd_set_enabled(False)
         # 1b. HAND FAN back to AUTO if it was forced. Before the stow: a few ms on a
         # healthy link, and a stow that runs long cannot then starve it of its slot.
         self._shutdown_hand_fan_auto()
@@ -11916,6 +12778,7 @@ class TeensyBridgeNode(Node):
                     f'{self._hand_capture.dropped} dropped -> {self._hand_capture.path}')
             except Exception:  # noqa: BLE001
                 pass
+        self._fwd_shutdown()      # U6b (no-op with the flag off): after the stow, before transport teardown
         # BUG-129: the stall watchdog stops after the stow (a stall during the
         # stow is still worth a dump) and before the transport teardown.
         if getattr(self, '_stall_wd', None) is not None:
@@ -11960,6 +12823,8 @@ def main(args=None):
         # no client yet that matters).
         node = TeensyBridgeNode()
         if not node._boot_interrupted:
+            # FEAT-72 arm C: once, before the executor's threads exist (default off).
+            node._apply_gil_switch_interval()
             # MultiThreadedExecutor so the bb/throw action's result-wait (which can
             # block an executor thread for up to throw_time + margin in
             # execute_callback) never stalls the 100 Hz telemetry / heartbeat

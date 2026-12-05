@@ -1096,7 +1096,12 @@ def platform_fw_window_end(window_start_frame: int, total_frames: int) -> int:
 # Stow or the rig is the one-Leg bench; Leg CLOSED_LOOP and Leg SDO_WRITE are refused
 # while a Homing runs; Diagnostic flags bit4 LEG_HELD and bit5 RIG_BENCH (activate.py).
 # Behavioural only: no wire change, PROTOCOL_VERSION stays 14.
-EXPECTED_BRIDGE_FW_VERSION = 53
+# 53 -> 55 (2026-12-03, FEAT-76, I-FW-23; the owner confirmed 8 A): every return to Stow
+# runs each Leg under the 8 A Stow current limit (stow_leg_curr_limit_a), restored on every
+# end of the descent and at every Activate. 54 is skipped on purpose: it names the unlanded
+# stream-delivery firmware (offline/stall-fw54-int). Behavioural only: no wire change,
+# PROTOCOL_VERSION stays 14.
+EXPECTED_BRIDGE_FW_VERSION = 55
 
 # ── The Armed reconfiguration gate (can-bridge FW 52, BUG-99 D1) ─────────────
 # Twin of rpc.cpp refused_while_armed, the firmware's one enforcement point

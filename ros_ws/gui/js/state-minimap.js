@@ -1183,6 +1183,8 @@ function renderStatusLine() {
  *                  the goal's own fields, else skill_node's params)
  *   juggle_refused pattern; message = the refusal reason
  *   juggle_end     pattern outcome throws caught record_beaten record_catches
+ *   motion_start   pattern via (the goal's first motion command; read by
+ *                  teensy_bridge_node's Record each Attempt, ignored here)
  */
 export function minimapOnSkillAttempt(msg) {
     if (!msg) return;

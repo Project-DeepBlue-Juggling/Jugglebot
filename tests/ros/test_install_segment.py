@@ -1648,6 +1648,10 @@ _CATCH_WIRE_MAP = {
     'then_throw': ('t_release_s', 'release_site_mm', 'target_mm', 'flight_s'),
     'hold_tilt': ('hold_tilt_set', 'hold_tilt_rad'),
     'receive_tilt': ('receive_tilt_set', 'receive_tilt_rad'),   # R5, 2026-10-02
+    # FEAT-74 P6 (2026-12-01): the human_catch held Tilt and the Banking
+    # scale, flag-gated like the tilts (the flag false = None / 1.0).
+    'fixed_tilt': ('fixed_tilt_set', 'fixed_tilt_rad'),
+    'banking_scale': ('banking_scale_set', 'banking_scale'),
 }
 
 _REST_WIRE_MAP = {
@@ -1697,8 +1701,12 @@ def test_every_throw_terminal_field_is_wire_mapped_or_excluded():
     _assert_wire_map_complete(sk_seg.ThrowTerminal, _THROW_WIRE_MAP, {})
 
 
+_CATCH_WIRE_EXCLUDED = {}
+
+
 def test_every_catch_terminal_field_is_wire_mapped_or_excluded():
-    _assert_wire_map_complete(sk_seg.CatchTerminal, _CATCH_WIRE_MAP, {})
+    _assert_wire_map_complete(sk_seg.CatchTerminal, _CATCH_WIRE_MAP,
+                              _CATCH_WIRE_EXCLUDED)
 
 
 def test_every_rest_terminal_field_is_wire_mapped_or_excluded():
@@ -2730,6 +2738,24 @@ def test_the_solve_cpu_suffix_rides_inside_the_solve_phrase():
     assert tn._solve_cpu_suffix(SimpleNamespace()) == ''
 
 
+def test_the_solve_suffix_appends_worker_epochs_after_the_unchanged_prefix():
+    """2026-11-29: worker rx/begin/end wall-clock epochs ride AFTER the
+    ``(cpu .., ivcsw .., vcsw ..)`` text, so existing greps and the BUG-21 probes'
+    regexes (tools/probes/solve_starvation_scan.py, sched_probe.py) still match."""
+    import re
+    rep = SimpleNamespace(cpu_s=0.0652, ivcsw=12, vcsw=3, rx_epoch_s=1795850001.000001,
+                          begin_epoch_s=1795850001.001002, end_epoch_s=1795850001.083003)
+    suf = tn._solve_cpu_suffix(rep)
+    assert suf.startswith(' (cpu 65.2 ms, ivcsw 12, vcsw 3)')
+    assert suf.endswith(' [worker rx 1795850001.000001, begin 1795850001.001002, '
+                        'end 1795850001.083003]')
+    line = 'check_segment CATCH b1: planned: ok code=OK margin=0.1, plan 5.0 ms, solve 82.0 ms' + suf
+    assert re.search(r'solve ([\d.]+) ms \(cpu ([\d.]+) ms, ivcsw (\d+), vcsw (\d+)\)', line)
+    nan = SimpleNamespace(cpu_s=0.0652, ivcsw=12, vcsw=3, rx_epoch_s=math.nan,
+                          begin_epoch_s=math.nan, end_epoch_s=math.nan)
+    assert tn._solve_cpu_suffix(nan) == ' (cpu 65.2 ms, ivcsw 12, vcsw 3)'
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # P3a: `check_only` -- plan, install nothing
 # ═════════════════════════════════════════════════════════════════════════════
@@ -2880,3 +2906,272 @@ def test_check_only_on_a_bump_is_refused_by_name_and_solves_nothing():
     assert math.isnan(resp.margin)
     assert solver.requests == []
     _assert_state_untouched(before, node)
+
+
+# ── FEAT-74 P6: fixed_tilt and banking_scale reach the planner ────────────────
+# The skill side encodes with the REAL `_segment_request`, the trajectory side
+# decodes with the REAL `_segment_terminal_from_request`, and the CATCH planned
+# from the decoded terminal is the CATCH planned in-process from the terminal
+# the skill side compiled, array for array.
+
+def _p6_seed_and_plan(terminal):
+    """Plan ``terminal`` (CATCH) from the opening REST to its Tilt, the way
+    the nomination chain seeds it; returns the CATCH Segment."""
+    from jugglebot.motion.skills import nominate as nm
+    cfg = nm.segment_config(nm.NominationConfig('human_catch', 0.9, 100.0,
+                                                0.27))
+    limits = nm.sitting_limits(600.0, 8000.0, 200000.0, 4500.0)
+    geom = nm._default_geom()
+    wait = np.array([-50.0, 0.0, 750.0])
+    tilt = terminal.fixed_tilt
+    opening = sk_seg.plan_segment(
+        sk_seg.REST, nm.rest_state(wait),
+        sk_seg.RestTerminal(rest_site_mm=wait, t_rest_s=1.0, tilt=tilt,
+                            holds_ball=False), cfg, limits, geom)
+    return sk_seg.plan_segment(sk_seg.CATCH, nm._chain_seed(opening), terminal,
+                               cfg, limits, geom)
+
+
+def _p6_terminal(tilt, scale):
+    return sk_seg.CatchTerminal(
+        landing_mm=np.array([-50.0, 0.0, 830.0]),
+        landing_vel_mm_s=np.array([0.0, 0.0, -4580.0]), t_land_s=0.45,
+        rest_site_mm=np.array([-50.0, 0.0, 750.0]),
+        receive_tilt=None if tilt is not None else (0.0, 0.0),
+        fixed_tilt=tilt, banking_scale=scale)
+
+
+def _p6_skill_side_request(terminal):
+    stub = SimpleNamespace(_planner_mode=lambda: 'level',
+                           _carry_zvd=lambda: False,
+                           _release_acc_step=lambda: True)
+    return sn.SkillNode._segment_request(stub, sn.CATCH, terminal, ball_id=0)
+
+
+@pytest.mark.parametrize('tilt_deg, scale', [(4.0, 1.0), (8.0, 0.0),
+                                             (0.0, 0.0), (0.0, 0.5)])
+def test_fixed_tilt_and_banking_scale_round_trip_to_the_same_planned_catch(
+        tilt_deg, scale):
+    from jugglebot.motion.skills import human_catch as hcp
+    tilt = hcp.held_tilt_rad(tilt_deg, 36.0) if tilt_deg > 0.0 else None
+    sent = _p6_terminal(tilt, scale)
+    req = _p6_skill_side_request(sent)
+    assert req.fixed_tilt_set is (tilt is not None)
+    assert req.banking_scale_set is (scale != 1.0)
+    node = _perf_node()
+    got = node._segment_terminal_from_request('CATCH', req, sent.t_land_s, 0.0)
+    assert got.fixed_tilt == (None if tilt is None else
+                              pytest.approx(tilt, abs=0.0))
+    assert got.banking_scale == scale
+    assert got.receive_tilt == sent.receive_tilt
+    a, b = _p6_seed_and_plan(sent), _p6_seed_and_plan(got)
+    for name in ('pose', 'pose_vel', 'hand_rev', 'hand_vel_rps'):
+        assert np.array_equal(getattr(a.plan, name), getattr(b.plan, name)), name
+    assert a.plan.catch_k == b.plan.catch_k
+    if tilt is not None:
+        # the attitude really is held: constant, and not level
+        att = np.asarray(a.plan.pose)[:, 3:5]
+        assert np.ptp(att, axis=0).max() < 1e-9
+        assert np.abs(att[0]).max() > 1e-3
+
+
+def test_dropping_fixed_tilt_would_plan_a_different_catch():
+    """The round trip above is not vacuous for the Tilt: a held CATCH differs
+    from the level one. (A vertical arrival at the wait Site has no lateral
+    move to bank for, so the Banking scale changes nothing in this fixture;
+    its decode is pinned by the round trip's ``banking_scale`` equality.)"""
+    from jugglebot.motion.skills import human_catch as hcp
+    tilt = hcp.held_tilt_rad(4.0, 36.0)
+    held = _p6_seed_and_plan(_p6_terminal(tilt, 1.0))
+    level = _p6_seed_and_plan(_p6_terminal(None, 1.0))
+    assert not np.array_equal(held.plan.pose, level.plan.pose)
+
+
+def test_an_unset_banking_scale_decodes_as_full_banking_not_zero():
+    """rosidl zero-fills ``banking_scale``: with the flag false (a hand-built
+    request or a skill_node that never sets it) it must decode as 1.0."""
+    node = _perf_node()
+    req = _catch_req(10.0)
+    assert req.banking_scale == 0.0 and req.banking_scale_set is False
+    t = node._segment_terminal_from_request('CATCH', req, 10.0)
+    assert t.banking_scale == 1.0 and t.fixed_tilt is None
+
+
+def test_a_request_type_without_the_new_fields_decodes_as_today():
+    """A request object built from a pre-P6 type (no such attributes)."""
+    node = _perf_node()
+    req = _catch_req(10.0)
+    for name in ('fixed_tilt_set', 'fixed_tilt_rad', 'banking_scale_set',
+                 'banking_scale'):
+        delattr(req, name)
+    t = node._segment_terminal_from_request('CATCH', req, 10.0)
+    assert t.banking_scale == 1.0 and t.fixed_tilt is None
+
+
+@pytest.mark.parametrize('bad', ['scale', 'tilt_beside_receive'])
+def test_a_malformed_p6_request_is_refused_by_name_nothing_solved(bad):
+    node = _perf_node()
+    with _frozen_perf() as at:
+        req = _catch_req(at + 1.0)
+        if bad == 'scale':
+            req.banking_scale_set, req.banking_scale = True, 1.5
+        else:
+            req.fixed_tilt_set, req.fixed_tilt_rad = True, [0.05, 0.05]
+            req.receive_tilt_set, req.receive_tilt_rad = True, [0.0, 0.0]
+        resp = node._svc_install_segment(req, InstallSegment.Response())
+    assert resp.accepted is False
+    assert resp.code == feas.UNREACHABLE and 'malformed CATCH' in resp.message
+
+
+
+def test_the_reply_names_the_decoded_tilt_only_for_a_flagged_accepted_catch():
+    """FEAT-74 P6 version-skew guard, trajectory side: an accepted CATCH
+    whose request set a flag gets ``segments.honoured_suffix`` of the decoded
+    values; a default request, a refusal and a REST are byte-identical."""
+    from jugglebot.motion.skills import human_catch as hcp
+    tilt = hcp.held_tilt_rad(4.0, 36.0)
+
+    def reply(accepted, msg='installed'):
+        return SimpleNamespace(accepted=accepted, message=msg)
+    plain = _catch_req(10.0)
+    assert tn.TrajectoryNode._honoured(plain, reply(True)).message == 'installed'
+    flagged = _p6_skill_side_request(_p6_terminal(tilt, 1.0))
+    out = tn.TrajectoryNode._honoured(flagged, reply(True)).message
+    assert out == 'installed' + sk_seg.honoured_suffix(tilt, 1.0)
+    assert tn.TrajectoryNode._honoured(flagged, reply(False)).message == \
+        'installed'
+    scaled = _p6_skill_side_request(_p6_terminal(None, 0.5))
+    assert tn.TrajectoryNode._honoured(scaled, reply(True)).message.endswith(
+        sk_seg.honoured_suffix(None, 0.5))
+    rest = _catch_req(10.0)
+    rest.kind = InstallSegment.Request.KIND_REST
+    rest.fixed_tilt_set = True
+    assert tn.TrajectoryNode._honoured(rest, reply(True)).message == 'installed'
+
+
+def test_the_registered_callback_goes_through_the_honoured_wrapper():
+    import inspect
+    src = inspect.getsource(tn.TrajectoryNode._svc_install_segment)
+    assert src.count('self._honoured(request,') == 2
+
+
+# ── release_acc_step on the wire (FEAT-77, 2026-12-05) ─────────────────────────
+# trajectory_node's `release_acc_step` parameter is the ONE source of the release
+# shape; skill_node latches it at goal accept (off trajectory/status), nominates
+# with it, and ASSERTS it on every request. A mismatch (a parameter change after
+# the latch) is refused by name before any solve; '' (a hand-built / pre-field
+# client) is today's request.
+
+def _shape_req(node, at, asserted):
+    req = _catch_throw_req(at + 0.5, at + 1.0)
+    req.planner_mode = 'pose'
+    req.release_acc_step = asserted
+    return node._svc_install_segment(req, InstallSegment.Response())
+
+
+def _continuous(node):
+    node._segment_cfg = dataclasses.replace(node._segment_cfg,
+                                            release_acc_step=False)
+
+
+@pytest.mark.parametrize('check_only', [False, True])
+def test_a_mismatched_release_shape_is_refused_by_name_before_any_solve(
+        check_only):
+    solver = _FakeSolver()
+    node = _solver_node(solver)
+    _continuous(node)
+    active_before, cycle_before = node._active_plan, node._cycle
+    with _frozen_perf() as at:
+        req = _catch_throw_req(at + 0.5, at + 1.0)
+        req.planner_mode = 'pose'
+        req.release_acc_step = 'true'
+        req.check_only = check_only
+        resp = node._svc_install_segment(req, InstallSegment.Response())
+    assert resp.accepted is False
+    assert resp.code == 'RELEASE_ACC_STEP'
+    assert 'release_acc_step=true' in resp.message
+    assert 'release_acc_step=false' in resp.message
+    assert solver.requests == []
+    assert node._active_plan is active_before and node._cycle is cycle_before
+
+
+def test_a_matching_or_absent_release_shape_plans_with_the_nodes_own():
+    for asserted in ('false', ''):
+        solver = _FakeSolver()
+        node = _solver_node(solver)
+        _continuous(node)
+        with _frozen_perf() as at:
+            resp = _shape_req(node, at, asserted)
+        assert resp.accepted is True, (asserted, resp.code, resp.message)
+        assert sk_seg.release_acc_step_of(solver.requests[0].cfg) is False
+
+
+def test_a_default_request_asserting_the_step_is_todays_install():
+    solver = _FakeSolver()
+    node = _solver_node(solver)
+    with _frozen_perf() as at:
+        resp = _shape_req(node, at, 'true')
+    assert resp.accepted is True, resp.message
+    # the request names a planner_mode, so the node's existing carry_zvd rule
+    # (None -> the request's False) re-stamps the cfg: compare modulo that field
+    cfg = solver.requests[0].cfg
+    assert cfg.release_acc_step is True
+    assert dataclasses.replace(cfg, carry_zvd=None) == node._segment_cfg
+
+
+def test_a_malformed_release_shape_is_refused_by_name():
+    solver = _FakeSolver()
+    node = _solver_node(solver)
+    with _frozen_perf() as at:
+        resp = _shape_req(node, at, 'True')
+    assert resp.accepted is False and resp.code == 'RELEASE_ACC_STEP'
+    assert "'True'" in resp.message and solver.requests == []
+
+
+def test_the_status_reports_the_live_release_shape():
+    node = _perf_node()
+    seen = []
+    node.status_pub = SimpleNamespace(publish=seen.append)
+    node._publish_status()
+    assert seen[-1].release_acc_step == 'true'
+    _continuous(node)
+    node._publish_status()
+    assert seen[-1].release_acc_step == 'false'
+
+
+@pytest.mark.parametrize('live', [True, False])
+def test_the_release_shape_round_trips_skill_node_to_trajectory_node(live):
+    """skill_node reads the status trajectory_node publishes, latches it,
+    and its request passes trajectory_node's own guard; after a switch on
+    trajectory_node alone the SAME latched request is refused by name."""
+    traj = _perf_node()
+    if not live:
+        _continuous(traj)
+    seen = []
+    traj.status_pub = SimpleNamespace(publish=seen.append)
+    traj._publish_status()
+    skill = sn.SkillNode.__new__(sn.SkillNode)
+    skill._traj_status = seen[-1]
+    skill._goal_starting = True
+    skill._executor = None
+    skill._release_acc_step_goal = skill._traj_release_acc_step()
+    skill._planner_mode = lambda: 'pose'
+    skill._carry_zvd = lambda: False
+    req = sn.SkillNode._segment_request(skill, sn.CATCH, _p6_terminal(None, 1.0),
+                                        ball_id=0)
+    assert req.release_acc_step == ('true' if live else 'false')
+    assert tn.release_acc_step_refusal(req, traj._segment_cfg) == ''
+    # the operator switches trajectory_node mid-Attempt (it was idle)
+    traj._segment_cfg = dataclasses.replace(traj._segment_cfg,
+                                            release_acc_step=not live)
+    traj._publish_status()
+    skill._traj_status = seen[-1]          # the status moved; the latch did not
+    req2 = sn.SkillNode._segment_request(skill, sn.CATCH,
+                                         _p6_terminal(None, 1.0), ball_id=0)
+    assert req2.release_acc_step == req.release_acc_step
+    msg = tn.release_acc_step_refusal(req2, traj._segment_cfg)
+    assert 'release_acc_step MISMATCH' in msg
+    assert 'release_acc_step=true' in msg and 'release_acc_step=false' in msg
+    # between Attempts the live value is read again
+    skill._goal_starting = False
+    assert skill._release_acc_step() is (not live)

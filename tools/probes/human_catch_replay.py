@@ -15,7 +15,8 @@ Chain, per bag (no hardware, no ROS node, no Platform dynamics):
    ``executor.check_segment`` at the Sitting limits from the wait REST at W
    (``human_catch_reach``'s own context).  A later revision of the claimed key is a
    RE-AIM subject to the executor's fences (freeze ``CATCH_FREEZE_S`` before touch-down,
-   contact window, 10 mm / 10 ms, ``resend_max``, the lateral clamp about the first
+   contact window, the second re-aim's ``RESEND_SECOND_MIN_WINDOW_S`` (2026-12-03),
+   10 mm / 10 ms, ``resend_max``, the lateral clamp about the first
    Landing at ``reaim_authority_mm``) and to the gate on the live record
    (``install_segment`` then ``check_segment``).  The edge aim (a Fit Landing at most
    ``edge_aim_mm`` outside the cup box is aimed at the box edge, owner 2026-11-27) is the
@@ -55,6 +56,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import dataclasses
 import math
 import pickle
 import sys
@@ -385,6 +387,7 @@ def run_attempt(events, truth, xf, policy_kw, authority_mm=None, hold_s=1.0,
     ``k`` = index into ``truth`` or None) and return ``(rows, phantoms, log)``."""
     pol = hcp.HumanCatchPolicy(**policy_kw)
     pol.opening_done()
+    resend_max = min(int(resend_max), pol.max_reaims_per_throw)   # the node's cap
     auth = pol.reaim_authority_mm if authority_mm is None else float(authority_mm)
     evs = sorted(events, key=lambda e: (e['stamp'], e['revision']))
     sched_ev = []
@@ -485,8 +488,19 @@ def run_attempt(events, truth, xf, policy_kw, authority_mm=None, hold_s=1.0,
                     note(d.key, 'PLANNED', 'OK', live=live)
         elif live is not None and pol.phase == hcp.CATCHING:
             ev_live = latest.get(live['key'])
-            if ev_live is not None:      # the node's re-aim target: the policy's edge aim
-                ev_live = pol.reaim_target(ev_live)[0]
+            if ev_live is not None:
+                # the node's re-aim rule first (IDEA-16): a declined ask keeps the
+                # committed aim, so nothing is asked of the executor
+                held = dataclasses.replace(
+                    ev_live, landing_mm=(float(live['xy'][0]), float(live['xy'][1]),
+                                         ev_live.landing_mm[2]))
+                reason, _ln = pol.reaim_declined(ev_live, t, live['resends'], held)
+                if reason is not None:
+                    if _ln is not None:
+                        live['reaims']['declined_' + reason] += 1
+                    ev_live = None
+                else:      # the node's re-aim target: the policy's edge aim
+                    ev_live = pol.reaim_target(ev_live, t)[0]
             _reaim(live, ev_live, t, auth, resend_max)
         if live is not None:
             _finalise(live, truth, xf, key_k, cap_mm, time_tol_ms)
@@ -527,6 +541,10 @@ def _reaim(live, ev, t, auth, resend_max):
     if t_s >= float(ev.landing_time_s) - ex.CUP_CONTACT_WINDOW_LEAD_S:
         r['declined_CONTACT-WINDOW'] = 1
         return
+    if (live['resends'] >= 1 and float(ev.landing_time_s) - t_s
+            < ex.RESEND_SECOND_MIN_WINDOW_S - 1e-12):
+        r['declined_SECOND-WINDOW'] = 1          # the executor's BUG-75 fence
+        return
     r['requested'] += 1
     off = hcr.T_NOW + (t - live['t_plan'])
     ok, code, rec2 = check_reaim_live(
@@ -535,6 +553,9 @@ def _reaim(live, ev, t, auth, resend_max):
         hcr.T_NOW + (float(ev.landing_time_s) - live['t_plan']), off)
     live['resends'] += 1
     live['t_last'] = t
+    live.setdefault('asks', []).append(dict(
+        lead=float(tl - t), moved_mm=moved, ok=bool(ok), code=code,
+        xy=(float(clamped[0]), float(clamped[1]))))
     if ok:
         r['admitted'] += 1
         live['rec'] = rec2
@@ -692,6 +713,9 @@ VARIANTS = (
     ('wait fixed at home (-50,0)', dict(wait_radius_mm=0.0), None),
     ('wait fixed at centre (0,0)', dict(wait_radius_mm=0.0, home_xy_mm=(0.0, 0.0)), None),
     ('edge aim off (0 mm, refused SETTLE_SITE as before 2026-11-27)', dict(edge_aim_mm=0.0), None),
+    ('re-aim rule off (min lead 0, count unbounded: the behaviour before 2026-12-01)',
+     dict(reaim_min_lead_s=0.0, max_reaims_per_throw=10 ** 6), None),
+    ('re-aim min lead 0.53 (the sim cliff)', dict(reaim_min_lead_s=0.53), None),
 )
 
 

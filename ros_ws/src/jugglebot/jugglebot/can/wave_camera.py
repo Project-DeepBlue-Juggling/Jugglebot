@@ -420,6 +420,11 @@ class WaveRecordingTracker:
 
 # ── Service ack rules (wave_camera_can_adapter.md s4.5, owner decisions 2026-10-19) ──────────
 
+def is_clip_missing_start(evt: WaveRecEvent) -> bool:
+    """START acked CLIP_MISSING: the camera did not confirm the take."""
+    return evt.kind == WaveEventKind.START and evt.reason == WaveReason.CLIP_MISSING
+
+
 def evaluate_ack(want_record: bool, evt: WaveRecEvent) -> Tuple[bool, str]:
     """(success, message) for the record_start / record_stop service reply.
 
@@ -435,8 +440,10 @@ def evaluate_ack(want_record: bool, evt: WaveRecEvent) -> Tuple[bool, str]:
         if reason == WaveReason.NONE:
             return True, "recording started"
         if reason == WaveReason.CLIP_MISSING:
-            return True, ("recording started, WARNING: CLIP_MISSING (no 'Created new clip.' "
-                          "line within the window; GPI2 held low, check the camera)")
+            return True, ("recording started, WARNING: CLIP_MISSING: the camera did not "
+                          "confirm the start (no 'Created new clip.' line within the window). "
+                          "Check the Wave is on and its GPI setting is EDGE (its boot default); "
+                          "adapter FW 1 needs LVL, so reflash the adapter if it reports FW 1")
         return True, f"recording started, WARNING: reason {evt.reason_name}"
     if not want_record and kind == WaveEventKind.STOP:
         return True, "recording stopped"

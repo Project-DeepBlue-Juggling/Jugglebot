@@ -77,6 +77,7 @@ static void full_reset(uint8_t present_mask, uint32_t state = ST_IDLE, float pos
   g_sib_activate = false;
   present_only(present_mask, state, pos);
   deactivate_init();
+  cs_record_limits(false);   // I-FW-23 frames: asserted by the "I-FW-23:" cases only
 }
 
 // A heartbeat + encoder sample received NOW (so after the ladder's CL command once
@@ -1035,4 +1036,192 @@ TEST_CASE("U8: a slow engage (post-settle IDLE, no error) waits; CLOSED_LOOP com
     for (uint8_t i = 0; i < NUM_LEGS; ++i) CHECK(deactivate_result(i) == DEACTIVATE_FAILED);
     CHECK(leg_held_mask() == 0x3F);
   }
+}
+
+// ── I-FW-23 (FEAT-76): the return-to-Stow current limit ──────────────────────────
+//  Every Stow descent runs each Leg under JBOp::STOW_LEG_CURR_LIMIT_A (an ODrive
+//  Set_Limits frame ahead of its Stow target, Homing's mechanism) and every end of
+//  the descent but a dead bus restores the flight limit (axis_shipped_curr_limit:
+//  the live override, else ODriveDefaults::LEG_CURR_LIMIT_A). A limit left low
+//  would fly the next rise and the stream under it; a limit never lowered lets a
+//  Leg with a shifted reference drive into its end stop at the flight limit.
+
+static float limits_curr(const CsSentFrame& f) { float c; memcpy(&c, &f.buf[4], 4); return c; }
+static float limits_vel(const CsSentFrame& f)  { float v; memcpy(&v, &f.buf[0], 4); return v; }
+static bool  is_limits(const CsSentFrame& f, uint8_t leg) {
+  return f.id == ODrive::encode_set_vel_curr_limits(leg, 0.0f, 0.0f).id;
+}
+// Index of the first / last Set_Limits frame to `leg` in the sent log, -1 if none.
+static int first_limits(uint8_t leg) {
+  for (size_t k = 0; k < cs_sent_count(); ++k) if (is_limits(cs_sent_at(k), leg)) return (int)k;
+  return -1;
+}
+static int last_limits(uint8_t leg) {
+  int r = -1;
+  for (size_t k = 0; k < cs_sent_count(); ++k) if (is_limits(cs_sent_at(k), leg)) r = (int)k;
+  return r;
+}
+static int first_id(uint32_t id) {
+  for (size_t k = 0; k < cs_sent_count(); ++k) if (cs_sent_at(k).id == id) return (int)k;
+  return -1;
+}
+// Step MONITOR with every Leg in `mask` confirmed at Stow until the ladder ends.
+static void arrive_all(uint8_t mask) {
+  for (uint8_t i = 0; i < NUM_LEGS; ++i)
+    if (mask & (uint8_t)(1u << i)) confirmed(i, ST_CL, STOW_OFF_POSE_REV);
+  deactivate_step();
+}
+
+TEST_CASE("I-FW-23: the Stow limit constant sits between the healthy Stow and the flight limit") {
+  CHECK(JBOp::STOW_LEG_CURR_LIMIT_A > 0.0f);
+  CHECK(JBOp::STOW_LEG_CURR_LIMIT_A < ODriveDefaults::LEG_CURR_LIMIT_A);
+}
+
+TEST_CASE("I-FW-23: COMMAND lowers every target Leg to the Stow limit ahead of its Stow target") {
+  full_reset(0x3F, ST_CL, POSED);
+  cs_record_limits(true);
+  run_to_command(JbUdp::RpcArgs::AXIS_ALL);
+  // No Set_Limits anywhere in SETUP: the pre-descent phase holds at the flight limit.
+  CHECK(stow_limit_mask() == 0);
+  cs_advance(20000);
+  cl_confirm(0x3F);
+  cs_clear_sent();
+  deactivate_step();   // COMMAND
+  REQUIRE(s_phase == DPhase::MONITOR);
+  REQUIRE(cs_sent_count() == 12);   // per Leg: Set_Limits, Stow target
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    const int lim = first_limits(i);
+    const int tgt = first_id(ODrive::encode_leg_setpoint(i, STOW_OFF_POSE_REV, 0.0f, 0.0f).id);
+    REQUIRE(lim >= 0);
+    REQUIRE(tgt >= 0);
+    CHECK(lim < tgt);   // the limit is on the drive before the descent starts
+    CHECK(limits_curr(cs_sent_at((size_t)lim)) == doctest::Approx(JBOp::STOW_LEG_CURR_LIMIT_A));
+    CHECK(limits_vel(cs_sent_at((size_t)lim)) == doctest::Approx(ODriveDefaults::LEG_VEL_LIMIT_RPS));
+  }
+  CHECK(stow_limit_mask() == 0x3F);
+}
+
+TEST_CASE("I-FW-23: arrival restores the flight limit after each Leg's IDLE") {
+  full_reset(0x3F, ST_CL, POSED);
+  cs_record_limits(true);
+  run_to_monitor(JbUdp::RpcArgs::AXIS_ALL);
+  REQUIRE(stow_limit_mask() == 0x3F);
+  cs_clear_sent();
+  arrive_all(0x3F);
+  CHECK_FALSE(deactivate_active());
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    CHECK(deactivate_result(i) == DEACTIVATE_OK);
+    const int idle = first_id(ODrive::encode_set_state(i, ODriveState::IDLE).id);
+    const int lim  = last_limits(i);
+    REQUIRE(idle >= 0);
+    REQUIRE(lim >= 0);
+    CHECK(idle < lim);
+    CHECK(limits_curr(cs_sent_at((size_t)lim)) == doctest::Approx(ODriveDefaults::LEG_CURR_LIMIT_A));
+  }
+  CHECK(stow_limit_mask() == 0);
+}
+
+TEST_CASE("I-FW-23: the restore puts back the operator's live override, not the default") {
+  full_reset(0x01, ST_CL, POSED);
+  cs_record_limits(true);
+  axes[0].curr_limit_A = 15.0f;   // a SET_VEL_CURR_LIMITS override cached this boot
+  run_to_monitor(0);
+  CHECK(stow_limit_wire_curr(0, 15.0f) == doctest::Approx(JBOp::STOW_LEG_CURR_LIMIT_A));
+  CHECK(stow_limit_wire_curr(0, 3.0f) == doctest::Approx(3.0f));
+  CHECK(stow_limit_wire_curr(1, 15.0f) == doctest::Approx(15.0f));   // not lowered
+  cs_clear_sent();
+  arrive_all(0x01);
+  const int lim = last_limits(0);
+  REQUIRE(lim >= 0);
+  CHECK(limits_curr(cs_sent_at((size_t)lim)) == doctest::Approx(15.0f));
+  CHECK(stow_limit_wire_curr(0, 15.0f) == doctest::Approx(15.0f));
+}
+
+TEST_CASE("I-FW-23: the lowering never raises a Leg whose shipped limit is already below the Stow limit") {
+  full_reset(0x01, ST_CL, POSED);
+  cs_record_limits(true);
+  axes[0].curr_limit_A = 6.0f;   // an operator override below JBOp::STOW_LEG_CURR_LIMIT_A
+  REQUIRE(6.0f < JBOp::STOW_LEG_CURR_LIMIT_A);
+  run_to_monitor(0);
+  const int lim = first_limits(0);
+  REQUIRE(lim >= 0);
+  CHECK(limits_curr(cs_sent_at((size_t)lim)) == doctest::Approx(6.0f));
+}
+
+TEST_CASE("I-FW-23: a Leg dropping out mid-descent: the others are frozen, then every target restored") {
+  full_reset(0x3F, ST_CL, POSED);
+  cs_record_limits(true);
+  run_to_monitor(JbUdp::RpcArgs::AXIS_ALL);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) confirmed(i, ST_CL, 1.1f, -2.5f);
+  axes[0].active_errors = 0x4000000u;   // SPINOUT_DETECTED mid-descent
+  cs_clear_sent();
+  deactivate_step();
+  CHECK_FALSE(deactivate_active());
+  for (uint8_t i = 1; i < NUM_LEGS; ++i) {
+    const int frz = first_id(ODrive::encode_set_input_pos(i, 0.0f, 0, 0).id);
+    const int lim = last_limits(i);
+    REQUIRE(frz >= 0);
+    REQUIRE(lim >= 0);
+    CHECK(frz < lim);   // re-targeted before its authority rises
+    CHECK(limits_curr(cs_sent_at((size_t)lim)) == doctest::Approx(ODriveDefaults::LEG_CURR_LIMIT_A));
+  }
+  CHECK(stow_limit_mask() == 0);
+}
+
+TEST_CASE("I-FW-23: a MONITOR timeout above Stow freezes and restores the flight limit") {
+  full_reset(0x3F, ST_CL, POSED);
+  cs_record_limits(true);
+  run_to_monitor(JbUdp::RpcArgs::AXIS_ALL);
+  // The FEAT-76 event: one Leg stopped short at +0.049 rev (a shifted reference
+  // against its end stop), the others at Stow. It never enters the arrival band.
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) confirmed(i, ST_CL, i == 0 ? 0.049f : STOW_OFF_POSE_REV);
+  deactivate_step();
+  REQUIRE(deactivate_active());
+  CHECK(stow_limit_mask() == 0x3F);   // still descending under the Stow limit
+  cs_advance(D_TIMEOUT_US);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) confirmed(i, ST_CL, i == 0 ? 0.049f : STOW_OFF_POSE_REV);
+  cs_clear_sent();
+  deactivate_step();
+  CHECK_FALSE(deactivate_active());
+  CHECK(deactivate_result(0) == DEACTIVATE_FAILED);
+  CHECK(count_set_state() == 0);      // above Stow: held, never IDLE'd
+  const int frz = first_id(ODrive::encode_set_input_pos(0, 0.0f, 0, 0).id);
+  const int lim = last_limits(0);
+  REQUIRE(frz >= 0);
+  REQUIRE(lim >= 0);
+  CHECK(frz < lim);
+  CHECK(stow_limit_mask() == 0);
+}
+
+TEST_CASE("I-FW-23: bus down mid-descent sends nothing and keeps the lowered bits") {
+  full_reset(0x3F, ST_CL, POSED);
+  cs_record_limits(true);
+  run_to_monitor(JbUdp::RpcArgs::AXIS_ALL);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) confirmed(i, ST_CL, 1.1f, -2.5f);
+  cs_set_can_bus_down(true);
+  cs_clear_sent();
+  deactivate_step();
+  CHECK_FALSE(deactivate_active());
+  CHECK(cs_sent_count() == 0);
+  CHECK(stow_limit_mask() == 0x3F);   // for the next restore point (deferred stow, ACTIVATE SETUP)
+  stow_limit_restore_tx(0x3F);        // still down: still nothing
+  CHECK(cs_sent_count() == 0);
+  cs_set_can_bus_down(false);
+  stow_limit_restore_tx(0x3F);
+  CHECK(cs_sent_count() == 6);
+  CHECK(stow_limit_mask() == 0);
+}
+
+TEST_CASE("I-FW-23: a pre-descent abort never lowers the limit (the posed hold keeps flight authority)") {
+  full_reset(0x3F, ST_CL, POSED);
+  cs_record_limits(true);
+  REQUIRE(deactivate_request(JbUdp::RpcArgs::AXIS_ALL) == JbUdp::RpcStatus::OK);
+  cs_clear_sent();
+  deactivate_step();
+  deactivate_step();
+  cs_set_guard_estop(true);
+  for (int k = 0; k < 60 && deactivate_active(); ++k) { deactivate_step(); cs_advance(10000); }
+  CHECK_FALSE(deactivate_active());
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) CHECK(first_limits(i) == -1);
+  CHECK(stow_limit_mask() == 0);
 }

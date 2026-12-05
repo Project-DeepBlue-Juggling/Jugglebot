@@ -1,0 +1,16 @@
+contact {'e_cup': 0.05, 'mu_cup': 0.7, 'roll_cup': 0.012, 'mu_rocker': 0.7, 'e_rocker': 0.1} | Landings replayed 1146 of 1200
+entry mm      n   REAL cup |      bare cup |  fixed funnel |      3 petals
+  0-10     249    0.988   |         0.984 |         0.976 |         0.980
+ 10-15     207    0.966   |         0.986 |         0.976 |         0.976
+ 15-20     273    0.868   |         0.967 |         0.813 |         0.949
+ 20-25     198    0.561   |         0.894 |         0.646 |         0.884
+ 25-30     108    0.546   |         0.806 |         0.463 |         0.713
+ 30-40      91    0.505   |         0.253 |         0.462 |         0.637
+ 40-60      20    0.250   |         0.050 |         0.250 |         0.450
+  0-60    1146    0.789   |         0.873 |         0.778 |         0.894
+bare cup      seated at t*+0.24 s 0.873 | in the hand but NOT seated 0.108 | left the hand 0.018 | seated among real-caught 0.913, among real-missed 0.727 (n 242)
+fixed funnel  seated at t*+0.24 s 0.778 | in the hand but NOT seated 0.195 | left the hand 0.026 | seated among real-caught 0.826, among real-missed 0.599 (n 242)
+3 petals      seated at t*+0.24 s 0.894 | in the hand but NOT seated 0.086 | left the hand 0.021 | seated among real-caught 0.924, among real-missed 0.781 (n 242) | all 3 latched when seated 0.999 | unseated with 1-2 petals shut 0.014 of all
+   fixed funnel vs bare cup: -0.095 (+45 / -154 Landings, paired s.e. 0.012)
+   3 petals vs bare cup: +0.020 (+73 / -50 Landings, paired s.e. 0.010)
+   3 petals vs fixed funnel: +0.115 (+152 / -20, paired s.e. 0.011)

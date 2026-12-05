@@ -2165,3 +2165,16 @@ class TestHomingGateThroughTick:
         assert len(refusals) == 1 and '/deactivate' in refusals[0]
         # The held transition is never reported as a transition line.
         assert not [m for m in cap.at('info') if 'HOMING' in m]
+
+
+def test_ignored_command_text_repeats_the_mixed_case_remedy_only_when_held():
+    """A clear_errors in BOOT held by the mixed case (some Legs Closed-loop, some
+    not) repeats the remedy; otherwise the text is the old one. Message only."""
+    from jugglebot.orchestrator_node import ignored_command_text
+    from jugglebot.leg_reference import MIXED_CASE_REMEDY
+    plain = ignored_command_text('clear_errors', 'BOOT', ['FAULT'])
+    assert plain == "'clear_errors' ignored: robot is BOOT ('clear_errors' works from FAULT)"
+    assert ignored_command_text('clear_errors', 'BOOT', ['FAULT'], False) == plain
+    held = ignored_command_text('clear_errors', 'BOOT', ['FAULT'], True)
+    assert held.startswith(plain) and MIXED_CASE_REMEDY in held
+    assert 'some Legs are Closed-loop and some are not' in held

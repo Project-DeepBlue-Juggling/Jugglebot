@@ -380,6 +380,9 @@ static void evaluate_errors() {
 // ── Deferred-stow CONFIRM (FW 53) ─────────────────────────────────────────────
 static void end_stow() {
   interp_end_stow();
+  // I-FW-23 (FEAT-76): the deferred stow's end restores the flight current limit
+  // of every Leg it lowered (after the IDLE or freeze frames of this tick).
+  stow_limit_restore_tx((uint8_t)((1u << NUM_LEGS) - 1u));
   s_stowing = false;
   s_stow_pending = false;
   s_stow_confirming = false;
@@ -514,6 +517,13 @@ static void watchdog_and_stow() {
   // only together with s_fatal_can_error, and cleared when a stow ends).
   if (!s_fatal_can_error && s_stow_pending && !s_stowing && all_present_legs_alive()
       && !homing_active() && !activate_active() && !deactivate_active()) {
+    // I-FW-23 (FEAT-76): every present Leg descends under the Stow current limit,
+    // put on the wire before the first Stow knot; end_stow restores it. A re-drop
+    // mid-descent sends nothing (dead bus) and keeps the bits: the re-armed stow
+    // lowers again and its end restores; ACTIVATE's SETUP pushes the flight limit
+    // regardless.
+    for (uint8_t i = 0; i < NUM_LEGS; ++i)
+      if (leg_present(i)) (void)stow_limit_lower_tx(i);
     interp_begin_stow();              // profiled velocity-limited descent to the off pose
     s_stowing = true;
   }

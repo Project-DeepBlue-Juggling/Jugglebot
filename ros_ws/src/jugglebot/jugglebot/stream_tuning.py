@@ -1,6 +1,7 @@
-"""BUG-58 opt-in cures for stream-side stalls (pure Python, no ROS).
+"""BUG-58 cures for stream-side stalls (pure Python, no ROS).
 
-Both are launch-flag controlled and DEFAULT OFF.
+Both are launch-flag controlled.  ``gc_freeze`` is ON at launch since 2026-12-01
+(``gc_freeze:=false`` turns it off); ``cpu_partition`` is DEFAULT OFF.
 
 * ``gc_freeze`` -- a gen2 collection walks every tracked object; in a node
   heap of this size it took 130-190 ms on the Jetson, longer than the
@@ -14,13 +15,27 @@ Both are launch-flag controlled and DEFAULT OFF.
   emitter, ``teensy_bridge_node`` forwarder) off the cores the CATCH-solve
   worker runs on, so a solve burst cannot preempt the 40 Hz wire.
 
-Determinism: both run ONCE, in ``__init__`` (affinity first, before any
-thread exists; gc.freeze last, before any streaming thread starts).
+* ``bridge_gil_switch_interval_ms`` (2026-11-30, FEAT-72 arm C) -- the bridge's
+  setpoint thread loses 20-54 ms to the GIL while the node's own 10 Hz / 1 Hz
+  timer callbacks run.  A thread waiting for the GIL asks the holder to drop it
+  only after ``sys.getswitchinterval()`` (CPython default 5 ms), and may lose
+  the hand-off to another waiter and wait again, so each lost round costs one
+  interval.  :func:`apply_switch_interval` shortens it for the whole process
+  (an offline harness: stalls >= 20 ms halved, max 34-51 -> 21-27 ms).  It is
+  an experiment switch, not a cure: 0 (the default) never calls
+  ``sys.setswitchinterval``.
+
+Determinism: gc_freeze and cpu_partition run ONCE, in ``__init__`` (affinity
+first, before any thread exists; gc.freeze last, before any streaming thread
+starts); the switch interval once, in the bridge's ``main()`` before its
+executor spins.
 """
 from __future__ import annotations
 
 import gc
+import math
 import os
+import sys
 from typing import Callable, Iterable, List, Optional, Tuple
 
 #: gen0 700 -> 50000: ~70x fewer young collections.  gen1 10 -> 50 and gen2
@@ -74,3 +89,47 @@ def pin_process(cpus, setaffinity: Optional[Callable] = None,
         return True, format_cpus(want)
     except Exception as e:          # noqa: BLE001 -- fail-open by contract
         return False, '%s: %s' % (type(e).__name__, e)
+
+
+#: The accepted ``bridge_gil_switch_interval_ms`` range (ms).  Above 5 ms is
+#: longer than CPython's default and could only lengthen a GIL wait; below
+#: 0.5 ms the forced hand-offs (a futex wake and a context switch each, tens of
+#: microseconds on the Orin) start to cost a measurable share of a core while
+#: an executor callback runs.  0 is the "off" value and is not in the range.
+SWITCH_INTERVAL_MIN_MS = 0.5
+SWITCH_INTERVAL_MAX_MS = 5.0
+
+SWITCH_DEFAULT = 'default'
+SWITCH_APPLIED = 'applied'
+SWITCH_REJECTED = 'rejected'
+
+
+def apply_switch_interval(ms, setter: Optional[Callable[[float], None]] = None,
+                          getter: Optional[Callable[[], float]] = None
+                          ) -> Tuple[str, float, str]:
+    """Set the process's GIL switch interval from a parameter value in ms.
+
+    Returns ``(outcome, interval_ms, text)``: ``outcome`` is ``'default'``
+    (``ms`` is 0: nothing called), ``'applied'`` or ``'rejected'`` (out of
+    ``[SWITCH_INTERVAL_MIN_MS, SWITCH_INTERVAL_MAX_MS]``, not a number, or the
+    setter raised: the interval is left as it was); ``interval_ms`` is the
+    interval in force afterwards, read back through ``getter``.  Never raises.
+    """
+    set_ = sys.setswitchinterval if setter is None else setter
+    get_ = sys.getswitchinterval if getter is None else getter
+    try:
+        v = float(ms)
+    except (TypeError, ValueError):
+        v = float('nan')
+    if v == 0.0:
+        return SWITCH_DEFAULT, get_() * 1e3, 'Python default left in force'
+    if not (math.isfinite(v) and SWITCH_INTERVAL_MIN_MS <= v <= SWITCH_INTERVAL_MAX_MS):
+        return (SWITCH_REJECTED, get_() * 1e3,
+                '%r ms is outside %.1f..%.1f ms' % (ms, SWITCH_INTERVAL_MIN_MS,
+                                                     SWITCH_INTERVAL_MAX_MS))
+    try:
+        set_(v / 1e3)
+    except Exception as e:  # noqa: BLE001 -- fail-open: the default stays in force
+        return SWITCH_REJECTED, get_() * 1e3, 'setswitchinterval raised %s: %s' % (
+            type(e).__name__, e)
+    return SWITCH_APPLIED, get_() * 1e3, 'set to %.3f ms' % v

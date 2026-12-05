@@ -96,6 +96,7 @@ def test_batch_and_relayed_frames_reach_the_worker_without_using_the_latest_fram
 def test_attempt_ended_runs_a_full_upload_through_the_node(tmp_path):
     teensy, client, node = _build_paired_node()
     try:
+        node.set_imu_upload_after_attempt(True)                        # default OFF since 2026-12-01
         img = build_image(n=200, n_anchors=4)
         log = []
         _install_fake_platform(teensy, img, log)
@@ -151,7 +152,9 @@ def test_status_topic_publishes_progress_fields():
         assert len(got) == 1 and got[0].name == "platform_imu/status" and got[0].message == "idle"
         vals = {kv.key: kv.value for kv in got[0].values}
         assert {"busy", "phase", "frames_done", "frames_total", "eta_s", "upload_after_attempt"} <= set(vals)
-        assert vals["busy"] == "0" and vals["upload_after_attempt"] == "1"
+        # The toggle is OFF at every node start (owner, 2026-12-01): no ring freeze, no gate refusal, until ticked.
+        assert vals["busy"] == "0" and vals["upload_after_attempt"] == "0"
+        assert node.attempt_ended(1.0, 2.0) is False
     finally:
         _teardown(teensy, client, node)
 
@@ -206,6 +209,7 @@ class _LogRec:
 def test_every_upload_end_reaches_the_launch_log_once_info_when_finished_warning_when_aborted():
     teensy, client, node = _build_paired_node()
     try:
+        node.set_imu_upload_after_attempt(True)                        # default OFF since 2026-12-01
         img = build_image(n=200, n_anchors=4)
         log = []
         state = _install_fake_platform(teensy, img, log)

@@ -48,8 +48,9 @@ def margin(report, limits):
     if report is None:
         return float('nan')
     f = ab.MARGIN_FRAC
+    fa = ab.MARGIN_FRAC_ACC   # acceleration alone, 0.94 since 2026-12-02 (BUG-170)
     return min((f * limits.leg_vel_mmps - report.peak_leg_vel_mmps) / (f * limits.leg_vel_mmps),
-               (f * limits.leg_acc_mmps2 - report.peak_leg_acc_mmps2) / (f * limits.leg_acc_mmps2),
+               (fa * limits.leg_acc_mmps2 - report.peak_leg_acc_mmps2) / (fa * limits.leg_acc_mmps2),
                (f * limits.leg_jerk_mmps3 - report.peak_leg_jerk_mmps3) / (f * limits.leg_jerk_mmps3))
 
 

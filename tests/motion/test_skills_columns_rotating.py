@@ -44,7 +44,7 @@ def _feed(pattern):
 
 
 def _compile(pattern):
-    return sc.compile_columns(pattern, feed=_feed(pattern), hop_entry=True)
+    return sc.compile_columns(pattern, feed=_feed(pattern), holding_start=True)
 
 
 def _throws(sched):
@@ -73,7 +73,7 @@ def test_the_first_five_throws_at_ten_degrees_per_beat():
     sched = _compile(_pattern(10.0, n=8))
     th = _throws(sched)
     assert [b for b, _, _ in th] == [0, 1, 0, 1, 0, 1, 0, 1]
-    # Throw 0 is the hop entry: leaves the Feed Site P1 (-62.5, 0), aimed S(2)
+    # Throw 0 is the Holding start: leaves the Feed Site P1 (-62.5, 0), aimed S(2)
     assert th[0][1].name == 'P1'
     assert np.allclose(_xy(th[0][1]), [-R, 0.0])
     for k in range(1, 5):
@@ -116,7 +116,7 @@ def test_the_stop_lands_where_the_previous_ball_is_held(n):
     assert shadow is True
 
 
-def test_hop_entry_is_anchored_at_the_feed_site():
+def test_holding_start_is_anchored_at_the_feed_site():
     pat = _pattern(10.0)
     sched = _compile(pat)
     first = sched.skills[0]
@@ -184,7 +184,7 @@ def test_a_phantom_ball_is_refused_by_name():
 
 def test_a_t0_start_is_refused_by_name():
     pat = _pattern(10.0)
-    with pytest.raises(ValueError, match='ROTATING_NEEDS_HOP_ENTRY'):
+    with pytest.raises(ValueError, match='ROTATING_NEEDS_HOLDING_START'):
         sc.compile_columns(pat, t0_abs_s=10.0)
 
 

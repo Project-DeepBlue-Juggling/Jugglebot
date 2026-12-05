@@ -195,6 +195,7 @@ static void abort_before_descent(uint64_t now, uint64_t t_wait0) {
 static void freeze_live_and_end() {
   for (uint8_t i = 0; i < NUM_LEGS; ++i)
     if (is_live(i)) (void)leg_freeze_tx(i, s_seed[i], STOW_OFF_POSE_REV);
+  stow_limit_restore_tx(s_targets);   // I-FW-23: the hold runs at the flight limit
   end_ladder(DEACTIVATE_FAILED);
 }
 
@@ -343,6 +344,14 @@ void deactivate_step() {
         // Position-only target (vel_ff = tor_ff = 0). encode_leg_setpoint clips to
         // [0,max] + applies leg_sign. The ODrive TRAP_TRAJ planner trajectories
         // from the seeded current (active) pos DOWN to the STOW pose.
+        // I-FW-23 (FEAT-76): the Stow current limit is sent just ahead of the target
+        // (Set_Input_Pos 0x0C outranks Set_Limits 0x0F by CAN ID, so the lowering may
+        // land up to one frame time, about 0.13 ms, after the target), so the descent,
+        // and any end stop a shifted reference meets on it, is taken at
+        // STOW_LEG_CURR_LIMIT_A. stow_descent_step restores the flight limit at
+        // every end but BUS_DOWN. Lowered here and not in SETUP: the pre-descent
+        // aborts hold the posed Platform, and they hold at the flight limit.
+        (void)stow_limit_lower_tx(i);
         can_jugglebot_send(
             ODrive::encode_leg_setpoint(i, STOW_OFF_POSE_REV, 0.0f, 0.0f));
       }

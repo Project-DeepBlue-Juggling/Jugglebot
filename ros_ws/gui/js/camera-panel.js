@@ -16,6 +16,14 @@
  *      camera/heartbeat handler main.js subscribes; setCameraPanelDisconnected()
  *      is called from main.js blankDisconnectedState().
  *
+ * "Record each Attempt" checkbox: teensy_bridge_node owns the policy
+ * (jugglebot/can/camera_auto_record.py: start at the Attempt's motion start,
+ * stop 2 s after its end), so it works with this tab closed. The checkbox calls
+ * camera/auto_record_attempts (SetBool) and shows what camera/auto_record (1 Hz
+ * DiagnosticStatus) reports, never what was last clicked, so a reload shows the
+ * truth. Its `warning` (the EDGE-mode guard turned auto-record off) joins the
+ * amber glyph's reasons.
+ *
  * Message: jugglebot_interfaces/msg/WaveCameraHeartbeat (10 Hz). wave_camera_can_adapter.md s7
  * names the fault byte `fault_bits`; the reducer also accepts `faults` so the
  * panel reads either spelling.
@@ -48,6 +56,56 @@ export const FLASH_MS = 2000;
 export const SERVICE_TIMEOUT_MS = 5000;
 
 const BLANK_ELAPSED = '--:--';
+
+/** Record each Attempt: the toggle service and its status topic (1 Hz). */
+export const AUTO_SERVICE = 'camera/auto_record_attempts';
+export const AUTO_SERVICE_TYPE = 'std_srvs/srv/SetBool';
+export const AUTO_STATUS_TOPIC = 'camera/auto_record';
+/** camera/auto_record is 1 Hz: about three missed messages. */
+export const AUTO_STALE_MS = 3500;
+
+/**
+ * camera/auto_record (DiagnosticStatus, values [{key, value}]) -> the toggle model.
+ * @param {object} msg @param {number} nowMs
+ */
+export function reduceAutoStatus(msg, nowMs) {
+    const kv = {};
+    for (const e of (msg && msg.values) || []) kv[e.key] = e.value;
+    return {
+        enabled: kv.enabled === '1',
+        state: kv.state || 'IDLE',
+        attempt: kv.attempt || '',
+        tailS: kv.tail_s || '',
+        warning: kv.warning || '',
+        atMs: nowMs,
+    };
+}
+
+/**
+ * The checkbox: checked/enabled only from a fresh node report; never offered in replay.
+ * @param {object|null} auto  reduceAutoStatus() output
+ * @param {number} nowMs
+ * @param {{rosConnected:boolean, fenced:boolean, autoPending?:boolean}} ctx
+ */
+export function autoToggleView(auto, nowMs, ctx) {
+    const c = ctx || {};
+    const known = !!auto && !!c.rosConnected && !c.fenced && (nowMs - auto.atMs) <= AUTO_STALE_MS;
+    let title = 'Record each Attempt: no camera/auto_record report from teensy_bridge_node';
+    if (known) {
+        title = auto.enabled
+            ? 'Record each Attempt is ON: the camera records from the Attempt\'s motion start to '
+              + (auto.tailS || '2.0') + ' s after it ends'
+            : 'Record each Attempt is OFF';
+        if (auto.state !== 'IDLE' && auto.attempt) title += ' (take running: ' + auto.attempt + ')';
+        if (auto.warning) title = auto.warning;
+    }
+    return {
+        checked: known && auto.enabled,
+        enabled: known && !c.autoPending,
+        warning: known ? auto.warning : '',
+        title,
+    };
+}
 
 /** @param {number} bits @returns {string[]} names of the set bits, low bit first. */
 export function faultNames(bits) {
@@ -173,10 +231,14 @@ export function statusText(hb) {
     }
 }
 
-/** @returns {string[]} reasons for the amber warning glyph (empty = no glyph). */
-export function warnings(hb) {
-    if (!hb || !hb.connected) return [];
-    const out = [];
+/**
+ * @param {object|null} hb
+ * @param {string} [autoWarning] camera/auto_record's warning (shown even with the adapter down)
+ * @returns {string[]} reasons for the amber warning glyph (empty = no glyph).
+ */
+export function warnings(hb, autoWarning) {
+    const out = autoWarning ? [autoWarning] : [];
+    if (!hb || !hb.connected) return out;
     if (hb.faults) out.push('Faults: ' + faultNames(hb.faults).join(', '));
     if (!hb.time_synced) out.push('Clock not synced (sync age ' + hb.sync_age_ms + ' ms)');
     if (hb.console_owns) out.push('Console owns the camera (CAN commands refused)');
@@ -195,7 +257,7 @@ export function cameraPanelView(model, nowMs, ctx) {
     const blank = !c.rosConnected || !hb;
     const stale = !blank && isStale(model, nowMs);
     const recording = !blank && isRecording(hb);
-    const warn = blank ? [] : warnings(hb);
+    const warn = blank ? [] : warnings(hb, c.autoWarning);
     const clearable = !blank && canClearFaults(model, nowMs, c);
     let status = blank ? (c.rosConnected ? 'No heartbeat' : 'ROS disconnected') : statusText(hb);
     if (stale) status += ' (stale)';
@@ -223,6 +285,8 @@ export function cameraPanelView(model, nowMs, ctx) {
 const nowMono = () => (globalThis.performance ? globalThis.performance.now() : Date.now()); // wall-clock: monotonic heartbeat age, see above
 
 let model = null;
+let auto = null;
+let autoPending = false;
 let pending = false;
 let flash = null;
 let flashTimer = null;
@@ -239,7 +303,13 @@ function ctxNow() {
 
 function render() {
     if (!els) return;
-    const v = cameraPanelView(model, nowMono(), ctxNow());
+    const now = nowMono();
+    const a = autoToggleView(auto, now, { ...ctxNow(), autoPending });
+    els.autoToggle.checked = a.checked;
+    els.autoToggle.disabled = !a.enabled;
+    els.autoLabel.title = a.title;
+    els.autoLabel.classList.toggle('warn', !!a.warning);
+    const v = cameraPanelView(model, now, { ...ctxNow(), autoWarning: a.warning });
     els.btn.disabled = !v.enabled;
     els.btn.textContent = v.label;
     els.btn.classList.toggle('rec-active', v.recording);
@@ -306,6 +376,28 @@ function onWarnClick() {
         .finally(() => { pending = false; render(); });
 }
 
+function onAutoChange() {
+    if (isReplayFenced() || !els) return;
+    const on = !!els.autoToggle.checked;
+    autoPending = true;
+    render();
+    ros.withTimeout(ros.callService(AUTO_SERVICE, AUTO_SERVICE_TYPE, { data: on }), SERVICE_TIMEOUT_MS, AUTO_SERVICE)
+        .then((result) => {
+            if (!result || !result.success) showFlash('Record each Attempt: ' + ((result && result.message) || 'refused'));
+        })
+        .catch((err) => {
+            console.error(AUTO_SERVICE + ' service error:', err);
+            showFlash('Error: ' + ((err && err.message) || err));
+        })
+        .finally(() => { autoPending = false; render(); });
+}
+
+/** camera/auto_record handler (main.js subscribeAll): the node's truth for the checkbox. */
+export function cameraPanelOnAutoStatus(msg) {
+    auto = reduceAutoStatus(msg, nowMono());
+    render();
+}
+
 /** camera/heartbeat handler (main.js subscribeAll). Snaps the readout. */
 export function cameraPanelOnHeartbeat(msg) {
     model = reduceHeartbeat(model, msg, nowMono());
@@ -315,6 +407,7 @@ export function cameraPanelOnHeartbeat(msg) {
 /** ROS disconnect / replay seek (main.js blankDisconnectedState): blank everything. */
 export function setCameraPanelDisconnected() {
     model = null;
+    auto = null;
     render();
 }
 
@@ -329,9 +422,12 @@ export function initCameraPanel() {
         elapsed: document.getElementById('camera-rec-elapsed'),
         warn: document.getElementById('camera-rec-warn'),
         status: document.getElementById('camera-rec-status'),
+        autoLabel: document.getElementById('camera-auto-label'),
+        autoToggle: document.getElementById('camera-auto-toggle'),
     };
     if (Object.values(els).some((e) => !e)) { els = null; return; }
     els.btn.addEventListener('click', onRecClick);
+    els.autoToggle.addEventListener('change', onAutoChange);
     els.warn.addEventListener('click', onWarnClick);
     render();
     setInterval(render, 250);

@@ -120,6 +120,69 @@ class GapTracker:
             self._samples.clear()
 
 
+class StallRing:
+    """Allocation-free record of setpoint-loop stalls, written by the loop thread.
+
+    ``observe(now_mono, fwd_last_mono)`` is called once per loop iteration on the
+    setpoint thread: one float subtraction and compare in the common case; only a
+    gap over ``threshold_s`` (and under ``idle_s``, which is a stream restart)
+    stores an event, with the wall-clock epoch of the gap's END. No lock, no
+    logging, no allocation (preallocated float lists). ``drain`` runs on a
+    low-rate executor timer and returns the events not yet drained plus how many
+    were overwritten before it got to them.
+
+    Single writer, single reader: the writer fills a slot and only then bumps
+    ``_n``; the reader never writes a slot. A reader that falls ``cap`` events
+    behind loses the oldest (counted, never blocks the writer).
+    """
+
+    def __init__(self, threshold_s: float = 0.020, cap: int = 64, idle_s: float = 5.0,
+                 wall=None):
+        import time as _time
+        self.threshold_s = float(threshold_s)
+        self.idle_s = float(idle_s)
+        self._cap = int(cap)
+        self._wall = wall or _time.time
+        self._epoch = [0.0] * self._cap
+        self._gap = [0.0] * self._cap
+        self._fwd = [-1.0] * self._cap     # forward gap at the gap's end, -1 = unknown
+        self._prev: Optional[float] = None
+        self._n = 0                        # events written (monotonic)
+        self._read = 0                     # events drained (reader only)
+
+    def reset(self) -> None:
+        """New arm: the next ``observe`` only sets the baseline."""
+        self._prev = None
+
+    def observe(self, now: float, fwd_last: Optional[float] = None) -> None:
+        prev = self._prev
+        self._prev = now
+        if prev is None:
+            return
+        gap = now - prev
+        if gap > self.threshold_s and gap < self.idle_s:
+            i = self._n % self._cap
+            self._epoch[i] = self._wall()
+            self._gap[i] = gap
+            self._fwd[i] = -1.0 if fwd_last is None else now - fwd_last
+            self._n += 1
+
+    def drain(self):
+        """``([(epoch_s, gap_ms, fwd_gap_ms_or_None), ...], overwritten)``."""
+        n = self._n
+        lost = 0
+        if n - self._read > self._cap:
+            lost = n - self._read - self._cap
+            self._read = n - self._cap
+        out = []
+        for k in range(self._read, n):
+            i = k % self._cap
+            f = self._fwd[i]
+            out.append((self._epoch[i], self._gap[i] * 1e3, None if f < 0.0 else f * 1e3))
+        self._read = n
+        return out, lost
+
+
 class EpisodeLatch:
     """True ONCE per episode: fires on the first value above ``limit`` and
     re-arms when a value is back at or below it."""

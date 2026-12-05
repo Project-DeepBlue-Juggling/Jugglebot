@@ -2,9 +2,9 @@
 id: TKT-110
 kind: ticket
 title: 'BUG-75: refused second re-aims cost no Catch in the logs; close it as accepted, decline them before the solve, or measure the wasted solve first?'
-status: open
+status: complete
 created: '2026-11-29'
-updated: '2026-11-28T16:26:10Z'
+updated: '2026-11-28T23:47:47Z'
 owners: []
 priority: medium
 effort: xs
@@ -38,3 +38,7 @@ Your TKT-103 answer asked whether a refused second re-aim has a tangible downsid
 1: the next night closes the Item with this evidence. 2: a branch held for a Sitting. 3: the Item waits on a Sitting with a `## Sitting` section the night writes.
 
 Recommendation: 1, because no Catch has been lost to a refusal. Option 2 is worth building only if the worker's CPU near a Catch becomes the bottleneck (FEAT-31, BUG-149).
+
+## Answer
+
+OK, given this evidence, isn't the most sensible option to send no second re-aim? It seems like this is very often impossible/ignored, so it's just wasting compute for no reason. If you agree, please implement this. Otherwise, let's continue this discussion in the next Night Shift report

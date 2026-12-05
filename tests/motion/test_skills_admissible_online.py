@@ -98,17 +98,35 @@ class _Limits:
 @pytest.mark.parametrize('peaks', [(300.0, 1000.0, 1000.0),
                                    (100.0, 7000.0, 1000.0),
                                    (100.0, 1000.0, 190000.0),
-                                   (540.0, 7200.0, 180000.0)])
+                                   (540.0, 7520.0, 180000.0)])
 def test_margin_is_the_probe_formula(probe, peaks):
     rep = _Report(*peaks)
     assert adm.margin(rep, _Limits) == probe.margin(rep, _Limits)
     f = adm.MARGIN_FRAC
+    fa = adm.MARGIN_FRAC_ACC
     want = min((f * 600.0 - peaks[0]) / (f * 600.0),
-               (f * 8000.0 - peaks[1]) / (f * 8000.0),
+               (fa * 8000.0 - peaks[1]) / (fa * 8000.0),
                (f * 200000.0 - peaks[2]) / (f * 200000.0))
     assert adm.margin(rep, _Limits) == want
-    # exactly at 0.9 L on the binding channel the margin is 0: admitted.
-    assert peaks != (540.0, 7200.0, 180000.0) or adm.margin(rep, _Limits) == 0.0
+    # exactly at 0.9 L on velocity and jerk and 0.94 L on acceleration
+    # (7200 until 2026-12-02, BUG-170) the margin is 0: admitted.
+    assert peaks != (540.0, 7520.0, 180000.0) or adm.margin(rep, _Limits) == 0.0
+
+
+def test_only_the_acceleration_margin_is_0p94():
+    """BUG-170, owner decision 2026-12-02: acceleration between 0.90 L and
+    0.94 L is admitted; velocity or jerk there is still refused.  The 4802 to
+    4824 mm/s^2 commands refused on 2026-12-02 pass at the 5200 limit."""
+    assert adm.margin(_Report(100.0, 7500.0, 1000.0), _Limits) > 0.0
+    assert adm.margin(_Report(100.0, 7530.0, 1000.0), _Limits) < 0.0
+    assert adm.margin(_Report(560.0, 1000.0, 1000.0), _Limits) < 0.0
+    assert adm.margin(_Report(100.0, 1000.0, 185000.0), _Limits) < 0.0
+
+    class _Sitting(_Limits):
+        leg_acc_mmps2 = 5200.0
+    for acc in (4802.0, 4824.0):
+        assert adm.margin(_Report(100.0, acc, 1000.0), _Sitting) > 0.0
+    assert adm.margin(_Report(100.0, 4890.0, 1000.0), _Sitting) < 0.0
 
 
 def test_margin_is_nan_without_a_report():
@@ -213,6 +231,36 @@ def test_an_unevaluated_check_fails_closed_after_one_call():
     with pytest.raises(adm.AdmissibleError, match='SOLVER_UNAVAILABLE'):
         adm.resolve_command(fn, U_CAND, U_MODEL)
     assert len(fn.calls) == 1
+
+
+def test_binding_detail_names_the_limiting_cell_with_value_and_limit():
+    """BUG-170: acceleration 101.6% of its 0.94 cap binds, not vel / jerk."""
+    text = adm.binding_detail(_Report(300.0, 7640.0, 1000.0), _Limits)
+    assert text.startswith('leg acceleration')
+    assert '7640' in text and '7520' in text and '0.94' in text
+    assert 'mm/s^2' in text
+    assert adm.binding_detail(_Report(560.0, 100.0, 100.0),
+                              _Limits).startswith('leg velocity')
+    assert adm.binding_detail(_Report(1.0, 1.0, 190000.0),
+                              _Limits).startswith('leg jerk')
+    assert adm.binding_detail(None, _Limits) == 'no gate report'
+
+
+def test_the_refusal_text_carries_the_binding_detail_and_nothing_else_moves():
+    why = 'binding leg acceleration, max over the 6 Legs: peak 7640 vs ...'
+    v = adm.CommandVerdict(False, -0.061, 'MARGIN', True, why)
+    v0 = adm.CommandVerdict(False, -0.026, 'MARGIN', True, why)
+    fn = _Script([(U_CAND, v), (U_MODEL, v0)])
+    with pytest.raises(adm.AdmissibleError) as ei:
+        adm.resolve_command(fn, U_CAND, U_MODEL)
+    assert str(ei.value).count(why) == 2 and '(margin -0.061, ' in str(ei.value)
+    assert len(fn.calls) == 2       # the tried candidates are unchanged
+    # a verdict with no detail prints exactly the pre-BUG-170 text
+    plain = adm.CommandVerdict(False, -0.061, 'MARGIN', True)
+    fn = _Script([(U_CAND, plain), (U_MODEL, plain)])
+    with pytest.raises(adm.AdmissibleError) as ei:
+        adm.resolve_command(fn, U_CAND, U_MODEL)
+    assert '(margin -0.061)' in str(ei.value)
 
 
 def test_a_refused_candidate_equal_to_the_model_raises_after_one_call():
@@ -513,6 +561,11 @@ def test_margin_frac_is_the_ten_percent_headroom():
     assert adm.MARGIN_FRAC == 0.9
 
 
+def test_the_acceleration_margin_frac_is_the_six_percent_headroom():
+    # 0.94 since 2026-12-02 (owner decision, BUG-170); MARGIN_FRAC before
+    assert adm.MARGIN_FRAC_ACC == 0.94
+
+
 @pytest.mark.parametrize('name', _RETIRED_NAMES)
 def test_every_retired_box_name_is_absent_from_admissible(name):
     assert not hasattr(adm, name), (
@@ -522,7 +575,8 @@ def test_every_retired_box_name_is_absent_from_admissible(name):
 
 def test_the_surviving_api_is_exactly_the_online_check():
     assert sorted(adm.__all__) == sorted([
-        'AdmissibleError', 'MARGIN_FRAC', 'CommandVerdict', 'Resolution',
+        'AdmissibleError', 'MARGIN_FRAC', 'MARGIN_FRAC_ACC',
+        'CommandVerdict', 'Resolution',
         'margin', 'resolve_command'])
 
 

@@ -31,16 +31,16 @@
     },
     "jb_platform": {
       "source": "jugglebot/Platform.glb",
-      "sha256": "211a19463643bf92f00fbb3fcd945b61d61c14590931fcd643e27874e9d78d42",
-      "source_triangles": 3576679,
-      "triangles": 72990,
-      "sampled_max_error_mm": 0.733762,
+      "sha256": "6246275e9325ee03cc63eff55edf19fe2d4556b502b8f282fb187f3830bec033",
+      "source_triangles": 962853,
+      "triangles": 49424,
+      "sampled_max_error_mm": 0.730577,
       "registration_offset_m": [
         0,
         0,
         0
       ],
-      "unique_components": 198
+      "unique_components": 202
     },
     "jb_outer": {
       "source": "jugglebot/Leg Outer.glb",
@@ -135,6 +135,6 @@
       "registration_rotation_z_degrees": -90
     }
   },
-  "bytes": 19392828,
-  "scene_triangles": 468323
+  "bytes": 18650816,
+  "scene_triangles": 444757
 }

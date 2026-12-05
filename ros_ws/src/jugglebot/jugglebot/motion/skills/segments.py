@@ -140,6 +140,20 @@ class ThrowAfterCatch:
             raise ValueError('flight_s must be > 0, got %r' % (self.flight_s,))
 
 
+def honoured_suffix(fixed_tilt, banking_scale) -> str:
+    """FEAT-74 P6: the fixed text trajectory_node appends to the ``message``
+    of an ACCEPTED install or check reply whose CATCH request set
+    ``fixed_tilt_set`` or ``banking_scale_set``, naming the values it DECODED;
+    skill_node compares it with what it sent (``TILT_NOT_HONOURED``). A
+    request that sets neither flag gets no suffix (its reply is unchanged).
+    ``repr`` of float64s: a value that crossed the wire unchanged prints
+    identically on both sides."""
+    tilt = (None if fixed_tilt is None
+            else (float(fixed_tilt[0]), float(fixed_tilt[1])))
+    return ' [P6 honoured: fixed_tilt %r, banking_scale %r]' % (
+        tilt, float(banking_scale))
+
+
 @dataclasses.dataclass(frozen=True)
 class CatchTerminal:
     """A CATCH's touch-down: the ball's observed arrival, and the site the
@@ -176,9 +190,39 @@ class CatchTerminal:
     #: rest of the window untouched.  ``None`` (every pre-R5 catch) keeps the
     #: auto-banked receive tilt.  Mutually exclusive with ``hold_tilt``.
     receive_tilt: Optional[Tuple[float, float]] = None
+    #: The attitude (rx, ry) rad a STANDALONE catch holds constant from its
+    #: seed through its rest terminal while the cup translates freely —
+    #: ``unified_cycle.CycleGoals.fixed_tilt`` unchanged (the human_catch
+    #: pre-tilt, IDEA-16).  The seed must already rest AT it (the pre-tilted
+    #: wait REST); the rest site is the cup's own, NOT a held-axis point.
+    #: ``None`` changes nothing.  Excludes ``hold_tilt``, ``receive_tilt``
+    #: and ``then_throw``.
+    fixed_tilt: Optional[Tuple[float, float]] = None
+    #: The fraction of the default Banking this STANDALONE catch plans with,
+    #: in ``[0, 1]`` -- ``unified_cycle.CycleGoals.banking_scale`` unchanged
+    #: (IDEA-32: the human Catch's Banking ladder re-plans a refused Catch at
+    #: a lower rung, ``human_catch.walk_banking_ladder``).  ``1.0`` (the
+    #: default) is every catch planned before it, bit for bit.  On the
+    #: InstallSegment wire since FEAT-74 P6 (``banking_scale_set`` /
+    #: ``banking_scale``; the flag false decodes as 1.0).
+    #: Excludes ``then_throw`` (the folded STEADY + SETTLE tail is not scaled).
+    banking_scale: float = 1.0
 
     def __post_init__(self):
         object.__setattr__(self, 'landing_mm', _vec3(self.landing_mm, 'landing_mm'))
+        scale = float(self.banking_scale)
+        if not (np.isfinite(scale) and 0.0 <= scale <= 1.0):
+            raise ValueError('banking_scale must be in [0, 1], got %r'
+                             % (self.banking_scale,))
+        if scale != 1.0 and self.then_throw is not None:
+            raise ValueError('banking_scale is a standalone catch field: it '
+                             'excludes then_throw')
+        if self.fixed_tilt is not None and (
+                self.hold_tilt is not None or self.receive_tilt is not None
+                or self.then_throw is not None):
+            raise ValueError('fixed_tilt is a standalone catch\'s whole '
+                             'attitude: it excludes hold_tilt, receive_tilt '
+                             'and then_throw')
         object.__setattr__(self, 'landing_vel_mm_s',
                             _vec3(self.landing_vel_mm_s, 'landing_vel_mm_s'))
         object.__setattr__(self, 'rest_site_mm',
@@ -262,6 +306,29 @@ class SegmentConfig:
     #: field is what the emitter plans with when a request carries none.
     #: Inert in level mode and for every segment but :func:`_plan_catch_throw`.
     carry_zvd: Optional[bool] = None
+    #: The Hand's release shape (C-HAND-5): ``True`` = the stepped release
+    #: (acceleration steps down at the release knot, the next window starts
+    #: from the brake seed), ``False`` = the continuous release (the release
+    #: rows pin the cup to free fall, flown through 2026-11-01).  ``None`` =
+    #: :data:`~jugglebot.motion.unified_cycle.RELEASE_ACC_STEP`, read at plan
+    #: time.  The LIVE value is ``trajectory_node``'s ``release_acc_step``
+    #: parameter; a splice never mixes shapes with the plan it splices into
+    #: (:func:`~jugglebot.motion.skills.executor.release_shape_splice_refusal`).
+    release_acc_step: Optional[bool] = None
+
+
+def release_acc_step_of(cfg: Optional['SegmentConfig']) -> bool:
+    """The release shape ``cfg`` plans with (C-HAND-5): its own
+    ``release_acc_step``, else the module default."""
+    flag = None if cfg is None else cfg.release_acc_step
+    return bool(uc.RELEASE_ACC_STEP if flag is None else flag)
+
+
+def _cup_cfg(cfg: SegmentConfig):
+    """The ``CupCycleConfig`` every window of a segment plans with: the
+    production box at ``cfg``'s release shape -- ONE config per segment, so a
+    release's launch rows and the brake tail after it share a shape."""
+    return uc.build_cup_config(release_acc_step=release_acc_step_of(cfg))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -401,7 +468,8 @@ def _plan_throw(seed, terminal: ThrowTerminal, cfg: SegmentConfig,
                             settle_site_mm=rest_mm,
                             pre_release_hold_knots=_pre_hold_knots(cfg))
     plan_a, meta_a = uc.plan_launch(goals_a, seed, limits, geom,
-                                    warm_start=warm_start)
+                                    warm_start=warm_start,
+                                    cup_cfg=_cup_cfg(cfg))
     seed_b = uc.release_state_from_meta(meta_a, plan_a)
     # The tail opens at the release: the ball has LEFT, so no contact window
     # (``CycleGoals.holds_ball`` defaults False).  The LAUNCH half carries one
@@ -409,7 +477,8 @@ def _plan_throw(seed, terminal: ThrowTerminal, cfg: SegmentConfig,
     # ``unified_cycle.plan_cycle``.
     goals_b = uc.CycleGoals(period_s=cfg.rest_tail_s, settle_site_mm=rest_mm,
                             hold_platform_knots=_hold_knots(cfg, seed_b))
-    plan_b, meta_b = uc.plan_settle(goals_b, seed_b, limits, geom)
+    plan_b, meta_b = uc.plan_settle(goals_b, seed_b, limits, geom,
+                                  cup_cfg=_cup_cfg(cfg))
     plan, meta = uc.extend(plan_a, meta_a, plan_b, meta_b, limits, geom)
     return Segment(kind=THROW, plan=plan, meta=meta, splice_k=0,
                    event_t_s=meta.t_release_s,
@@ -429,9 +498,11 @@ def _plan_catch(seed, terminal: CatchTerminal, cfg: SegmentConfig,
                           settle_site_mm=terminal.rest_site_mm,
                           hold_tilt=terminal.hold_tilt,
                           receive_tilt=terminal.receive_tilt,
+                          fixed_tilt=terminal.fixed_tilt,
+                          banking_scale=float(terminal.banking_scale),
                           hold_platform_knots=_hold_knots(cfg, seed))
     plan, meta = uc.plan_landing(goals, seed, limits, geom,
-                                 warm_start=warm_start)
+                                 warm_start=warm_start, cup_cfg=_cup_cfg(cfg))
     return Segment(kind=CATCH, plan=plan, meta=meta, splice_k=0,
                    event_t_s=meta.t_catch_s, takeoff_vel_mm_s=None,
                    rest_site_mm=terminal.rest_site_mm, warm_start=meta.warm_start)
@@ -457,12 +528,14 @@ def _plan_catch_throw(seed, terminal: CatchTerminal, cfg: SegmentConfig,
                             planner_mode=_planner_mode(cfg),
                             pose_cfg=_pose_cfg(cfg))
     plan_a, meta_a = uc.plan_steady(goals_a, seed, limits, geom,
-                                    warm_start=warm_start)
+                                    warm_start=warm_start,
+                                    cup_cfg=_cup_cfg(cfg))
     seed_b = uc.release_state_from_meta(meta_a, plan_a)
     goals_b = uc.CycleGoals(period_s=cfg.rest_tail_s,
                             settle_site_mm=terminal.rest_site_mm,
                             hold_platform_knots=_hold_knots(cfg, seed_b))
-    plan_b, meta_b = uc.plan_settle(goals_b, seed_b, limits, geom)
+    plan_b, meta_b = uc.plan_settle(goals_b, seed_b, limits, geom,
+                                  cup_cfg=_cup_cfg(cfg))
     plan, meta = uc.extend(plan_a, meta_a, plan_b, meta_b, limits, geom)
     return Segment(kind=CATCH, plan=plan, meta=meta, splice_k=0,
                    event_t_s=meta.t_catch_s,
@@ -486,7 +559,7 @@ def _plan_rest(seed, terminal: RestTerminal, cfg: SegmentConfig,
                                       and not bool(seed.post_release)),
                           hold_platform_knots=_hold_knots(cfg, seed))
     plan, meta = uc.plan_settle(goals, seed, limits, geom,
-                                warm_start=warm_start)
+                                warm_start=warm_start, cup_cfg=_cup_cfg(cfg))
     return Segment(kind=REST, plan=plan, meta=meta, splice_k=0,
                    event_t_s=None, takeoff_vel_mm_s=None,
                    rest_site_mm=terminal.rest_site_mm, warm_start=meta.warm_start)
