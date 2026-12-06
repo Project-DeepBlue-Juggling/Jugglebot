@@ -1,5 +1,5 @@
 ---
-id: BUG-184
+id: BUG-189
 kind: bug
 title: Front Page Inbox Wall Item Headings could be improved
 status: inbox
