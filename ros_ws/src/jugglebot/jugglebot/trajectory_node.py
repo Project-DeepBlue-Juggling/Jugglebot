@@ -2454,11 +2454,21 @@ class TrajectoryNode(Node):
             # _install_guard_descent freezes u0 in place (its own loud ERROR) if it
             # cannot build the descent (stale telemetry / gate-rejected).
             self._guard_frozen = True
-            self.get_logger().error(
-                f"Teensy guard LATCHED ({fault}) while streaming — collapsing the "
-                "command onto the measured encoder via a profiled descent; target "
-                "advancement suspended until CLEAR_ERRORS (recover with: ros2 "
-                "service call /recover std_srvs/srv/Trigger)")
+            if fault == 'RECOVERING':
+                # The bridge's host word (Hand jam or guard-recovery park on a
+                # firmware reading NONE): not a firmware latch. Same freeze.
+                self.get_logger().error(
+                    "Host recovery in progress (fault_state=RECOVERING: Hand jam "
+                    "or guard-recovery park, no firmware Guard latch) while "
+                    "streaming — collapsing the command onto the measured "
+                    "encoder via a profiled descent; target advancement "
+                    "suspended until the recovery ends")
+            else:
+                self.get_logger().error(
+                    f"Teensy guard LATCHED ({fault}) while streaming — collapsing the "
+                    "command onto the measured encoder via a profiled descent; target "
+                    "advancement suspended until CLEAR_ERRORS (recover with: ros2 "
+                    "service call /recover std_srvs/srv/Trigger)")
             self._install_guard_descent()
         elif self._guard_frozen and not should_freeze:
             # CLEAR edge — drop the freeze. If the descent has CONVERGED (commanded u0
@@ -2520,6 +2530,11 @@ class TrajectoryNode(Node):
         """Uniform reject text for an advancing command refused during a guard latch."""
         fault = getattr(self, '_guard_fault', '') or ''
         why = f' [fault_state={fault}]' if fault not in ('', 'NONE', 'UNKNOWN') else ''
+        if fault == 'RECOVERING':
+            return ("host recovery in progress (fault_state=RECOVERING: Hand jam "
+                    "or guard-recovery park, no firmware Guard latch) — command "
+                    "advancement is frozen at the measured hold until it ends; "
+                    "wait, or /recover (or /clear_errors) if it does not end")
         return (f"Teensy guard latched (E-STOP){why} — command advancement is frozen at "
                 "the measured hold; recover with /recover (or /clear_errors) before "
                 "commanding motion")
@@ -2550,6 +2565,12 @@ class TrajectoryNode(Node):
                 "(holding)", throttle_duration_sec=1.0)
             return
         if self._guard_frozen:
+            if getattr(self, '_guard_fault', '') == 'RECOVERING':
+                self.get_logger().warning(
+                    "host recovery in progress (RECOVERING, no firmware Guard "
+                    "latch) — ignoring SpaceMouse target (holding at measured)",
+                    throttle_duration_sec=1.0)
+                return
             self.get_logger().warning(
                 "Teensy guard latched — ignoring SpaceMouse target (holding at "
                 "measured); recover with /recover or /clear_errors",

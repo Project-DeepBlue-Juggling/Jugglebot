@@ -3160,6 +3160,56 @@ def test_no_release_evidence_aborts_and_produces_no_row(sites):
     assert x.done
 
 
+def _drive_to_no_release_deadline(sites, tracker_landing):
+    """A single Throw whose release is never confirmed (possession stays
+    SEATED); the tracker serves ``tracker_landing`` throughout. Returns
+    ``(executor, lines, experiences)`` after the grace deadline."""
+    p1, _p2 = sites
+    sch = _single_throw_schedule(p1, ball_id=0, t_release=ROS_T0)
+    experiences = []
+    x = ex.SkillExecutor(
+        sch, _FakeInstaller(), tracker=lambda b: tracker_landing,
+        observer=lambda ball_id, t: bp.EVIDENCE_SEATED,
+        observations=lambda t: _obs(), on_experience=experiences.append)
+    lines = []
+    t = sch.skills[0].dispatch_s() - 0.01
+    t_end = ROS_T0 + ex.RELEASE_GRACE_S + 0.02
+    while t < t_end:
+        lines.extend(x.tick(t))
+        t += 0.02
+    return x, lines, experiences
+
+
+def test_a_confirmed_flight_refused_by_the_identity_bound_says_it_left_the_hand_wild(sites):
+    """2026-12-06 A18 shape (wording only, INVARIANTS.md § 8): the Tracker
+    fitted a flight at this release's instant, 221 mm off the Site (bound
+    200 mm). The code, the dropped row and the stop path are exactly the
+    plain no-release end's; only the text says the Ball left the Hand."""
+    p1, _p2 = sites
+    wild = _land(p1, ROS_T0 + FLIGHT_S, dx_mm=221.0, t_release=ROS_T0)
+    x, lines, experiences = _drive_to_no_release_deadline(sites, wild)
+    assert x.attempt_ended and x.end_code == ex.ABORTED_NO_RELEASE
+    assert x.end_message == ('throw 1/1 left the hand wild: landed 221 mm '
+                             'from the Site (identity bound 200 mm)')
+    assert 'never left the hand' not in x.end_message
+    end = [ln for ln in lines if ' END ' in ln]
+    assert len(end) == 1 and 'left the hand wild' in end[0]
+    assert experiences == [] and x.done
+
+
+def test_a_wild_fit_outside_the_release_band_keeps_never_left_the_hand(sites):
+    """The fit lands a beat late (the other flight's instant): the TIME band
+    refuses it first, so it is no evidence the Ball left THIS release and the
+    plain text stays; so does no fit at all."""
+    p1, _p2 = sites
+    late = _land(p1, ROS_T0 + FLIGHT_S + 0.6, dx_mm=350.0, t_release=ROS_T0)
+    x, _lines, _e = _drive_to_no_release_deadline(sites, late)
+    assert x.end_code == ex.ABORTED_NO_RELEASE
+    assert 'never left the hand' in x.end_message
+    x2, _l2, _e2 = _drive_to_no_release_deadline(sites, None)
+    assert 'never left the hand' in x2.end_message
+
+
 def test_a_drop_with_a_survivor_still_in_flight_keeps_catching_it(sites):
     """D3, the survivor drop policy (owner decision, 2026-09-30, R5 rescope):
     ball 0's release is never confirmed (the SAME deadline
@@ -8813,6 +8863,7 @@ class _FaultDriver:
         self.sch, self.L, self.R = _lone_feed_catch_schedule(sites)
         self.fault_at, self.mode_off_at = fault_at, mode_off_at
         self.guard_at = None            # /link_status fault_state latched
+        self.guard_word = ''            # the fault_state word behind it
         self.lane_at = None             # sched_refused moved
         self.t_decide = (self.R + ex.MISSED_CATCH_CLOSE_AFTER_RELEASE_S
                          + ex.MISSED_CATCH_DECIDE_LAG_S)
@@ -8832,6 +8883,7 @@ class _FaultDriver:
         want = dict(
             machine_fault=fault, in_trajectory_mode=not off,
             guard_latched=self.guard_at is not None and t >= self.guard_at,
+            guard_fault=self.guard_word,
             hand_lane_refused=(self.lane_at is not None
                                and t >= self.lane_at))
         keep = {k: v for k, v in want.items()
@@ -8951,6 +9003,31 @@ def test_guard_only_latch_before_the_verdict_is_aborted_fault(sites):
     assert ex.MISSED_CATCH not in text
     assert 'CATCH-EVIDENCE-UNVERIFIABLE' in text and 'guard latched' in text
     assert any(p.ball_id == 1 for p in d.x._pending_outcomes)
+
+
+def test_the_hosts_recovering_word_is_not_called_a_guard_latch():
+    """Wording only: `RECOVERING` is the bridge's host word (Hand jam or
+    guard-recovery park), the end code is still ABORTED_FAULT."""
+    rec = ex.Observations(True, True, True, bp.EVIDENCE_SEATED, True,
+                          guard_latched=True, guard_fault='RECOVERING')
+    fw = ex.Observations(True, True, True, bp.EVIDENCE_SEATED, True,
+                         guard_latched=True, guard_fault='MAX_DEVIATION')
+    assert 'host recovery' in ex.guard_latch_text(rec)
+    assert 'no firmware Guard latch' in ex.guard_latch_text(rec)
+    assert 'guard latched' not in ex.fault_cause(rec)
+    assert ex.guard_latch_text(fw) == 'the Teensy guard latched (fault_state)'
+    assert 'guard latched' in ex.fault_cause(fw)
+
+
+def test_a_recovering_word_ends_aborted_fault_without_naming_a_guard_latch(sites):
+    d = _FaultDriver(sites)
+    d.guard_at = d.t_decide - 0.1
+    d.guard_word = 'RECOVERING'
+    d.run(d.sch.skills[0].dispatch_s() - 0.01, d.t_decide + 0.1)
+    assert d.x.end_code == ex.ABORTED_FAULT
+    assert 'host recovery is in progress' in d.x.end_message
+    assert 'no firmware Guard latch' in d.x.end_message
+    assert 'guard latched' not in d.x.end_message
 
 
 def test_guard_latch_just_after_the_verdict_rewrites_naming_the_guard(sites):

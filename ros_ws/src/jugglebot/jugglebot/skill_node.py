@@ -2808,6 +2808,7 @@ class SkillNode(Node):
             # perf clock, so its judge reads that clock, not `_obs_clock`.
             hand_lane_refused=self._hand_lane_refused(time.perf_counter()),
             guard_latched=self._guard_latched(time.perf_counter()),
+            guard_fault=self._guard_fault_state,
             robot_frame_known=self._robot_frame is not None,
             # Accept-time only: the per-attempt frame is FROZEN at the snapshot,
             # so a mid-attempt unsettle (a transient marker loss clearing the

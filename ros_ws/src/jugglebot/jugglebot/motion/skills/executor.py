@@ -1065,6 +1065,11 @@ class Observations:
       checked LAST in :meth:`SkillExecutor.tick`, after ``hand_lane_refused``:
       a latch must never pre-empt :data:`LANE_REFUSED`, whose forced hold is
       what stops the plan walking into the guard.  Defaults False.
+    * ``guard_fault`` -- the ``/link_status`` ``fault_state`` word behind
+      ``guard_latched`` ('' when the caller does not pass it).  Wording only
+      (:func:`guard_latch_text`): ``RECOVERING`` is the HOST's word for a
+      Hand-jam recovery or a guard-recovery park
+      (``teensy_bridge_node._published_fault_state``), not a firmware latch.
     * ``plan_superseded`` -- the streaming plan is no longer a skill plan:
       ``go_home`` / ``go_to_pose`` / ``hold`` install a NON-cycle plan and,
       unlike a disarm, leave the control mode at TRAJECTORY, so
@@ -1084,17 +1089,34 @@ class Observations:
     hand_lane_refused: bool = False
     machine_fault: bool = False
     guard_latched: bool = False
+    guard_fault: str = ''
     robot_frame_known: bool = True
     robot_frame_settled: bool = True
     plan_superseded: bool = False
 
 
+_HOST_RECOVERY_TEXT = ('a host recovery is in progress (Hand jam or '
+                       'guard-recovery park, fault_state RECOVERING), no '
+                       'firmware Guard latch')
+
+
+def guard_latch_text(obs: Observations) -> str:
+    """Words for the ``guard_latched`` signal.  Text only: ``RECOVERING`` is
+    the bridge's host word (a Hand jam or a guard-recovery park on a firmware
+    that reads NONE), so it is never called a Guard latch."""
+    if obs.guard_fault == 'RECOVERING':
+        return _HOST_RECOVERY_TEXT
+    return 'the Teensy guard latched (fault_state)'
+
+
 def fault_cause(obs: Observations) -> str:
     """Which signal says the machine faulted (BUG-68), for the log lines."""
     if obs.machine_fault and obs.guard_latched:
+        if obs.guard_fault == 'RECOVERING':
+            return 'control mode ERROR and ' + _HOST_RECOVERY_TEXT
         return 'control mode ERROR and the Teensy guard latched'
     if obs.guard_latched:
-        return 'the Teensy guard latched (fault_state)'
+        return guard_latch_text(obs)
     return 'control mode ERROR'
 
 
@@ -1341,6 +1363,12 @@ class _PendingOutcome:
     #: :meth:`SkillExecutor._outcome_window` stays a pure function of the row.
     t_seat_close_s: Optional[float] = None
     release_confirmed: bool = False
+    #: Wording only (2026-12-06, INVARIANTS.md § 8 ``ABORTED_NO_RELEASE``):
+    #: the largest-axis offset (mm) of the latest CONVERGED fit the identity
+    #: bound refused at the release evidence, whose landing instant was inside
+    #: the release band -- a ball that left the Hand wild.  Confirms nothing;
+    #: read only by the end text of :meth:`_advance_release_evidence`.
+    wild_off_mm: Optional[float] = None
     seated_seen: bool = False
     #: Latched True by :meth:`SkillExecutor._advance_outcomes` on the first
     #: SEATED reading inside this row's verdict window -- the ``caught`` field
@@ -5164,6 +5192,13 @@ class SkillExecutor:
             landing, pend.t_land_scheduled_s, sched_xy, band_s)
         if refusal is None:
             return landing, None
+        if (band_cap_s is not None and 'identity bound' in refusal
+                and bool(getattr(landing, 'from_fit', False))):
+            # The release evidence's own caller only: the time band passed
+            # (that check comes first in tracked_landing_refusal), so this is
+            # a flight at this release's instant landing wild. Wording only.
+            off = (np.asarray(landing.pos_mm, dtype=float)[:2] - sched_xy)
+            pend.wild_off_mm = float(np.max(np.abs(off)))
         self._note_identity_refused(
             ('throw', pend.throw_no),
             'TRACKER-IDENTITY-REFUSED throw %d (%s): %s -- not this '
@@ -5401,12 +5436,16 @@ class SkillExecutor:
                 # LAST on purpose (see Observations.guard_latched).
                 self.attempt_ended = True
                 self.end_code = ABORTED_FAULT
-                self.end_message = ('the Teensy guard latched (/link_status '
-                                    'fault_state) mid-attempt')
+                if obs.guard_fault == 'RECOVERING':
+                    latch_txt = _HOST_RECOVERY_TEXT
+                else:
+                    latch_txt = ('the Teensy guard latched (/link_status '
+                                 'fault_state)')
+                self.end_message = '%s mid-attempt' % latch_txt
                 lines.append(
-                    '%.3f END %s: the Teensy guard latched (/link_status '
-                    'fault_state) mid-attempt — the rest tail already '
-                    'streaming is the safe end' % (t_abs_s, ABORTED_FAULT))
+                    '%.3f END %s: %s mid-attempt — the rest tail already '
+                    'streaming is the safe end' % (t_abs_s, ABORTED_FAULT,
+                                                   latch_txt))
             else:
                 # P3a early command: BEFORE the dispatch loop, so it only ever
                 # sees a skill the loop will NOT dispatch this tick (its rule
@@ -7152,6 +7191,27 @@ class SkillExecutor:
                         # the real cause.
                         lines.extend(self._end_empty_cup_throw(
                             pend, empty, t_abs_s))
+                    elif pend.wild_off_mm is not None:
+                        # Wording only (2026-12-06): the Tracker fitted a
+                        # flight at this release's instant, the identity
+                        # bound refused its landing. Same end code, same
+                        # dropped row, same stop path.
+                        self.end_code = ABORTED_NO_RELEASE
+                        self.end_message = (
+                            'throw %d/%d left the hand wild: landed %.0f mm '
+                            'from the Site (identity bound %.0f mm)'
+                            % (pend.throw_no, self.n_throws,
+                               pend.wild_off_mm,
+                               TRACKED_LANDING_LATERAL_IDENTITY_MM))
+                        lines.append(
+                            '%.3f END %s: %s left the hand wild (landed '
+                            '%.0f mm from the Site, identity bound %.0f mm); '
+                            'no release evidence by t_release + %.1f s -- no '
+                            'learner row'
+                            % (t_abs_s, ABORTED_NO_RELEASE,
+                               ball_label(pend.ball_id), pend.wild_off_mm,
+                               TRACKED_LANDING_LATERAL_IDENTITY_MM,
+                               RELEASE_GRACE_S))
                     else:
                         self.end_code = ABORTED_NO_RELEASE
                         self.end_message = (
