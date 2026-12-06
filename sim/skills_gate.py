@@ -823,6 +823,7 @@ def _launch_authority_kwargs() -> dict:
     a = LAUNCH_LATERAL_AUTHORITY_MM
     return dict(
         lateral_authority_m=a['learner_lateral_authority_mm'] / 1000.0,
+        hop_lateral_authority_m=a['learner_hop_lateral_authority_mm'] / 1000.0,
         catch_outward_authority_m=a['catch_outward_authority_mm'] / 1000.0,
         catch_inward_authority_m=a['catch_inward_authority_mm'] / 1000.0)
 

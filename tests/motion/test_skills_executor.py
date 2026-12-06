@@ -2551,7 +2551,8 @@ def test_a_shadow_landed_throw_is_never_read_caught(sites):
     assert 'landed on the held ball' not in ordinary_outcome
 
 
-def _hop_setup(sites, learner, lateral_authority_m=None, target_is_p2=True):
+def _hop_setup(sites, learner, lateral_authority_m=None, target_is_p2=True,
+               hop_lateral_authority_m=None):
     """A one-THROW hop schedule (release P1, target P2 -- the sitting-7 shape,
     y_d = (0, APEX_M)) plus an executor wired with ``learner``."""
     p1, p2 = sites
@@ -2561,7 +2562,8 @@ def _hop_setup(sites, learner, lateral_authority_m=None, target_is_p2=True):
     sch = dataclasses.replace(sch, skills=(hop_skill,))
     inst = _FakeInstaller()
     x = ex.SkillExecutor(sch, inst, learner=learner,
-                         lateral_authority_m=lateral_authority_m)
+                         lateral_authority_m=lateral_authority_m,
+                         hop_lateral_authority_m=hop_lateral_authority_m)
     lines = x.tick(sch.skills[0].dispatch_s())
     return sch, inst, x, lines
 
@@ -2649,7 +2651,9 @@ def test_the_hop_learns_its_own_offset_in_its_own_release_kind(sites):
     from P1's vertical Throws, then 12 Hops from P1 that land (+64, -17) mm
     from their command (Sitting 2026-12-06-robot-2, with its measured
     scatter). Each Hop is commanded by the executor (lateral clip 30 mm about
-    ``y_d``) and its row observed in kind ``holding_start``:
+    ``y_d``, and the Learner's Hop cap 30 mm: the authority before the owner's
+    70 mm Hop-only limit of 2026-12-06, kept as the 30 mm case) and its row
+    observed in kind ``holding_start``:
 
     * the first Hop commands the identity laterally (no holding_start rows),
       not the free_cup correction it used to borrow;
@@ -2663,7 +2667,8 @@ def test_the_hop_learns_its_own_offset_in_its_own_release_kind(sites):
     p1, p2 = sites
     rng = np.random.default_rng(20261206)
     K_TRUE = 1.075
-    learner = _lr.Learner(_pm.PlantModel(), _lr.LearnerConfig(c_max_xy_m=0.030))
+    learner = _lr.Learner(_pm.PlantModel(), _lr.LearnerConfig(
+        c_max_xy_m=0.030, c_max_xy_hop_m=0.030))
     # P1's vertical (free_cup) Throws: 40 rows landing (+20, +30) mm off.
     col = _single_throw_schedule(p1, ball_id=0, t_release=T0_ABS + LAUNCH_S)
     probe = ex.SkillExecutor(col, _FakeInstaller(), learner=learner)
@@ -2706,6 +2711,119 @@ def test_the_hop_learns_its_own_offset_in_its_own_release_kind(sites):
     assert np.all(np.abs(late[:, 1] - 0.017) < 0.010), late[:, 1]
     mean_land = np.mean(biases[-4:], axis=0)
     assert np.hypot(*mean_land) < 0.045, mean_land     # was |(+64, -17)| = 66 mm
+
+
+def test_the_hop_converges_within_the_scatter_under_its_own_authority(sites):
+    """Owner 2026-12-06: a Hop-only lateral authority of 70 mm (executor clip
+    ``hop_lateral_authority_m`` and the Learner's ``c_max_xy_hop_m``), every
+    other Throw keeping 30 mm. Same plant as the 30 mm case above (P1's free_cup
+    Throws +20, +30 mm off; Hops landing (+64, -17) mm off their command with
+    the Sitting's scatter sd (16, 11) mm), 20 Hops at the node's launch values:
+
+    * the first Hop is the identity laterally (owner accepted: the first one or
+      two Hops of a Memory with no Hop rows fly uncorrected);
+    * no command leaves the 70 mm box about ``y_d``;
+    * the last 8 Hops land within the scatter: |mean| under one sd per axis
+      (the x remainder is the residual memory's trust, alpha <= k / (k + w0) =
+      0.889 of 64 mm, about 7 mm);
+    * a P1 vertical Throw's lateral command is bit-identical before and after."""
+    from jugglebot.motion.skills import learner as _lr
+    from jugglebot.motion.skills import plant_model as _pm
+    p1, p2 = sites
+    rng = np.random.default_rng(20261206)
+    K_TRUE = 1.075
+    learner = _lr.Learner(_pm.PlantModel(), _lr.LearnerConfig(
+        c_max_xy_m=0.030, c_max_xy_hop_m=0.070))
+    col = _single_throw_schedule(p1, ball_id=0, t_release=T0_ABS + LAUNCH_S)
+    probe = ex.SkillExecutor(col, _FakeInstaller(), learner=learner)
+    y_d = np.array([0.0, 0.0, APEX_M])
+    for i in range(40):
+        c, _um = probe._throw_context(
+            col.skills[0], p1, p1.throw_site_mm(), p1, (np.zeros(2), APEX_M),
+            np.zeros(2))
+        u = learner.command(c, y_d)
+        y = np.array([u[0] + 0.020, u[1] + 0.030, K_TRUE * u[2]])
+        y[:2] += rng.normal(0.0, 0.004, 2)
+        assert learner.observe(_hop_row(c, u, y, float(i)))
+    col_before = learner.command(c, y_d)
+
+    d_dys, lands = [], []
+    for n in range(20):
+        sch, inst, x, lines = _hop_setup(sites, learner,
+                                         lateral_authority_m=0.030,
+                                         hop_lateral_authority_m=0.070)
+        _x, u_dy, u_apex = x._u_cache[0]
+        ctx = x._ctx_cache[0]
+        assert ctx.release_kind == 'holding_start'
+        d_dys.append(np.asarray(u_dy, dtype=float))
+        land = u_dy + HOP_BIAS_M + rng.normal(0.0, HOP_SD_M)
+        lands.append(land)
+        u = np.array([u_dy[0], u_dy[1], u_apex])
+        assert learner.observe(_hop_row(ctx, u, np.array(
+            [land[0], land[1], K_TRUE * u_apex]), 100.0 + n))
+    d_dys = np.array(d_dys)
+    np.testing.assert_allclose(d_dys[0], [0.0, 0.0], atol=1e-12)
+    assert np.all(np.abs(d_dys) <= 0.070 + 1e-12)
+    assert np.any(d_dys[:, 0] < -0.045)          # x went past the old 30 mm
+    mean_land = np.mean(lands[-8:], axis=0)
+    assert np.all(np.abs(mean_land) < HOP_SD_M), mean_land
+    # lateral part bit-identical (its apex follows the shared K by design)
+    np.testing.assert_array_equal(learner.command(c, y_d)[:2], col_before[:2])
+
+
+def test_the_hop_authority_reaches_both_clips_and_a_vertical_throw_keeps_30_mm(
+        sites, monkeypatch):
+    """The Hop's own authority (70 mm) is the clip at BOTH places the Hop's
+    lateral command is bounded in the executor: :meth:`_hop_command` and the
+    Hop's envelope fallback (the model command) in :meth:`_command_u`. A
+    vertical Throw with the same over-large Learner answer is still clipped at
+    ``lateral_authority_m`` (30 mm), and an executor built without
+    ``hop_lateral_authority_m`` clips the Hop at ``lateral_authority_m`` as
+    before 2026-12-06."""
+    p1, p2 = sites
+    big = [-0.090, 0.090, APEX_M]
+    # (1) _hop_command's clip
+    _s, inst, x, _l = _hop_setup(sites, _FakeLearner(u=big),
+                                 lateral_authority_m=0.030,
+                                 hop_lateral_authority_m=0.070)
+    assert x.hop_lateral_authority_m == pytest.approx(0.070)
+    np.testing.assert_allclose(inst.calls[0][1].target_mm,
+                               p2.catch_site_mm() + [-70.0, 70.0, 0.0])
+    _s, inst, _x, _l = _hop_setup(sites, _FakeLearner(u=big),
+                                  lateral_authority_m=0.030)
+    np.testing.assert_allclose(inst.calls[0][1].target_mm,
+                               p2.catch_site_mm() + [-30.0, 30.0, 0.0])
+    # (2) a vertical Throw keeps lateral_authority_m
+    col = _single_throw_schedule(p1, ball_id=0, t_release=T0_ABS + LAUNCH_S)
+    inst = _FakeInstaller()
+    xv = ex.SkillExecutor(col, inst, learner=_FakeLearner(u=big),
+                          lateral_authority_m=0.030,
+                          hop_lateral_authority_m=0.070)
+    xv.tick(col.skills[0].dispatch_s())
+    np.testing.assert_allclose(inst.calls[0][1].target_mm,
+                               p1.catch_site_mm() + [-30.0, 30.0, 0.0])
+    # (3) the Hop's envelope fallback: the model command is clipped at 70 mm
+    seen = {}
+    sch = _single_throw_schedule(p1, ball_id=0, t_release=T0_ABS + LAUNCH_S)
+    hop = dataclasses.replace(sch.skills[0], entry_hop=True, target=p2)
+    sch = dataclasses.replace(sch, skills=(hop,))
+    xf = ex.SkillExecutor(sch, _FakeInstaller(), learner=_FakeLearner(u=big),
+                          checker=lambda *a, **k: None,
+                          lateral_authority_m=0.030,
+                          hop_lateral_authority_m=0.070)
+    monkeypatch.setattr(
+        xf, '_context_or_refuse',
+        lambda *a, **k: (None, (np.array([-0.090, 0.090]), APEX_M)))
+
+    def _resolve(idx, release_mm, target, u_cand, u_model):
+        seen['model'] = u_model
+        return u_model
+    monkeypatch.setattr(xf, '_resolve_throw_envelope', _resolve)
+    u_dy, _apex = xf._command_u(0, p1, p2, (np.zeros(2), APEX_M),
+                                entry_hop=True,
+                                online_release_mm=p1.throw_site_mm())
+    np.testing.assert_allclose(seen['model'][0], [-0.070, 0.070])
+    np.testing.assert_allclose(u_dy, [-0.070, 0.070])
 
 
 def test_a_shadow_landing_throw_still_bypasses_the_learner(sites):

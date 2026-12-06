@@ -1516,6 +1516,19 @@ class SkillNode(Node):
         # (executor._clamp_lateral_to_schedule), hence cup_cycle.
         # CAPTURE_MAX_OFFSET_M = hypot(inward 35, 30).
         self.declare_parameter('learner_lateral_authority_mm', 30.0)
+        # The Hop's OWN lateral authority, mm per axis about its y_d (owner
+        # 2026-12-06): the Hop (the Holding start's Throw 0, release kind
+        # holding_start) lands about (+64, -17) mm off its command, and at
+        # the 30 mm above it would settle about 34 mm off in x. Applied ONLY
+        # to the Hop, at both places the 30 mm is applied to it: the
+        # executor's clip about y_d (SkillExecutor.hop_lateral_authority_m)
+        # and the Learner's cap about the model command
+        # (LearnerConfig.c_max_xy_hop_m, read when the Learner is built).
+        # Every other Throw and every Catch clamp keep
+        # learner_lateral_authority_mm. Offline 2026-12-06: the Hop THROW and
+        # the Feed Catch after it planned at every corner of the +-70 mm box,
+        # fixed and rotating Columns (logbook 2026-12-06-hop-learns-its-offset).
+        self.declare_parameter('learner_hop_lateral_authority_mm', 70.0)
         # DEBUG catch-time offset (ms), added to every catch's touch-down time
         # AT DISPATCH (executor `_clamp_lateral_to_schedule`).  Default 0 =
         # bit-identical.  The Ball Butler A/B of the catch-learner decision
@@ -2064,6 +2077,23 @@ class SkillNode(Node):
         if tracker_id is None:
             return None
         return self._balls.get(int(tracker_id))
+
+    def _hop_lateral_authority_m(self) -> float:
+        """`learner_hop_lateral_authority_mm` in metres, read exactly as
+        `learner_lateral_authority_mm` is (no floor, no bound: the executor
+        takes its magnitude and `LearnerConfig` refuses a negative value).
+        Every executor build and the Learner's build read it here.
+
+        ``learner_lateral_authority_mm <= 0`` (the explicit ``:=0`` re-pin)
+        pins the Hop too and returns 0: that re-pin is also what skips the
+        session-start frame check (`_frame_check_error`, `_prelevel`) on
+        the ground that no lateral command is flown, and a 70 mm Hop command
+        against an unverified mocap frame would break that ground."""
+        if float(self.get_parameter(
+                'learner_lateral_authority_mm').value) <= 0.0:
+            return 0.0
+        return float(self.get_parameter(
+            'learner_hop_lateral_authority_mm').value) / 1000.0
 
     def _catch_outward_authority_m(self) -> float:
         """`catch_outward_authority_mm` in metres, floored at 0 (a negative
@@ -5825,6 +5855,7 @@ class SkillNode(Node):
             learner=learner,
             lateral_authority_m=float(self.get_parameter(
                 'learner_lateral_authority_mm').value) / 1000.0,
+            hop_lateral_authority_m=self._hop_lateral_authority_m(),
             catch_outward_authority_m=self._catch_outward_authority_m(),
             catch_inward_authority_m=self._catch_inward_authority_m(),
             observer=self._ball_evidence, observations=self._observations,
@@ -6395,6 +6426,7 @@ class SkillNode(Node):
             learner=learner,
             lateral_authority_m=float(self.get_parameter(
                 'learner_lateral_authority_mm').value) / 1000.0,
+            hop_lateral_authority_m=self._hop_lateral_authority_m(),
             catch_outward_authority_m=self._catch_outward_authority_m(),
             catch_inward_authority_m=self._catch_inward_authority_m(),
             observer=self._ball_evidence, observations=self._observations,
@@ -7988,6 +8020,7 @@ class SkillNode(Node):
                 learner=learner,
                 lateral_authority_m=float(self.get_parameter(
                     'learner_lateral_authority_mm').value) / 1000.0,
+                hop_lateral_authority_m=self._hop_lateral_authority_m(),
                 catch_outward_authority_m=self._catch_outward_authority_m(),
                 catch_inward_authority_m=self._catch_inward_authority_m(),
                 observer=self._ball_evidence, observations=self._observations,
@@ -8147,6 +8180,7 @@ class SkillNode(Node):
             learner=learner,
             lateral_authority_m=float(self.get_parameter(
                 'learner_lateral_authority_mm').value) / 1000.0,
+            hop_lateral_authority_m=self._hop_lateral_authority_m(),
             catch_outward_authority_m=self._catch_outward_authority_m(),
             catch_inward_authority_m=self._catch_inward_authority_m(),
             observer=self._ball_evidence, observations=self._observations,
@@ -8340,6 +8374,7 @@ class SkillNode(Node):
             learner=learner,
             lateral_authority_m=float(self.get_parameter(
                 'learner_lateral_authority_mm').value) / 1000.0,
+            hop_lateral_authority_m=self._hop_lateral_authority_m(),
             catch_outward_authority_m=self._catch_outward_authority_m(),
             catch_inward_authority_m=self._catch_inward_authority_m(),
             observer=self._ball_evidence, observations=self._observations,
@@ -8471,9 +8506,10 @@ class SkillNode(Node):
             if held is not None:
                 return held
             model = pm.PlantModel()
-            learner = lr.Learner(model, lr.LearnerConfig(c_max_xy_m=float(
-                self.get_parameter('learner_lateral_authority_mm').value)
-                / 1000.0))
+            learner = lr.Learner(model, lr.LearnerConfig(
+                c_max_xy_m=float(self.get_parameter(
+                    'learner_lateral_authority_mm').value) / 1000.0,
+                c_max_xy_hop_m=self._hop_lateral_authority_m()))
             accepted = rejected = unusable = 0
             for exp in memory.rows():
                 try:

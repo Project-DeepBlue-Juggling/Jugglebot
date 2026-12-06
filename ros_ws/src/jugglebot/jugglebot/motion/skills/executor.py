@@ -444,6 +444,7 @@ AIM_SCHEDULE_LEARNED = 'schedule:learned'
 #: drift from it (``skill_node`` imports rclpy, so it cannot import this).
 LAUNCH_LATERAL_AUTHORITY_MM = {
     'learner_lateral_authority_mm': 30.0,
+    'learner_hop_lateral_authority_mm': 70.0,
     'catch_outward_authority_mm': 15.0,
     'catch_inward_authority_mm': 35.0,
 }
@@ -2943,6 +2944,7 @@ class SkillExecutor:
                  checker: Optional[Callable[..., 'adm.CommandVerdict']] = None,
                  early_command: bool = True,
                  lateral_authority_m: Optional[float] = None,
+                 hop_lateral_authority_m: Optional[float] = None,
                  catch_outward_authority_m: Optional[float] = None,
                  catch_inward_authority_m: Optional[float] = None,
                  observer: Optional[Callable[[int, float], str]] = None,
@@ -3093,6 +3095,20 @@ class SkillExecutor:
         #: banking budget either way.
         self.lateral_authority_m = (None if lateral_authority_m is None
                                     else float(lateral_authority_m))
+        #: The Hop's OWN lateral authority (m, per axis, about its ``y_d``):
+        #: the clip :meth:`_hop_command` and the Hop's envelope fallback in
+        #: :meth:`_command_u` apply instead of :attr:`lateral_authority_m`
+        #: (node parameter ``learner_hop_lateral_authority_mm``, 70 mm; owner
+        #: 2026-12-06: the Hop lands about (+64, -17) mm off its command, so
+        #: at 30 mm it would settle about 34 mm off in x). ``None`` =
+        #: :attr:`lateral_authority_m` (the pre-2026-12-06 behaviour). Every
+        #: other Throw and every Catch clamp keep :attr:`lateral_authority_m`
+        #: (I-LEARN-1). Feasibility at 70 mm (2026-12-06, the Hop THROW from
+        #: rest and the Feed Catch seeded from its release, fixed and rotating
+        #: Columns): every corner of the +-70 mm box planned.
+        self.hop_lateral_authority_m = (
+            self.lateral_authority_m if hop_lateral_authority_m is None
+            else float(hop_lateral_authority_m))
         #: How far (m) a tracker CATCH aim may move the landing OUTWARD --
         #: away from the pattern's other site -- about the schedule's landing
         #: (:meth:`_clamp_lateral_to_schedule` only; the learner's THROW
@@ -3433,12 +3449,12 @@ class SkillExecutor:
             (dy, apex), off, never_refuse=entry_hop)
         if ctx is not None:
             self._ctx_cache[idx] = ctx
-        if entry_hop and self.lateral_authority_m is not None:
+        if entry_hop and self.hop_lateral_authority_m is not None:
             # The hop's fallback (the envelope's model command) obeys the
             # hop's lateral clip about ``dy`` too: since 2026-12-06 its model
             # command is the holding_start law's, which may sit further than
             # the clip from ``dy`` (I-LEARN-1).
-            a = abs(self.lateral_authority_m)
+            a = abs(self.hop_lateral_authority_m)
             u_model = (dy + np.clip(np.asarray(u_model[0], dtype=float)
                                     - dy, -a, a), float(u_model[1]))
         if self.checker is not None:
@@ -4218,7 +4234,8 @@ class SkillExecutor:
         the global gain is the correction the hop used to borrow from the
         column's rows.
 
-        Lateral part: clipped to ``lateral_authority_m`` about ``dy`` (the hop's
+        Lateral part: clipped to ``hop_lateral_authority_m`` (the Hop's own,
+        70 mm at launch since 2026-12-06; ``lateral_authority_m`` before) about ``dy`` (the hop's
         cross-site lateral target stays where it is). Apex part: unclipped
         (until 2026-11-06 it was clipped to the SAME-site box's apex range; the
         online envelope resolution replaces that). A learner that
@@ -4258,8 +4275,8 @@ class SkillExecutor:
                 'commanding y_d unchanged' % (idx, exc))
             return dy, apex
         d_dy = u[:2] - dy
-        if self.lateral_authority_m is not None:
-            a = abs(self.lateral_authority_m)
+        if self.hop_lateral_authority_m is not None:
+            a = abs(self.hop_lateral_authority_m)
             d_dy = np.clip(d_dy, -a, a)
         u_dy = dy + d_dy
         u_apex = float(u[2])
