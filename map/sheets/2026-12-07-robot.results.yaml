@@ -1,0 +1,11 @@
+schema: 2
+steps:
+  1:
+    comments: No, the fix to the Base is not yet in place.
+    saved_at: '2026-12-07 10:50:51'
+    status: done
+  2:
+    comments: ''
+    saved_at: '2026-12-07 10:50:54'
+    status: done
+verdicts: {}
