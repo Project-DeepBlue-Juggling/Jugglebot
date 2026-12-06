@@ -16,6 +16,9 @@ area: tests-tooling
 blocked_by: []
 links: []
 filed_by: claude
+night_skip: frozen-path
+night_skip_on: '2026-12-07'
+night_skip_note: The fix is in tests/sim/test_pull_status.py, a Night Shift never-list path; a day Session fixes it.
 ---
 
 The 2026-12-07 nightly went RED on `tests/sim/test_pull_status.py::test_dead_claim_is_taken_over_and_read_once`. The second `_check` returned `STALE 2026-12-06T09:18:44+00:00 handled 2026-12-07T02:31:59+11:00 ...` where `LOWERED ` was expected.
