@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-06T05:45:31Z'
+updated: '2026-12-06T15:14:23Z'
 owners: []
 priority: medium
 effort: xl
@@ -207,3 +207,4 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-04: Same work: the bend in the lobs is not a sand wobble at 2 Hz or above (residual 0.2 mm, no periodic line) and not a frame tilt (Columns flights show 0.26 deg). It is a smooth sideways acceleration, median 180 mm/s^2, that the early flight cannot identify. Open owner choices: a trial at reaim_min_lead_s 0.43, a spin trial, re-measuring the Fit's gravity vector.
 - 2026-12-04: Owner 2026-12-04: the later re-aim trial (human_catch_reaim_min_lead_s 0.43) and a spin trial (no spin, heavy backspin, a Ball without sand) are added to the Sitting section. The gravity vector needs no check: the Tracker ran on the plumb line's (12.5, 20.1) mm/s^2 on 2026-12-02.
 - 2026-12-06: Failed at the Sitting of 2026-12-06: level goal caught 8 of 15 (gate 10), 3 of the 15 refused SETTLE_SITE. Open owner questions: SETTLE_SITE box refused 13 of 83 lobs, 10 at x <= -180 mm (thrower side); re-aims arrive at 0.31 to 0.46 s against human_catch_reaim_min_lead_s 0.49 and are declined (detail in the logbook)
+- 2026-12-07: Its 2026-12-06 human_catch failure was the TILT_PIN refusals of BUG-176, fixed on the held branch offline/fixes-2026-12-06-int; fly this with BUG-176 after the Sitting build.

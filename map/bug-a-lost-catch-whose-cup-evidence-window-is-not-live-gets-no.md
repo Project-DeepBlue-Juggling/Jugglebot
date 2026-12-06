@@ -4,7 +4,7 @@ kind: bug
 title: A lost Catch whose Cup evidence window is not live gets no verdict, and the next Throw from the empty Cup ends ABORTED_NO_RELEASE
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-06T05:46:06Z'
+updated: '2026-12-06T15:14:48Z'
 owners: []
 priority: medium
 effort: s
@@ -28,3 +28,4 @@ BUG-33 relabels such an end only when the Cup read EMPTY; an abstaining window e
 ## Progress
 
 - 2026-12-06: Sitting of 2026-12-06: in both ABORTED_NO_RELEASE ends (Throws 38 and 28) the Ball did leave the Hand, wild at 350 and 221 mm, and was refused by the tracker identity bound (200 mm); Item text needs revisiting after a bag check of the Cup read
+- 2026-12-07: Wording fix on the held branch offline/fixes-2026-12-06-int (see BUG-187). Study recommends keeping end code ABORTED_NO_RELEASE: text only; a new code waits for the tracker's confirmed-launch event to reach the executor.

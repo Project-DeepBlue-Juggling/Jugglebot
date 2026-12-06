@@ -2,15 +2,21 @@
 id: BUG-184
 kind: bug
 title: Emitter step backstop compares frames 2 Knots apart against a one-Knot bound after a skipped tick, freezing the Hand mid-Throw
-status: inbox
+status: in_progress
 created: '2026-12-06'
-updated: '2026-12-06T05:47:28Z'
+updated: '2026-12-06T15:15:21Z'
 owners: []
 priority: high
+effort: s
+hardware: robot
+owner: hands
+radius: subsystem
+diagnosis: confirmed
 area: skill-stack
 blocked_by: []
 links:
 - logbook/2026-12-06-sitting-debrief-2.md
+- logbook/2026-12-06-emitter-backstop-time-base.md
 filed_by: claude
 ---
 
@@ -26,3 +32,22 @@ The emitter's per-tick step backstop compares the new frame with the last shippe
 - Owner approved this fix on 2026-12-06. Build it on a held branch for a Sitting check.
 
 Evidence: `logbook/2026-12-06-sitting-debrief-2.md`.
+
+## Sitting
+
+- setup: level, armed, bb-fed
+- branch: offline/fixes-2026-12-06-int
+- why: the emitter's step backstop now scales its bound by the Knots since the last shipped frame (cap = frame depth minus 1, owner decision); only a fed Columns flight shows that a skipped tick at a Throw release no longer freezes the Hand and ends the Attempt LANE_REFUSED.
+- do:
+  - On the sheet, build once for the branch: `cd ros_ws && colcon build --packages-select jugglebot_interfaces jugglebot` (a new service field and a new message), start every node from one fresh launch, and after the Sitting rebuild from main if the branch is not landed.
+  - Fly one fed Columns goal (`ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: columns, apex_m: 0.95, separation_mm: 125.0, dwell_s: 0.27, num_cycles: 21}" --feedback`), then one rotating Columns goal (`ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: columns_rotating, apex_m: 0.95, separation_mm: 125.0, dwell_s: 0.27, num_cycles: 74}" --feedback`), up to 3 Attempts each.
+  - After each goal read the launch log: `grep -E "emitter (hand )?step" launch.log` and `grep LANE_REFUSED launch.log`; count the wake gaps over 45 ms ridden in `max_emit_gap_ms` on `/trajectory/status`.
+  - If a wake gap above 75 ms falls in a Throw stroke, look for a `(2 knot)` trip there and note the Hand speed (the cap's accepted cost, for the owner).
+- pass: no `emitter hand step` or `emitter step` freeze line and no LANE_REFUSED in either goal, with the count of wake gaps over 45 ms ridden written down.
+- record: both result lines word for word, every `emitter ... froze to hold` line with its `(N knot)` text, the number of wake gaps over 45 ms, the end code per Attempt.
+- minutes: 25
+
+## Progress
+
+- 2026-12-07: Fix built and gated on the held branch offline/fixes-2026-12-06-int (entry logbook/2026-12-06-emitter-backstop-time-base.md); awaits a robot Sitting. Cap is frame depth minus 1 (owner).
+- 2026-12-07: Open owner question: at 7-Knot frames the cap of frame depth minus 1 tolerates a 150 ms gap. Owner wants to discuss before frames go to 7.

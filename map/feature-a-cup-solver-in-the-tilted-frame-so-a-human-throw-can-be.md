@@ -4,7 +4,7 @@ kind: feature
 title: A Cup solver in the tilted frame, so a human Throw can be Caught with the Platform tilted toward the thrower
 status: in_progress
 created: '2026-12-01'
-updated: '2026-12-06T05:45:40Z'
+updated: '2026-12-06T15:14:14Z'
 owners: []
 priority: medium
 effort: l
@@ -81,3 +81,4 @@ Before any tilt is wired to the node, six goal exits must level the Platform bef
 - 2026-12-02: Not flown at the Sitting of 2026-12-01 (flown 2026-12-02): the Sitting stopped after launch 2, before the Human Catch steps. Verdict unresolved; stays for the next sheet.
 - 2026-12-03: Failed at the Sitting of 2026-12-02: the 4 deg goal ended on the Leg 0 fault with the Platform at its Tilt (2 of 4 caught), and REFUSED_TILT_PIN refused 7 of 10, 6 of 6 and 9 of 15 Throws in three tilted goals (BUG-176). No TILT_NOT_HONOURED.
 - 2026-12-06: Failed at the Sitting of 2026-12-06: 4 deg goals caught 1 of 2, 4 of 15, 2 of 15 against 8 of 15 level; the Cup solver is not at fault, 29 of 53 tilted lobs were refused TILT_PIN (BUG-176); the tilted Catches flown were the cleanest yet, 12 caught of 20
+- 2026-12-07: Its 2026-12-06 failure was the TILT_PIN refusals of BUG-176, fixed on the held branch offline/fixes-2026-12-06-int; fly this with BUG-176 after the Sitting build.

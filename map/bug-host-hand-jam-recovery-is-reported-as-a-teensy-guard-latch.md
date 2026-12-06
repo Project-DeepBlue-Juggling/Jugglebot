@@ -2,15 +2,21 @@
 id: BUG-187
 kind: bug
 title: Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand
-status: inbox
+status: in_progress
 created: '2026-12-06'
-updated: '2026-12-06T05:47:55Z'
+updated: '2026-12-06T15:13:49Z'
 owners: []
 priority: medium
+effort: m
+hardware: robot
+owner: hands
+radius: subsystem
+diagnosis: confirmed
 area: skill-stack
 blocked_by: []
 links:
 - logbook/2026-12-06-sitting-debrief-2.md
+- logbook/2026-12-06-fault-wording.md
 filed_by: claude
 ---
 
@@ -26,3 +32,18 @@ Two end messages say the wrong thing. Both were found at the Sitting of 2026-12-
 - Fix: end it as a wild Throw (MISSED_CATCH, "left the Hand wild: landed N mm from the Site") and keep ABORTED_NO_RELEASE for no confirmed launch. `INVARIANTS.md` section 8 is amended first. The identity bound does not move.
 
 Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related: BUG-183.
+
+## Sitting
+
+- setup: level
+- branch: offline/fixes-2026-12-06-int
+- why: text-only fix (RECOVERING is a host word, a wild release says so); it needs no flight of its own, so this is a low-priority check that rides along if a Hand jam or a wild release happens during another Item's flight.
+- do:
+  - Nothing to fly. If a Hand jam or a wild release happens in any flight of the Sitting, read the end line: `grep -E "RECOVERING|left the hand wild|never left the hand" launch.log`.
+- pass: a Hand jam recovery reads "a host recovery is in progress" and never "Teensy guard latched"; a refused-by-identity-bound release reads "left the hand wild: landed N mm from the Site"; if neither happened, the check is not flown and no verdict is drawn.
+- record: the end line word for word, or that neither event happened.
+- minutes: 2
+
+## Progress
+
+- 2026-12-07: Wording fix built and gated on the held branch offline/fixes-2026-12-06-int; awaits a robot Sitting (entry logbook/2026-12-06-fault-wording.md): RECOVERING is a host word, a wild release says so. Text only; needs no flight, read the text if a Hand jam or wild release happens.

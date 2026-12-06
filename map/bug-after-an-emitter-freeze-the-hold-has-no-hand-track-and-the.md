@@ -4,7 +4,7 @@ kind: bug
 title: After an emitter freeze the hold has no Hand track and the forwarder holds before the stop curve ends, so any freeze on FW 56 ends the Attempt in a refusal
 status: inbox
 created: '2026-12-06'
-updated: '2026-12-06T05:47:37Z'
+updated: '2026-12-06T15:14:40Z'
 owners: []
 priority: medium
 area: can-bridge
@@ -27,3 +27,7 @@ After the emitter backstop freezes, the hold it installs cannot resume cleanly o
 - Log the stop curve length and the refusal reason.
 
 Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related plan: stream-delivery-contract.md.
+
+## Progress
+
+- 2026-12-07: Still open; the held branch offline/fixes-2026-12-06-int does not change it.

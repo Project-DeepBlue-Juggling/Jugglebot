@@ -4,7 +4,7 @@ kind: idea
 title: 'Owner design view: orient each human Catch per Throw so the Cup axis is colinear with the ball velocity at the Catch'
 status: inbox
 created: '2026-12-06'
-updated: '2026-12-06T05:48:19Z'
+updated: '2026-12-06T15:15:05Z'
 owners: []
 priority: medium
 area: skill-stack
@@ -31,3 +31,7 @@ The owner's design view for how a Catch should be oriented, from the Sitting of 
 - Related: FEAT-74 (the tilted-frame Cup solver), IDEA-16, BUG-176.
 
 Evidence: `logbook/2026-12-06-sitting-debrief-2.md`.
+
+## Progress
+
+- 2026-12-07: Unchanged. The learned human Catch landing correction on the held branch offline/fixes-2026-12-06-int (BUG-188) is a first learned element on the Catch side.

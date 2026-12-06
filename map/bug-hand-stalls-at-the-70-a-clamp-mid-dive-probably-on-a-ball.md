@@ -4,7 +4,7 @@ kind: bug
 title: Hand stalls at the 70 A clamp mid-dive, probably on a Ball under the Cup, and the next launch comes up slow
 status: in_progress
 created: '2026-11-07'
-updated: '2026-12-06T05:46:46Z'
+updated: '2026-12-06T15:14:57Z'
 owners: []
 priority: medium
 effort: m
@@ -68,3 +68,4 @@ Sources: `~/.ros/log/2026-11-07-16-15-21-645789-jetson-2503132/launch.log`, `tem
 - 2026-12-06: Sitting 2026-12-06: confirmed for one event. Hand stall 12:51:45.10, 69.8 A, position 1.55 against command 0.36 rev, and tools/trapped_ball_finder.py says TRAPPED MARKER COINCIDES: an unlabelled marker under the Hand at (-42, 53, 0) mm for 0.82 s, traced to Ball 196. It ended Columns Attempt 11 (owner: Ball 2 jammed under the Hand).
 - 2026-12-06: Confirmed again 2026-12-06 15:46:30: Hand stalled at 2.08 rev against 0.14 commanded, 70.5 A for about 130 ms, finder TRAPPED MARKER COINCIDES with Ball 458, recovery 6.9 s, motor 42.3 C peak
 - 2026-12-06: Open owner question 2026-12-06: the armed plan played on 83 ms after detection and its upward stroke (up to 50.9 A) freed the Ball; acceptable, or should the detector's fire edge freeze the Hand lane
+- 2026-12-07: Owner 2026-12-06: the upward stroke after a detected jam is accepted; keep as is.

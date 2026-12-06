@@ -4,7 +4,7 @@ kind: bug
 title: 'REFUSED_TILT_PIN refuses most human Throws at a held Tilt: the seed attitude is 0.06 to 0.09 deg off the receive attitude against a 0.057 deg tolerance'
 status: in_progress
 created: '2026-12-03'
-updated: '2026-12-06T05:46:29Z'
+updated: '2026-12-06T15:16:13Z'
 owners: []
 priority: high
 effort: m
@@ -18,6 +18,7 @@ links:
 - map/feature-a-cup-solver-in-the-tilted-frame-so-a-human-throw-can-be.md
 - logbook/2026-12-03-tilt-pin-seed-mismatch.md
 - logbook/2026-12-06-sitting-debrief-2.md
+- logbook/2026-12-06-tilt-pin-frame-identity.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-12-06'
@@ -29,13 +30,17 @@ Sitting of 2026-12-02, launch 3: in three tilted human_catch goals the Catch was
 ## Sitting
 
 - setup: level, armed
-- why: The fix plans a tilted human Catch in the levelling frame that commanded its seed; offline the refusal reproduces at 0.077 deg and is gone with the fix. Only tilted goals on the robot show that every Throw within reach is now planned.
+- branch: offline/fixes-2026-12-06-int
+- why: the fix now keeps the record's frame unless a re-level or a trim change happened (I-LEVEL-3), and a refused lob is re-seated by a REST; the 2026-12-06 Sitting still refused 29 of 53 tilted lobs, so only tilted goals with Catches far from the wait Site show that every lob within reach is planned.
 - do:
-  - Only after BUG-174 has cleared Leg 0 for flight. Run the tilted human Throw goal of FEAT-74 at 4 degrees, started from the Active pose straight after Activate, and make about 6 lobs within reach.
+  - Build as in BUG-184's section: `colcon build --packages-select jugglebot_interfaces jugglebot`; a `REST_FRAME_NOT_ON_WIRE` line means the interfaces build was skipped.
+  - Fly with FEAT-74 and IDEA-16, which failed on the same refusals: run the tilted human Throw goal of FEAT-74 at 4 degrees, started from the Active pose straight after Activate, about 6 lobs within reach, with Catches that end far from the wait Site (100 mm or more), then later lobs.
   - Run it again at 8 degrees and catch at least two, so that return moves run between Catches.
-- pass: no `TILT_PIN` refusal in either goal (the debrief greps the launch log), and every lob within reach is planned and flown.
-- record: both result lines word for word, the number of lobs, and any lob the robot did not move for.
-- minutes: 10
+  - At the first Catch after each return REST, watch for no visible attitude step at the splice. After each goal `grep TILT_PIN launch.log`; if one appears, expect `HUMAN-CATCH-RESEAT-DUE`, then about 0.5 s after that lob's landing `HUMAN-CATCH-RESEAT in place at (x, y) mm` (a REST of at least 1.75 s, no translation), then `HUMAN-CATCH-WAITING`, and the next lob plans; exactly one re-seat per refusal.
+  - Deliberate test, optional: change `level_trim_deg` while holding at a Tilt (the next held Catch is refused TILT_PIN by design) and watch the re-seat clear it.
+- pass: no `TILT_PIN` refusal in either goal, or if one appears a HUMAN-CATCH-RESEAT sequence follows and the next lob plans; every lob within reach is planned and flown. The result line now ends `, R refused by the planner (nothing moved)`.
+- record: both result lines word for word (with the refused count), the number of lobs, any lob the robot did not move for, every TILT_PIN and RESEAT line.
+- minutes: 15
 
 ## Sitting result (2026-12-06 16:43)
 
@@ -47,3 +52,5 @@ Sitting of 2026-12-02, launch 3: in three tilted human_catch goals the Catch was
 - 2026-12-03: Fixed offline 2026-12-03: a Catch dispatched after its REST ended was re-keyed through the tilt map at the seed position, while the REST had commanded the attitude in its own frame (replay 0.0774 deg, live 0.077). A fixed-Tilt Catch now takes the record's frame (I-LEVEL-3). Waits on its Sitting check.
 - 2026-12-06: Failed at the Sitting of 2026-12-06: TILT_PIN refused 29 of 53 tilted lobs (4 deg 7/15 and 9/15, 8 deg 10/13 and 3/8). The 2026-12-03 fix covers only frame differences under 2e-3 rad (FRAME_INHERIT_TOL); the gaps seen were 0.126 to 0.239 deg
 - 2026-12-06: Owner approved the identity-test fix 2026-12-06: inherit the record frame unless a re-level or trim change happened, I-LEVEL-3 rewritten first; refused lobs stop counting toward the Throw cap (detail in the logbook)
+- 2026-12-07: Frame-identity fix built and gated on the held branch offline/fixes-2026-12-06-int; awaits a robot Sitting (entry logbook/2026-12-06-tilt-pin-frame-identity.md), with a re-seat REST if a TILT_PIN still appears. Fly with FEAT-74 and IDEA-16, which failed on the same refusals.
+- 2026-12-07: Sitting section updated 2026-12-07: far-Catch lobs required, re-seat lines named, flown with FEAT-74 and IDEA-16 (detail above).
