@@ -37,7 +37,7 @@ minus 13 ms; `/hand_telemetry` via its bridge stamp or pairing with
 `/leg_cmd_executed`). The per-body stamps of `/rigid_body_poses` are never read.
 
 Motivation: `logbook/2026-11-25-learner-efficacy-e0-unsettled-ball-test.md`
-(plan `plans/active/learner-efficacy.md`, Phases E0 and E1). Consuming test:
+(plan `plans/archived/learner-efficacy.md`, Phases E0 and E1). Consuming test:
 `tests/sim/test_release_settle_blocks.py` (the `blocks` mode's pure functions on synthetic
 rows); `extract` and `features` have none (run on demand).
 

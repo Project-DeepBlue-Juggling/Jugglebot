@@ -14,7 +14,7 @@ radius: local
 area: hand
 blocked_by: []
 links:
-- plans/active/learner-efficacy.md
+- plans/archived/learner-efficacy.md
 - logbook/2026-11-25-learner-efficacy-e0-unsettled-ball-test.md
 - tools/probes/release_settle_bag_probe.py
 - logbook/2026-11-25-release-probe-blocks-report.md
@@ -22,7 +22,7 @@ parent: learner-generalisation
 filed_by: claude-e0
 ---
 
-E1 of `plans/active/learner-efficacy.md` moved from the bench Hand to the robot's Hand on 2026-11-25 (owner: the bench Hand has no ball sensor). That removed most of this Item: the Throw is the robot's own, the launch already records Mocap, and `tools/probes/release_settle_bag_probe.py` runs on the bag unchanged. What is left is the report that turns the probe's per-Throw records into FEAT-68's verdict.
+E1 of `plans/archived/learner-efficacy.md` moved from the bench Hand to the robot's Hand on 2026-11-25 (owner: the bench Hand has no ball sensor). That removed most of this Item: the Throw is the robot's own, the launch already records Mocap, and `tools/probes/release_settle_bag_probe.py` runs on the bag unchanged. What is left is the report that turns the probe's per-Throw records into FEAT-68's verdict.
 
 ## What to build
 

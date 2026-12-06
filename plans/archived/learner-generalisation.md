@@ -41,7 +41,7 @@ related_code:
 
 ## Archival note (2026-11-24)
 
-Archived as superseded in part by `plans/active/learner-efficacy.md` (owner, 2026-11-24, after the review in
+Archived as superseded in part by `plans/archived/learner-efficacy.md` (owner, 2026-11-24, after the review in
 `logbook/2026-11-24-learner-efficacy-review-and-scatter-decomposition.md`).
 
 - **Shipped (2026-11-06):** P3a, P3b and P3c (online admissibility at command time and at nomination; the
@@ -410,7 +410,7 @@ streams. A change is only as good as the nomination, which is thin at a 0.06 mar
 
 ### Phase 5: Close-out — RETIRED 2026-11-24
 
-**Retired 2026-11-24; its items moved to `plans/active/learner-efficacy.md`.** The 2026-11-23/24 review
+**Retired 2026-11-24; its items moved to `plans/archived/learner-efficacy.md`.** The 2026-11-23/24 review
 (`logbook/2026-11-24-learner-efficacy-review-and-scatter-decomposition.md`) found this phase held most of the
 Destination's hardware proof while the Learner as built cannot deliver the efficacy the owner wants, so the
 close-out was re-scoped as a new plan on the same Pathway. Mapping: items 1 and 2 (arrival pull, yaw) go to

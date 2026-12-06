@@ -14,7 +14,7 @@ radius: local
 area: hand
 blocked_by: []
 links:
-- plans/active/learner-efficacy.md
+- plans/archived/learner-efficacy.md
 - logbook/2026-11-25-learner-efficacy-e0-unsettled-ball-test.md
 - feature-bench-hand-launch-scatter-harness-a-throw-with-the-robot-s
 - logbook/2026-11-27-learner-efficacy-e1-launch-baseline.md
@@ -22,7 +22,7 @@ parent: learner-generalisation
 filed_by: claude-e0
 ---
 
-Step E1 of `plans/active/learner-efficacy.md`. It gives the launch scatter of the current Cup as one number per block, and it tells the owner's account (the scatter comes from the ball not seating properly during the Dwell) from E0's reading (the scatter arises at separation, settled or not). Each Hand or Cup change in E4 is then kept or dropped by re-flying this same row.
+Step E1 of `plans/archived/learner-efficacy.md`. It gives the launch scatter of the current Cup as one number per block, and it tells the owner's account (the scatter comes from the ball not seating properly during the Dwell) from E0's reading (the scatter arises at separation, settled or not). Each Hand or Cup change in E4 is then kept or dropped by re-flying this same row.
 
 ## Why the robot and not the bench (owner, 2026-11-25)
 

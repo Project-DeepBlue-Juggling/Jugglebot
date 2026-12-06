@@ -1,9 +1,11 @@
 ---
 title: Learner efficacy - measure the launch term (a floor of this Hand); Learner correctness; Catch robustness
 created: 2026-11-24
-status: active
+status: completed
+archived: 2026-12-06
+completed: 2026-12-06
 owner: Harrison
-last_updated: 2026-11-28
+last_updated: 2026-12-06
 pathway: learner-generalisation
 branch: main
 scope: >-
@@ -17,7 +19,7 @@ steps:
   - {id: PE2, title: Learner correctness fixes, kind: phase, status: complete, completed: 2026-11-28, effort: m, hardware: none}
   - {id: PE3, title: The transit term and yaw, kind: phase, status: retired, date: 2026-11-25, effort: l, hardware: robot}
   - {id: PE4, title: Hand change against the baseline, kind: phase, status: retired, date: 2026-11-28, effort: m, hardware: robot}
-  - {id: PE5, title: Catch-side robustness, kind: phase, status: not_started, effort: m, hardware: robot}
+  - {id: PE5, title: Catch-side robustness, kind: phase, status: complete, completed: 2026-12-06, effort: m, hardware: robot}
   - {id: PE6, title: The Platform IMU's part, kind: phase, status: retired, date: 2026-11-25, effort: m, hardware: robot}
   - {id: PE7, title: Close-out, kind: phase, status: complete, completed: 2026-11-28, effort: s, hardware: none}
 related_logbook:
@@ -27,6 +29,9 @@ related_logbook:
   - 2026-11-26-plant-model-lateral-law-per-release-kind.md
   - 2026-11-27-plant-model-process-noise-on-b.md
   - 2026-11-28-learner-efficacy-close-out.md
+  - 2026-12-06-sitting-debrief.md
+  - 2026-12-06-sitting-debrief-2.md
+  - 2026-12-06-learner-efficacy-archived-pway-2-closed.md
 related_code:
   - ros_ws/src/jugglebot/jugglebot/motion/skills/{learner,plant_model,memory,executor,schedule}.py (Learner.command at learner.py:296, the most-recent-k selection at learner.py:270, the exact-match key at learner.py:261, SkillExecutor._command_u, the yaw refusal BEAT_YAW_NOT_SUPPORTED at schedule.py:822 and :1507)
   - ros_ws/src/jugglebot/jugglebot/motion/skills/INVARIANTS.md (I-LEARN-1, I-BEAT-1)
@@ -35,6 +40,10 @@ related_code:
 ---
 
 # Learner efficacy
+
+## Archival note (2026-12-06)
+
+Archived as completed (owner, 2026-12-06) together with PWAY-2. Shipped: the launch scatter measured and traced to the release (E0, E1: about 15 mm/s per axis, this Hand's floor), the Learner's two correctness fixes and the lateral law per release kind (E2), the 15 mm outward Catch authority with its refusal above it (E5; the 25 mm trial failed, BUG-78 passed at 15 mm), the INVARIANTS rows (E7). E3, E4 and E6 were retired. Not demonstrated: fewer Attempts lost to Throw accuracy (the two Sittings of 2026-12-06 lost about 5 Attempts per 100 Throws, to a lost ball in nearly every case). Residue: the bounce-out causes are not pursued and the four inherited items of § 8 are dropped, none filed (owner). BUG-79 moved to the two-ball-oval Pathway; FEAT-65 and IDEA-31 are parentless. Loss-rate work is carried by BUG-74 (in progress), BUG-186 (inbox) and PWAY-8. Entry: `logbook/2026-12-06-learner-efficacy-archived-pway-2-closed.md`.
 
 Branch `main`. Follow-on to `plans/archived/learner-generalisation.md`, whose step P5 it replaces. Same
 Pathway (PWAY-2, `map/pathway-learner-generalisation.md`). The narrative of the review that produced this
@@ -137,7 +146,7 @@ Step ids: the frontmatter ids are `PE0` to `PE7` (a constraint of the plan tooli
 | E2 | Learner correctness fixes (BUG-137, BUG-138, one Memory) | none | COMPLETE 2026-11-28: fixes merged, one-Memory rule written (I-LEARN-1), first flight passed (BUG-158: 10 Attempts, Memory loaded with 0 unusable rows, no Learner refusal, landing error unchanged) | nothing downstream; independent |
 | E3 | The transit term and yaw | robot | RETIRED 2026-11-25 | - |
 | E4 | Hand change against the baseline | robot | RETIRED 2026-11-28 | - |
-| E5 | Catch-side robustness | robot | IN PROGRESS: the 15 mm trial flew 2026-11-28 (0 of 105 Landing Catches missed, 8 Attempts); the 25 mm trial FAILED that evening (Leg 1 separated from the Base, BUG-78, BUG-163) and the default becomes 15 mm with a refusal above it; the Catch-robustness work waits on the Feed fix (BUG-160: refit BB's aim table) | whether the 15 mm authority and the bounce-out causes need Items |
+| E5 | Catch-side robustness | robot | COMPLETE 2026-12-06: the 15 mm trial flew (2026-11-28, 0 of 105 Landing Catches missed), the 25 mm trial failed (BUG-78, BUG-163), BUG-78 passed at 15 mm 2026-12-06; the bounce-out causes are NOT PURSUED (owner) | none: no Item filed |
 | E6 | The Platform IMU's part | robot | RETIRED 2026-11-25 | - |
 | E7 | Close-out | none | COMPLETE 2026-11-28 | archive of this plan, once E2's first flight and E5's trial have flown |
 
@@ -304,7 +313,9 @@ this step stands on absorbing it at the Catch.
 **Hardware and safety.** Robot; the Catch clamp is a safety-adjacent bound, so a change is analysed against
 `validate_cycle` and the Teensy `MAX_DEVIATION` guard first.
 
-**Decides.** Whether these become Items.
+**Outcome (2026-12-06).** BUG-158 passed 2026-11-28; BUG-160 (Ball Butler aim learner, median Feed offset 9.5 / 5.8 mm), BUG-161, BUG-163, BUG-165 and BUG-153 are complete. BUG-78 passed at the Sitting of 2026-12-06 by owner ruling: 16 fed Columns Attempts at 15 mm outward Catch authority, planned Leg acceleration at most 4924 mm/s^2 over 385 installed Catches, tilt at most 0.22 deg above hold, no Guard latch (Leg 2 Base joint audibly lifted and reseated on some hard Catches, documented, not acted on). Still, the two Sittings of 2026-12-06 (28 Attempts and 571 Throws in the first; 27 Columns Attempts and 567 Throws in the second) lost about 5 Attempts per 100 Throws, to a lost ball in nearly every case (each debrief records two ABORTED_NO_RELEASE ends, BUG-183), against a mean run of about 22 Throws, about 4.5 per 100, in the endurance set of 2026-11-06 (a rough comparison, not like for like); the rate is not lower. **Decision (owner, 2026-12-06): the bounce-out causes are NOT PURSUED and no Item is filed** (BUG-78's 300 Hz replay of 2026-11-25 found no feature separating the 32 final missed Catches from 338 caught entries).
+
+**Decides.** Whether these become Items: no.
 
 ### Phase E6: The Platform IMU's part — RETIRED 2026-11-25
 
@@ -323,7 +334,7 @@ IDEA-12; I-LEARN-1's stale "verified at the plan's P5" clause replaced by the on
 shared Memory (old P5 item 4) is not flown under this plan: it needs `compile_oval` on `compile_beats`, which
 does not exist, and is IDEA-31 with E2(b) as its precondition. PWAY-2's Destination was narrowed (§ 3).
 
-**Decides.** Archive of this plan. It stays active until BUG-158 and BUG-78's trial have flown.
+**Decides.** Archive of this plan: archived 2026-12-06 (BUG-158 and BUG-78's trial have flown).
 
 ## 6. Mapping from the old plan's P5
 
@@ -364,3 +375,4 @@ scheduled work.
 4. **Cosmetic:** the `box:` label key in `ros_ws/gui/js/juggle-panel.js` and the `dwell_s` comment in
    `Juggle.action` that still describes the box.
 
+**Closed 2026-12-06 (owner): all four items are dropped and none is filed.** PWAY-2 closed the same day; BUG-79 (the arrival pull) moved to the two-ball-oval Pathway.
