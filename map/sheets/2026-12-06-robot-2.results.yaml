@@ -48,4 +48,231 @@ steps:
     comments: ''
     saved_at: '2026-12-06 15:29:01'
     status: done
-verdicts: {}
+  7:
+    comments: 'OUT = Started with no ball in Jugglebot''s hand. IN = Attempt started
+      with a ball in hand Attempts: 1 - OUT. Ended with a mid-air collision 2 - OUT.
+      Ended with a messy (uncatchable) throw. 3 - IN. Basically the same as attempt
+      2. 4 - IN. Messy Ball1 throw wasn''t caught properly. 5 - IN. Very similar to
+      attempts 3 and 4. 6 - OUT. Messy Ball1 throw was uncatchable 7 - IN. Ball2 feed
+      was messy. 8 - IN. Similar to attempts 3, 4, 5 9 - OUT. Messy Ball2 feed 10
+      - IN. Messy throws 11 - OUT. Messy throws. 12 - OUT. Ball1''s first throw wasn''t
+      caught properly 13 - IN. Ball2 feed hit the Platform; Ball1 first throw was
+      off. 14 - OUT. Manually moved the Base a little before this Attempt. Ball1 first
+      throw was way off. 15 - IN. Same as Attempt 14 16 - IN. A decent run. Ended
+      with messy throws. 17 - IN. Very similar to Attempt 16 18 - IN. Very similar
+      to 16 and 17. Was really clean for a few throws before the end, then one catch
+      circled the cup rim and got yeeted when thrown. 19 - IN. Decent run. Ended with
+      a messy catch that got a Ball jammed under the Hand, which the system recovered
+      perfectly from. 20 - OUT. Similar to the last few runs. Ended with a messy catch
+      Here''s the output from 7f: " (venv) jetson:/home/jetson/Desktop/Jugglebot/ros_ws/src/jugglebot/Teensy_code_canbridge/
+      (main) $ python3 -c "import sys,rclpy; from diagnostic_msgs.msg import DiagnosticStatus
+      as D; rclpy.init(); n=rclpy.create_node(''ls_peek''); m=[]; n.create_subscription(D,''/link_status'',m.append,10);
+      any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print({k.key:k.value
+      for k in m[0].values if k.key in sys.argv[1:]} if m else ''NO /link_status message
+      in 20 s (launch not up, or not yet discovered)'')" fwd_hold_frames fwd_hold_arm_releases
+      fwd_hold_events_rx fwd_hold_ev_to_hold_ms_max fwd_lat_min_ms fwd_lat_p50_ms
+      fwd_lat_max_ms fwd_loop_gap_max_ms fwd_drops_total fwd_sched {''fwd_sched'':
+      ''FIFO20'', ''fwd_drops_total'': ''0'', ''fwd_loop_gap_max_ms'': ''6.1'', ''fwd_lat_min_ms'':
+      ''4.0'', ''fwd_lat_p50_ms'': ''4.6'', ''fwd_lat_max_ms'': ''6.2'', ''fwd_hold_events_rx'':
+      ''48'', ''fwd_hold_frames'': ''0'', ''fwd_hold_arm_releases'': ''0'', ''fwd_hold_ev_to_hold_ms_max'':
+      ''n/a''} " And here''s the output from 7g: " (venv) jetson:/home/jetson/Desktop/Jugglebot/ros_ws/src/jugglebot/Teensy_code_canbridge/
+      (main) $ grep -nE "forwarder loop stall|firmware STOP_EVENT #|firmware scheduler
+      STOP|had no STOP_EVENT|LANE_REFUSED|MAX_DEVIATION|SPINOUT_DETECTED|armed while
+      the stream forwarder is still HOLDING" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-06_2.log
+      126:15:31:16.605 teensy WARN firmware STOP_EVENT #1 Hand C2_STOP: entry 1796531476.566478,
+      final [0.061] rev, latched 0, event->forwarder 2.2 ms 127:15:31:16.662 teensy
+      WARN firmware scheduler STOP (+1, total 1) while streaming: Hand cover lapsed
+      under a plan with no Hand track: only the Hand group stopped (legs did not),
+      and 5 frames without a Hand arrived in the last 3 heartbeats, so the Hand holds
+      where it was by design until the next Hand frame; not a link or firmware fault
+      (BUG-119). fw_sched last 10 heartbeats: expired +0 superseded +0 stale +0 refused
+      +0 hand_c1_stops +0 future_drops +0 q_overflow +0; frame age at bridge receipt
+      max 13.0 ms, <=25 ms 40, <=50 ms 0, <=70 ms 0, >70 ms 0; downlink last 10 heartbeats:
+      sent +41 received +40 unacknowledged now 2 (change +1; a gauge, it rises and
+      falls, not a loss count) queue_dropped +0 seq_gaps +0 no_hand +5 no_sched +0.
+      bridge :5557 drain dropped 0 frames since start (newest-only forward) 133:15:31:16.867
+      teensy WARN firmware STOP_EVENT #2 Hand RESUME: entry 1796531476.566478, final
+      [0.061] rev, latched 0, event->forwarder 2.2 ms 507:15:35:24.064 teensy WARN
+      firmware STOP_EVENT #3 Hand C2_STOP: entry 1796531724.041478, final [0.061]
+      rev, latched 0, event->forwarder 1.7 ms 508:15:35:24.071 teensy WARN firmware
+      scheduler STOP (+1, total 2) while streaming: Hand cover lapsed under a plan
+      with no Hand track: only the Hand group stopped (legs did not), and 2 frames
+      without a Hand arrived in the last 3 heartbeats, so the Hand holds where it
+      was by design until the next Hand frame; not a link or firmware fault (BUG-119).
+      fw_sched last 10 heartbeats: expired +0 superseded +0 stale +0 refused +0 hand_c1_stops
+      +0 future_drops +0 q_overflow +0; frame age at bridge receipt max 10.2 ms, <=25
+      ms 40, <=50 ms 0, <=70 ms 0, >70 ms 0; downlink last 10 heartbeats: sent +41
+      received +40 unacknowledged now 0 (change +0; a gauge, it rises and falls, not
+      a loss count) queue_dropped +0 seq_gaps +0 no_hand +2 no_sched +0. bridge :5557
+      drain dropped 0 frames since start (newest-only forward) 514:15:35:24.365 teensy
+      WARN firmware STOP_EVENT #4 Hand RESUME: entry 1796531724.041478, final [0.061]
+      rev, latched 0, event->forwarder 1.7 ms 693:15:37:57.365 teensy WARN firmware
+      STOP_EVENT #5 Hand C2_STOP: entry 1796531877.291478, final [0.061] rev, latched
+      0, event->forwarder 2.4 ms 694:15:37:57.370 teensy WARN firmware scheduler STOP
+      (+1, total 3) while streaming: Hand cover lapsed under a plan with no Hand track:
+      only the Hand group stopped (legs did not), and 4 frames without a Hand arrived
+      in the last 3 heartbeats, so the Hand holds where it was by design until the
+      next Hand frame; not a link or firmware fault (BUG-119). fw_sched last 10 heartbeats:
+      expired +0 superseded +0 stale +0 refused +0 hand_c1_stops +0 future_drops +0
+      q_overflow +0; frame age at bridge receipt max 7.3 ms, <=25 ms 40, <=50 ms 0,
+      <=70 ms 0, >70 ms 0; downlink last 10 heartbeats: sent +41 received +40 unacknowledged
+      now 2 (change +1; a gauge, it rises and falls, not a loss count) queue_dropped
+      +0 seq_gaps +0 no_hand +4 no_sched +0. bridge :5557 drain dropped 0 frames since
+      start (newest-only forward) 700:15:37:57.605 teensy WARN firmware STOP_EVENT
+      #6 Hand RESUME: entry 1796531877.291478, final [0.061] rev, latched 0, event->forwarder
+      2.4 ms 753:15:39:12.872 teensy WARN firmware STOP_EVENT #7 Hand C2_STOP: entry
+      1796531952.791478, final [0.061] rev, latched 0, event->forwarder 2.4 ms 754:15:39:12.874
+      teensy WARN firmware scheduler STOP (+1, total 4) while streaming: Hand cover
+      lapsed under a plan with no Hand track: only the Hand group stopped (legs did
+      not), and 4 frames without a Hand arrived in the last 3 heartbeats, so the Hand
+      holds where it was by design until the next Hand frame; not a link or firmware
+      fault (BUG-119). fw_sched last 10 heartbeats: expired +0 superseded +0 stale
+      +0 refused +0 hand_c1_stops +0 future_drops +0 q_overflow +0; frame age at bridge
+      receipt max 10.4 ms, <=25 ms 40, <=50 ms 0, <=70 ms 0, >70 ms 0; downlink last
+      10 heartbeats: sent +37 received +40 unacknowledged now 0 (change -3; a gauge,
+      it rises and falls, not a loss count) queue_dropped +0 seq_gaps +0 no_hand +4
+      no_sched +0. bridge :5557 drain dropped 0 frames since start (newest-only forward)
+      760:15:39:13.170 teensy WARN firmware STOP_EVENT #8 Hand RESUME: entry 1796531952.791478,
+      final [0.061] rev, latched 0, event->forwarder 2.3 ms 789:15:39:55.166 teensy
+      WARN firmware STOP_EVENT #9 Hand C2_STOP: entry 1796531995.066477, final [0.061]
+      rev, latched 0, event->forwarder 2.1 ms 790:15:39:55.173 teensy WARN firmware
+      scheduler STOP (+1, total 5) while streaming: Hand cover lapsed under a plan
+      with no Hand track: only the Hand group stopped (legs did not), and 5 frames
+      without a Hand arrived in the last 3 heartbeats, so the Hand holds where it
+      was by design until the next Hand frame; not a link or firmware fault (BUG-119).
+      fw_sched last 10 heartbeats: expired +0 superseded +0 stale +0 refused +0 hand_c1_stops
+      +0 future_drops +0 q_overflow +0; frame age at bridge receipt max 7.4 ms, <=25
+      ms 40, <=50 ms 0, <=70 ms 0, >70 ms 0; downlink last 10 heartbeats: sent +40
+      received +40 unacknowledged now 1 (change +1; a gauge, it rises and falls, not
+      a loss count) queue_dropped +0 seq_gaps +0 no_hand +5 no_sched +0. bridge :5557
+      drain dropped 0 frames since start (newest-only forward) 796:15:39:56.765 teensy
+      WARN firmware STOP_EVENT #10 Hand RESUME: entry 1796531995.066477, final [0.061]
+      rev, latched 0, event->forwarder 1.8 ms 847:15:41:30.966 teensy WARN firmware
+      STOP_EVENT #11 Hand C2_STOP: entry 1796532090.866477, final [0.061] rev, latched
+      0, event->forwarder 1.8 ms 848:15:41:30.971 teensy WARN firmware scheduler STOP
+      (+1, total 6) while streaming: Hand cover lapsed under a plan with no Hand track:
+      only the Hand group stopped (legs did not), and 5 frames without a Hand arrived
+      in the last 3 heartbeats, so the Hand holds where it was by design until the
+      next Hand frame; not a link or firmware fault (BUG-119). fw_sched last 10 heartbeats:
+      expired +0 superseded +0 stale +0 refused +0 hand_c1_stops +0 future_drops +0
+      q_overflow +0; frame age at bridge receipt max 7.5 ms, <=25 ms 40, <=50 ms 0,
+      <=70 ms 0, >70 ms 0; downlink last 10 heartbeats: sent +37 received +40 unacknowledged
+      now 0 (change -2; a gauge, it rises and falls, not a loss count) queue_dropped
+      +0 seq_gaps +0 no_hand +5 no_sched +0. bridge :5557 drain dropped 0 frames since
+      start (newest-only forward) 854:15:41:32.596 teensy WARN firmware STOP_EVENT
+      #12 Hand RESUME: entry 1796532090.866477, final [0.061] rev, latched 0, event->forwarder
+      2.5 ms 1320:15:46:30.491 teensy WARN firmware STOP_EVENT #13 Hand C2_STOP: entry
+      1796532390.441478, final [8.429] rev, latched 0, event->forwarder 1.9 ms 1321:15:46:30.498
+      teensy WARN firmware scheduler STOP (+1, total 7) at the disarm edge (mpc_active
+      1->0): Hand cover lapsed under a plan with no Hand track: only the Hand group
+      stopped (legs did not), and 2 frames without a Hand arrived in the last 3 heartbeats,
+      so the Hand holds where it was by design until the next Hand frame; not a link
+      or firmware fault (BUG-119). fw_sched last 10 heartbeats: expired +0 superseded
+      +0 stale +0 refused +0 hand_c1_stops +0 future_drops +0 q_overflow +0; frame
+      age at bridge receipt max 20.8 ms, <=25 ms 40, <=50 ms 0, <=70 ms 0, >70 ms
+      0; downlink last 10 heartbeats: sent +53 received +52 unacknowledged now 3 (change
+      +1; a gauge, it rises and falls, not a loss count) queue_dropped +0 seq_gaps
+      +0 no_hand +2 no_sched +0. bridge :5557 drain dropped 0 frames since start (newest-only
+      forward) 1325:15:46:30.599 teensy WARN firmware STOP_EVENT #14 Legs C2_STOP:
+      entry 1796532390.501478, final [2.402 2.669 1.859 1.938 2.441 2.125] rev, latched
+      0, event->forwarder 1.9 ms 1340:15:46:37.372 teensy WARN firmware STOP_EVENT
+      #15 Legs RESUME: entry 1796532390.501478, final [2.402 2.669 1.859 1.938 2.441
+      2.125] rev, latched 0, event->forwarder 1.9 ms 1349:15:47:27.963 teensy WARN
+      firmware STOP_EVENT #16 Hand RESUME: entry 1796532390.441556, final [8.429]
+      rev, latched 0, event->forwarder 2.6 ms "'
+    saved_at: '2026-12-06 15:50:20'
+    status: null
+  8:
+    comments: ''
+    saved_at: '2026-12-06 15:50:56'
+    status: done
+  10:
+    comments: ''
+    saved_at: '2026-12-06 15:59:10'
+    status: done
+  11:
+    comments: ''
+    saved_at: '2026-12-06 15:59:12'
+    status: done
+  12:
+    comments: ''
+    saved_at: '2026-12-06 15:59:02'
+    status: done
+  13:
+    comments: As described, I waited 60 seconds after starting the goal (which began
+      at 16:01:30), then began trying human lobs to the Platform. The first human
+      throw was at around 16:02:55 First and third throws were very close to being
+      caught; they landed in the Platform around the Hand, but not the Hand itself.
+      In general, it seems like the Platform is aiming too far -ve y for the human
+      lobs. The catch rate is better than before, but if the Platform moved a little
+      further forward (+ve y), it would've caught more throws more smoothly. Resting
+      balls were added and removed as described.
+    saved_at: '2026-12-06 16:07:27'
+    status: done
+  15:
+    comments: ''
+    saved_at: '2026-12-06 16:10:47'
+    status: done
+  16:
+    comments: Generally seemed to work alright, but two attempts wasn't enough to
+      get a good idea (my throws aren't that accurate), so I ran a second Attempt
+      with num_cycles 15. This attempt had a few really clean catches; the cleanest
+      of any human-lob catches. Though after a few catches, the robot didn't attempt
+      to catch the last few throws for some reason. After this Attempt, I prefer a
+      4 deg tilt over being level.
+    saved_at: '2026-12-06 16:15:53'
+    status: done
+  17:
+    comments: Ran this again for good measure. Same outcome as Step 16; some clean
+      catches, but after a few throws, the robot stopped attempting the catches for
+      some unknown (to me) reason. I also observed the same phenomenon noted earlier,
+      that the Platform could afford to aim a little further more +ve y.
+    saved_at: '2026-12-06 16:19:25'
+    status: done
+  18:
+    comments: 'Similar outcome to earlier: we had a few really clean catches but then
+      the robot stopped attempting to catch after a few throws, so I CTRL-C''d the
+      ROS2 action both times I tried it for this Step. Overall, it seems pretty clear
+      to me that tilting into the catch is the right approach, but I don''t think
+      we should force a certain angle here. I think the orientation for each catch
+      should be calculated on the fly for each throw, so that each catch is perfectly
+      colinear with the ball''s velocity at the moment of the catch. Then, (for three-ball
+      robot/human juggling) the Platform should probably still remain tilted between
+      the catches and throws, but this ''resting''/''dwell'' orientation should come
+      out as a result of moving from the catch pose to the throw pose, NOT as a result
+      of some enforced ''magic number''.'
+    saved_at: '2026-12-06 16:26:25'
+    status: done
+  19:
+    comments: ''
+    saved_at: '2026-12-06 16:26:27'
+    status: done
+  20:
+    comments: ''
+    saved_at: '2026-12-06 16:26:28'
+    status: done
+  21:
+    comments: ''
+    saved_at: '2026-12-06 16:26:29'
+    status: done
+verdicts:
+  7:
+    FEAT-72:
+      notes: No LANE_REFUSED or MAX_DEVIATION latches.
+      saved_at: '2026-12-06 15:50:20'
+  9:
+    IDEA-12:
+      notes: 'Attempts: 1 - Super close!! Reached 33 catches and ended with a mid-air
+        collision. Really clean throughout. 2 - A very slight mid-air collision redirected
+        a ball, making it uncatchable 3 - The first LANE_REFUSED for some time, which
+        was recovered from immediately. the LANE_REFUSED came up just after a ball
+        was dropped, and had no obvious cause to my eye. 4 - A ball collided with
+        the top of the Platform, making it uncatchable 5 - Same as Attempt 4 6 - Same
+        as Attempts 5 and 6 7 - SUCCESS! Full completion, extremely cleanly.'
+      saved_at: '2026-12-06 15:58:10'
+  14:
+    IDEA-32:
+      notes: 'The results speak for themselves: this was generally less successful
+        than Step 13, though many ''missed'' or ''not confirmed'' catch attempts were
+        extremely close, with the ball just bouncing off the Cup or Platform.'
+      saved_at: '2026-12-06 16:10:25'
