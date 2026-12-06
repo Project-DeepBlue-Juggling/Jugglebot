@@ -47,4 +47,4 @@ the 0.0689 rev envelope (owner decision pending).
 **Stays unshown on hardware.** The deeper frame's tentative Knots were never needed in flight, no hold formed,
 no staleness E-stop, no mid-stroke STOP on the robot. Those rest on the bench Sittings of 2026-12-05.
 
-Verification: GATE_PLACEHOLDER
+Verification: full gate (2026-12-06, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`, at d0ecbdcf): 12895 passed, 1 failed, 53 skipped, 1 xfailed, then 18 serial passed. The one failure was `tests/sim/test_glossary_avoid_words.py` on a word in `logbook/2026-12-06-sitting-debrief.md`, an entry already on `main`; it was fixed on `main` and merged in, and after that (2026-12-06, `pytest tests/sim/test_glossary_avoid_words.py tests/sim/test_logbook_front_matter.py tests/sim/test_logbook_index.py tests/sim/test_docs_links.py tests/sim/test_plans_index.py -q`) all passed. An independent audit of the three landing commits found nothing on the Setpoint path; its follow-ups are in the last commit.
