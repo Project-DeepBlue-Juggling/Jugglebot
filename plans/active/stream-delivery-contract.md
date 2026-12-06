@@ -314,11 +314,15 @@ that depth. The merge, the defaults flip, BUG-89, BUG-58 and FEAT-40 closures, F
    0.05 rev resume tolerance. Inside the committed window the successor is accepted regardless.
    Past it (a frame over 95 ms late during a fresh REST) the firmware may stop a Hand that is at
    rest and the forwarder holds: an Attempt ends LANE_REFUSED, with no Guard latch. Stated in the
-   I-WIRE-8 row and pinned by tests on the held branch. **Measured 2026-12-06 (the bound above is
-   not changed): the robot showed Hand position steps up to 0.226 rev (7.4 mm) at the Catch to
-   fresh-origin REST handover, against the plan's 0.0689 rev envelope; the FW 53 baseline showed
-   0.148 rev with six times the velocity step, so it is no regression, but the stated envelope is
-   wrong. Owner decision pending.**
+   I-WIRE-8 row and pinned by tests on the held branch. **Restated 2026-12-06 (owner): the residual stays accepted, at the measured size.** On the robot
+   (FW 56, 4 committed Knots) the Catch to fresh-origin REST handover, installed while the Hand
+   still moves, stepped the Hand position by up to 0.226 rev (7.4 mm) with a 5 rev/s velocity step;
+   the FW 53 baseline showed 0.148 rev and 30 rev/s. The 0.0689 rev envelope above appears to cover a REST
+   installed with the Hand at rest, not this case (not verified). Consequence unchanged: a frame
+   over about 95 ms late in that window ends the Attempt LANE_REFUSED with no Guard latch; none in
+   571 Throws (worst gap 62.5 ms). The step at 3 committed Knots on FW 56 is unmeasured. If
+   LANE_REFUSED ends with this signature appear, the follow-up is a planner change so the handover
+   never rewrites published Knots; widening the firmware tolerance stays rejected.**
 6. **Stops from the end of the grace window: BUG-166.** Pre-existing on FW 53; not in this plan.
 7. **The Hand lane across a deliberate stop.** A hold or graceful stop publishes frames without the
    Hand lane, so a Hand that is mid-stroke plays its last frame out and then stops at cover
