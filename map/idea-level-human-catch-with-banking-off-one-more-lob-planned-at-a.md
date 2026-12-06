@@ -4,7 +4,7 @@ kind: idea
 title: 'Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate'
 status: in_progress
 created: '2026-12-01'
-updated: '2026-12-03T02:31:58Z'
+updated: '2026-12-06T05:45:57Z'
 owners: []
 priority: low
 effort: s
@@ -18,6 +18,7 @@ links:
 - logbook/2026-11-30-human-catch-fit-and-pretilt.md
 - logbook/2026-12-02-sitting-debrief.md
 - logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
+- logbook/2026-12-06-sitting-debrief-2.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-12-06'
@@ -59,6 +60,13 @@ What it would take: a launch argument (or `receive_tilt` default) that turns ban
   - (sheet 2026-12-02-robot, step 22) [derived: ~/.ros/log/2026-12-02-22-36-49-593560-jetson-3313562/launch.log: the Banking-off arm was three goals (lines 1785, 2431, 2828); two ended ABORTED_FAULT on Hand jams (2493, 3028), so they did not end by themselves. Banking full 5 of 15 Throws caught (5 of 11 flown Catches); Banking off 3 of 21 (3 of 10 flown).
   - One LIMIT_JERK re-aim refusal (234910) in the full goal, none in the off goals.]
 
+## Sitting result (2026-12-06 16:43)
+
+- verdict: data
+- notes (split into bullets):
+  - The results speak for themselves: this was generally less successful than Step 13, though many 'missed' or 'not confirmed' catch attempts were extremely close, with the ball just bouncing off the Cup or Platform.
+  - (sheet 2026-12-06-robot-2, step 14) [derived: launch.log: Banking-off goal (line 23642) done 4/15 (4 caught, 2 missed, 3 not confirmed, 6 refused at SETTLE_SITE) against the full-Banking level goal (line 21909) done 8/15 (8, 4, 3 refused); both ended by themselves; the start at 23565 was a false start (detection off, cancelled after 2.6 s). Bounce-outs and Leg jerk not read from the bag.]
+
 ## Progress
 
 - 2026-12-01: Cause found: Banking may spend half the Leg jerk limit, and lob 541 is refused at 264k of 200k mm/s^3 when Banking's peak lands on the move's own. Built, sim only: a Banking scale and a default-off ladder (1.0, 0.5, 0.0); the ladder plans 16 of 17. Not on the wire (BANKING_SCALE_NOT_ON_WIRE).
@@ -67,3 +75,4 @@ What it would take: a launch argument (or `receive_tilt` default) that turns ban
 - 2026-12-02: Not flown at the Sitting of 2026-12-01 (flown 2026-12-02): the Sitting stopped after launch 2, before the Human Catch steps. Verdict unresolved; stays for the next sheet.
 - 2026-12-03: Data from the Sitting of 2026-12-02: Banking full 5 of 11 flown Catches, Banking off 3 of 10. Two of the three Banking-off goals ended on Hand jams, so the arms are not comparable yet.
 - 2026-12-03: Bag analysis 2026-12-03: the Platform's tilt changed by less than 1 deg in both arms on 2026-12-02, so the Banking-full and Banking-off goals compared two flat Cups. The comparison has to be flown again once Banking is seen to move the Platform.
+- 2026-12-06: Data at the Sitting of 2026-12-06: Banking off caught 4 of 15 against 8 of 15 with Banking, confounded by 6 SETTLE_SITE refusals against 3 (lob placement); bounce-outs and Leg jerk not read

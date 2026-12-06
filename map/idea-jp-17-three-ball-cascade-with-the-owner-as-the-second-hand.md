@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-03T22:01:01Z'
+updated: '2026-12-06T05:45:31Z'
 owners: []
 priority: medium
 effort: xl
@@ -24,6 +24,7 @@ links:
 - logbook/2026-12-02-sitting-debrief.md
 - logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
 - logbook/2026-12-04-human-throw-late-re-aim-drag-and-flight-bend.md
+- logbook/2026-12-06-sitting-debrief-2.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 night_skip: sitting
 night_skip_on: '2026-12-06'
@@ -166,6 +167,11 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
   - Only 5 of 15 throws caught: 6 missed, 4 not confirmed (cup history blind or the Attempt ended first); not counted as Feeds' (sheet 2026-12-02-robot, step 21) [derived: ~/.ros/log/2026-12-02-22-36-49-593560-jetson-3313562/launch.log line 1467: 5 of 15 human Throws caught, 6 missed, 4 not confirmed; the criterion needs 10.
   - The 4 unplanned Throws were out of reach (outside the 150 mm box); the 6 misses were aimed within 10 mm of the last Fit. Phantom replay of the bag not run; the log shows no Catch planned on a phantom.]
 
+## Sitting result (2026-12-06 16:43)
+
+- verdict: fail
+- notes: (sheet 2026-12-06-robot-2, step 13) [derived: launch.log line 22940: human_catch result 8 of 15 human Throws caught, 4 missed, 3 not confirmed (the 3 were refused at SETTLE_SITE, nothing moved); the gate needs at least 10. Bag replay for phantoms not run.]
+
 ## Progress
 
 - 2026-11-03: Human-throw bench landed: two human-only Sittings scored, owner decisions recorded, data Sitting section written (detail below)
@@ -200,3 +206,4 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-04: Replay 2026-12-04 of the 21 aimed Catches of 2026-12-02 through the real planner: a re-aim at 0.30 s of lead cannot be built (it takes effect 0.225 s after it is asked; fences at 0.35 and 0.425 s). Inside the limits a later re-aim gains one aim inside 35 mm (4 against 3); 6 of 8 late re-aims are refused on Leg jerk. landing_drag_k 0.055 gains nothing (7 aims better, 10 worse).
 - 2026-12-04: Same work: the bend in the lobs is not a sand wobble at 2 Hz or above (residual 0.2 mm, no periodic line) and not a frame tilt (Columns flights show 0.26 deg). It is a smooth sideways acceleration, median 180 mm/s^2, that the early flight cannot identify. Open owner choices: a trial at reaim_min_lead_s 0.43, a spin trial, re-measuring the Fit's gravity vector.
 - 2026-12-04: Owner 2026-12-04: the later re-aim trial (human_catch_reaim_min_lead_s 0.43) and a spin trial (no spin, heavy backspin, a Ball without sand) are added to the Sitting section. The gravity vector needs no check: the Tracker ran on the plumb line's (12.5, 20.1) mm/s^2 on 2026-12-02.
+- 2026-12-06: Failed at the Sitting of 2026-12-06: level goal caught 8 of 15 (gate 10), 3 of the 15 refused SETTLE_SITE. Open owner questions: SETTLE_SITE box refused 13 of 83 lobs, 10 at x <= -180 mm (thrower side); re-aims arrive at 0.31 to 0.46 s against human_catch_reaim_min_lead_s 0.49 and are declined (detail in the logbook)

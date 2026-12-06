@@ -4,7 +4,7 @@ kind: bug
 title: 'REFUSED_TILT_PIN refuses most human Throws at a held Tilt: the seed attitude is 0.06 to 0.09 deg off the receive attitude against a 0.057 deg tolerance'
 status: in_progress
 created: '2026-12-03'
-updated: '2026-12-02T22:31:25Z'
+updated: '2026-12-06T05:46:29Z'
 owners: []
 priority: high
 effort: m
@@ -17,6 +17,7 @@ blocked_by: []
 links:
 - map/feature-a-cup-solver-in-the-tilted-frame-so-a-human-throw-can-be.md
 - logbook/2026-12-03-tilt-pin-seed-mismatch.md
+- logbook/2026-12-06-sitting-debrief-2.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-12-06'
@@ -36,6 +37,13 @@ Sitting of 2026-12-02, launch 3: in three tilted human_catch goals the Catch was
 - record: both result lines word for word, the number of lobs, and any lob the robot did not move for.
 - minutes: 10
 
+## Sitting result (2026-12-06 16:43)
+
+- verdict: fail
+- notes: (sheet 2026-12-06-robot-2, step 18) [derived: launch.log HUMAN-CATCH-REFUSED TILT_PIN: 4 deg goals 7 of 15 and 9 of 15, 8 deg goals 10 of 13 and 3 of 8 (29 refusals, nothing moved); seed gaps 0.126 to 0.239 deg against 0.0573 deg, each constant within a goal, all above the fix's 2e-3 rad frame-inherit bound.]
+
 ## Progress
 
 - 2026-12-03: Fixed offline 2026-12-03: a Catch dispatched after its REST ended was re-keyed through the tilt map at the seed position, while the REST had commanded the attitude in its own frame (replay 0.0774 deg, live 0.077). A fixed-Tilt Catch now takes the record's frame (I-LEVEL-3). Waits on its Sitting check.
+- 2026-12-06: Failed at the Sitting of 2026-12-06: TILT_PIN refused 29 of 53 tilted lobs (4 deg 7/15 and 9/15, 8 deg 10/13 and 3/8). The 2026-12-03 fix covers only frame differences under 2e-3 rad (FRAME_INHERIT_TOL); the gaps seen were 0.126 to 0.239 deg
+- 2026-12-06: Owner approved the identity-test fix 2026-12-06: inherit the record frame unless a re-level or trim change happened, I-LEVEL-3 rewritten first; refused lobs stop counting toward the Throw cap (detail in the logbook)

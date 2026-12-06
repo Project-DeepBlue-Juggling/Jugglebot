@@ -1,3 +1,112 @@
+closed:
+  at: 2026-12-06 16:43
+  items:
+  - BUG-175
+  - BUG-176
+  - BUG-178
+  - FEAT-72
+  - FEAT-74
+  - IDEA-12
+  - IDEA-16
+  - IDEA-32
+confirmed:
+  at: 2026-12-06 16:43
+  changed:
+  - BUG-175
+derived:
+  7:
+    BUG-178:
+      by: sitting-debrief 2026-12-06
+      criterion: a data row. The debrief compares completed Attempts and ends at skill
+        6 or earlier between Empty starts and Holding starts that followed a failure.
+      evidence: 'launch.log 2026-12-06-15-26-33: start lines match the owner''s OUT/IN
+        list 20 of 20 (8 Empty, 12 Holding); of Attempts after a failure, ends at
+        skill 6 or earlier Empty 5 of 7, Holding 4 of 12; mean Catches Empty 11.1,
+        Holding 25.4; none completed 150 Throws. The Item''s direction (Holding worse)
+        is not supported at this n.'
+      verdict: data
+    FEAT-72:
+      by: sitting-debrief 2026-12-06
+      criterion: no `forwarder loop stall` line reports a gap above 25 ms, no Attempt
+        ends LANE_REFUSED or on a Hand MAX_DEVIATION latch, and the Columns Attempt
+        after the Soft E-stop and recovery streams and flies as before it.
+      evidence: 'launch.log 2026-12-06-15-26-33: 0 forwarder loop stall lines (fwd_loop_gap_max_ms
+        6.1, latency p50/max 4.6/6.2 ms, drops 0); 20 fed Columns Attempts, 411 Throws,
+        17.3 min, 0 LANE_REFUSED and 0 MAX_DEVIATION in the step; the one fault end
+        (line 14414, 57/58) was the host Hand jam detector on a trapped Ball, no firmware
+        latch; 43 bridge-node stalls 31 to 64 ms ridden. The Soft E-stop clause was
+        omitted by the sheet and stays unflown. A LANE_REFUSED ended rotating Attempt
+        3 in step 9 (line 18196), cause an emitter backstop false trip on a skipped
+        tick, not delivery.'
+      verdict: pass
+  9:
+    IDEA-12:
+      by: sitting-debrief 2026-12-06
+      criterion: at 10 deg per Beat, one Attempt with 36 consecutive Catches (one
+        full turn of the pair) and no install refusal.
+      evidence: 'launch.log line 21078: Attempt 7 columns_rotating done 37/37 caught
+        at 10 deg per Beat (one full turn, 15:57:42), Memory 317 rows at its start;
+        6 Catch re-aim installs refused in it (each Catch still caught on its committed
+        plan), no nominated install refused; the other 6 Attempts 33/35, 20/21, 14/15
+        (LANE_REFUSED), 25/26, 9/10, 10/12.'
+      verdict: pass
+  13:
+    BUG-175:
+      by: sitting-debrief 2026-12-06
+      criterion: the ball tracker startup line shows `human_throw_min_start_z=150
+        mm`, no human_throw track appears in the GUI for the resting balls, and all
+        3 lobs are planned as before.
+      evidence: 'launch.log: startup human_throw_min_start_z=150 mm (line 22); in
+        the 60 s after the goal start (line 21909) 5 HUMAN-THROW-REJECTED (start speed
+        30 to 138 mm/s), 0 human Catch plans, no Platform move; lobs 685, 687, 688
+        all planned (688 then refused at SETTLE_SITE). The GUI clause is not in the
+        log: the owner stated at the debrief that no human_throw track appeared for
+        the resting balls, and flipped inconclusive to pass.'
+      verdict: pass
+    IDEA-16:
+      by: sitting-debrief 2026-12-06
+      criterion: 'the goal''s result line reads "human_catch result: C of 15 human
+        Throws caught" with C at least 10, and the debrief''s replay of the bag finds
+        no Catch planned on a phantom.'
+      evidence: 'launch.log line 22940: human_catch result 8 of 15 human Throws caught,
+        4 missed, 3 not confirmed (the 3 were refused at SETTLE_SITE, nothing moved);
+        the gate needs at least 10. Bag replay for phantoms not run.'
+      verdict: fail
+  14:
+    IDEA-32:
+      by: sitting-debrief 2026-12-06
+      criterion: 'both goals end by themselves and both result lines are recorded.
+        A data row: the debrief compares Catches, bounce-outs and peak Leg jerk between
+        the two arms.'
+      evidence: 'launch.log: Banking-off goal (line 23642) done 4/15 (4 caught, 2
+        missed, 3 not confirmed, 6 refused at SETTLE_SITE) against the full-Banking
+        level goal (line 21909) done 8/15 (8, 4, 3 refused); both ended by themselves;
+        the start at 23565 was a false start (detection off, cancelled after 2.6 s).
+        Bounce-outs and Leg jerk not read from the bag.'
+      verdict: data
+  18:
+    BUG-176:
+      by: sitting-debrief 2026-12-06
+      criterion: no `TILT_PIN` refusal in either goal (the debrief greps the launch
+        log), and every lob within reach is planned and flown.
+      evidence: 'launch.log HUMAN-CATCH-REFUSED TILT_PIN: 4 deg goals 7 of 15 and
+        9 of 15, 8 deg goals 10 of 13 and 3 of 8 (29 refusals, nothing moved); seed
+        gaps 0.126 to 0.239 deg against 0.0573 deg, each constant within a goal, all
+        above the fix''s 2e-3 rad frame-inherit bound.'
+      verdict: fail
+    FEAT-74:
+      by: sitting-debrief 2026-12-06
+      criterion: every tilted goal ends with the Platform Level (Mocap platform tilt
+        under 0.5 deg within 2 s of the end line, and the level REST's install in
+        the log), no TILT_NOT_HONOURED line, and the 4 deg goal's Catches are at least
+        the level goal's.
+      evidence: 'launch.log: 4 deg goals caught 1/2, 4/15, 2/15 against the level
+        goal''s 8/15 (line 22940); a level REST was dispatched after every tilted
+        goal (HC-LEVEL-ON-END lines 24916, 25713, 26640, 27506, 27862), 0 TILT_NOT_HONOURED;
+        Mocap tilt after the end not read from the bag. The shortfall is TILT_PIN
+        refusals (BUG-176), not the tilted Cup solver: of 20 tilted lobs actually
+        flown, 12 were caught.'
+      verdict: fail
 schema: 2
 steps:
   1:

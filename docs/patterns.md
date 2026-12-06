@@ -55,6 +55,10 @@ All two-ball one-Hand Patterns share one timing identity: throws alternate every
 - JP-10 (IDEA-11): 2026-11-30, no Attempt completed: 90 deg 0 of 5 (best 6/8), 45 deg 0 of 3 (best 14/15), with Ball Butler's Feed 38 mm short (BUG-160).
 - JP-17 (IDEA-16): `human_catch`, the one-Ball step toward it, first flew Armed 2026-11-30: 5 of 15 and 7 of 15 lobs Caught (gate 10); 10 lobs of the first goal landed outside the 0.150 m box and were refused with nothing moved.
 
+**Rung status, 2026-12-06 (JP-11 gate met).**
+
+- JP-11 (IDEA-12): flown as `columns_rotating` at 10 deg per Beat, 37 of 37 consecutive Catches (one full turn) on the seventh Attempt of the second robot Sitting of 2026-12-06. The gate is met and the Item is closed.
+
 ## With a human partner
 
 | ID | Name | Machine label | Sites | What moves | Status | Where |

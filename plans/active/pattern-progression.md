@@ -76,7 +76,7 @@ The release-step exception to `HAND_LIMIT_C2` is on the Hand thread (IDEA-17), n
 | P5 JP-9 high-low Columns | flown 2026-11-01, gate NOT met | 20 Catches, Apex gap, hand iq | 8/8 (GUARD_LATCHED) and 12/13 (leg LIMIT_ACC); apex difference 87 mm; see P5 section |
 | P6 PWAY-2 dependency | not started | owned by PWAY-2 | PWAY-2 P1, P3, P4 |
 | P7 JP-5 polygon walk | flown 2026-11-20, gate MET | 24 Catches, no first-visit miss | 25/25 from an empty Memory, then 29/29 of 50 (ended by a Hand latch); landing median 16 mm; `logbook/2026-11-20-sitting-debrief.md` |
-| P8 JP-11 rotating Columns | flown 2026-11-30 and 2026-12-06, gate NOT met | one full turn at 10 deg per Beat | 10 deg best 28 of 36 (2026-12-06, no stop or lapse on the stall build); 5 deg best 56; loss rate as fixed Columns; `logbook/2026-12-06-sitting-debrief.md` |
+| P8 JP-11 rotating Columns | flown 2026-11-30 and 2026-12-06 (twice), 10 deg gate MET 2026-12-06 | one full turn at 10 deg per Beat | 37 of 37 at 10 deg on the seventh Attempt of the second Sitting (earlier that day best 28 of 36; 5 deg best 56); `logbook/2026-12-06-sitting-debrief-2.md` |
 | P9 Centre and orbit compile | not started | suite, skills gate, clearance script | P8 |
 | P10 JP-14 Centre and orbit | not started | the Destination | P9, BUG-34 |
 

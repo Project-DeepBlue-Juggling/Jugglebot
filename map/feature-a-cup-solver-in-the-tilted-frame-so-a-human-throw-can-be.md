@@ -4,7 +4,7 @@ kind: feature
 title: A Cup solver in the tilted frame, so a human Throw can be Caught with the Platform tilted toward the thrower
 status: in_progress
 created: '2026-12-01'
-updated: '2026-12-02T21:31:15Z'
+updated: '2026-12-06T05:45:40Z'
 owners: []
 priority: medium
 effort: l
@@ -17,6 +17,7 @@ links:
 - idea-jp-17-three-ball-cascade-with-the-owner-as-the-second-hand
 - logbook/2026-11-30-human-catch-fit-and-pretilt.md
 - logbook/2026-12-02-sitting-debrief.md
+- logbook/2026-12-06-sitting-debrief-2.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-12-06'
@@ -63,6 +64,13 @@ Before any tilt is wired to the node, six goal exits must level the Platform bef
   - Leg0 had a current limit violation and had to be re-calibrated with the ODrive GUI. After recovering, catching human throws didn't work; no attempt was actually made to catch a ball.
   - (sheet 2026-12-02-robot, step 25) [derived: ~/.ros/log/2026-12-02-22-36-49-593560-jetson-3313562/launch.log line 5191: the 4 deg goal ended ABORTED_FAULT with the Platform left at its Tilt (Leg 0 CURRENT_LIMIT_VIOLATION, line 5176); 2 of 4 caught there, below the level goal 5. TILT_NOT_HONOURED count 0. REFUSED_TILT_PIN refused 7 of 10, 6 of 6 and 9 of 15 Throws in three tilted goals.]
 
+## Sitting result (2026-12-06 16:43)
+
+- verdict: fail
+- notes (split into bullets):
+  - (sheet 2026-12-06-robot-2, step 18) [derived: launch.log: 4 deg goals caught 1/2, 4/15, 2/15 against the level goal's 8/15 (line 22940); a level REST was dispatched after every tilted goal (HC-LEVEL-ON-END lines 24916, 25713, 26640, 27506, 27862), 0 TILT_NOT_HONOURED; Mocap tilt after the end not read from the bag.
+  - The shortfall is TILT_PIN refusals (BUG-176), not the tilted Cup solver: of 20 tilted lobs actually flown, 12 were caught.]
+
 ## Progress
 
 - 2026-12-01: Design landed: plans/active/tilted-frame-cup-solver.md. P1 built (sim only): at 4 and 8 deg the tilted frame plans 13 of 17 lobs at a median Leg jerk of 66k and 63k mm/s^3 (level 15 at 99k). It loses the two long lobs 469 and 532 on Leg acceleration when leaning toward the thrower.
@@ -72,3 +80,4 @@ Before any tilt is wired to the node, six goal exits must level the Platform bef
 - 2026-12-01: P6 landed: human_catch_tilt_deg (default 0) and human_catch_tilt_az_deg (36) reach the wire; the closing level REST is the nominated one (margins 0.97, 0.94, 0.91 at 4, 8, 12 deg); a dropped Tilt is refused TILT_NOT_HONOURED. Owner, 2026-12-01: first Rung 4 deg then 8; Stow from a Tilt is allowed. Left: P7, the Sitting.
 - 2026-12-02: Not flown at the Sitting of 2026-12-01 (flown 2026-12-02): the Sitting stopped after launch 2, before the Human Catch steps. Verdict unresolved; stays for the next sheet.
 - 2026-12-03: Failed at the Sitting of 2026-12-02: the 4 deg goal ended on the Leg 0 fault with the Platform at its Tilt (2 of 4 caught), and REFUSED_TILT_PIN refused 7 of 10, 6 of 6 and 9 of 15 Throws in three tilted goals (BUG-176). No TILT_NOT_HONOURED.
+- 2026-12-06: Failed at the Sitting of 2026-12-06: 4 deg goals caught 1 of 2, 4 of 15, 2 of 15 against 8 of 15 level; the Cup solver is not at fault, 29 of 53 tilted lobs were refused TILT_PIN (BUG-176); the tilted Catches flown were the cleanest yet, 12 caught of 20

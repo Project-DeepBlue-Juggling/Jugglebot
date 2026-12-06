@@ -2,9 +2,9 @@
 id: IDEA-12
 kind: idea
 title: 'JP-11 Rotating columns: the pair turns a few degrees every Beat'
-status: in_progress
+status: complete
 created: '2026-10-30'
-updated: '2026-12-06T02:43:54Z'
+updated: '2026-12-06T05:45:14Z'
 owners: []
 priority: medium
 effort: l
@@ -17,11 +17,9 @@ links:
 - logbook/2026-11-27-jp11-rotating-columns-compile.md
 - logbook/2026-11-27-jp11-rotating-standin-rule.md
 - logbook/2026-11-30-sitting-debrief.md
+- logbook/2026-12-06-sitting-debrief-2.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 parent: pattern-progression-columns-to-centre-and-orbit
-night_skip: sitting
-night_skip_on: '2026-12-06'
-night_skip_note: Re-flies on the 2026-12-06-robot Sitting sheet at 5 and 10 deg with a fresh plant_id.
 ---
 
 Columns whose Site pair rotates about +z continuously. Pose-only.
@@ -69,6 +67,14 @@ Blocked on per-Beat Sites: the executor, admissible box and learner all assume a
   - Attempts: 1 - Good run. 26 catches ended with a very slight mid-air collision 2 - Same as attempt 1 3 - Ended with a Ball hitting the Platform 4 - Very slight mid-air collision made a ball uncatchable 5 - Ball1 landed slightly out of reach 6 - Mid-air collision Overall, a similar level of success as for 5 deg increments. No complete revolution was achieved, but we got damn close.
   - (sheet 2026-12-06-robot, step 17) [derived: launch.log lines 18608 to 21752: six 10 deg Attempts, best 28 Catches of 30 Throws (310 of 360 deg); 23 of 117 re-aims refused, none ended an Attempt; no stop, lapse or LANE_REFUSED in any of the 12 rotating Attempts. 5 deg best 56 of 57]
 
+## Sitting result (2026-12-06 16:43)
+
+- verdict: pass
+- notes (split into bullets):
+  - Attempts: 1 - Super close!! Reached 33 catches and ended with a mid-air collision. Really clean throughout. 2 - A very slight mid-air collision redirected a ball, making it uncatchable 3 - The first LANE_REFUSED for some time, which was recovered from immediately. the LANE_REFUSED came up just after a ball was dropped, and had no obvious cause to my eye.
+  - 4 - A ball collided with the top of the Platform, making it uncatchable 5 - Same as Attempt 4 6 - Same as Attempts 5 and 6 7 - SUCCESS! Full completion, extremely cleanly.
+  - (sheet 2026-12-06-robot-2, step 9) [derived: launch.log line 21078: Attempt 7 columns_rotating done 37/37 caught at 10 deg per Beat (one full turn, 15:57:42), Memory 317 rows at its start; 6 Catch re-aim installs refused in it (each Catch still caught on its committed plan), no nominated install refused; the other 6 Attempts 33/35, 20/21, 14/15 (LANE_REFUSED), 25/26, 9/10, 10/12.]
+
 ## Progress
 
 - 2026-11-27: 2026-11-27 design (offline): JP-11 needs no yaw support; the rotation can be explicit per-Beat Sites on compile_beats, as the held Centre and orbit branch did. Every rotating Throw is cross-site and gets no command-time admissibility check; a new rule is proposed. The Learner follows about 40 % of the turning pull (estimate). Build of four units proposed; owner to decide.
@@ -78,3 +84,4 @@ Blocked on per-Beat Sites: the executor, admissible box and learner all assume a
 - 2026-11-30: Before the next flight: BUG-167 is fixed; the Hand cover lapses need FEAT-72; fly the first re-test with the Learner on the model command (or keyed on the turn angle); re-fly 5 and 10 deg only. Re-aim installs were refused on 0.24 and 0.13 of Catches at 5 and 10 deg (WINDOW_TOO_SHORT, INFEASIBLE on 3 to 26 mm asks); none ended an Attempt.
 - 2026-12-05: Re-fly planned on sheet 2026-12-06-robot (5 and 10 deg, fresh plant_id so the Learner starts on the model command; the 20 deg step dropped).
 - 2026-12-06: Failed at the Sitting of 2026-12-06: 10 deg best 28 Catches of 30 (310 of 360 deg); 5 deg best 56 of 57, a record. No stop, lapse or LANE_REFUSED in 12 Attempts on the stall build. Loss rate matches fixed Columns (4 to 7 ends per 100 Throws), so a full turn is about a 1 in 8 chance per Attempt. Re-aim refusals 0.2 per re-aim against 0.04 fixed.
+- 2026-12-06: Passed at the Sitting of 2026-12-06 (sheet 2026-12-06-robot-2): Attempt 7 flew 37 of 37 Catches at 10 deg per Beat, one full turn (Memory 211 rows); the 10 deg gate is met, 6 re-aim installs refused in it, each Catch still caught

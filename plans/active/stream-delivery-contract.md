@@ -323,6 +323,13 @@ that depth. The merge, the defaults flip, BUG-89, BUG-58 and FEAT-40 closures, F
    571 Throws (worst gap 62.5 ms). The step at 3 committed Knots on FW 56 is unmeasured. If
    LANE_REFUSED ends with this signature appear, the follow-up is a planner change so the handover
    never rewrites published Knots; widening the firmware tolerance stays rejected.**
+   **Second flight, 2026-12-06 (sheet 2026-12-06-robot-2, main as landed, 3-Knot frames, forwarder
+   on):** 411 fed Columns Throws and 156 rotating, forwarder loop gap max 6.1 ms, 0 forwarder stalls,
+   43 bridge-node stalls up to 64 ms ridden. One LANE_REFUSED (rotating Attempt 3, 15:53:49), and it
+   is not this signature: the emitter skipped a tick and its step backstop compared frames 50 ms
+   apart against a 25 ms bound (BUG-184), froze the Hand mid-Throw, and the forwarder's first hold
+   was refused by the firmware (BUG-185, the first forwarder hold to form on the robot). Delivery was
+   on time. Option A stands; the step at 3 committed Knots stays unmeasured.
 6. **Stops from the end of the grace window: BUG-166.** Pre-existing on FW 53; not in this plan.
 7. **The Hand lane across a deliberate stop.** A hold or graceful stop publishes frames without the
    Hand lane, so a Hand that is mid-stroke plays its last frame out and then stops at cover
