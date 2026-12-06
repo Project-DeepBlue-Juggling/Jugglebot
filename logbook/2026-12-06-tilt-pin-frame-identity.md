@@ -334,3 +334,5 @@ Second commit (I-LEVEL-4, the re-seat and the ledger):
 - The default gate and `--full` were not run here (the unit brief). The change
   is under `ros_ws/` (tier 1) and touches `unified_cycle.py`, which the
   nightly tier reads, so `./run_tests.sh --full` is owed before merge.
+- Integration gate (2026-12-07): the new `Skill.rest_frame_at_site` failed all 227 cases of `test_columns_golden_field_for_field`; it joined `_OMITTED_AT_DEFAULT` in `tools/probes/columns_golden.py` (omitted while False, like `banking_scale` at 1.0) and the golden was not regenerated.
+- With that rule alone (2026-12-07, `python -m pytest tests/motion/test_skills_beats.py -q`): **320 passed in 1.91 s**, so every Columns compile, the `feed_hop` and `t0_hop` cases included, is bit for bit the pre-branch one.

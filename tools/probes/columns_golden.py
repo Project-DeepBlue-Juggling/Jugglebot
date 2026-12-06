@@ -80,7 +80,11 @@ _OMITTED_WHEN_NONE = {('Skill', 'catch_open_abs_s'),
 #: only while it equals that default, so any Columns Skill that started
 #: carrying another value fails the golden. ``Skill.banking_scale`` (FEAT-74
 #: P6, 2026-12-01) is human_catch's Banking scale; 1.0 is every Skill before it.
-_OMITTED_AT_DEFAULT = {('Skill', 'banking_scale'): 1.0}
+#: ``Skill.rest_frame_at_site`` (TILT_PIN, 2026-12-06) is the REST that levels
+#: at the Site it ends at (human_catch's return REST); False is every Columns
+#: REST, so a Columns REST that started carrying True fails the golden.
+_OMITTED_AT_DEFAULT = {('Skill', 'banking_scale'): 1.0,
+                       ('Skill', 'rest_frame_at_site'): False}
 
 
 def ser(v):
