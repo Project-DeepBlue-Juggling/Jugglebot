@@ -1,0 +1,56 @@
+---
+title: "Emitter step backstop bound follows the Knots elapsed since the last shipped frame (a skipped tick at a Throw release no longer trips the Hand bound)"
+type: bugfix
+date: 2026-12-06
+status: complete
+phase: "stream delivery contract, Event B fix 1"
+related_plan: stream-delivery-contract.md
+related_issues: []
+files_changed:
+  - ros_ws/src/jugglebot/jugglebot/trajectory_node.py
+  - tests/ros/test_trajectory_node.py
+  - logbook/2026-12-06-emitter-backstop-time-base.md
+  - logbook/INDEX.md
+subsystem: [ros-nodes, motion]
+tags: [safety, emitter, backstop, hand]
+---
+
+# Emitter step backstop time base
+
+**What.** `trajectory_node.py::_emit_once` compares each frame's u0 with the last SHIPPED frame's u0 against a
+one-Knot bound (Leg `max_step_rev` 0.3 rev, Hand `hand_vel_limit_rps x knot_dt_s` 5.0 rev). Both bounds are now
+multiplied by `_emit_step_knots(t_k, last_ship_t_k, knot_dt_s)`: the grid Knots between the two frames, rounded
+to nearest, at least 1, at most `EMIT_STEP_MAX_KNOTS = 2` (owner to confirm the cap). The last shipped frame's
+grid knot is kept in `_last_ship_t_k`, written with the two priors on every send. The rejection text now names
+the Knot count (`emitter hand step X rev > Y bound (2 knot): froze to hold`). The rates (200 rev/s Hand, 12 rev/s
+Leg) and the freeze itself (`HoldPlan(_last_pose)`) are unchanged.
+
+**Why.** On 2026-12-06 15:53:49 (Sitting 2, rotating Columns Attempt 3) tick k ran about 10 to 14 ms late, the
+emitter loop skipped tick k+1, and tick k+2 compared a frame 50 ms on with a 25 ms bound: 5.780 rev at the
+Throw release (116 rev/s) against 5.000 rev. The freeze stopped the Hand mid-stroke and the Attempt ended
+LANE_REFUSED. A freeze tick also ships nothing, so the frame after it is 2 Knots on too. The same trip happened
+on 2026-11-06 (Hand 5.310 rev) and its Leg twin on 2026-12-02 (0.354 rev against 0.3).
+
+## Discussion
+
+**Scaling beats raising the bound.** A larger fixed bound (say 10 rev) would also remove this trip but would
+double the allowed one-Knot step on every on-time tick, nearly all of them, so a real plan
+discontinuity of up to 5 rev in one Knot would ship. Scaling keeps the on-time check bit for bit and widens it
+only when the frames really are further apart, so it is the same velocity limit measured over the true interval.
+The pump already made this choice for its own gate on 2026-09-17 (`teensy_link/setpoint_pump.py`, a rate over
+wall-clock time since the last accepted frame). The emitter counts grid Knots instead of wall time because
+both frames sit on the emitter's Knot grid, so the count is exact and needs no lateness floor.
+
+**The cap.** Uncapped, a long pause (the emitter returning early with streaming on, or a long thread stall)
+would widen the bound until it checks nothing. The cap is 2: the smallest value that removes the measured
+false trip (one skipped tick; of 16,963 emitter wake-gap windows on this flight none was above 50 ms), and the firmware's
+cover at the shipped 3-Knot depth (`frame_knots - 1`). Past it the firmware has already run out of the last
+frame's Knots and stopped the lane, so a wider bound would protect no continuity. A Throw at peak speed across
+two skipped ticks (3 Knots, about 9.5 rev at 127 rev/s) still passes under 10 rev; above about 133 rev/s it
+would trip, which is accepted. With deeper frames (7 Knots) the owner may prefer `frame_knots - 1`.
+
+**What it does not fix.** After a real trip, the freeze still holds at the last frame's u0 with no Hand track
+(Event B bug 2) and the forwarder can send a pure hold before the stop curve ends (bug 3). Both are separate
+design Items.
+
+Verification: GATE_PLACEHOLDER
