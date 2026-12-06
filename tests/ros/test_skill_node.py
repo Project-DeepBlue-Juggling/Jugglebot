@@ -714,6 +714,29 @@ def test_the_executor_gets_the_inward_authority_and_a_forward_model():
     assert node._executor.learner.config.c_max_xy_m == pytest.approx(0.030)
 
 
+def test_the_hop_lateral_authority_reaches_the_executor_and_the_learner():
+    """Owner 2026-12-06: the Hop's own lateral authority, 70 mm by default,
+    reaches BOTH places the Hop's lateral command is bounded (the executor's
+    clip about y_d and the Learner's cap about its model command); every
+    other Throw keeps learner_lateral_authority_mm (30). A ``:=0`` re-pin of
+    learner_lateral_authority_mm pins the Hop too (it is what skips the
+    frame check)."""
+    node, _client = _node_with_client()
+    assert node.get_parameter('learner_hop_lateral_authority_mm').value == 70.0
+    node._on_traj_status(_status())
+    _prelevel_ready(node)
+    node._params['plant_id'] = 'test_hop_authority_plumbs'
+    node._params['learner_hop_lateral_authority_mm'] = 55.0
+    resp = node._start_pattern(_self_toss_goal())
+    assert resp.success is True, resp.message
+    assert node._executor.hop_lateral_authority_m == pytest.approx(0.055)
+    assert node._executor.lateral_authority_m == pytest.approx(0.030)
+    assert node._executor.learner.config.c_max_xy_hop_m == pytest.approx(0.055)
+    assert node._executor.learner.config.c_max_xy_m == pytest.approx(0.030)
+    node._params['learner_lateral_authority_mm'] = 0.0
+    assert node._hop_lateral_authority_m() == 0.0
+
+
 def test_the_hold_tilt_max_deg_parameter_defaults_to_the_planner_ceiling():
     """R5 owner experiment (2026-09-30): unset, the reload's held-catch tilt
     cap is the planner's own ceiling (`tilt_geometry.MAX_TILT_DEG`, 12 deg) —

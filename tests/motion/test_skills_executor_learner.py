@@ -384,7 +384,10 @@ def test_an_envelope_refused_launch_candidate_falls_back_to_the_model_command(
                for ln in lines)
 
 
-def test_the_holding_start_commands_the_model_command_and_writes_no_row():
+def test_the_holding_start_commands_its_kinds_command_and_writes_its_row():
+    """With no holding_start rows the Hop's Learner command IS its kind's model command
+    (shared K, the identity laterally), clipped about y_d; since 2026-12-06 it writes ONE row,
+    kind holding_start (the Hop learns its own offset)."""
     learner = _gain_trained()
     p1, p2 = st.columns_sites(100.0)
     t_rel = 10.4
@@ -408,7 +411,8 @@ def test_the_holding_start_commands_the_model_command_and_writes_no_row():
     assert any('HOP-COMMAND skill 0' in ln for ln in lines)
     pend, = x._pending_outcomes
     assert pend.entry_hop
-    # finalise it: a fitted landing at the target -> the report, no row
+    assert ctx.release_kind == 'holding_start'
+    # finalise it: a fitted landing at the target -> the report and its row
     land = ex.Landing(pos_mm=p2.catch_site_mm(),
                       vel_mm_s=np.array([0.0, 0.0, -4200.0]),
                       t_land_abs_s=t_rel + sc.flight_s(u_apex), from_fit=True)
@@ -419,7 +423,7 @@ def test_the_holding_start_commands_the_model_command_and_writes_no_row():
         x.tick(t)
         t += 0.01
     assert not x._pending_outcomes
-    assert rows == []
+    assert len(rows) == 1 and rows[0].release_kind == 'holding_start'
 
 
 def test_the_v2_row_carries_the_context():
