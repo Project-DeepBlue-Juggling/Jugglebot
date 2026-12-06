@@ -497,11 +497,13 @@ def generate_launch_description():
                     'firmware cover). gc_freeze:=false turns it off.')
     stream_forwarder = LaunchConfiguration('stream_forwarder')
     stream_forwarder_arg = DeclareLaunchArgument(
-        'stream_forwarder', default_value='false',
-        description='I-STREAM-3 (U6b): true -> teensy_bridge_node forwards the 40 Hz '
+        'stream_forwarder', default_value='true',
+        description='I-STREAM-3 (U6b): true (default since 2026-12-06, owner, after the '
+                    'stall work flew and passed) -> teensy_bridge_node forwards the 40 Hz '
                     ':5557 Knot stream from the teensy_link.stream_forwarder PROCESS '
-                    '(no rclpy, no shared GIL) instead of its in-process setpoint '
-                    'thread. false (default) = the in-process path, unchanged. '
+                    '(no rclpy, no shared GIL) and holds a stopped lane group after a '
+                    'firmware STOP. stream_forwarder:=false = the in-process setpoint '
+                    'thread, unchanged. '
                     'It never falls back silently: a forwarder that cannot start '
                     'stops the node.')
     bridge_gil_switch_interval_ms = LaunchConfiguration('bridge_gil_switch_interval_ms')
@@ -1142,7 +1144,7 @@ def generate_launch_description():
         stall_watchdog_timeout_arg,
         setpoint_stall_log_arg,
         gc_freeze_arg,      # BUG-58 gc_freeze (default ON since 2026-12-01)
-        stream_forwarder_arg,  # I-STREAM-3 / U6b (default off)
+        stream_forwarder_arg,  # I-STREAM-3 / U6b (default ON since 2026-12-06)
         bridge_gil_switch_interval_ms_arg,  # FEAT-72 arm C (default 0 = off)
         bridge_merge_timers_arg,  # FEAT-72 arm D (default ON since 2026-12-02)
         stream_forwarder_fault_injection_arg,  # BENCH ONLY FW 56 stall hook (default off)

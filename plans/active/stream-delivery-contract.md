@@ -104,7 +104,7 @@ Three layers. Each row says what it removes and what it leaves.
 
 | Layer | What | Removes | Leaves | Cost |
 |---|---|---|---|---|
-| Prevent | The forwarding path runs in a process that never imports rclpy (`teensy_link/stream_forwarder.py`), blocking on the socket | Every in-process stall of the bridge: GIL, DDS lock, bridge GC | Emitter-side delays in `trajectory_node`; box-wide starvation | A second process to supervise; flag off by default until PS2 |
+| Prevent | The forwarding path runs in a process that never imports rclpy (`teensy_link/stream_forwarder.py`), blocking on the socket | Every in-process stall of the bridge: GIL, DDS lock, bridge GC | Emitter-side delays in `trajectory_node`; box-wide starvation | A second process to supervise; flag on by default since 2026-12-06 (owner, after Sitting S2) |
 | Tolerate | FW 56 frames carry 7 Knots (150 ms of plan), the first 4 committed | A STOP for any delay up to X_g; for most delays up to X_c | A delay past X_c; a delay past X_g with an install inside the stall | One Knot of planner horizon (re-aim budget p50 276 to 263 ms); wire 240 to about 466 B; a flash |
 | Fail soft | FW 56 sends a STOP event within 2 ms with the stop's final position; the forwarder sends no frame that fails the resume test and holds the stopped group | The Guard latch after a STOP, while the forwarder lives | The Attempt itself: a Hand STOP mid-Throw cannot be survived | A new message and port; hold logic nearest the wire |
 
@@ -191,11 +191,11 @@ UNDETERMINED verdict.
   never a liveness lease; its own sequence counter; stats to the bridge at 10 Hz (loop-gap
   histogram, forward gap, drops, stamp-to-send latency, scheduling class); a 40 ms stall dump of its
   own. SCHED_FIFO 20 is tried and falls back; `gc.freeze()` after import.
-- Bridge integration behind `stream_forwarder` (default false); stats on /link_status.
+- Bridge integration behind `stream_forwarder` (the node's own default stays false; the robot launch default is true since 2026-12-06, owner decision after Sitting S2); stats on /link_status.
 - Instruments, flag-independent: a watchdog able to dump at 30 ms; a stall line carrying its own
   event time; begin and end times on each solve line.
-- Safe state: forwarder death means no frames, the firmware's cover STOP, then the 250 ms
-  stale-setpoint E-stop (I-FW-1), unchanged.
+- Safe state: forwarder death means no frames, the firmware's cover STOP, then the stale-setpoint
+  E-stop (I-FW-1: 250 ms stale, the latch guaranteed only from about 350 ms), unchanged.
 - Gate: `./run_tests.sh --full` (bridge-node change). I-STREAM-3 lands here.
 
 ### Phase S2: Sitting S1 on FW 53

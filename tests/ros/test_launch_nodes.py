@@ -298,6 +298,15 @@ def _launch_arg_default(launch_src, name):
     return m.group(1)
 
 
+def test_stream_forwarder_defaults_on_and_the_bench_hooks_stay_off(launch_src):
+    """Owner 2026-12-06 (the stall work flew and passed): the robot launch runs the
+    stream forwarder (and so the hold) by default; stream_forwarder:=false is the
+    in-process path. The BENCH-ONLY hooks must never inherit that flip."""
+    assert _launch_arg_default(launch_src, 'stream_forwarder') == 'true'
+    assert _launch_arg_default(launch_src, 'stream_forwarder_fault_injection') == ''
+    assert _launch_arg_default(launch_src, 'bench_stream_probe') == 'false'
+
+
 def test_bb_aim_learner_defaults_on_and_the_table_off(launch_src):
     assert _launch_arg_default(launch_src, 'bb_aim_learner') == 'true'
     assert _launch_arg_default(launch_src, 'apply_aim_correction') == 'false'
