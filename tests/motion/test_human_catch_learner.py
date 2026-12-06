@@ -332,3 +332,30 @@ def test_a_law_is_active_from_min_throws():
     assert not law.active
     law.n_throws = 3
     assert law.active
+
+
+def test_a_row_outside_the_physical_bounds_is_dropped_and_counted(tmp_path):
+    """Audit 2026-12-07 finding 2: ``lg_s`` and ``span_s`` above
+    ``MAX_LG_S`` / ``MAX_SPAN_S`` (5 s, a lob to about 30 m apex) are
+    dropped and counted like any malformed row, so a hostile file (lg 1e110)
+    can no longer reach the fit; and ``error_features`` never raises."""
+    import csv as _csv
+    p = tmp_path / 'human_catch_v1.csv'
+    good = hcl.HumanCatchRow(
+        t_abs_s=1.0, track_id=1, flight_seq=0, revision=0, lg_s=4.9,
+        span_s=0.3, head_x=1.0, head_y=0.0, err_along_mm=-5.0,
+        err_across_mm=1.0, truth_extrap_ms=8.0)
+    with open(str(p), 'w', newline='') as f:
+        w = _csv.writer(f)
+        w.writerow(hcl.HEADER)
+        w.writerow(good.fields())
+        for rev, (lg, span) in enumerate(((1e110, 0.3), (5.1, 0.3),
+                                          (0.5, 5.1)), start=1):
+            row = good.fields()
+            row[4], row[5], row[6] = str(rev), repr(lg), repr(span)
+            w.writerow(row)
+    mem = hcl.HumanCatchMemory(str(p))
+    assert len(mem) == 1 and mem.n_dropped == 3
+    hcl.HumanCatchLaw.fit(mem.rows, hcl.LawConfig())    # does not raise
+    f = hcl.error_features(1e110, 0.0)
+    assert not np.all(np.isfinite(f))                   # inf, never raised

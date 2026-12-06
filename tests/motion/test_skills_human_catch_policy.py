@@ -1010,3 +1010,31 @@ def test_the_learned_line_names_the_correction_along_and_across_and_the_law():
     assert d2.evt.landing_mm == e.landing_mm
     assert d2.log.endswith('not corrected: correction inactive; law from 2 '
                            'Throws (6 rows), min 3')
+
+
+class _ActiveLaw(_FakeLaw):
+    """A fake law past its ``min_throws`` (``HumanCatchLaw.active``)."""
+    active = True
+
+
+def test_an_active_learned_law_replaces_the_drag_k():
+    """Audit 2026-12-07 finding 4: the law's rows are errors of the Fit
+    WITHOUT the drag term, so an ACTIVE law replaces ``landing_drag_k`` on
+    the claim and on every re-aim (never both); an inactive law leaves the
+    drag term on."""
+    k = 0.05
+    p = _waiting(landing_law=_ActiveLaw(-10.0, 0.0), landing_drag_k=k)
+    d = p.on_event(_learned_lob(-20.0, 30.0, 0.6, tid=4), now_s=0.0)
+    assert d.kind == hc.PLAN and p.learned_replaces_drag((4, 0))
+    np.testing.assert_allclose(d.evt.landing_mm, (-30.0, 30.0, 830.0))
+    aimed, _log = p.reaim_target(
+        _learned_lob(-22.0, 31.0, 0.6, tid=4, rev=1), 0.1)
+    np.testing.assert_allclose(aimed.landing_mm, (-32.0, 31.0, 830.0))
+    inactive = _FakeLaw(-10.0, 0.0)
+    inactive.active = False
+    p2 = _waiting(landing_law=inactive, landing_drag_k=k)
+    d2 = p2.on_event(_learned_lob(-20.0, 30.0, 0.6, tid=5), now_s=0.0)
+    assert not p2.learned_replaces_drag((5, 0))
+    np.testing.assert_allclose(
+        d2.evt.landing_mm, (-30.0 + k * 700.0 * 0.6, 30.0 + k * 500.0 * 0.6,
+                            830.0))

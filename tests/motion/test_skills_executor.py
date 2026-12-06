@@ -2590,7 +2590,8 @@ def test_an_entry_hop_throw_borrows_the_p1_column_correction(sites):
     assert terminal.flight_s != pytest.approx(sc.flight_s(APEX_M))
     assert np.allclose(terminal.target_mm,
                        p2.catch_site_mm() + np.array([0.0, -10.0, 0.0]))
-    assert any('HOP-COMMAND skill 0' in ln and 'writes a holding_start row' in ln
+    assert any('HOP-COMMAND skill 0' in ln
+               and 'old-API Learner: no holding_start row' in ln
                for ln in lines)
 
 

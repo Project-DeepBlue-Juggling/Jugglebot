@@ -22,6 +22,7 @@ which the 30 ms gate drops).  Pure Python (numpy), no ROS imports.
 
 from __future__ import annotations
 
+import collections
 import dataclasses
 import math
 from typing import Dict, List, Optional, Tuple
@@ -56,7 +57,11 @@ class CrossingResult:
 
 class CrossingTruth:
     """Fed ``add(t, xyz)`` in time order for ONE flight; ``result()`` any
-    time after.  Samples after the cut are ignored."""
+    time after.  Samples after the cut are ignored.  Only the last
+    ``window_s`` of samples is kept (``result`` reads nothing older), so a
+    Ball held above the plane for minutes costs a bounded window, not a
+    list that grows at Mocap rate; ``len()`` is the count of every sample
+    accepted, kept separately."""
 
     def __init__(self, plane_z_mm: float, gravity_xy_mmps2=(0.0, 0.0), *,
                  window_s: float = 0.15, cut_above_mm: float = 45.0,
@@ -67,12 +72,14 @@ class CrossingTruth:
         self.cut_above_mm = float(cut_above_mm)
         self.min_samples = int(min_samples)
         self.max_extrap_ms = float(max_extrap_ms)
-        self._t: List[float] = []
-        self._p: List[Tuple[float, float, float]] = []
+        self._t: 'collections.deque[float]' = collections.deque()
+        self._p: 'collections.deque[Tuple[float, float, float]]' = (
+            collections.deque())
+        self.n_total = 0
         self.cut = False
 
     def __len__(self) -> int:
-        return len(self._t)
+        return self.n_total
 
     def add(self, t_s: float, xyz) -> None:
         if self.cut:
@@ -89,6 +96,11 @@ class CrossingTruth:
             return
         self._t.append(t)
         self._p.append(p)
+        self.n_total += 1
+        # drop what `result`'s window (T >= T[-1] - window_s) never reads
+        while self._t[0] < t - self.window_s:
+            self._t.popleft()
+            self._p.popleft()
 
     def result(self) -> Optional[CrossingResult]:
         """The crossing, or None with no samples at all."""

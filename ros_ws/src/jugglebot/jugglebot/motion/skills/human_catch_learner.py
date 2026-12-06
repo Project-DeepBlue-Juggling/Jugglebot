@@ -57,6 +57,7 @@ import numpy as np
 from jugglebot.motion.skills.memory import _check_plant_id
 
 __all__ = ['SCHEMA', 'HEADER', 'MIN_ROWS_PER_THROW', 'HEADING_W0',
+           'MAX_LG_S', 'MAX_SPAN_S',
            'HumanCatchRow', 'HumanCatchMemory', 'LawConfig', 'HumanCatchLaw',
            'memory_path', 'error_features', 'heading_axes', 'make_row',
            'ThrowRecorder', 'ThrowEnd', 'format_truth_line']
@@ -75,6 +76,16 @@ MIN_ROWS_PER_THROW = 3
 #: The heading evidence's half-point, in Throws: one well-aligned past Throw
 #: gives half the law, many give nearly all of it.
 HEADING_W0 = 1.0
+#: The longest ``lg_s`` and ``span_s`` (s) a row may hold; a row outside
+#: [0, these] is dropped and counted like any malformed row.  Why 5 s: both
+#: are parts of ONE human lob's flight (``lg`` from the Fit's last sample to
+#: its Landing, ``span`` the Fit window), and a 5 s flight is a lob to about
+#: 30 m apex (g t^2 / 8), far past anything thrown indoors to the Platform
+#: (the 999 bag rows of ``tests/motion/data/human_catch_rows_2026-12.csv``
+#: peak at lg 0.93 s and span 0.92 s), so no real row is lost; and ``lg^3`` stays at most 125, so a hostile file cannot overflow
+#: the fit.
+MAX_LG_S = 5.0
+MAX_SPAN_S = 5.0
 
 
 def memory_path(root: str, plant_id: str) -> str:
@@ -88,7 +99,10 @@ def error_features(lg_s: float, span_s: float) -> np.ndarray:
     """``(q, lg^3)``: the law's two regressors for one revision."""
     lg = float(lg_s)
     s = float(span_s)
-    return np.array([lg * lg + s * lg + s * s / 6.0, lg ** 3])
+    # float multiply, never ``**``: ``lg ** 3`` RAISES OverflowError past
+    # about 5.6e102, a product overflows to inf and the fit's finite check
+    # then refuses it (audit 2026-12-07)
+    return np.array([lg * lg + s * lg + s * s / 6.0, lg * lg * lg])
 
 
 def heading_axes(vel_xy) -> Optional[Tuple[np.ndarray, np.ndarray]]:
@@ -128,8 +142,10 @@ class HumanCatchRow:
                      'err_along_mm', 'err_across_mm', 'truth_extrap_ms'):
             if not math.isfinite(float(getattr(self, name))):
                 raise ValueError('%s must be finite' % name)
-        if not (self.lg_s >= 0.0 and self.span_s >= 0.0):
-            raise ValueError('lg_s and span_s must be >= 0')
+        if not (0.0 <= self.lg_s <= MAX_LG_S
+                and 0.0 <= self.span_s <= MAX_SPAN_S):
+            raise ValueError('lg_s must be in [0, %g] s and span_s in '
+                             '[0, %g] s' % (MAX_LG_S, MAX_SPAN_S))
         if abs(math.hypot(self.head_x, self.head_y) - 1.0) > 1e-3:
             raise ValueError('heading must be a unit vector')
         for name in ('outcome', 'source'):

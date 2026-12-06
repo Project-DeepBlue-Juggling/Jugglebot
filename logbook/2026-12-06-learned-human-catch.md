@@ -229,6 +229,18 @@ path, cap and gates as Unit 1. Recording only changes nothing that moves. In the
 adds one O(1) append per served ball per frame and one 3-axis least squares per flight at its end,
 inside a guard that cannot raise into the Mocap callback.
 
+## Audit fixes (2026-12-07)
+
+- Hostile rows: `error_features` uses `lg * lg * lg` (no OverflowError), rows with `lg_s` or
+  `span_s` outside [0, 5] s are dropped and counted (the 999 bag rows peak at 0.93 s), and
+  `_hc_learn_open` fits inside its try, so any exception refuses the goal by name (record only: one
+  WARN, unrecorded).
+- Drag: live rows (`ThrowRecorder`, the raw Fit) and seed rows (`tools/human_catch_seed.py`, a
+  gravity-only refit) are both errors of the Fit WITHOUT `landing_drag_k`, so an active law now
+  replaces the drag term (`learned_replaces_drag`, one WARN at goal start). `landing_drag_k` defaults
+  to 0, so this was latent. `CrossingTruth` keeps only its 0.15 s window (a Ball held above the plane
+  no longer grows the sample list); the HOP-COMMAND text for an old-API Learner says no row.
+
 ## Verification
 
 GATE_PLACEHOLDER

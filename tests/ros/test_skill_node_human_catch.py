@@ -1057,3 +1057,71 @@ def test_the_rows_are_written_on_the_worker_thread(tmp_path, monkeypatch):
     assert seen and seen[0].startswith('hc_learn')
     assert seen[0] != threading.current_thread().name
     assert len(_runtime_rows(node)) == 1
+
+
+# -- audit 2026-12-07: hostile rows, the fit inside the named refusal ---------
+
+def test_learned_landing_any_fit_exception_refuses_the_goal_by_name(
+        tmp_path, monkeypatch):
+    """An exception the fit raises (an OverflowError from a hostile row, or
+    any other) refuses the goal BY NAME when learning is on: nothing moves
+    and the action server's generic handler never sees it."""
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    node, client, _clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    node._params['human_catch_learned_landing'] = True
+
+    def boom(rows, cfg):
+        raise OverflowError(34, 'Numerical result out of range')
+    monkeypatch.setattr(hcl.HumanCatchLaw, 'fit', staticmethod(boom))
+    resp = node._start_pattern(_goal('human_catch'))
+    assert resp.success is False
+    assert ('human_catch refused: human_catch learned Landing file: '
+            'OverflowError' in resp.message), resp.message
+    assert client.calls == []
+
+
+def test_a_record_only_open_exception_is_one_warn_and_no_recording(
+        tmp_path, monkeypatch):
+    """Record only: ANY exception opening the rows file is one WARN and the
+    Attempt runs unrecorded (recording never stops a Sitting)."""
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    node, client, clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+
+    def boom(path):
+        raise RuntimeError('disk on fire')
+    monkeypatch.setattr(hcl, 'HumanCatchMemory', boom)
+    log = _lines(node)
+    _start(node, clock)
+    assert _ctx(node).learn is None
+    warns = [str(c.args[0]) for c in log.warning.call_args_list
+             if 'not recording this Attempt' in str(c.args[0])]
+    assert len(warns) == 1 and 'RuntimeError: disk on fire' in warns[0]
+
+
+def test_drag_k_with_the_learned_law_warns_once_at_goal_start(
+        tmp_path, monkeypatch):
+    """Audit 2026-12-07 finding 4: learning on and ``landing_drag_k`` set
+    gives ONE WARN at goal start naming that the active law replaces the
+    drag term; drag 0 (the default) gives none."""
+    node, client, clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    _learn_rows(tmp_path / 'temp' / 'learn' / node._params['plant_id']
+                / 'human_catch_v1.csv')
+    node._params['human_catch_learned_landing'] = True
+    log = _lines(node)
+    _start(node, clock)
+    assert not any('landing_drag_k' in str(c.args[0])
+                   for c in log.warning.call_args_list)
+    node2, _c2, clock2, _cup2 = _hc_node()
+    node2._params['plant_id'] = node._params['plant_id']
+    node2._params['human_catch_learned_landing'] = True
+    node2._params['human_catch_landing_drag_k'] = 0.05
+    log2 = _lines(node2)
+    _start(node2, clock2)
+    assert _ctx(node2).policy.landing_law.active
+    warns = [str(c.args[0]) for c in log2.warning.call_args_list
+             if 'landing_drag_k' in str(c.args[0])]
+    assert len(warns) == 1
+    assert 'REPLACES the drag term' in warns[0] and '(now active)' in warns[0]

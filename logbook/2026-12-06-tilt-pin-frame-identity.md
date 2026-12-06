@@ -104,7 +104,8 @@ now it is not.
   changes the frame of every REST, Columns and Ball Butler Feeds included.
 - *Re-seating on a `TILT_PIN` refusal* (B1(c)). It moves the Platform after a
   refusal that promises "nothing moved". That is a behaviour change for the
-  owner, not part of this fix.
+  owner, not part of this fix (adopted by the owner in the second commit,
+  below).
 - *Widening `HOLD_TILT_SEAM_TOL_RAD`.* Rejected again, for the 2026-12-03
   reason: at 0.24 deg the held window would walk the centroid 3.2 mm under a
   line the QP holds fixed.
@@ -122,8 +123,8 @@ caller has no frame and no token, which is unchanged.
   (0.30 deg, 5.2e-3 rad) off the map-true frame at the Catch's seed, against
   0.09 deg before. That is the attitude the Platform already holds. On the
   Cup it is up to about 3.9 mm through the 748 mm lever, against Fit-to-aim
-  errors of 25 to 85 mm on the night. The return REST is not held: it is
-  re-keyed at its own seed and slews, as before.
+  errors of 25 to 85 mm on the night. The first commit left the return REST
+  keyed at its seed; I-LEVEL-4 (second commit) levels it at the wait Site.
 - The Feed CATCH (`hold_tilt`, Ball Butler Feeds and the Columns lead-in) still keeps the live lookup until a Sitting
   has flown it under I-LEVEL-3.
 
@@ -266,6 +267,19 @@ whose Catch record still streams when the REST is dispatched) keeps the
 Catch's frame. After this change that frame is already `C_W` (the Catch
 inherited it), so the residual is the map's change between an old and a moved
 W, bounded by the wait Site's deadband.
+
+## Audit fixes (2026-12-07)
+
+- The re-seat's due time now follows every human lob seen, not only the
+  refused one: each Fit event, and each refusal back to WAITING, pushes it to
+  at least that lob's landing + 0.5 s, and the tick also waits 0.5 s past the
+  latest landing seen (`_hc_note_lob_landing`). A `TILT_PIN` refusal with no
+  aim schedules no re-seat (the old `-inf` fired at once). Tests:
+  `tests/ros/test_skill_node_human_catch_audit.py::test_a_reseat_waits_for_a_later_lob_refused_in_flight`,
+  `::test_a_declined_lob_in_flight_pushes_a_pending_reseat`,
+  `::test_a_tilt_pin_refusal_with_no_aim_schedules_no_reseat`.
+- The Discussion's "re-seat ruled out" and "return REST keyed at its seed"
+  lines now say the second commit superseded them.
 
 ## Verification
 

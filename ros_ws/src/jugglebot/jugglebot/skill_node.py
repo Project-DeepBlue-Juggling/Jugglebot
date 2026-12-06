@@ -7125,8 +7125,22 @@ class SkillNode(Node):
         home = (float(self.get_parameter('human_catch_home_x_mm').value),
                 float(self.get_parameter('human_catch_home_y_mm').value))
         kw['landing_law'] = None if learn is None else learn.law
-        return hcp.HumanCatchPolicy(home_xy_mm=home, n_throws=int(n_throws),
-                                    **kw)
+        policy = hcp.HumanCatchPolicy(home_xy_mm=home, n_throws=int(n_throws),
+                                      **kw)
+        law = kw['landing_law']
+        if law is not None and policy.landing_drag_k != 0.0:
+            # audit 2026-12-07: the law's rows are errors against the Fit
+            # WITHOUT the drag term, so an active law replaces it (the
+            # policy's `learned_replaces_drag`), never stacks on it
+            self.get_logger().warning(
+                'HUMAN-CATCH-LAW human_catch_landing_drag_k=%g is set with '
+                'the learned Landing correction on: the learned law REPLACES '
+                'the drag term on every Throw claimed while the law is active '
+                '(now %s); the drag term applies only while it is not'
+                % (policy.landing_drag_k,
+                   'active' if bool(getattr(law, 'active', False))
+                   else 'inactive'))
+        return policy
 
     def _hc_learn_open(self):
         """I-LEARN-3 at goal accept: the Attempt's learning state, or None
@@ -7155,15 +7169,22 @@ class SkillNode(Node):
                 _REPO_ROOT, str(self.get_parameter('plant_id').value))
             self._note_seeding(seeding)
             mem = hcl.HumanCatchMemory(path)
-        except (OSError, csv.Error, ValueError, TypeError) as exc:
+            # the fit is inside the try: ANY exception from opening or
+            # fitting the rows (an OverflowError from a hostile row, audit
+            # 2026-12-07) is refused by name, never the action server's
+            # generic failure
+            law = hcl.HumanCatchLaw.fit(mem.rows, cfg) if learning else None
+        except Exception as exc:    # noqa: BLE001 -- refused by name below
+            why = (exc if isinstance(exc, (OSError, csv.Error, ValueError,
+                                           TypeError))
+                   else '%s: %s' % (type(exc).__name__, exc))
             if learning:
                 raise ValueError('human_catch learned Landing file: %s'
-                                 % (exc,))
+                                 % (why,))
             self.get_logger().warning(
                 'HUMAN-CATCH-LAW record-only: not recording this Attempt '
-                '(%s); the aim is the Fit as always' % (exc,))
+                '(%s); the aim is the Fit as always' % (why,))
             return None
-        law = hcl.HumanCatchLaw.fit(mem.rows, cfg) if learning else None
         mode = 'learning' if learning else 'record-only'
         if not recording:
             mode = 'frozen'
@@ -7417,7 +7438,7 @@ class SkillNode(Node):
             # 2026-12-06: a TILT_PIN refusal at a held Tilt asks for ONE
             # in-place re-seat REST, due once the refused lob has landed
             # (`reseat_after_s`); `reseat` marks the RETURNING REST as it.
-            reseat_after_s=None, reseat=False,
+            reseat_after_s=None, reseat=False, lob_land_max_s=-math.inf,
             bb_ignored_logged=False, hold_since_s=None, hold_log_s=None,
             plan_error=None,
             # I-PLAN-19 (FEAT-74 P4): the last accepted install's terminal
@@ -7502,6 +7523,7 @@ class SkillNode(Node):
                 return
             if evt.key == ctx.key:
                 ctx.last_fit = evt      # the lob summary line's final Fit
+            self._hc_note_lob_landing(ctx, evt.landing_time_s)
             learn = getattr(ctx, 'learn', None)
             if learn is not None and learn.recording:
                 learn.recorder.revision(evt)    # raw Fit, for the rows
@@ -7525,6 +7547,23 @@ class SkillNode(Node):
             self.get_logger().info(edge_line)
         if d.log:
             self.get_logger().info(d.log)
+
+    @staticmethod
+    def _hc_note_lob_landing(ctx, landing_time_s) -> None:
+        """A human lob was seen landing at ``landing_time_s`` (caller holds
+        `_reload_lock`): keep the latest landing of the Attempt
+        (``lob_land_max_s``) and push a pending re-seat to at least that
+        landing plus `_HC_RESEAT_AFTER_LAND_S`, whatever the lob's outcome
+        (claimed, refused, declined). The Platform never moves under a Ball
+        still arriving (audit 2026-12-07). A non-finite time is ignored."""
+        land = float(landing_time_s)
+        if not math.isfinite(land):
+            return
+        ctx.lob_land_max_s = max(getattr(ctx, 'lob_land_max_s', -math.inf),
+                                 land)
+        if getattr(ctx, 'reseat_after_s', None) is not None:
+            ctx.reseat_after_s = max(ctx.reseat_after_s,
+                                     land + _HC_RESEAT_AFTER_LAND_S)
 
     @staticmethod
     def _hc_reaim_counts(executor) -> Tuple[int, int]:
@@ -7674,11 +7713,15 @@ class SkillNode(Node):
                            else ('done',))
                 elif (ctx.reseat_after_s is not None
                       and now >= ctx.reseat_after_s
+                      and now >= (getattr(ctx, 'lob_land_max_s', -math.inf)
+                                  + _HC_RESEAT_AFTER_LAND_S)
                       and pol.pending is None):
                     # The TILT_PIN safety net: ONE in-place re-seat, only
-                    # in WAITING with no executor live (no Catch committed,
-                    # checked above) and no event pending, and only after the
-                    # refused lob has landed. The RETURNING branch below
+                    # in WAITING (no Throw claimed: a claim moves the policy
+                    # to CATCHING) with no executor live (no Catch committed,
+                    # checked above) and no event pending, and only once
+                    # EVERY human lob seen this Attempt has landed (refused,
+                    # declined or ignored alike). The RETURNING branch below
                     # compiles it this same tick.
                     ctx.reseat_after_s = None
                     pol.begin_reseat()
@@ -8105,21 +8148,40 @@ class SkillNode(Node):
                     # Throw leaves the goal's cap. A Stop or a non-allowlisted
                     # code ends the Attempt instead and is not counted here.
                     self._goal_human_refused += 1
+                    aim = final_aim if final_aim is not None else (
+                        getattr(getattr(ctx, 'decision', None), 'evt', None))
+                    if aim is not None:
+                        # every refusal that returns to WAITING moves a
+                        # pending re-seat past ITS lob too (audit
+                        # 2026-12-07), not only a TILT_PIN one
+                        self._hc_note_lob_landing(ctx, aim.landing_time_s)
                     if code == 'TILT_PIN' and pol.tilted:
                         # 2026-12-06 owner decision: re-seat in place so the
                         # next lob can plan. One per refusal (a later one
                         # moves the due time, never adds a second), due
-                        # once this lob has landed.
-                        aim = final_aim if final_aim is not None else (
-                            getattr(getattr(ctx, 'decision', None), 'evt',
-                                    None))
-                        land = (float(aim.landing_time_s) if aim is not None
-                                else -math.inf)
-                        ctx.reseat_after_s = land + _HC_RESEAT_AFTER_LAND_S
-                        lines.append(
-                            'HUMAN-CATCH-RESEAT-DUE after TILT_PIN: the '
-                            'Platform re-seats in place at the wait Site once '
-                            'this lob has landed')
+                        # once every lob seen has landed.
+                        if aim is None:
+                            # No aim, no known landing: schedule NO re-seat
+                            # (the only choice that can never move the
+                            # Platform under this lob; a timer from now
+                            # could). The next TILT_PIN refusal with an aim
+                            # schedules it.
+                            lines.append(
+                                'HUMAN-CATCH-RESEAT-SKIPPED after TILT_PIN: '
+                                'no aim, so no known landing; no re-seat is '
+                                'scheduled for this refusal')
+                        else:
+                            due = (max(float(aim.landing_time_s),
+                                       getattr(ctx, 'lob_land_max_s',
+                                               -math.inf))
+                                   + _HC_RESEAT_AFTER_LAND_S)
+                            if ctx.reseat_after_s is not None:
+                                due = max(due, ctx.reseat_after_s)
+                            ctx.reseat_after_s = due
+                            lines.append(
+                                'HUMAN-CATCH-RESEAT-DUE after TILT_PIN: the '
+                                'Platform re-seats in place at the wait Site '
+                                'once every lob seen has landed')
                 if out.next == hcp.TO_HOLDING:
                     outcome = ('CAUGHT' if getattr(executor, 'human_caught', 0)
                                else 'NOT_CONFIRMED')

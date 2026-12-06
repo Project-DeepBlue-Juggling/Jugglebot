@@ -4380,7 +4380,7 @@ class SkillExecutor:
         identity = abs(u_apex - apex) < 1e-9 and not np.any(d_dy)
         self._learned_u.add(idx)
         if rows is None:       # an old-API Learner (test duck type)
-            tail = 'writes a holding_start row'
+            tail = 'old-API Learner: no holding_start row'
             what = '%s column correction' % (site.name,)
         else:
             tail = 'holding_start rows used %d' % (rows,)

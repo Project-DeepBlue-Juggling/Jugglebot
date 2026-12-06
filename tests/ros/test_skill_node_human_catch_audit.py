@@ -399,9 +399,13 @@ def test_no_reseat_while_a_catch_is_committed():
     node, client, clock, _cup = _tilted_hc_node()
     _start(node, clock)
     _refuse_one_tilt_pin(node, clock, client)
-    assert _ctx(node).reseat_after_s is not None
+    due_a = _ctx(node).reseat_after_s
+    assert due_a is not None
     _plan_one(node, clock, client, seq=1)
-    _tick(node, clock, _ctx(node).reseat_after_s + 0.05)
+    # the claimed lob pushed the re-seat past its own landing (audit
+    # 2026-12-07); at the refused lob's due time the Catch is still live
+    assert _ctx(node).reseat_after_s > due_a
+    _tick(node, clock, due_a + 0.05)
     assert _phase(node) == hcp.CATCHING            # no REST under the Catch
     assert len(_rests(client)) == 1
     _retire(node, clock, ex.MISSED_CATCH)
@@ -418,4 +422,92 @@ def test_a_level_goal_never_reseats():
     t_land = _refuse_one_tilt_pin(node, clock, client)
     assert _ctx(node).reseat_after_s is None
     _tick_until(node, clock, t_land + 2.0)
+    assert _phase(node) == hcp.WAITING and len(_rests(client)) == 1
+
+
+def test_a_reseat_waits_for_a_later_lob_refused_in_flight():
+    """Audit 2026-12-07 finding 1: lob A is refused TILT_PIN (re-seat due at
+    A's landing + 0.5 s); lob B, claimed before that and refused SETTLE_SITE
+    (back to WAITING), is still in the air at A's due time. Nothing may move
+    until 0.5 s after B's landing; the one re-seat comes after that."""
+    from tests.ros.test_skill_node import _response
+    node, client, clock, _cup = _tilted_hc_node()
+    _start(node, clock, n=3)
+    log = _lines(node)
+    t_land_a = _refuse_one_tilt_pin(node, clock, client, seq=0)
+    due_a = t_land_a + sn._HC_RESEAT_AFTER_LAND_S
+    assert abs(_ctx(node).reseat_after_s - due_a) < 1e-6
+    _tick_until(node, clock, t_land_a + 0.2)
+    good = client._response
+    client._response = _response(accepted=False, code='SETTLE_SITE',
+                                 message='outside the box')
+    _event(node, clock, lead=0.60, seq=1)
+    t_land_b = clock.t + 0.60
+    assert t_land_b > due_a                         # B in flight at A's due
+    _tick(node, clock, clock.t + 0.005)
+    _tick(node, clock, clock.t + 0.025)             # B's refused CATCH retires
+    client._response = good
+    assert _phase(node) == hcp.WAITING
+    assert node._goal_human_refused == 2
+    due_b = t_land_b + sn._HC_RESEAT_AFTER_LAND_S
+    assert _ctx(node).reseat_after_s == pytest.approx(due_b, abs=1e-6)
+    _tick_until(node, clock, due_b - 0.01)
+    assert _phase(node) == hcp.WAITING and node._executor is None
+    assert len(_rests(client)) == 1                 # only the opening REST
+    _tick(node, clock, due_b + 0.01)
+    assert _phase(node) == hcp.RETURNING
+    assert any(t.startswith('HUMAN-CATCH-RESEAT in place at')
+               for t in _texts(log))
+
+
+def test_a_declined_lob_in_flight_pushes_a_pending_reseat():
+    """Any human lob seen, claimed or not, pushes a pending re-seat to its
+    landing + 0.5 s (`_on_human_throw`), so a lob the policy never claims
+    cannot have the Platform re-seat under it either."""
+    node, client, clock, _cup = _tilted_hc_node()
+    _start(node, clock, n=3)
+    t_land_a = _refuse_one_tilt_pin(node, clock, client, seq=0)
+    t_land_b = t_land_a + 1.0
+    node._hc_note_lob_landing(_ctx(node), t_land_b)
+    assert _ctx(node).reseat_after_s == pytest.approx(
+        t_land_b + sn._HC_RESEAT_AFTER_LAND_S, abs=1e-6)
+    # even a re-seat set before the lob was seen fires only past it
+    _ctx(node).reseat_after_s = t_land_a + sn._HC_RESEAT_AFTER_LAND_S
+    _tick_until(node, clock, t_land_b + sn._HC_RESEAT_AFTER_LAND_S - 0.01)
+    assert _phase(node) == hcp.WAITING and len(_rests(client)) == 1
+    _tick(node, clock, t_land_b + sn._HC_RESEAT_AFTER_LAND_S + 0.01)
+    assert _phase(node) == hcp.RETURNING
+
+
+def test_a_tilt_pin_refusal_with_no_aim_schedules_no_reseat():
+    """The no-aim fallback (audit 2026-12-07): with no aim there is no known
+    landing, so NO re-seat is scheduled (a timer from now could fire under
+    the refused lob; the old ``-inf`` fired at once)."""
+    from tests.ros.test_skill_node import _response
+    node, client, clock, _cup = _tilted_hc_node()
+    _start(node, clock, n=2)
+    log = _lines(node)
+    good = client._response
+    client._response = _response(accepted=False, code='TILT_PIN',
+                                 message='seed attitude off the hold')
+    _ctx(node).lob_land_max_s = -math.inf
+    real_plan = node._hc_plan
+
+    def plan_without_aim(ctx, d, now):
+        out = real_plan(ctx, d, now)
+        ctx.latest = None                           # no aim at all
+        ctx.decision = None
+        return out
+    node._hc_plan = plan_without_aim
+    with patch.object(node, '_hc_note_lob_landing'):    # no landing seen
+        _event(node, clock, lead=0.60, seq=0)
+    _tick(node, clock, clock.t + 0.005)
+    _tick(node, clock, clock.t + 0.025)             # the refused CATCH retires
+    client._response = good
+    assert _phase(node) == hcp.WAITING
+    assert node._goal_human_refused == 1
+    assert _ctx(node).reseat_after_s is None
+    assert any('HUMAN-CATCH-RESEAT-SKIPPED after TILT_PIN' in t
+               for t in _texts(log))
+    _tick_until(node, clock, clock.t + 3.0)
     assert _phase(node) == hcp.WAITING and len(_rests(client)) == 1

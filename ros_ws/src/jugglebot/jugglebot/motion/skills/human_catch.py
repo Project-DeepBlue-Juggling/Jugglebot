@@ -517,8 +517,9 @@ class HumanCatchPolicy:
         object with ``correction(lg_s, span_s, vel_xy) -> (dx, dy, scale)``
         (``human_catch_learner.HumanCatchLaw``), or None (default) = the
         uncorrected Fit, bit for bit.  Applied by :meth:`landing_corrected`
-        BEFORE ``landing_drag_k`` and the edge aim, on the first plan and on
-        every re-aim target.  The node passes one only when
+        BEFORE the edge aim, on the first plan and on every re-aim target,
+        and in place of ``landing_drag_k`` while it is active
+        (:meth:`learned_replaces_drag`).  The node passes one only when
         ``human_catch_learned_landing`` is true (default false), and may swap
         in a refitted law between Throws (:meth:`set_landing_law`); a Throw
         keeps the law it was claimed with for its aim and every re-aim
@@ -844,6 +845,18 @@ class HumanCatchPolicy:
             self._throw_law.popitem(last=False)
         return law
 
+    def learned_replaces_drag(self, key) -> bool:
+        """True when ``key``'s law (:meth:`law_for`, frozen at its claim)
+        is ACTIVE (at least ``min_throws`` learned Throws): its Throw then
+        takes the learned correction and NOT ``landing_drag_k``.  Why: the
+        law's rows are errors of the Fit as published, the drag term not
+        applied (``ThrowRecorder`` keeps the raw revisions; the bag seed
+        refits gravity only), so the law already learns the drag-like part
+        and both together would correct it twice (audit 2026-12-07).  An
+        inactive law corrects nothing and the drag term applies as before."""
+        law = self.law_for(key)
+        return law is not None and bool(getattr(law, 'active', False))
+
     def landing_corrected(self, evt: HumanThrowEvt) -> HumanThrowEvt:
         """``evt`` with its Landing xy moved by the learned correction
         (:attr:`landing_law`, I-LEARN-3); ``evt`` itself when there is no law
@@ -917,12 +930,14 @@ class HumanCatchPolicy:
     def reaim_target(self, evt: HumanThrowEvt, now_s: float
                      ) -> Tuple[HumanThrowEvt, Optional[str]]:
         """A later revision of the CLAIMED key, as the live CATCH's re-aim
-        should see it at ``now_s``: :meth:`drag_corrected` then
-        :meth:`edge_aim` applied (the same rules as the first plan), and a
+        should see it at ``now_s``: :meth:`landing_corrected`, then
+        :meth:`drag_corrected` unless :meth:`learned_replaces_drag`, then
+        :meth:`edge_aim` (the same rules as the first plan), and a
         log line the first time this key's re-aim target is clipped (None
         otherwise; revisions arrive every Mocap frame)."""
-        evt = self.drag_corrected(self.landing_corrected(evt),
-                                  evt.landing_time_s - float(now_s))
+        learned = self.landing_corrected(evt)
+        evt = (learned if self.learned_replaces_drag(evt.key) else
+               self.drag_corrected(learned, evt.landing_time_s - float(now_s)))
         aimed, outside, clipped = self.edge_aim(evt)
         if not clipped or (evt.key, 'EDGE_REAIM') in self._logged:
             return aimed, None
@@ -948,7 +963,8 @@ class HumanCatchPolicy:
             learned_line = format_learned_line(
                 evt, plan_fit, law,
                 self.corrections.get(evt.key) if learned is not evt else None)
-        evt = self.drag_corrected(learned, lead)
+        evt = (learned if self.learned_replaces_drag(evt.key)
+               else self.drag_corrected(learned, lead))
         aimed, outside, clipped = self.edge_aim(evt)
         if not clipped:
             return Decision(PLAN, 'OK', evt.key, lead, dist, learned_line,

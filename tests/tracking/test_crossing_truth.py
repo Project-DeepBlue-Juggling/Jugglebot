@@ -182,3 +182,33 @@ def test_the_collector_ignores_unopened_keys_and_bounds_its_keys():
     assert col.open_keys == [(2, 0), (3, 0)]
     out = col.step(0.0, {2: 0, 3: 0})
     assert [d.key for d in out] == [(1, 0)]
+
+
+def test_a_ball_held_above_the_plane_keeps_a_bounded_window():
+    """Audit 2026-12-07 finding 3: a Ball caught by hand above the plane and
+    held for minutes keeps sampling on the same flight; the kept samples
+    stay one ``window_s`` long while ``len()`` counts every one."""
+    ct = CrossingTruth(PLANE, GXY, window_s=0.15)
+    rate = 300.0
+    n = int(600.0 * rate)                           # ten minutes held
+    peak = 0
+    for k in range(n):
+        ct.add(k / rate, (100.0, 50.0, PLANE + 500.0))
+        peak = max(peak, len(ct._t))
+    assert len(ct) == n
+    assert peak <= int(0.15 * rate) + 2
+    assert len(ct._t) == len(ct._p) == peak
+
+
+def test_the_window_trim_leaves_the_crossing_unchanged():
+    samples, _xy, _tc = _flight(noise=0.3, seed=3)
+    ct = _truth(samples)
+    r = ct.result()
+    T = np.array([t for t, _p in samples])
+    # the same fit on the whole list, as before the trim
+    ref = CrossingTruth(PLANE, GXY)
+    ref._t.extend(ct._t)
+    ref._p.extend(ct._p)
+    assert ct._t[0] >= ct._t[-1] - ct.window_s
+    assert len(ct) > len(ct._t) and len(T) >= len(ct)
+    assert r == ref.result()
