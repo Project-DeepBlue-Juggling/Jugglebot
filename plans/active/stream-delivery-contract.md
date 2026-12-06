@@ -18,7 +18,7 @@ steps:
   - {id: PS3, title: Committed horizon in the planner, kind: phase, status: complete, completed: 2026-11-29, effort: m, hardware: none}
   - {id: PS4, title: FW 56 deep frames, kind: phase, status: complete, completed: 2026-11-29, effort: l, hardware: none}
   - {id: PS5, title: FW 56 STOP event and the forwarder hold, kind: phase, status: complete, completed: 2026-11-29, effort: l, hardware: none}
-  - {id: PS6, title: Bench B1, kind: phase, status: not_started, effort: s, hardware: bench-hand}
+  - {id: PS6, title: Bench B1, kind: phase, status: complete, completed: 2026-12-05, effort: s, hardware: bench-hand}
   - {id: PS7, title: Sitting S2 and close-out, kind: phase, status: in_progress, effort: m, hardware: robot}
 related_logbook:
   - 2026-11-29-fw54-deep-frames-stop-event-and-forwarder-hold.md
@@ -241,7 +241,7 @@ Committed Knots are capped at 4 in firmware and config. Built on the held branch
 `offline/stall-fw54-int`; one audit pass found and fixed two blocking defects (logbook
 2026-11-29-fw54-deep-frames-stop-event-and-forwarder-hold). Opus: firmware and the hold rules.
 
-### Phase S6: Bench B1
+### Phase S6: Bench B1 — COMPLETE 2026-12-05
 
 Bench Hand, production FW 56 image (never the bench-sysid image on the robot; the bench stroke is
 shorter, so the top stop is found first). Item FEAT-73; runbook
@@ -252,6 +252,19 @@ phase; no STOP up to 136 ms at peak-up and 140 ms elsewhere with the plan unchan
 on the bench stroke predicts the first STOP at 138 ms at peak-up, where the fast upstroke takes the
 earlier C1 exhaustion); in every cell no MAX_DEVIATION latch, the hold within 25 ms of the event,
 recovery by re-arm with no CLEAR_ERRORS. Record l and the event latency (target under 3 ms).
+
+**Flown 2026-12-05 in three bench Hand Sittings (morning, afternoon, evening re-fly) and passed**
+(`logbook/2026-12-05-sitting-debrief.md`, `2026-12-05b-sitting-debrief.md`, `2026-12-05c-sitting-debrief.md`).
+The morning flew no cell (the probe stopped streaming inside its arm call; fixed). Afternoon, 71 cells:
+no stall STOP up to 120 ms in any phase; first stall STOP at 140 ms (peak-up, down) and 160 ms
+(slow-top, plan unchanged), as the twin predicted; no MAX_DEVIATION latch and no Fault; the hold came
+within 9.7 ms of its event. The afternoon also found BUG-182 (a stop kept by the forwarder after hold
+clear held three re-arms at a stale position); the fix releases every hold at the arm edge, and the
+evening re-fly re-armed 68 of 68 cells, released 15 stale stops and moved the Hand in none. FEAT-73 and
+BUG-182 are closed. Read plainly against the criteria above: the owner ruled the afternoon a pass although
+down / 140 ms / plan unchanged stopped (the text allowed no STOP up to 140 ms there, a one-grid-point
+miss). The l and event-latency record is not stated in those entries. Not shown on the bench: a staleness
+E-stop (guaranteed only from about 350 ms; the bench cap was 300 ms), and the hold release on the Legs.
 
 ### Phase S7: Sitting S2 and close-out
 
