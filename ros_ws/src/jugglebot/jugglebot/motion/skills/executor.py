@@ -66,6 +66,7 @@ from jugglebot.motion.trajectory import ballistics_bc
 from jugglebot.motion.trajectory import throw_envelope
 from jugglebot.motion.trajectory.feasibility import STALE_STATE
 from jugglebot.motion.trajectory import cup_realize as cr
+from jugglebot.motion.trajectory import tilt_geometry as tg
 from jugglebot.motion.trajectory.cycle_plan import CyclePlan
 
 # ── I-PLAN-12: the REBASE continuity bar (2026-10-23) ─────────────────────────
@@ -1781,7 +1782,8 @@ def _rest_seed(record: PlanRecord) -> uc.CycleState:
     """The at-rest state a plan that has ENDED leaves the machine in."""
     return uc.CycleState.at_rest(
         record.plan.pose[-1], float(record.plan.hand_rev[-1]),
-        levelling_correction=record.meta.levelling_correction)
+        levelling_correction=record.meta.levelling_correction,
+        levelling_source=record.meta.levelling_source)
 
 
 #: How close a fresh seed's pose must be to the record's terminal knot to be
@@ -1792,13 +1794,31 @@ def _rest_seed(record: PlanRecord) -> uc.CycleState:
 SEED_ON_TERMINAL_TOL = 1e-9
 
 
-#: How far the live levelling frame may sit from the record's and still be
-#: read as the SAME levelling, differing only by the tilt map's gradient over
-#: the previous window's travel (about 1.4e-3 rad at the 0.09 deg seen in
-#: BUG-176).  A re-level or a ``level_trim_deg`` change moves the frame by
-#: 3e-3 to 12e-3 rad, and C-LEVEL-1 says the NEXT install takes it, so a
-#: larger difference keeps the live frame (and the pin refuses, as before).
-FRAME_INHERIT_TOL = 2e-3
+def _same_levelling(record: PlanRecord, seed: uc.CycleState) -> bool:
+    """Were the record's frame and the seed's built from ONE levelling source?
+
+    I-LEVEL-3's identity test (2026-12-06).  Two frames built from the same
+    effective offset and the same tilt map differ only by where the map was
+    read; a re-level, a ``level_trim_deg`` change or a map reload changes the
+    source token (``CycleState.levelling_source``, built by
+    ``trajectory_node._cycle_start_state``), and C-LEVEL-1 says the NEXT
+    install takes the new frame.  An unknown source (``None``) on either side
+    with a frame present is never read as the same.  Two absent frames are
+    trivially the same frame.
+
+    It replaces a magnitude bound (``FRAME_INHERIT_TOL = 2e-3`` rad per
+    element, 2026-12-03): the map's own change across a window's travel
+    reaches 5.2e-3 rad over the +-200 mm box, the size of a re-level, so the
+    bound read map travel as a re-level and stood aside (Sitting 2026-12-06,
+    29 of 53 tilted human Throws refused ``TILT_PIN`` at 0.126-0.239 deg).
+    """
+    rec_c, live_c = record.meta.levelling_correction, seed.levelling_correction
+    if rec_c is None and live_c is None:
+        return True
+    if rec_c is None or live_c is None:
+        return False
+    rec_s, live_s = record.meta.levelling_source, seed.levelling_source
+    return rec_s is not None and live_s is not None and rec_s == live_s
 
 
 def _holds_attitude(kind: str, terminal) -> bool:
@@ -1834,8 +1854,11 @@ def _held_seed_frame(seed: uc.CycleState, record: Optional[PlanRecord],
     Only a fixed-Tilt window gets the fix: it holds ONE attitude from its
     seed, so a frame step at the seam has nowhere to go, while every other
     window re-pins knot 0 to the seed's float and slews its schedule from
-    there.  Every other window, and any seed that is not on the record's
-    terminal (the machine was moved by something else), is returned as is.
+    there.  Every other window, any seed that is not on the record's
+    terminal (the machine was moved by something else), and any seed whose
+    frame was built from a different levelling source than the record's
+    (:func:`_same_levelling`: a re-level, a trim or a map reload since) is
+    returned as is.
     """
     if record is None or not _holds_attitude(kind, terminal):
         return seed
@@ -1843,15 +1866,58 @@ def _held_seed_frame(seed: uc.CycleState, record: Optional[PlanRecord],
     pose = np.asarray(seed.pose, dtype=float).reshape(6)
     if not np.allclose(pose, term, rtol=0.0, atol=SEED_ON_TERMINAL_TOL):
         return seed
-    rec_c, live_c = record.meta.levelling_correction, seed.levelling_correction
-    if (rec_c is None) != (live_c is None):
-        return seed
-    if rec_c is not None and not np.allclose(
-            np.asarray(live_c, dtype=float), np.asarray(rec_c, dtype=float),
-            rtol=0.0, atol=FRAME_INHERIT_TOL):
+    if not _same_levelling(record, seed):
         return seed                      # re-levelled since: C-LEVEL-1
     return dataclasses.replace(
-        seed, levelling_correction=record.meta.levelling_correction)
+        seed, levelling_correction=record.meta.levelling_correction,
+        levelling_source=record.meta.levelling_source)
+
+
+def rest_site_key_xy(terminal: RestTerminal, correction=None) -> np.ndarray:
+    """The platform x/y (mm) a REST ends at, from its rest Site (I-LEVEL-4).
+
+    ``cup_realize.decompose``'s own lever, read at the REST's terminal: the
+    centroid sits ``arm * cup_axis_xy`` from the Cup opening, with ``arm =
+    cup_z - CUP_TILT_CENTER_Z_MM`` and the Cup axis at the END attitude in the
+    plan frame (``terminal.tilt``, level when ``None``, through
+    ``correction``).  This is the C-LEVEL-2 lookup key the node's live read
+    of the REST's terminal rest would use, so a frame keyed here is the frame
+    a fresh lookup at the wait Site returns.  The key depends on the frame
+    only through the lever (``arm`` x the frame: under a millimetre), so the
+    node iterates key and lookup from the mechanical frame
+    (``trajectory_node._rest_site_frame``).
+    """
+    site = np.asarray(terminal.rest_site_mm, dtype=float).reshape(3)
+    tilt = (np.zeros(2) if terminal.tilt is None
+            else np.asarray(terminal.tilt, dtype=float).reshape(2))
+    plan_tilt = uc._tilts_to_plan(tilt.reshape(1, 2), correction)[0]
+    axis = np.asarray(tg.cup_axis(float(plan_tilt[0]), float(plan_tilt[1])),
+                      dtype=float)
+    arm = float(site[2]) - float(tg.CUP_TILT_CENTER_Z_MM)
+    return site[:2] - arm * axis[:2]
+
+
+def _site_frame_seed(seed: uc.CycleState, kind: str,
+                     terminal) -> uc.CycleState:
+    """``seed`` in the frame its REST's rest Site asks for (I-LEVEL-4).
+
+    Only a REST whose terminal carries ``frame_at_site`` AND a built
+    ``site_frame`` (``trajectory_node._rest_site_frame``) is re-framed, and
+    only on a FRESH origin from a seed that is not post-release (the caller
+    decides fresh; a splice keeps the head's frame, I-LEVEL-2).  Knot 0 stays
+    the seed's float exactly (``unified_cycle._realize`` writes it back), so
+    the difference between the seed's frame and the Site's is slewed inside
+    the REST's own schedule and gated with it.  Every other seed is returned
+    as is.
+    """
+    if kind != REST or not getattr(terminal, 'frame_at_site', False):
+        return seed
+    frame = getattr(terminal, 'site_frame', None)
+    if frame is None or seed.post_release:
+        return seed
+    correction, source = frame
+    return dataclasses.replace(seed, levelling_correction=correction,
+                               levelling_source=source)
 
 
 def _snap_to_release(meta: uc.CycleMeta, k_s: int,
@@ -2323,8 +2389,9 @@ def _segment_origin(record: Optional[PlanRecord],
         # `t0` (< 1 knot) the wire holds the record's terminal rest, which
         # is this plan's knot 0 exactly (I-INSTALL-1), so the snap is no step.
         t0 = _ceil_to_knot_grid(float(record.end_s))
-        return _Origin(True, False, _rest_seed(record), t0, 0, t0, False,
-                       None, True)
+        return _Origin(True, False,
+                       _site_frame_seed(_rest_seed(record), kind, terminal),
+                       t0, 0, t0, False, None, True)
     if fresh:
         if seed_rest is not None:
             # I-LEVEL-3: a held Catch reads its seed in the frame the record
@@ -2336,6 +2403,8 @@ def _segment_origin(record: Optional[PlanRecord],
             raise ValueError(
                 'no record and no seed_rest — a fresh origin needs the '
                 'machine state to plan from, and nothing here can invent it')
+        # I-LEVEL-4: a human_catch REST is levelled at its rest Site.
+        seed = _site_frame_seed(seed, kind, terminal)
         # `reserve_fresh_lead` (see install_segment's docstring): an
         # event-bearing fresh origin sits `lead_s` after dispatch, exactly
         # where a splice's `k_s` would, so the solve has the schedule's own
@@ -4708,7 +4777,9 @@ class SkillExecutor:
         rest_mm = (skill.rest_site_mm if skill.rest_site_mm is not None
                   else skill.site.rest_site_mm())
         return RestTerminal(rest_site_mm=rest_mm, t_rest_s=float(skill.t_abs_s),
-                            tilt=skill.rest_tilt, holds_ball=skill.holds_ball)
+                            tilt=skill.rest_tilt, holds_ball=skill.holds_ball,
+                            frame_at_site=bool(getattr(
+                                skill, 'rest_frame_at_site', False)))
 
     def _release_pos_mm(self, release_idx: int) -> np.ndarray:
         """Where the ball released by ``schedule.skills[release_idx]`` actually

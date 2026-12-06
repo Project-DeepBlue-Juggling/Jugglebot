@@ -656,6 +656,11 @@ class Skill:
     #: ``segments.RestTerminal.tilt`` unchanged.  ``None`` (every pre-R4 REST)
     #: is the level rest.
     rest_tilt: Optional[Tuple[float, float]] = None
+    #: REST only (I-LEVEL-4, 2026-12-06): level this REST at the Site it ends
+    #: at (``segments.RestTerminal.frame_at_site``).  ``human_catch``'s
+    #: opening, return and re-seat RESTs are the only callers; False (every
+    #: other REST) is today's lookup at the seed.
+    rest_frame_at_site: bool = False
     #: REST/CATCH: the rest point (mm) this segment settles at, when it is
     #: NOT ``site.rest_site_mm()`` — a held-axis REST/CATCH (R4 reload)
     #: settles ON THE AXIS LINE through the landing point
@@ -773,6 +778,9 @@ class Skill:
         if self.rest_tilt is not None and self.kind != REST:
             raise ValueError('only a REST may carry rest_tilt (kind=%r)'
                               % (self.kind,))
+        if self.rest_frame_at_site and self.kind != REST:
+            raise ValueError('only a REST may carry rest_frame_at_site '
+                             '(kind=%r)' % (self.kind,))
         if not float(self.window_s) > 0.0:
             raise ValueError('window_s must be > 0, got %r' % (self.window_s,))
         if self.lead_s is None:
@@ -2865,7 +2873,8 @@ RELOAD_CATCH_WINDOW_S = 0.5
 
 def compile_reload_wait(site: Site, floor_lift_s: float,
                         t0_abs_s: float, holds_ball: bool = False,
-                        rest_tilt=None, level_target: bool = False
+                        rest_tilt=None, level_target: bool = False,
+                        frame_at_site: bool = False
                         ) -> Schedule:
     """The R4 reload's OPENING REST bridge (owner decision D4, brief step
     1a) — installed BEFORE Ball Butler is even asked to reload, because the
@@ -2904,6 +2913,10 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
     level), so the planner slews to level with the smoothstep (``rest_slew``)
     as Columns' DECAY REST does, rather than taking the untargeted ramp. The
     closing level REST of a tilted human_catch Attempt is the one caller.
+
+    ``frame_at_site`` (I-LEVEL-4, 2026-12-06): the REST is levelled at the
+    Site it ends at (``Skill.rest_frame_at_site``); ``human_catch``'s opening,
+    return and re-seat RESTs set it, every other caller keeps False.
     """
     t0_rel = 0.0
     period = float(floor_lift_s)
@@ -2919,7 +2932,8 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
         tilt = (0.0, 0.0)
     skills = [Skill(kind=REST, ball_id=0, site=site,
                     t_abs_s=t0_rel + period, window_s=period,
-                    holds_ball=bool(holds_ball), rest_tilt=tilt)]
+                    holds_ball=bool(holds_ball), rest_tilt=tilt,
+                    rest_frame_at_site=bool(frame_at_site))]
     skills = _assign_leads(skills)
     t0 = float(t0_abs_s)
     skills = [_shifted(s, t0) for s in skills]

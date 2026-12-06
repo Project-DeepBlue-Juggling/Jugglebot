@@ -1414,7 +1414,8 @@ def _chain_seed(seg) -> uc.CycleState:
     return uc.CycleState.at_rest(
         np.asarray(seg.plan.pose[-1], dtype=float),
         float(seg.plan.hand_rev[-1]),
-        levelling_correction=getattr(seg.meta, 'levelling_correction', None))
+        levelling_correction=getattr(seg.meta, 'levelling_correction', None),
+        levelling_source=getattr(seg.meta, 'levelling_source', None))
 
 
 def walk_held_tilt_chain(pat: HumanCatchPattern, schedule, limits, geom, cfg,

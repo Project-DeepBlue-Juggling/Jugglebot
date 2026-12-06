@@ -694,6 +694,8 @@ class InstallSegment:
             self.receive_tilt_rad = [0.0, 0.0]
             self.rest_tilt_set = False
             self.rest_tilt_rad = [0.0, 0.0]
+            # I-LEVEL-4 (2026-12-06): REST only, level at the rest Site.
+            self.rest_frame_at_site = False
             # KIND_BUMP (I-CATCH-5, 2026-10-16).
             self.bump_delta_xy_mm = [0.0, 0.0]
             self.t_dispatch_s = 0.0

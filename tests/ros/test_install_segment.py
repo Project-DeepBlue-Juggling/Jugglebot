@@ -1676,9 +1676,15 @@ _REST_WIRE_MAP = {
     'rest_site_mm': ('rest_site_mm',),
     't_rest_s': ('t_event_s',),
     'tilt': ('rest_tilt_set', 'rest_tilt_rad'),
+    'frame_at_site': ('rest_frame_at_site',),
 }
 
 _REST_WIRE_EXCLUDED = {
+    'site_frame': (
+        'NOT a wire field by design (I-LEVEL-4, 2026-12-06): the frame is '
+        'BUILT by trajectory_node._rest_site_frame from the flag above and '
+        'the node\'s own offset and tilt map; a caller never sends one.'
+    ),
     'holds_ball': (
         'NOT currently wire-plumbed -- InstallSegment.srv has no holds_ball '
         "field, so trajectory_node's rebuild always defaults RestTerminal."
