@@ -18,6 +18,9 @@ links:
 - logbook/2026-12-06-sitting-debrief-2.md
 - logbook/2026-12-06-hop-learns-its-offset.md
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-07'
+night_skip_note: Hop learning built on the held branch offline/fixes-2026-12-06-int (70 mm Hop authority); waits on its robot Sitting.
 ---
 
 The hop (the first Throw of Ball 1 of every Attempt) lands on a fixed offset, scatter small, and writes no Memory row, so the Learner can never correct it. It is the dominant early killer of fed Columns.

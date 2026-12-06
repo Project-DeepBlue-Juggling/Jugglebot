@@ -18,6 +18,9 @@ links:
 - logbook/2026-12-06-sitting-debrief-2.md
 - logbook/2026-12-06-fault-wording.md
 filed_by: claude
+night_skip: owner-session
+night_skip_on: '2026-12-07'
+night_skip_note: Wording fix built on the day Session's held branch offline/fixes-2026-12-06-int; it merges with that branch, no flight needed.
 ---
 
 Two end messages say the wrong thing. Both were found at the Sitting of 2026-12-06 and the owner approved the wording fixes. No threshold changes.

@@ -17,6 +17,9 @@ blocked_by: []
 links:
 - logbook/2026-12-06-sitting-debrief-2.md
 filed_by: claude
+night_skip: owner-session
+night_skip_on: '2026-12-07'
+night_skip_note: Design-bearing stop and forwarder hold on FW 56; the Item routes it to plans/active/stream-delivery-contract.md, a day Session's.
 ---
 
 After the emitter backstop freezes, the hold it installs cannot resume cleanly on the scheduled wire, so on FW 56 any freeze ends the Attempt in a firmware refusal. Design-bearing, so it goes to the plan.

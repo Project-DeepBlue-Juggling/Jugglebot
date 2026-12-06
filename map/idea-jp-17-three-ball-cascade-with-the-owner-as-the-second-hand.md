@@ -27,8 +27,8 @@ links:
 - logbook/2026-12-06-sitting-debrief-2.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 night_skip: sitting
-night_skip_on: '2026-12-06'
-night_skip_note: On the 2026-12-06-robot Sitting sheet (the later re-aim and spin trials).
+night_skip_on: '2026-12-07'
+night_skip_note: 2026-12-06 human Catch failure was BUG-176's TILT_PIN refusals, fixed on the held branch offline/fixes-2026-12-06-int; flies with BUG-176.
 ---
 
 Owner 2026-10-30: a plain three-ball cascade, every throw at an equal Apex and timing, the Platform held tilted toward the owner the whole Attempt, catch and throw sites free.

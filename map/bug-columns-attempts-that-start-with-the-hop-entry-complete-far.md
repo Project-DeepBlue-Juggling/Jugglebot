@@ -20,8 +20,8 @@ links:
 - logbook/2026-12-06-sitting-debrief-2.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-06'
-night_skip_note: On the 2026-12-06-robot Sitting sheet; Empty against Holding starts after a failure is measured only in flight.
+night_skip_on: '2026-12-07'
+night_skip_note: 2026-12-06 data does not support the Holding-start direction (the Hop offset, BUG-186, dominates); the alternation is not flown yet.
 ---
 
 Sitting of 2026-12-02, 50 two-ball Columns Attempts at Sep. 125, Apex 0.95, Dwell 0.27: Attempts with an Empty start completed 16 of 31; Attempts with a Holding start (Ball 1 already held, thrown cross-Site as Ball Butler feeds Ball 2; the launch log says `hop entry`) completed 3 of 19.

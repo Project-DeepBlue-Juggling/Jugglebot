@@ -16,6 +16,9 @@ area: learner
 blocked_by: []
 links: []
 filed_by: claude
+night_skip: waiting-trigger
+night_skip_on: '2026-12-07'
+night_skip_note: The Hop's release kind and 70 mm cap exist only on offline/fixes-2026-12-06-int; builds after it merges (the probe also reads v1 Memory only).
 ---
 
 The offline Learner replay probe `tools/probes/learner_replay_production.py` pools all release kinds in its headline numbers and uses the 30 mm lateral cap, not the Hop's 70 mm authority (held branch offline/fixes-2026-12-06-int).
