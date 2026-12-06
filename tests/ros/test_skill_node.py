@@ -3224,7 +3224,8 @@ def test_reload_installs_the_bridge_rest_then_calls_bb_reload_and_throw(tmp_path
     assert prelevel_client.calls == [] or len(prelevel_client.calls) == 1
 
 
-def test_reload_with_a_ball_already_in_hand_skips_bb_reload(tmp_path):
+def test_reload_with_a_ball_already_in_hand_skips_bb_reload(tmp_path,
+                                                            monkeypatch):
     """Owner, 2026-09-28 21:41 sitting: Ball Butler's RELOAD_CMD runs its ~1 s
     ball check, which a ball already in hand does not need. A FRESH heartbeat
     reporting IDLE + ball in hand + connected at goal time means `bb/reload`
@@ -3238,6 +3239,12 @@ def test_reload_with_a_ball_already_in_hand_skips_bb_reload(tmp_path):
     _prelevel_ready(node)
     reload_client, throw_client = _reload_ready(node)
     _bb_ready(node, after_check=False)          # BB idle, ball in hand, fresh
+    # Freshness is a wall-clock window (0.5 s, perf_counter) and the goal start
+    # plans the bridge REST before it reads the heartbeat: on a loaded box that
+    # takes longer than the window and the heartbeat reads stale (2026-12-06:
+    # age 116 s at load 25). This test is about the ball-in-hand branch, not the
+    # window, so widen it here.
+    monkeypatch.setattr(sn, "_BB_HEARTBEAT_FRESH_S", 1.0e9)
     with patch.object(sn, '_REPO_ROOT', str(tmp_path)):
         resp = node._start_pattern(_self_toss_goal())
     assert resp.success is True, resp.message
