@@ -3,8 +3,11 @@
 ``tests/tracking/test_human_throw_event.py``)."""
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import pytest
 
 from jugglebot import skill_node as sn
 from jugglebot.motion.skills import executor as ex
@@ -276,6 +279,117 @@ def test_a_tilt_pin_refusal_reseats_in_place_once():
     assert '1 refused by the planner (nothing moved)' in result.per_throw[-1]
     # the ledger row's (pattern, Throws, Catches): N - refused accepted
     assert offer.call_args.args[:3] == ('human_catch', 2, 0)
+
+
+def test_a_tilt_pin_refused_throw_is_recorded_and_the_reseat_keeps_its_law(
+        tmp_path, monkeypatch):
+    """The TILT_PIN refusal accounting (2026-12-06) meets the learned Catch
+    (I-LEARN-3): a Throw the planner refuses still counts as refused, still
+    becomes rows (outcome ``REFUSED_TILT_PIN``, the aim it was refused at),
+    the refit its truth triggers goes to the NEXT Throw only, and the
+    in-place re-seat REST leaves the refused Throw's frozen law and its
+    correction alone."""
+    from tests.ros.test_skill_node import _response
+    from tests.ros.test_skill_node_human_catch import (
+        _learn_rows, _rev, _runtime_rows, _sync_learning, _truth)
+    node, client, clock, _cup = _tilted_hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    _learn_rows(tmp_path / 'temp' / 'learn' / node._params['plant_id']
+                / 'human_catch_v1.csv')
+    node._params['human_catch_learned_landing'] = True
+    node._params['human_catch_learn_heading_bw_deg'] = 0.0
+    _sync_learning(node)
+    log = _lines(node)
+    _start(node, clock, n=2)
+    pol = _ctx(node).policy
+    law_a = pol.landing_law
+    assert law_a is not None and law_a.active
+    good = client._response
+    client._response = _response(accepted=False, code='TILT_PIN',
+                                 message='seed attitude off the hold')
+    _rev(node, clock, lead=0.60, seq=0)
+    t_land = clock.t + 0.60
+    assert _phase(node) == hcp.CATCHING            # claimed on the event
+    aim = tuple(_ctx(node).plan_due.evt.landing_mm[:2])
+    corr = pol.corrections[(7, 0)]
+    _tick(node, clock, clock.t + 0.005)
+    _tick(node, clock, clock.t + 0.025)            # the refused CATCH retires
+    client._response = good
+    assert _phase(node) == hcp.WAITING
+    assert node._goal_human_refused == 1
+    assert _ctx(node).reseat_after_s is not None
+    # the truth lands before the re-seat is due: rows, then a refit
+    _tick_until(node, clock, t_land + 0.1)
+    assert _phase(node) == hcp.WAITING and node._executor is None
+    _truth(node, clock, x=-40.0, y=10.0, seq=0)
+    rows = _runtime_rows(node).rows
+    assert len(rows) == 1 + 15                      # its revision + the seed
+    mine = [r for r in rows if (r.track_id, r.flight_seq) == (7, 0)]
+    assert [r.outcome for r in mine] == ['REFUSED_TILT_PIN']
+    assert mine[0].source == 'live'
+    law_b = pol.landing_law
+    assert law_b is not law_a                       # refitted for the next
+    assert pol.law_for((7, 0)) is law_a             # the refused one: frozen
+    # the re-seat REST: nothing about the refused Throw's law moves
+    _tick(node, clock, t_land + sn._HC_RESEAT_AFTER_LAND_S + 0.01)
+    assert _phase(node) == hcp.RETURNING and _ctx(node).reseat is False
+    _rest_to_rest(node, clock)
+    assert _phase(node) == hcp.WAITING
+    assert pol.law_for((7, 0)) is law_a
+    assert pol.corrections[(7, 0)] == corr
+    assert node._goal_human_refused == 1
+    # its TRUTH line scores the aim the planner refused (corrected, held)
+    [line] = [t for t in _texts(log)
+              if t.startswith('HUMAN-CATCH-TRUTH id 7 seq 0 ')]
+    assert ' aim=(%.0f,%.0f) ' % aim in line
+    # the next Throw claims with the refitted law
+    _rev(node, clock, lead=0.60, seq=1)
+    _tick(node, clock, clock.t + 0.005)
+    assert _phase(node) == hcp.CATCHING
+    assert pol.law_for((7, 1)) is law_b
+
+
+def test_a_settle_site_refused_throw_is_counted_and_recorded(
+        tmp_path, monkeypatch):
+    """A level goal's ``SETTLE_SITE`` refusal of the corrected aim: counted
+    refused once, no re-seat, and its rows carry ``REFUSED_SETTLE_SITE``; the
+    install the planner judged was the Fit moved by the correction ONCE."""
+    from tests.ros.test_skill_node import _response
+    from tests.ros.test_skill_node_human_catch import (
+        _learn_rows, _rev, _runtime_rows, _sync_learning, _truth)
+    node, client, clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    _learn_rows(tmp_path / 'temp' / 'learn' / node._params['plant_id']
+                / 'human_catch_v1.csv')
+    node._params['human_catch_learned_landing'] = True
+    node._params['human_catch_learn_heading_bw_deg'] = 0.0
+    _sync_learning(node)
+    _start(node, clock, n=2)
+    pol = _ctx(node).policy
+    client._response = _response(accepted=False, code='SETTLE_SITE',
+                                 message='outside the box')
+    built = []
+    real_build = node._build_hc_executor
+
+    def spy(sched, policy):
+        built.append(sched)
+        return real_build(sched, policy)
+    node._build_hc_executor = spy
+    _rev(node, clock, lead=0.60, seq=0)
+    dx, dy, _s = pol.corrections[(7, 0)]
+    assert math.hypot(dx, dy) > 1.0
+    _tick(node, clock, clock.t + 0.005)
+    [sched] = built
+    assert tuple(sched.skills[0].site.cup_mm[:2]) == pytest.approx(
+        (-20.0 + dx, 30.0 + dy), abs=1e-9)
+    _tick(node, clock, clock.t + 0.025)
+    assert _phase(node) == hcp.WAITING
+    assert node._goal_human_refused == 1
+    assert _ctx(node).reseat_after_s is None       # level: never re-seats
+    _truth(node, clock, x=-40.0, y=10.0, seq=0)
+    mine = [r for r in _runtime_rows(node).rows
+            if (r.track_id, r.flight_seq) == (7, 0)]
+    assert [r.outcome for r in mine] == ['REFUSED_SETTLE_SITE']
 
 
 def test_no_reseat_while_a_catch_is_committed():
