@@ -11,9 +11,9 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
 | BUG-111 Hand SPINOUT at the Throw peak after a setpoint 12.6 ms late (2026-11-18) | 150 | level, armed, bb-fed | `sitting/emit-lead-1` | - |
-| BUG-176 REFUSED_TILT_PIN refuses most human Throws at a held Tilt: the seed attitude is 0.06 to 0.09 deg off the receive attitude against a 0.057 deg tolerance | 15 | level, armed | `offline/fixes-2026-12-06-int` | - |
-| BUG-184 Emitter step backstop compares frames 2 Knots apart against a one-Knot bound after a skipped tick, freezing the Hand mid-Throw | 25 | level, armed, bb-fed | `offline/fixes-2026-12-06-int` | - |
-| BUG-186 The hop (first Throw of Ball 1) lands about 44 mm and 47 mm off every Attempt and writes no Memory row, so it never learns | 25 | level, armed, bb-fed | `offline/fixes-2026-12-06-int` | - |
+| BUG-176 REFUSED_TILT_PIN refuses most human Throws at a held Tilt: the seed attitude is 0.06 to 0.09 deg off the receive attitude against a 0.057 deg tolerance | 15 | level, armed | `offline/fixes-2026-12-06-int` | 2026-12-07-robot |
+| BUG-184 Emitter step backstop compares frames 2 Knots apart against a one-Knot bound after a skipped tick, freezing the Hand mid-Throw | 25 | level, armed, bb-fed | `offline/fixes-2026-12-06-int` | 2026-12-07-robot |
+| BUG-186 The hop (first Throw of Ball 1) lands about 44 mm and 47 mm off every Attempt and writes no Memory row, so it never learns | 25 | level, armed, bb-fed | `offline/fixes-2026-12-06-int` | 2026-12-07-robot |
 | BUG-58 Firmware scheduler STOPs a streamed lane while frames arrive on time and the host stream is clean: LANE_REFUSED ends, cause unseen | 40 | armed | - | - |
 | BUG-89 teensy_bridge_node forwards only the newest waiting knot; harmless at emit lead 0, but the cover has 7-14 ms of margin against a stall | 40 | level, armed, bb-fed | - | - |
 | FEAT-31 Solver worker on SCHED_FIFO: take the CATCH solve out of the fair-share queue (wall ~= CPU at any box load) | 30 | level, armed, bb-fed | `night-shift/2026-11-29-FEAT-31` | - |
@@ -23,18 +23,18 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | BUG-144 Juggle action feedback and status topics are in the bag record list but have never been recorded | 5 | level, armed, bridge-cycled | `night-shift/2026-11-26-BUG-144` | - |
 | BUG-146 Aimed Throw from a level rest is refused HAND_LIMIT_C2 past about 6.3 deg of release tilt | 15 | level, armed, bb-fed | `night-shift/2026-11-28-BUG-146` | - |
 | BUG-173 A Hand SPINOUT_DETECTED leaves the Hand homed, so nothing forces a re-home after it strikes the top stop | 5 | level, armed | `night-shift/2026-12-04-BUG-173` | - |
-| BUG-178 Columns Attempts with a Holding start complete far less often than those with an Empty start | 5 | level, armed, bb-fed | - | - |
+| BUG-178 Columns Attempts with a Holding start complete far less often than those with an Empty start | 5 | level, armed, bb-fed | - | 2026-12-07-robot |
 | BUG-179 The Robot frame moved 146 mm and 10.6 deg through two Columns launches: the base may be creeping on the floor | 2 | level, armed, bb-fed | - | 2026-12-04-robot |
-| BUG-187 Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand | 2 | level | `offline/fixes-2026-12-06-int` | - |
-| BUG-188 Human lob aim is a mean 22 mm lower in y than the latest Fit landing | 25 | level, armed | `offline/fixes-2026-12-06-int` | - |
+| BUG-187 Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand | 2 | level | `offline/fixes-2026-12-06-int` | 2026-12-07-robot |
+| BUG-188 Human lob aim is a mean 22 mm lower in y than the latest Fit landing | 25 | level, armed | `offline/fixes-2026-12-06-int` | 2026-12-07-robot |
 | BUG-75 Catch re-aim refused INFEASIBLE on 8.4 % of Throws at the P2 Sitting, 15 of 69 on the turned pair | 20 | level, armed, bb-fed | - | - |
 | BUG-95 A long REST can be refused SPLICE_TOO_LATE: the fresh decision and the Knot choice use different leads | 35 | level, bb-fed | - | - |
 | FEAT-49 Arm a power capture with the fault trigger on the robot Hand to catch a BUG-57 fault | 60 | armed | - | - |
 | FEAT-50 Live warning when a marker dwells under the Hand | 10 | armed | - | - |
-| FEAT-74 A Cup solver in the tilted frame, so a human Throw can be Caught with the Platform tilted toward the thrower | 30 | level, armed | - | - |
-| IDEA-16 JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them | 40 | level, armed | - | - |
+| FEAT-74 A Cup solver in the tilted frame, so a human Throw can be Caught with the Platform tilted toward the thrower | 30 | level, armed | - | 2026-12-07-robot |
+| IDEA-16 JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them | 40 | level, armed | - | 2026-12-07-robot |
 | IDEA-27 Measure the Platform ring at Dwell 0.40 with the IMU | 15 | level, armed, bb-fed | - | 2026-12-04-robot |
-| IDEA-32 Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate | 10 | level, armed | - | - |
+| IDEA-32 Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate | 10 | level, armed | - | 2026-12-07-robot |
 
 ## Bench leg  (1 Item, 30 min)
 
