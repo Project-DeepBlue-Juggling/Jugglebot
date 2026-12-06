@@ -66,8 +66,8 @@ def _tilt_policy(node, tilt_deg):
     node._params['human_catch_tilt_deg'] = float(tilt_deg)
     real = node._hc_policy
 
-    def policy(n):
-        pol = real(n)
+    def policy(n, learn=None):      # `_hc_policy(n, learn)` since I-LEARN-3
+        pol = real(n, learn)
         pol.tilt_deg, pol.tilt_az_deg = float(tilt_deg), 36.0
         return pol
     node._hc_policy = policy
