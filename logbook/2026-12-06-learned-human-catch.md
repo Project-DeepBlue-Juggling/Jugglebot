@@ -1,9 +1,9 @@
 ---
-title: "A learned Landing correction for human Throws (Unit 1): the error-against-lead law, its rows file, the true crossing and the hook, off by default"
+title: "A learned Landing correction for human Throws: the error-against-lead law, its rows file, the true crossing and the hook (Unit 1), then live truth, rows recorded during a Sitting and the law refitted between Throws (Unit 2), correction off by default"
 type: feature
 date: 2026-12-06
 status: complete
-phase: "learned human Catch, Unit 1"
+phase: "learned human Catch, Units 1 and 2"
 related_issues: []
 files_changed:
   - ros_ws/src/jugglebot/jugglebot/motion/skills/INVARIANTS.md
@@ -18,11 +18,25 @@ files_changed:
   - tests/motion/test_skills_human_catch_policy.py
   - tests/tracking/test_crossing_truth.py
   - tests/ros/test_skill_node_human_catch.py
+  - ros_ws/src/jugglebot_interfaces/msg/HumanThrowTruth.msg
+  - ros_ws/src/jugglebot_interfaces/CMakeLists.txt
+  - ros_ws/src/jugglebot/jugglebot/ball_tracker_node.py
+  - ros_ws/src/jugglebot/jugglebot/tracking/ball.py
+  - ros_ws/src/jugglebot/jugglebot/tracking/matcher.py
+  - ros_ws/src/jugglebot/jugglebot/runtime_paths.py
+  - ros_ws/src/jugglebot/launch/jugglebot_launch.py
+  - tools/runtime_records.py
+  - .gitignore
+  - .claude/commands/sitting-debrief.md
+  - tests/ros/conftest.py
+  - tests/ros/test_ball_tracker_human_event.py
+  - tests/ros/test_runtime_writes_untracked.py
+  - tests/sim/test_runtime_records.py
   - logbook/2026-12-06-learned-human-catch.md
   - logbook/INDEX.md
 ---
 
-# A learned Landing correction for human Throws (Unit 1)
+# A learned Landing correction for human Throws (Units 1 and 2)
 
 ## Context
 
@@ -112,7 +126,7 @@ frame; the cause of the time-varying acceleration (spin, drag or Mocap).
 world-fixed and a heading-relative effect cannot yet be told apart; the heading scale holds the
 correction near zero there); the 2026-12-06 Cup placement (not measured: one `/robot_state` +
 `/hand_telemetry` pass of that bag is the first step of the Sitting check); live truth and row
-appending (Unit 2); the seed tool's bag front end (not built).
+appending (Unit 2, below); the seed tool's bag front end (not built).
 
 ## Control-system check
 
@@ -132,6 +146,88 @@ any Fit would be). The Feasibility gate, the Sitting limits and the Teensy guard
 as before. No row content can give a NaN or an unbounded aim: rows must be finite to load, the fit
 refuses a non-finite solution, any non-finite input gives zero, and the cap is the last operation (60
 mm by default); the edge aim and the install gate then judge the capped point as they judge any Fit.
+
+## What was built (Unit 2): the correction learns during a Sitting
+
+- **Live truth, one interfaces change.** The truth needs the raw matched markers down to 45 mm above
+  the Catch plane; the Tracker's Fit keeps samples only above its freeze floor (250 mm above the
+  plane) and `/balls` carries the Kalman state, so no consumer of today's topics can compute it. The
+  Tracker therefore computes it: `tracking/ball.py` gains `last_marker_mm` (set beside `last_seen` at
+  both match sites in `matcher.py`), `crossing_truth.TruthCollector` opens one `CrossingTruth` per key
+  at its first published `/human_throws` event, feeds it each frame's raw marker and finishes it once
+  (cut, track gone, next flight, or 0.3 s with no sample), and `ball_tracker_node._step_human_truth`
+  publishes it on the new topic `/human_throw_truth` as the new message `HumanThrowTruth` (crossing
+  xy world, plane z, crossing time, extrapolation, window and sample counts, reason). A failure there
+  is logged once and stops only the truth (`/balls` and `/human_throws` go on). The topic is in the
+  bag list; the test mock is in `tests/ros/conftest.py`. **Both `jugglebot_interfaces` and
+  `jugglebot` must be rebuilt** (`colcon build --packages-select jugglebot_interfaces jugglebot`).
+- **Rows during a Sitting.** `human_catch_learner.ThrowRecorder` keeps each key's revisions as
+  published (schedule frame, uncorrected) from `_on_human_throw`; `skill_node._on_human_truth` turns
+  them into rows against the truth (moved into the schedule frame by the same `_world_to_schedule` as
+  the Landing), with the aim the Catch held (`ctx.latest` while catching, else the `ThrowEnd` noted at
+  retire) and an outcome word (`CATCHING`, the lob line's outcome, or `UNCLAIMED`). Rows for every
+  human Throw this Attempt saw, caught, missed, refused or never claimed; a truth gated `EXTRAP`
+  still gives rows (the law's gate drops them, as for the seed); `SAMPLES`, `NO_CROSSING` and
+  `NO_SAMPLES` give none.
+- **The file.** `runtime_paths.live_human_catch_path`: the runtime copy
+  `temp/runtime/learn/<plant_id>/human_catch_v1.csv`, seeded from the tracked
+  `temp/learn/<plant_id>/human_catch_v1.csv` with a `.seed` that counts rows, as the Memory.
+  `tools/runtime_records.py` lists it (`human_catch <plant_id>`, for `jugglebot` always) and merges it
+  by the Memory's append-only rule; `.gitignore` re-includes `temp/learn/jugglebot/human_catch_v1.csv`
+  so the debrief can commit it; the debrief command names it. Unit 1's goal-start load now reads the
+  runtime copy (seeded), not the tracked file.
+- **Write and refit off the tick.** `_hc_learn_submit` hands the append and the refit to one worker
+  thread (`hc_learn`). A write failure is one WARN (`HUMAN-CATCH-ROWS-NOT-WRITTEN`) and the law stays
+  as it was. Learning on, the worker refits on every row and calls `HumanCatchPolicy.set_landing_law`.
+- **Frozen per Throw.** `HumanCatchPolicy.law_for(key)` snapshots the law at a Throw's first correction
+  (its claim) and every later revision of that Throw uses it; a refit only reaches Throws claimed
+  after it.
+- **Parameters.** `human_catch_learn_record` (default true): record rows whatever
+  `human_catch_learned_landing` says. Both false: nothing is read or written. Record only: the goal
+  never refuses on a bad rows file (one WARN, the Attempt runs unrecorded); learning on it still
+  refuses. Learning on, record off: Unit 1's frozen law.
+- **Operator lines.** Goal start: `HUMAN-CATCH-LAW rows=.. throws=.. ... correction=active|inactive (n of
+  min 3 Throws) record=on` or `HUMAN-CATCH-LAW record-only rows=.. correction=off ... record=on`. Per
+  claimed Throw while a law is in force: `HUMAN-CATCH-LEARNED ... corrected by (dx, dy) mm = along ..
+  across .. mm of its heading, heading evidence .., law from N Throws (M rows), min 3`, or `... not
+  corrected: correction inactive; ...`. After each Throw: `HUMAN-CATCH-TRUTH id .. seq ..
+  crossing=(x,y) extrap_ms=.. aim=(x,y) err_aim=(dx,dy) |e|=.. corr=(dx,dy) w=.. rows=+n/N
+  law_throws=.. active=yes|no learning|record-only`, or `... none reason=SAMPLES (no rows)`.
+- **The ridge, documented not changed.** `LawConfig`, the `_HC_LEARN_NAMES` comment and I-LEARN-3 now
+  say what ridge 2 means: about 7 learned Throws of weight on `c2` and 25 on `c3` on the 2026-12 rows
+  (re-measured: 0.286 and 0.079 per Throw, 60 Throws, 942 rows after the gates).
+
+**Discussion (Unit 2).** *Where the truth is made:* skill_node has the revisions but not the raw
+samples, and the Tracker has the samples but not the schedule frame, the aim or the file. Computing
+the truth in the Tracker and the rows in skill_node keeps each fact where it already lives, at the
+cost of one message type (a rebuild of both packages); re-deriving raw samples in skill_node from
+`/mocap_data` would have duplicated the Tracker's association, and the Kalman positions on `/balls`
+would have biased the truth with the filter's lag. *Why a worker thread:* every skill_node
+subscription shares one mutually exclusive callback group, so an `fsync`-class stall in a callback
+would delay `/balls` and `/human_throws` for the next Throw; on the tick it would delay the plan. *Why
+freeze per Throw, not swap only between Throws:* a truth can arrive while the next Throw is already
+claimed; the snapshot makes "never under a committed Catch" hold whatever the order, and the swap
+itself needs no phase check. *Why record by default:* recording reads a topic and appends a file on
+its own thread and never reaches an aim (the record-only test pins the Catch at the Fit, bit for bit,
+and no extra install), so the first flight collects live rows and the A/B is one parameter.
+*Accepted:* the live `span_s` is the surviving-sample span after the Fit's residual gate, while the
+seed rows used the window span (Unit 1's note), so live and seed rows differ slightly in `span`; check
+on the first Sitting's rows. A goal that starts while the previous Attempt's last write is still
+queued loads the file without those rows until the next goal (one worker serialises the writes).
+
+## Control-system check (Unit 2)
+
+Nothing on the 40 Hz emit path or the planning path waits on the rows file: the emitter is its own
+worker process and never sees this code; the tick never calls the truth path; the truth callback does
+O(revisions) arithmetic under `_reload_lock` (no I/O) and submits; the append, the `ensure_seeded`
+stat calls and the refit run on the `hc_learn` thread, which takes `_reload_lock` only for the
+pointer swap. The refit is Python and numpy on at most a few thousand rows (a few ms), so the tick can
+see at most the interpreter's switch interval (5 ms) of GIL wait while it runs, once per Throw, after
+the truth. A refit never changes a committed Catch's aim or its re-aims (`law_for`), so there is no
+step in a plan in flight from learning; the next Throw's first plan uses the new law through the same
+path, cap and gates as Unit 1. Recording only changes nothing that moves. In the Tracker the collector
+adds one O(1) append per served ball per frame and one 3-axis least squares per flight at its end,
+inside a guard that cannot raise into the Mocap callback.
 
 ## Verification
 

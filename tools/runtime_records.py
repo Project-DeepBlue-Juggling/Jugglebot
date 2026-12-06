@@ -13,7 +13,11 @@ and then commits ``docs/records.md`` and ``temp/learn/jugglebot/memory_v2.csv``.
 Files covered: ``temp/runtime/records.md`` -> ``docs/records.md``, and every
 ``temp/runtime/learn/<plant_id>/memory_v2.csv`` ->
 ``temp/learn/<plant_id>/memory_v2.csv`` (a plant other than ``jugglebot`` has
-a gitignored, local tracked-side file; the rule is the same).
+a gitignored, local tracked-side file; the rule is the same), and the learned
+human Catch's rows (I-LEARN-3) ``temp/runtime/learn/<plant_id>/human_catch_v1.csv``
+-> ``temp/learn/<plant_id>/human_catch_v1.csv``, which is append-only with a
+header like the Memory and merges by the Memory's rule below (listed for
+``jugglebot`` always, for another plant only when its runtime copy exists).
 
 **The rules, per file** (T = tracked bytes, R = runtime bytes, S = the seed):
 
@@ -97,7 +101,7 @@ DEFAULT_PLANT = 'jugglebot'
 
 
 class Entry(NamedTuple):
-    label: str           # 'records' or 'memory <plant_id>'
+    label: str           # 'records', 'memory <plant_id>' or 'human_catch <plant_id>'
     runtime: str
     tracked: str
     memory: bool
@@ -157,6 +161,13 @@ def entries(root: str) -> List[Entry]:
             out.append(Entry('memory %s' % plant_id,
                              os.path.join(learn, plant_id), '', True))
             sys.stderr.write('runtime_records: %s\n' % exc)
+            continue
+        hc = rtp.runtime_human_catch_path(root, plant_id)
+        if (plant_id == DEFAULT_PLANT or os.path.exists(hc)
+                or os.path.exists(journal_path(hc))):
+            out.append(Entry('human_catch %s' % plant_id, hc,
+                             rtp.tracked_human_catch_path(root, plant_id),
+                             True))
     return out
 
 
@@ -418,7 +429,8 @@ def cmd_status(root: str, out=None) -> int:
     out = out or sys.stdout
     quiet_absent = 0
     for entry in entries(root):
-        if (entry.memory and entry.label != 'memory jugglebot'
+        if (entry.memory and entry.label not in ('memory jugglebot',
+                                                 'human_catch jugglebot')
                 and not os.path.exists(entry.runtime)
                 and not os.path.exists(journal_path(entry.runtime))):
             quiet_absent += 1

@@ -900,7 +900,10 @@ def test_learned_landing_off_or_empty_is_the_fit_bit_for_bit():
         p = _waiting(landing_law=law)
         e = _learned_lob(-20.0, 30.0, 0.6)
         d = p.on_event(e, now_s=0.0)
-        assert d.kind == hc.PLAN and d.evt is e and d.log is None
+        assert d.kind == hc.PLAN and d.evt is e
+        # no law: no line; an empty law: the one per-Throw line says so
+        assert (d.log is None if law is None else
+                'not corrected: correction inactive' in d.log)
         r = _learned_lob(-25.0, 31.0, 0.6, rev=1)
         assert p.reaim_target(r, 0.1)[0] is r
     assert hc.HumanCatchPolicy().landing_law is None
@@ -962,3 +965,48 @@ def test_learned_landing_runs_before_the_drag_k_and_the_edge_aim():
     np.testing.assert_allclose(
         d4.evt.landing_mm, (-30.0 + k * 700.0 * 0.6, 30.0 + k * 500.0 * 0.6,
                             830.0))
+
+
+def test_a_refit_mid_flight_keeps_the_claimed_throws_law():
+    """Unit 2: a law swapped in while a Throw is claimed (another Throw's
+    truth refitted it) does not move that Throw's aim or re-aims; the next
+    Throw takes the new law."""
+    a, b = _FakeLaw(-12.0, 25.0), _FakeLaw(+40.0, -40.0)
+    p = _waiting(landing_law=a)
+    d = p.on_event(_learned_lob(-20.0, 30.0, 0.6, tid=1), now_s=0.0)
+    assert d.evt.landing_mm[:2] == (-32.0, 55.0)
+    p.set_landing_law(b)
+    assert p.landing_law is b and p.law_for((1, 0)) is a
+    r = _learned_lob(-21.0, 30.0, 0.6, tid=1, rev=1, t_last=0.05)
+    assert p.reaim_target(r, 0.1)[0].landing_mm[:2] == (-33.0, 55.0)
+    assert p.law_for((2, 0)) is b
+
+
+def test_the_learned_line_names_the_correction_along_and_across_and_the_law():
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    rows = []
+    for k in range(5):
+        for i, lg in enumerate((0.3, 0.5, 0.7)):
+            rows.append(hcl.HumanCatchRow(
+                t_abs_s=10.0 * k, track_id=k, flight_seq=0, revision=i,
+                lg_s=lg, span_s=0.3, head_x=1.0, head_y=0.0,
+                err_along_mm=-20.0, err_across_mm=-30.0,
+                truth_extrap_ms=8.0))
+    law = hcl.HumanCatchLaw.fit(rows, hcl.LawConfig(heading_bw_deg=0.0))
+    vel = (700.0, 0.0, -4580.0)
+    e = hc.HumanThrowEvt(track_id=1, flight_seq=0, revision=0,
+                         landing_mm=(-20.0, 30.0, 830.0),
+                         landing_vel_mm_s=vel, landing_time_s=0.6,
+                         span_s=0.3, t_last_s=0.0)
+    d = _waiting(landing_law=law).on_event(e, now_s=0.0)
+    dx, dy, _s = law.correction(0.6, 0.3, vel[:2])
+    assert d.log == (
+        'HUMAN-CATCH-LEARNED id 1 seq 0 rev 0: Fit Landing (-20, 30) mm '
+        'corrected by (%+.1f, %+.1f) mm = along %+.1f across %+.1f mm of its '
+        'heading, heading evidence 1.00; law from 5 Throws (15 rows), min 3'
+        % (dx, dy, dx, dy))
+    few = hcl.HumanCatchLaw.fit(rows[:6], hcl.LawConfig(heading_bw_deg=0.0))
+    d2 = _waiting(landing_law=few).on_event(e, now_s=0.0)
+    assert d2.evt.landing_mm == e.landing_mm
+    assert d2.log.endswith('not corrected: correction inactive; law from 2 '
+                           'Throws (6 rows), min 3')

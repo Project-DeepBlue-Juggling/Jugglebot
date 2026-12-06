@@ -35,6 +35,7 @@ status in one call, for a dress-rehearsal runsheet.
 from __future__ import annotations
 
 import collections
+import concurrent.futures
 import csv
 import dataclasses
 import functools
@@ -66,7 +67,7 @@ from jugglebot_interfaces.action import Juggle
 from jugglebot_interfaces.msg import (BallButlerHeartbeat, BallState,
                                       BallStateArray,
                                       HandTelemetryMessage, HumanThrowEvent,
-                                      RigidBodyPoses,
+                                      HumanThrowTruth, RigidBodyPoses,
                                       ThrowAnnouncement, TrajectoryStatus)
 from jugglebot_interfaces.srv import (BallButlerThrow, GoToPose,
                                       InstallSegment, SetString)
@@ -747,7 +748,11 @@ HC_RETURN_UNSCHEDULABLE = 'REJECTED_HUMAN_CATCH_UNSCHEDULABLE'
 #: each a ``human_catch_learn_<name>`` parameter defaulting to
 #: `human_catch_learner.LawConfig` (ONE source). Used only while
 #: ``human_catch_learned_landing`` is true (default false). Read at goal
-#: accept only.
+#: accept only. Rows are recorded (Unit 2) while ``human_catch_learn_record``
+#: is true (default true: passive, moves nothing).
+#: ``human_catch_learn_ridge`` (2) is the prior toward zero on both law
+#: coefficients: on the 2026-12 rows it weighs as much as about 7 learned
+#: Throws on c2 and 25 on c3, not "2 Throws" (`LawConfig`'s docstring).
 _HC_LEARN_NAMES = ('cap_mm', 'min_throws', 'ridge', 'heading_bw_deg',
                    'truth_max_extrap_ms', 'row_gate_mm')
 #: FEAT-74 P6: an accepted CATCH reply that does not confirm the Tilt / Banking
@@ -1433,6 +1438,15 @@ class SkillNode(Node):
                                float(_HC_DEFAULTS['home_xy_mm'][0]))
         # I-LEARN-3: the learned Landing correction, OFF until flown.
         self.declare_parameter('human_catch_learned_landing', False)
+        # I-LEARN-3 Unit 2: append each human Throw's rows (its Fit revisions
+        # against the Tracker's true crossing) to the runtime rows file. On by
+        # default: recording reads /human_throw_truth and writes a file off
+        # the tick, and changes no aim; with the correction off it is the
+        # record-only first flight (the A/B is then one parameter).
+        self.declare_parameter('human_catch_learn_record', True)
+        # One worker thread for the rows file and the refit (`_hc_learn_write`):
+        # neither ever runs on the tick or a subscription thread.
+        self._hc_learn_pool = None
         for _name in _HC_LEARN_NAMES:
             self.declare_parameter('human_catch_learn_' + _name,
                                    getattr(hcl.LawConfig(), _name))
@@ -1816,6 +1830,13 @@ class SkillNode(Node):
         # update into the policy under `_reload_lock`, never blocking.
         self.create_subscription(
             HumanThrowEvent, 'human_throws', self._on_human_throw, 10,
+            callback_group=self._sub_cbgroup)
+        # I-LEARN-3 Unit 2: the Tracker's true crossing of each human Throw,
+        # read ONLY by a live `human_catch` Attempt that records rows; the
+        # callback makes the rows under `_reload_lock` and hands the file
+        # write to the worker (`_hc_learn_submit`), never blocking.
+        self.create_subscription(
+            HumanThrowTruth, 'human_throw_truth', self._on_human_truth, 10,
             callback_group=self._sub_cbgroup)
         # R4 reload C1 (2026-09-28): Ball Butler's own state, cached (never
         # blocking, same reason every other subscription here is on its own
@@ -7032,9 +7053,11 @@ class SkillNode(Node):
                     % (ex.REJECTED_NOT_LEVELLED,))
         return None
 
-    def _hc_policy(self, n_throws: int) -> 'hcp.HumanCatchPolicy':
+    def _hc_policy(self, n_throws: int, learn=None) -> 'hcp.HumanCatchPolicy':
         """The Attempt's policy from the ``human_catch_*`` parameters (a bad
-        value raises ``ValueError`` from the policy: the goal is refused)."""
+        value raises ``ValueError`` from the policy: the goal is refused).
+        ``learn`` is `_hc_learn_open`'s state (its ``law`` goes in as the
+        policy's ``landing_law``); None = no learned correction."""
         kw = {name: self.get_parameter('human_catch_' + name).value
               for name in _HC_PARAM_NAMES}
         kw['resend_max'] = int(kw['resend_max'])
@@ -7042,32 +7065,164 @@ class SkillNode(Node):
         kw['max_reaims_per_throw'] = int(kw['max_reaims_per_throw'])
         home = (float(self.get_parameter('human_catch_home_x_mm').value),
                 float(self.get_parameter('human_catch_home_y_mm').value))
-        kw['landing_law'] = self._hc_landing_law()
+        kw['landing_law'] = None if learn is None else learn.law
         return hcp.HumanCatchPolicy(home_xy_mm=home, n_throws=int(n_throws),
                                     **kw)
 
-    def _hc_landing_law(self):
-        """I-LEARN-3: None while ``human_catch_learned_landing`` is false
-        (the default: the uncorrected Fit). Else the law fitted on the
-        plant's rows, ``temp/learn/<plant_id>/human_catch_v1.csv``, read only
-        (Unit 1 never writes it), and ONE ``HUMAN-CATCH-LAW`` INFO line. A
-        bad limit or an unreadable file raises ``ValueError``: the goal is
-        refused before anything moves."""
-        if not bool(self.get_parameter('human_catch_learned_landing').value):
+    def _hc_learn_open(self):
+        """I-LEARN-3 at goal accept: the Attempt's learning state, or None
+        when both ``human_catch_learned_landing`` and
+        ``human_catch_learn_record`` are false. Loads the RUNTIME rows file
+        ``temp/runtime/learn/<plant_id>/human_catch_v1.csv``, seeded from the
+        tracked ``temp/learn/<plant_id>/human_catch_v1.csv`` like the Memory
+        (`runtime_paths.live_human_catch_path`), fits the law when learning
+        is on, and logs ONE ``HUMAN-CATCH-LAW`` line (rows, and whether the
+        correction is active: at least ``min_throws`` learned Throws).
+        Learning on: a bad limit or an unreadable file raises ``ValueError``
+        (the goal is refused before anything moves). Record only: the same
+        failure is one WARN and the goal runs without recording (recording
+        is passive and must never stop a Sitting)."""
+        learning = bool(self.get_parameter(
+            'human_catch_learned_landing').value)
+        recording = bool(self.get_parameter('human_catch_learn_record').value)
+        if not (learning or recording):
             return None
-        cfg = hcl.LawConfig(**{
-            name: (int if name == 'min_throws' else float)(
-                self.get_parameter('human_catch_learn_' + name).value)
-            for name in _HC_LEARN_NAMES})
         try:
-            path = hcl.memory_path(
+            cfg = hcl.LawConfig(**{
+                name: (int if name == 'min_throws' else float)(
+                    self.get_parameter('human_catch_learn_' + name).value)
+                for name in _HC_LEARN_NAMES})
+            path, tracked, seeding = rtp.live_human_catch_path(
                 _REPO_ROOT, str(self.get_parameter('plant_id').value))
+            self._note_seeding(seeding)
             mem = hcl.HumanCatchMemory(path)
-        except (OSError, csv.Error) as exc:
-            raise ValueError('human_catch learned Landing file: %s' % (exc,))
-        law = hcl.HumanCatchLaw.fit(mem.rows, cfg)
-        self.get_logger().info(law.summary(path, mem.n_dropped))
-        return law
+        except (OSError, csv.Error, ValueError, TypeError) as exc:
+            if learning:
+                raise ValueError('human_catch learned Landing file: %s'
+                                 % (exc,))
+            self.get_logger().warning(
+                'HUMAN-CATCH-LAW record-only: not recording this Attempt '
+                '(%s); the aim is the Fit as always' % (exc,))
+            return None
+        law = hcl.HumanCatchLaw.fit(mem.rows, cfg) if learning else None
+        mode = 'learning' if learning else 'record-only'
+        if not recording:
+            mode = 'frozen'
+        if law is not None:
+            line = law.summary(path, mem.n_dropped) + (
+                ' correction=%s record=%s' % (
+                    'active' if law.active else
+                    'inactive (%d of min %d Throws)' % (
+                        law.n_throws, max(1, cfg.min_throws)),
+                    'on' if recording else 'off (the law stays as loaded)'))
+        else:
+            line = ('HUMAN-CATCH-LAW record-only rows=%d dropped=%d '
+                    'correction=off (human_catch_learned_landing false: the '
+                    'aim is the Fit) record=on file=%s'
+                    % (len(mem), mem.n_dropped, path))
+        self.get_logger().info(line)
+        return SimpleNamespace(
+            learning=learning, recording=recording, mode=mode, cfg=cfg,
+            path=path, tracked=tracked, memory=mem, law=law,
+            recorder=hcl.ThrowRecorder())
+
+    def _hc_learn_submit(self, fn, *args) -> None:
+        """Run ``fn(*args)`` on the one learning worker thread (created on
+        first use). Never on the tick: the rows file's write and the refit
+        must not delay a plan or an emit."""
+        if self._hc_learn_pool is None:
+            self._hc_learn_pool = concurrent.futures.ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix='hc_learn')
+        self._hc_learn_pool.submit(fn, *args)
+
+    def _on_human_truth(self, msg) -> None:
+        """`human_throw_truth` (I-LEARN-3 Unit 2): one human Throw's true
+        crossing. While a ``human_catch`` Attempt records, its revisions kept
+        by `_on_human_throw` become rows (schedule frame, the SAME transform
+        as the Landing) with the aim the Catch held, and the worker appends
+        them and refits (`_hc_learn_write`). A gated truth (no x, y) gives
+        one line and no rows. Nothing here touches an executor or an aim."""
+        with self._reload_lock:
+            ctx = self._reload_ctx
+            if ctx is None or getattr(ctx, 'kind', '') != 'human_catch':
+                return
+            learn = getattr(ctx, 'learn', None)
+        key = (int(msg.track_id), int(msg.flight_seq))
+        if learn is None or not learn.recording:
+            return
+        x, y = float(msg.crossing.x), float(msg.crossing.y)
+        reason = str(msg.reason)
+        usable = math.isfinite(x) and math.isfinite(y)
+        if usable:
+            pos, _v = self._world_to_schedule(
+                (x, y, float(msg.crossing.z)), (0.0, 0.0, 0.0))
+            truth_xy = (float(pos[0]), float(pos[1]))
+        with self._reload_lock:
+            if self._reload_ctx is not ctx or key not in learn.recorder:
+                return          # a flight this Attempt never saw
+            if not usable:
+                learn.recorder.forget(key)
+                line = hcl.format_truth_line(key, reason=reason,
+                                             mode=learn.mode)
+            else:
+                latest = getattr(ctx, 'latest', None)
+                end = learn.recorder.end_of(key)
+                if latest is not None and ctx.key == key:
+                    aim = tuple(latest.landing_mm[:2])
+                    corr = ctx.policy.corrections.get(key)
+                    outcome = 'CATCHING'
+                elif end is not None:
+                    aim, corr, outcome = end.aim_xy, end.corr, end.outcome
+                else:
+                    aim, corr, outcome = None, None, 'UNCLAIMED'
+                t_abs = (float(msg.crossing_time.sec)
+                         + float(msg.crossing_time.nanosec) * 1e-9)
+                extrap_ms = float(msg.extrap_s) * 1000.0
+                rows = learn.recorder.rows(key, truth_xy, t_abs, extrap_ms,
+                                           outcome)
+                line = None
+        if line is not None:
+            self.get_logger().info(line)
+            return
+        self._hc_learn_submit(self._hc_learn_write, ctx, learn, key, rows,
+                              dict(truth_xy=truth_xy, extrap_ms=extrap_ms,
+                                   reason=reason, aim_xy=aim, corr=corr))
+
+    def _hc_learn_write(self, ctx, learn, key, rows, info) -> None:
+        """The worker's half (`_hc_learn_submit`): append ``rows`` to the
+        runtime rows file (re-seeded first if it vanished), then, learning
+        on, refit the law on every row and swap it into the live policy for
+        the NEXT Throw (`HumanCatchPolicy.set_landing_law`: a Throw already
+        claimed keeps its own law). One ``HUMAN-CATCH-TRUTH`` line. A write
+        failure is one WARN and the Sitting carries on with the law
+        unchanged; nothing raised here reaches anything else."""
+        try:
+            try:
+                rtp.ensure_seeded(learn.path, learn.tracked, memory=True)
+                n = learn.memory.append(rows) if rows else 0
+            except Exception as exc:  # noqa: BLE001 - a lost row never stops a Sitting
+                self.get_logger().warning(
+                    'HUMAN-CATCH-ROWS-NOT-WRITTEN id %d seq %d: %d rows to %s '
+                    'lost (%s: %s); the Sitting carries on and the law is '
+                    'unchanged' % (key[0], key[1], len(rows), learn.path,
+                                   type(exc).__name__, exc))
+                self.get_logger().info(hcl.format_truth_line(
+                    key, rows_new=0, rows_total=len(learn.memory),
+                    law=learn.law, mode=learn.mode + ' write-failed', **info))
+                return
+            if learn.learning and n:
+                law = hcl.HumanCatchLaw.fit(learn.memory.rows, learn.cfg)
+                with self._reload_lock:
+                    learn.law = law
+                    if self._reload_ctx is ctx:
+                        ctx.policy.set_landing_law(law)
+            self.get_logger().info(hcl.format_truth_line(
+                key, rows_new=n, rows_total=len(learn.memory), law=learn.law,
+                mode=learn.mode, **info))
+        except Exception as exc:  # noqa: BLE001 - the worker must never die silently
+            self.get_logger().error(
+                'HUMAN-CATCH-LEARN-ERROR id %d seq %d: %s: %s'
+                % (key[0], key[1], type(exc).__name__, exc))
 
     def _build_hc_executor(self, sched, policy) -> SkillExecutor:
         """An executor for one ``human_catch`` Schedule (a REST or the
@@ -7134,7 +7289,8 @@ class SkillNode(Node):
         Site and the Attempt's ctx. Nothing is dispatched after that REST
         until an event passes the policy."""
         try:
-            policy = self._hc_policy(n_throws)
+            learn = self._hc_learn_open()
+            policy = self._hc_policy(n_throws, learn)
         except (ValueError, TypeError) as exc:
             msg = 'human_catch refused: %s' % (exc,)
             self.get_logger().debug(msg)
@@ -7198,7 +7354,10 @@ class SkillNode(Node):
             # I-PLAN-19 (FEAT-74 P4): the last accepted install's terminal
             # (`_hc_note_terminal`) and the pending level-on-exit
             # (`_hc_close`); both stay None while the policy's Tilt is 0.
-            terminal=None, closing=None)
+            terminal=None, closing=None,
+            # I-LEARN-3: the learned correction's file, law and row recorder
+            # (`_hc_learn_open`); None = neither learning nor recording.
+            learn=learn)
         with self._correlation_lock:
             self._correlation.pop(0, None)
             self._correlation.pop(1, None)
@@ -7274,6 +7433,9 @@ class SkillNode(Node):
                 return
             if evt.key == ctx.key:
                 ctx.last_fit = evt      # the lob summary line's final Fit
+            learn = getattr(ctx, 'learn', None)
+            if learn is not None and learn.recording:
+                learn.recorder.revision(evt)    # raw Fit, for the rows
             if (ctx.latest is not None and evt.key == ctx.key
                     and evt.revision > ctx.latest.revision):
                 # the live CATCH re-aims on it, through the SAME edge-aim
@@ -7847,6 +8009,13 @@ class SkillNode(Node):
                 lob_line = self._hc_lob_line(ctx, executor, outcome, final_aim)
                 if lob_line:
                     lines.append(lob_line)
+                learn = getattr(ctx, 'learn', None)
+                d = getattr(ctx, 'decision', None)
+                if (learn is not None and learn.recording and d is not None
+                        and final_aim is not None):
+                    learn.recorder.note_end(d.key, hcl.ThrowEnd(
+                        tuple(float(v) for v in final_aim.landing_mm[:2]),
+                        outcome, pol.corrections.get(d.key)))
                 if out.next == hcp.END_ATTEMPT:
                     closing, note = self._hc_close(
                         ctx, code, getattr(executor, 'end_message', ''),

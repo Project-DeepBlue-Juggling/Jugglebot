@@ -124,6 +124,10 @@ temp/learn/*/*
 # plant's v2 file is tracked and committed at each Sitting debrief (owner,
 # 2026-11-06); other plants' v2 files stay local.
 !temp/learn/jugglebot/memory_v2.csv
+# The learned human Catch's rows (I-LEARN-3): the robot appends to the runtime
+# copy during a Sitting and the debrief merges and commits the tracked file,
+# exactly as the Memory above.
+!temp/learn/jugglebot/human_catch_v1.csv
 
 # MuJoCo generated log (appears on GLFW/headless errors)
 MUJOCO_LOG.TXT

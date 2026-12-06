@@ -166,6 +166,45 @@ def format_lob_line(key, outcome: str, *, lead_first_s=None, lead_plan_s=None,
     return ' '.join(parts)
 
 
+def format_learned_line(evt, plan_fit, law, corr) -> str:
+    """The ``HUMAN-CATCH-LEARNED`` line, once per claimed Throw while a law
+    is in force (I-LEARN-3): the correction applied to the planned aim in
+    the schedule frame and along / across the revision's heading (mm), the
+    heading-evidence scale, and the law's size (learned Throws and rows,
+    against ``min_throws``).  ``corr`` is ``(dx, dy, scale)`` or None when
+    nothing was applied (the line then says why: under ``min_throws`` or a
+    zero correction)."""
+    n_thr = getattr(law, 'n_throws', None)
+    n_rows = getattr(law, 'n_rows', None)
+    cfg = getattr(law, 'config', None)
+    min_thr = None if cfg is None else int(getattr(cfg, 'min_throws', 0))
+    size = ''
+    if n_thr is not None:
+        size = '; law from %d Throws (%s rows)' % (
+            int(n_thr), '?' if n_rows is None else '%d' % int(n_rows))
+        if min_thr is not None:
+            size += ', min %d' % min_thr
+    head = ('HUMAN-CATCH-LEARNED id %d seq %d rev %d: Fit Landing (%.0f, '
+            '%.0f) mm' % (evt.key[0], evt.key[1], evt.revision,
+                          plan_fit[0], plan_fit[1]))
+    if corr is None:
+        inactive = (n_thr is not None and min_thr is not None
+                    and (int(n_thr) == 0 or int(n_thr) < min_thr))
+        return head + (' not corrected: %s%s' % (
+            'correction inactive' if inactive else 'zero correction', size))
+    dx, dy, scale = (float(v) for v in corr)
+    along = across = float('nan')
+    v = np.asarray(evt.landing_vel_mm_s, dtype=float)[:2]
+    n = float(np.hypot(v[0], v[1]))
+    if n > 0.0 and math.isfinite(n):
+        h = v / n
+        along = dx * h[0] + dy * h[1]
+        across = -dx * h[1] + dy * h[0]
+    return head + (' corrected by (%+.1f, %+.1f) mm = along %+.1f across '
+                   '%+.1f mm of its heading, heading evidence %.2f%s'
+                   % (dx, dy, along, across, scale, size))
+
+
 def arrival_deg_from_vel(vel_mm_s) -> Optional[float]:
     """The Ball's arrival angle off vertical (deg) from its landing velocity,
     or None when the velocity is not a finite, non-zero 3-vector."""
@@ -480,7 +519,10 @@ class HumanCatchPolicy:
         uncorrected Fit, bit for bit.  Applied by :meth:`landing_corrected`
         BEFORE ``landing_drag_k`` and the edge aim, on the first plan and on
         every re-aim target.  The node passes one only when
-        ``human_catch_learned_landing`` is true (default false).
+        ``human_catch_learned_landing`` is true (default false), and may swap
+        in a refitted law between Throws (:meth:`set_landing_law`); a Throw
+        keeps the law it was claimed with for its aim and every re-aim
+        (:meth:`law_for`).
     :param banking_ladder: on a refused Catch plan, re-plan at the lower
         rungs of :data:`BANKING_LADDER_RUNGS` (times ``banking_scale``) and
         take the first that plans (:meth:`banking_rungs`,
@@ -539,6 +581,10 @@ class HumanCatchPolicy:
         self.edge_aim_mm = float(edge_aim_mm)
         self.landing_drag_k = float(landing_drag_k)
         self.landing_law = landing_law
+        #: key -> the law that key's first correction used (bounded): the
+        #: Throw keeps it for its aim and every re-aim (:meth:`law_for`)
+        self._throw_law: 'collections.OrderedDict' = (
+            collections.OrderedDict())
         #: key -> (dx, dy, scale) of its last learned correction (bounded)
         self.corrections: 'collections.OrderedDict' = (
             collections.OrderedDict())
@@ -774,6 +820,30 @@ class HumanCatchPolicy:
         f = self.landing_drag_k * lead
         return dataclasses.replace(evt, landing_mm=(x - f * vx, y - f * vy, z))
 
+    def set_landing_law(self, law) -> None:
+        """Swap in a refitted law (I-LEARN-3, Unit 2: the node refits after
+        each Throw's truth).  Only Throws not yet corrected take it: a Throw
+        already claimed keeps the law it started with (:meth:`law_for`), so
+        a refit never moves a committed Catch's aim for a reason that is not
+        the ball's."""
+        self.landing_law = law
+
+    def law_for(self, key):
+        """The law ``key``'s corrections use: :attr:`landing_law` as it
+        was at ``key``'s FIRST correction (its claim), frozen for every
+        later revision of that Throw.  Why: an aim that changes under a
+        committed Catch for a non-physical reason (a refit triggered by
+        ANOTHER Throw's truth) is a step in the plan the re-aim authority and
+        install gate were never asked to judge as such."""
+        key = tuple(key)
+        if key in self._throw_law:
+            return self._throw_law[key]
+        law = self.landing_law
+        self._throw_law[key] = law
+        while len(self._throw_law) > 64:
+            self._throw_law.popitem(last=False)
+        return law
+
     def landing_corrected(self, evt: HumanThrowEvt) -> HumanThrowEvt:
         """``evt`` with its Landing xy moved by the learned correction
         (:attr:`landing_law`, I-LEARN-3); ``evt`` itself when there is no law
@@ -782,8 +852,8 @@ class HumanCatchPolicy:
         now), ``span_s`` and the heading of ``landing_vel_mm_s``, so one
         revision gives the same aim at plan time and at re-aim.  The law caps
         it and gives zero for NaN inputs.  Pure apart from the bounded
-        :attr:`corrections` record."""
-        law = self.landing_law
+        :attr:`corrections` record and the per-Throw law (:meth:`law_for`)."""
+        law = self.law_for(evt.key)
         if law is None:
             return evt
         lg = float(evt.landing_time_s) - float(evt.t_last_s)
@@ -873,13 +943,11 @@ class HumanCatchPolicy:
         plan_fit = tuple(float(v) for v in evt.landing_mm)
         learned = self.landing_corrected(evt)
         learned_line = None
-        if learned is not evt:
-            dx, dy, scale = self.corrections[evt.key]
-            learned_line = (
-                'HUMAN-CATCH-LEARNED id %d seq %d rev %d: Fit Landing (%.0f, '
-                '%.0f) mm corrected by (%+.1f, %+.1f) mm, heading evidence '
-                '%.2f' % (evt.key[0], evt.key[1], evt.revision,
-                          plan_fit[0], plan_fit[1], dx, dy, scale))
+        law = self.law_for(evt.key)
+        if law is not None:
+            learned_line = format_learned_line(
+                evt, plan_fit, law,
+                self.corrections.get(evt.key) if learned is not evt else None)
         evt = self.drag_corrected(learned, lead)
         aimed, outside, clipped = self.edge_aim(evt)
         if not clipped:

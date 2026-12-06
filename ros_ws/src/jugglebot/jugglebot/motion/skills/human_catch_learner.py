@@ -58,7 +58,8 @@ from jugglebot.motion.skills.memory import _check_plant_id
 
 __all__ = ['SCHEMA', 'HEADER', 'MIN_ROWS_PER_THROW', 'HEADING_W0',
            'HumanCatchRow', 'HumanCatchMemory', 'LawConfig', 'HumanCatchLaw',
-           'memory_path', 'error_features', 'heading_axes', 'make_row']
+           'memory_path', 'error_features', 'heading_axes', 'make_row',
+           'ThrowRecorder', 'ThrowEnd', 'format_truth_line']
 
 SCHEMA = 'human_catch_v1'
 #: The file's exact header.  ``t_abs_s`` is the true crossing's time (the
@@ -262,10 +263,19 @@ class LawConfig:
     """The six owner limits (2026-12-06), each a node parameter
     ``human_catch_learn_<name>`` defaulting to these values.
 
-    ``ridge`` is the prior strength, in the units of the per-Throw weighted
-    normal matrix (the back-test's lambda; the design note calls 2 "worth 2
-    Throws").  ``heading_bw_deg`` 0 turns the heading scale off (full law at
-    every heading; the back-test's configuration)."""
+    ``ridge`` is the prior strength toward zero (today's Fit), added to
+    BOTH diagonal entries of the per-Throw weighted normal matrix (the
+    back-test's lambda).  It is NOT "worth 2 Throws" as the design note
+    put it: on the 2026-12 rows one Throw adds about 0.29 to the ``c2``
+    (``q``) diagonal and 0.08 to the ``c3`` (``lg^3``) one, so ridge 2
+    weighs as much as about 7 Throws on ``c2`` and about 25 on ``c3``
+    (measured on ``tests/motion/data/human_catch_rows_2026-12.csv``, 60
+    Throws, 942 rows after the gates).  So the ``c2`` term is at about half
+    strength after 7 learned Throws and the late-flight ``c3`` term after
+    about 25.  Value kept at 2 because the back-test that set it ran with
+    it; whether to rescale is the owner's.  ``heading_bw_deg`` 0 turns the
+    heading scale off (full law at every heading; the back-test's
+    configuration)."""
 
     cap_mm: float = 60.0
     min_throws: int = 3
@@ -353,6 +363,13 @@ class HumanCatchLaw:
         law.throw_headings = np.asarray(heads).reshape(-1, 2)
         return law
 
+    @property
+    def active(self) -> bool:
+        """True when :meth:`correction` can be non-zero: at least
+        ``min_throws`` (and at least one) learned Throws."""
+        return self.n_throws > 0 and self.n_throws >= int(
+            self.config.min_throws)
+
     def heading_evidence(self, h) -> float:
         """``w``: the summed Gaussian weight (bandwidth ``heading_bw_deg``)
         of the learned Throws' headings around the unit heading ``h``."""
@@ -413,3 +430,128 @@ class HumanCatchLaw:
                 % (self.n_rows, self.n_throws, c[0, 0], c[1, 0], c[0, 1],
                    c[1, 1], self.n_rows_gated, int(n_dropped), cfg.cap_mm,
                    cfg.min_throws, cfg.ridge, cfg.heading_bw_deg, path))
+
+
+# -- the live rows (Unit 2): revisions kept until the Throw's truth ----------
+
+@dataclasses.dataclass(frozen=True)
+class ThrowEnd:
+    """What the node knew when the claimed Throw's Catch ended: the aim the
+    Catch held (schedule frame), the lob line's outcome word and the
+    learned correction ``(dx, dy, scale)`` of its last corrected revision
+    (None when none was applied)."""
+
+    aim_xy: Tuple[float, float]
+    outcome: str
+    corr: Optional[Tuple[float, float, float]] = None
+
+
+class ThrowRecorder:
+    """Each human Throw's Fit revisions (schedule frame, UNCORRECTED: the
+    Fit as published, the thing the law corrects), kept by key until the
+    Tracker's truth for that key arrives; :meth:`rows` then turns them into
+    rows ONCE and forgets the key.  Bounded (``max_keys`` keys,
+    ``max_revisions`` per key, oldest dropped).  Not thread safe: the node
+    calls it under one lock."""
+
+    def __init__(self, max_keys: int = 16, max_revisions: int = 200):
+        self.max_keys = int(max_keys)
+        self.max_revisions = int(max_revisions)
+        self._revs: Dict[Tuple[int, int], list] = {}
+        self._ends: Dict[Tuple[int, int], ThrowEnd] = {}
+
+    def __contains__(self, key) -> bool:
+        return tuple(key) in self._revs
+
+    def revision(self, evt) -> None:
+        """One revision (a ``HumanThrowEvt``: key, revision, landing_mm,
+        landing_vel_mm_s, landing_time_s, t_last_s, span_s)."""
+        key = tuple(evt.key)
+        revs = self._revs.get(key)
+        if revs is None:
+            while len(self._revs) >= self.max_keys:
+                old = next(iter(self._revs))
+                self._revs.pop(old)
+                self._ends.pop(old, None)
+            revs = self._revs[key] = []
+        revs.append((int(evt.revision),
+                     (float(evt.landing_mm[0]), float(evt.landing_mm[1])),
+                     (float(evt.landing_vel_mm_s[0]),
+                      float(evt.landing_vel_mm_s[1])),
+                     float(evt.landing_time_s) - float(evt.t_last_s),
+                     float(evt.span_s)))
+        if len(revs) > self.max_revisions:
+            del revs[0]
+
+    def note_end(self, key, end: ThrowEnd) -> None:
+        """The claimed Throw's Catch ended (kept until its truth)."""
+        key = tuple(key)
+        if key in self._revs:
+            self._ends[key] = end
+
+    def end_of(self, key) -> Optional[ThrowEnd]:
+        return self._ends.get(tuple(key))
+
+    def rows(self, key, truth_xy, t_abs_s: float, truth_extrap_ms: float,
+             outcome: str = '', source: str = 'live'
+             ) -> List[HumanCatchRow]:
+        """The rows of ``key`` against its true crossing ``truth_xy``
+        (schedule frame), one per kept revision that gives a valid row; the
+        key is forgotten.  Empty for an unknown key."""
+        key = tuple(key)
+        revs = self._revs.pop(key, None) or []
+        self._ends.pop(key, None)
+        out = []
+        for rev, fit_xy, vel_xy, lg, span in revs:
+            row = make_row(fit_xy=fit_xy, truth_xy=truth_xy, vel_xy=vel_xy,
+                           lg_s=lg, span_s=span, t_abs_s=t_abs_s,
+                           track_id=key[0], flight_seq=key[1], revision=rev,
+                           truth_extrap_ms=truth_extrap_ms, outcome=outcome,
+                           source=source)
+            if row is not None:
+                out.append(row)
+        return out
+
+    def forget(self, key) -> None:
+        key = tuple(key)
+        self._revs.pop(key, None)
+        self._ends.pop(key, None)
+
+
+def format_truth_line(key, *, truth_xy=None, extrap_ms=None, reason='',
+                      aim_xy=None, corr=None, rows_new=0, rows_total=None,
+                      law=None, mode='') -> str:
+    """The ``HUMAN-CATCH-TRUTH`` line, once per human Throw after its truth
+    (I-LEARN-3, Unit 2): the true crossing (schedule frame), the aim the
+    Catch held and its error against the truth (aim minus truth, mm, and
+    its length), the correction that aim carried, the rows written and the
+    law after the refit.  A gated truth names its reason instead."""
+    head = 'HUMAN-CATCH-TRUTH id %d seq %d' % (int(key[0]), int(key[1]))
+    if truth_xy is None or not all(math.isfinite(float(v))
+                                   for v in truth_xy[:2]):
+        return head + ' none reason=%s (no rows)%s' % (
+            reason or '?', (' ' + mode) if mode else '')
+    parts = [head + ' crossing=(%.0f,%.0f) extrap_ms=%.0f' % (
+        float(truth_xy[0]), float(truth_xy[1]),
+        float('nan') if extrap_ms is None else float(extrap_ms))]
+    if reason:
+        parts.append('gated=%s' % reason)
+    if aim_xy is not None:
+        ex, ey = (float(aim_xy[0]) - float(truth_xy[0]),
+                  float(aim_xy[1]) - float(truth_xy[1]))
+        parts.append('aim=(%.0f,%.0f) err_aim=(%+.0f,%+.0f) |e|=%.0f'
+                     % (float(aim_xy[0]), float(aim_xy[1]), ex, ey,
+                        math.hypot(ex, ey)))
+    else:
+        parts.append('aim=none')
+    if corr is not None:
+        parts.append('corr=(%+.1f,%+.1f) w=%.2f' % tuple(
+            float(v) for v in corr[:3]))
+    parts.append('rows=+%d' % int(rows_new)
+                 + ('' if rows_total is None else '/%d' % int(rows_total)))
+    if law is not None:
+        parts.append('law_throws=%d active=%s' % (
+            int(law.n_throws), 'yes' if law.active else 'no'))
+    if mode:
+        parts.append(mode)
+    return ' '.join(parts)

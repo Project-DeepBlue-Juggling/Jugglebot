@@ -116,3 +116,69 @@ def test_a_flight_that_never_reaches_the_plane_has_no_crossing():
     r = ct.result()
     assert r.reason == 'EXTRAP' or r.reason == 'NO_CROSSING'
     assert not r.ok
+
+
+# -- the live collector (Unit 2) ---------------------------------------------
+
+def _drop(t0, n, dt=1.0 / 300.0, p0=(0.0, 0.0, 1400.0), v0=(400.0, -200.0, 0.0)):
+    """Samples of a ball dropping from an apex at ``p0`` (gravity only)."""
+    from jugglebot.tracking.crossing_truth import G_MMPS2
+    out = []
+    for i in range(n):
+        t = i * dt
+        out.append((t0 + t, (p0[0] + v0[0] * t, p0[1] + v0[1] * t,
+                             p0[2] + v0[2] * t - 0.5 * G_MMPS2 * t * t)))
+    return out
+
+
+def test_the_collector_finishes_a_flight_once_at_the_cut():
+    from jugglebot.tracking.crossing_truth import TruthCollector
+    col = TruthCollector()
+    col.open((3, 0), 830.0, (0.0, 0.0), 10.0)
+    done = []
+    for t, p in _drop(10.0, 200):
+        col.sample(3, 0, t, p)
+        done += col.step(t, {3: 0})
+    assert len(done) == 1 and done[0].key == (3, 0)
+    r = done[0].result
+    assert r.ok and done[0].reason == ''
+    # the free fall reaches z 830 at sqrt(2 * 570 / 9810) s
+    tc = (2 * 570.0 / 9810.0) ** 0.5
+    assert r.xy == pytest.approx((400.0 * tc, -200.0 * tc), abs=0.5)
+    assert r.t_s == pytest.approx(10.0 + tc, abs=1e-4)
+    assert (3, 0) not in col
+
+
+def test_the_collector_finishes_on_loss_a_later_flight_or_a_timeout():
+    from jugglebot.tracking.crossing_truth import NO_SAMPLES, TruthCollector
+    col = TruthCollector(timeout_s=0.3)
+    for key in ((1, 0), (2, 0), (3, 0)):
+        col.open(key, 830.0, (0.0, 0.0), 0.0)
+    for t, p in _drop(0.0, 30):
+        col.sample(1, 0, t, p)
+        col.sample(2, 0, t, p)
+        col.sample(3, 0, t, p)
+    assert col.step(0.1, {1: 0, 2: 0, 3: 0}) == []
+    gone = col.step(0.11, {2: 1, 3: 0})          # 1 lost, 2 on its next flight
+    assert sorted(d.key for d in gone) == [(1, 0), (2, 0)]
+    # lost 1 m above the plane: the crossing is 0.24 s out, so EXTRAP
+    assert all(d.reason == 'EXTRAP' for d in gone)
+    late = col.step(0.1 + 0.31, {3: 0})
+    assert [d.key for d in late] == [(3, 0)]
+    col.open((4, 0), 830.0, (0.0, 0.0), 1.0)
+    empty = col.step(1.4, {4: 0})
+    assert empty[0].reason == NO_SAMPLES and empty[0].result is None
+
+
+def test_the_collector_ignores_unopened_keys_and_bounds_its_keys():
+    from jugglebot.tracking.crossing_truth import TruthCollector
+    col = TruthCollector(max_keys=2)
+    col.sample(9, 0, 0.0, (0.0, 0.0, 1000.0))
+    assert col.open_keys == []
+    col.open((1, 0), 830.0, (0.0, 0.0), 0.0)
+    col.open((2, 0), 830.0, (0.0, 0.0), 0.0)
+    col.open((2, 0), 830.0, (0.0, 0.0), 0.0)     # idempotent
+    col.open((3, 0), 830.0, (0.0, 0.0), 0.0)     # finishes the oldest
+    assert col.open_keys == [(2, 0), (3, 0)]
+    out = col.step(0.0, {2: 0, 3: 0})
+    assert [d.key for d in out] == [(1, 0)]

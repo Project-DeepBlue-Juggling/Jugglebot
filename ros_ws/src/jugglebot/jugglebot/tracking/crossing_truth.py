@@ -24,14 +24,17 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-__all__ = ['CrossingResult', 'CrossingTruth', 'G_MMPS2']
+__all__ = ['CrossingResult', 'CrossingTruth', 'FinishedTruth',
+           'TruthCollector', 'G_MMPS2', 'NO_SAMPLES']
 
 #: Vertical gravity (mm/s^2), the probe's value.
 G_MMPS2 = 9810.0
+#: A flight that ended with no raw sample at all (:class:`TruthCollector`).
+NO_SAMPLES = 'NO_SAMPLES'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -126,3 +129,95 @@ class CrossingTruth:
         if abs(tc) * 1000.0 > self.max_extrap_ms:
             reason = 'EXTRAP'
         return CrossingResult((float(x), float(y)), t0 + tc, tc, n, reason)
+
+
+@dataclasses.dataclass(frozen=True)
+class FinishedTruth:
+    """One flight's truth, handed out ONCE by :meth:`TruthCollector.step`:
+    ``result`` None when the flight had no raw sample (``reason``
+    :data:`NO_SAMPLES`); ``plane_z_mm`` the plane it was solved for;
+    ``n_samples`` the raw samples kept; ``t_s`` the frame time it ended."""
+
+    key: Tuple[int, int]
+    result: Optional[CrossingResult]
+    plane_z_mm: float
+    n_samples: int
+    t_s: float
+
+    @property
+    def reason(self) -> str:
+        return NO_SAMPLES if self.result is None else self.result.reason
+
+
+class TruthCollector:
+    """The live truth of every human Throw the Tracker served (Unit 2 of the
+    learned human Catch): one :class:`CrossingTruth` per ``(track_id,
+    flight_seq)`` key, opened by :meth:`open` when the key's first event is
+    published, fed the track's RAW matched marker each frame
+    (:meth:`sample`), and finished ONCE by :meth:`step` when its samples end:
+
+    * the cut (the first descending sample under plane + ``cut_above_mm``);
+    * the track gone from ``live`` or on a later flight (``live[id] > seq``);
+    * no new sample for ``timeout_s`` (Mocap lost the ball high).
+
+    At most ``max_keys`` keys are open; opening one more finishes the oldest
+    first.  Pure, no ROS; the Tracker node owns one and publishes what
+    :meth:`step` returns."""
+
+    def __init__(self, *, timeout_s: float = 0.3, max_keys: int = 8,
+                 **truth_kw):
+        self.timeout_s = float(timeout_s)
+        self.max_keys = int(max_keys)
+        self._kw = dict(truth_kw)
+        self._open: Dict[Tuple[int, int], Tuple[CrossingTruth, float]] = {}
+        self._last_t: Dict[Tuple[int, int], float] = {}
+        self._overflow: List[FinishedTruth] = []
+
+    def __contains__(self, key) -> bool:
+        return tuple(key) in self._open
+
+    @property
+    def open_keys(self) -> List[Tuple[int, int]]:
+        return list(self._open)
+
+    def open(self, key, plane_z_mm: float, gravity_xy_mmps2, now_s: float
+             ) -> None:
+        """Start collecting ``key`` (idempotent)."""
+        key = (int(key[0]), int(key[1]))
+        if key in self._open:
+            return
+        if len(self._open) >= self.max_keys:
+            oldest = next(iter(self._open))
+            self._overflow.append(self._finish(oldest, now_s))
+        self._open[key] = (CrossingTruth(plane_z_mm, gravity_xy_mmps2,
+                                         **self._kw), float(plane_z_mm))
+        self._last_t[key] = float(now_s)
+
+    def sample(self, track_id: int, flight_seq: int, t_s: float, xyz
+               ) -> None:
+        """One raw matched marker of ``track_id`` on flight ``flight_seq``;
+        ignored unless that key is open."""
+        key = (int(track_id), int(flight_seq))
+        entry = self._open.get(key)
+        if entry is None:
+            return
+        entry[0].add(t_s, xyz)
+        self._last_t[key] = float(t_s)
+
+    def step(self, now_s: float, live) -> List[FinishedTruth]:
+        """The keys whose samples ended by ``now_s``; ``live`` maps each
+        track id still tracked to its current flight_seq."""
+        out, self._overflow = self._overflow, []
+        for key in list(self._open):
+            truth = self._open[key][0]
+            seq = live.get(key[0])
+            if (truth.cut or seq is None or seq > key[1]
+                    or now_s - self._last_t[key] > self.timeout_s):
+                out.append(self._finish(key, now_s))
+        return out
+
+    def _finish(self, key, now_s: float) -> FinishedTruth:
+        truth, plane = self._open.pop(key)
+        self._last_t.pop(key, None)
+        return FinishedTruth(key, truth.result(), plane, len(truth),
+                             float(now_s))

@@ -66,5 +66,8 @@ class Ball:
     frames_tracked: int = 0                  # Number of mocap frames matched
     frames_without_measurement: int = 0      # Consecutive missed frames
     last_seen: float = 0.0                   # Time of last mocap marker match
+    # The RAW marker (mm, world) matched at `last_seen` (not the KF state):
+    # the human-Throw truth (`crossing_truth.TruthCollector`) reads it.
+    last_marker_mm: Optional[np.ndarray] = None
     throw_time: float = 0.0                  # Expected throw time (from announcement)
     terminal_since: Optional[float] = None   # Time when ball entered terminal state

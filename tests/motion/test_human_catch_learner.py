@@ -261,3 +261,74 @@ def test_make_row_splits_the_error_along_and_across_the_heading():
     assert hcl.make_row(fit_xy=(0, 0), truth_xy=(0, 0), vel_xy=(0, 0),
                         lg_s=0.5, span_s=0.2, t_abs_s=1.0, track_id=1,
                         flight_seq=0, revision=0, truth_extrap_ms=5.0) is None
+
+
+# -- Unit 2: the live rows ----------------------------------------------------
+
+def _evt(key, rev, x, y, vx=700.0, vy=0.0, t_land=1.0, t_last=0.4, span=0.25):
+    from types import SimpleNamespace
+    return SimpleNamespace(key=key, revision=rev, landing_mm=(x, y, 830.0),
+                           landing_vel_mm_s=(vx, vy, -4580.0),
+                           landing_time_s=t_land, t_last_s=t_last,
+                           span_s=span)
+
+
+def test_the_recorder_turns_revisions_into_rows_once_and_they_reload(tmp_path):
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    rec = hcl.ThrowRecorder()
+    rec.revision(_evt((7, 0), 0, -20.0, 30.0, t_last=0.40))
+    rec.revision(_evt((7, 0), 1, -24.0, 31.0, t_last=0.70))
+    rec.revision(_evt((8, 0), 0, 0.0, 0.0))
+    rows = rec.rows((7, 0), (-30.0, 10.0), 1.002, 6.0, 'MISSED')
+    assert [r.revision for r in rows] == [0, 1]
+    assert rows[0].lg_s == pytest.approx(0.6) and rows[1].lg_s == pytest.approx(0.3)
+    # heading +x: along = x error, across = y error
+    assert (rows[0].err_along_mm, rows[0].err_across_mm) == pytest.approx((10.0, 20.0))
+    assert rows[0].source == 'live' and rows[0].outcome == 'MISSED'
+    assert rec.rows((7, 0), (0.0, 0.0), 1.0, 6.0) == []      # once
+    assert (8, 0) in rec
+    path = str(tmp_path / 'human_catch_v1.csv')
+    m = hcl.HumanCatchMemory(path)
+    m.append(rows)
+    back = hcl.HumanCatchMemory(path)
+    assert back.n_dropped == 0 and len(back.rows) == len(rows)
+    for a, b in zip(back.rows, rows):
+        assert a.fields() == b.fields()      # the same text on disk
+
+
+def test_the_recorder_is_bounded():
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    rec = hcl.ThrowRecorder(max_keys=2, max_revisions=3)
+    for k in range(3):
+        for i in range(5):
+            rec.revision(_evt((k, 0), i, 0.0, 0.0))
+    assert (0, 0) not in rec and (1, 0) in rec and (2, 0) in rec
+    assert [r.revision for r in rec.rows((2, 0), (1.0, 1.0), 1.0, 5.0)] == [2, 3, 4]
+
+
+def test_the_truth_line_names_the_aim_error_the_correction_and_the_law():
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    law = hcl.HumanCatchLaw()
+    line = hcl.format_truth_line((7, 0), truth_xy=(-30.0, 10.0), extrap_ms=6.2,
+                                 aim_xy=(-20.0, 30.0), corr=(-3.0, 4.0, 0.8),
+                                 rows_new=17, rows_total=412, law=law,
+                                 mode='learning')
+    assert line == ('HUMAN-CATCH-TRUTH id 7 seq 0 crossing=(-30,10) '
+                    'extrap_ms=6 aim=(-20,30) err_aim=(+10,+20) |e|=22 '
+                    'corr=(-3.0,+4.0) w=0.80 rows=+17/412 law_throws=0 '
+                    'active=no learning')
+    assert hcl.format_truth_line((7, 1), reason='SAMPLES', mode='record-only') == (
+        'HUMAN-CATCH-TRUTH id 7 seq 1 none reason=SAMPLES (no rows) record-only')
+    unclaimed = hcl.format_truth_line((9, 0), truth_xy=(0.0, 0.0), extrap_ms=40.0,
+                                      reason='EXTRAP', rows_new=12)
+    assert 'gated=EXTRAP' in unclaimed and 'aim=none' in unclaimed
+
+
+def test_a_law_is_active_from_min_throws():
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    assert not hcl.HumanCatchLaw.fit([]).active
+    law = hcl.HumanCatchLaw()
+    law.n_throws = 2
+    assert not law.active
+    law.n_throws = 3
+    assert law.active
