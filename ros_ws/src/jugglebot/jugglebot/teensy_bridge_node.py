@@ -8074,10 +8074,11 @@ class TeensyBridgeNode(Node):
             return ''
         (s0, l0, c0), (s1, l1, c1) = h[0], h[-1]
         d = {k: (b - a) & 0xFFFFFFFF for k, a, b in zip(_DN_FW_COUNTERS, c0, c1)}
-        return ('; downlink last %d heartbeats: sent +%d received +%d lost +%d '
-                '(total %d) queue_dropped +%d seq_gaps +%d no_hand +%d '
+        return ('; downlink last %d heartbeats: sent +%d received +%d '
+                'unacknowledged now %d (change %+d; a gauge, it rises and falls, '
+                'not a loss count) queue_dropped +%d seq_gaps +%d no_hand +%d '
                 'no_sched +%d'
-                % (len(h) - 1, s1 - s0, d['dn_rx_setpoints'], l1 - l0, l1,
+                % (len(h) - 1, s1 - s0, d['dn_rx_setpoints'], l1, l1 - l0,
                    d['dn_queue_dropped'], d['dn_seq_gaps'], d['sp_no_hand'],
                    d['sp_no_sched']))
 

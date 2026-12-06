@@ -107,6 +107,7 @@ from jugglebot_interfaces.srv import (
 
 import jugglebot.hardware_config as hw
 from jugglebot import clock_offset
+from jugglebot import cover_text as _cover_text
 from jugglebot import stream_tuning as _tuning
 from jugglebot.motion.geometry import StewartGeometry
 from jugglebot.motion.ik_solver import (
@@ -5986,9 +5987,11 @@ class TrajectoryNode(Node):
         if gap_ms > EMIT_GAP_WARN_MS:
             self.get_logger().warning(
                 'emitter wake gap %.0f ms over the last window (firmware '
-                'STOPs the Hand lane past ~70 ms, the legs past ~80 ms); the '
+                'STOPs the Hand lane past ~%.0f ms, the legs past ~%.0f ms, '
+                'at the configured frame depth of %d Knots); the '
                 'stream is being stalled by '
-                'something on this box' % gap_ms)
+                'something on this box' % ((gap_ms,) + _cover_text.lane_covers_ms(
+                    int(hw.JB_TRAJ_FRAME_KNOTS)) + (int(hw.JB_TRAJ_FRAME_KNOTS),)))
         msg = TrajectoryStatus()
         msg.streaming = bool(streaming)
         msg.mode = self._current_mode

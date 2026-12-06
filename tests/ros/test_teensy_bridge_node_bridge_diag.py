@@ -713,8 +713,9 @@ def test_sched_stop_warn_carries_the_downlink_ledger():
         node._warn_on_sched_stop(44, now=100.0)
         node._warn_on_sched_stop(46, now=101.0)
         assert len(lines) == 1
-        assert ('; downlink last 1 heartbeats: sent +4 received +3 lost +0 '
-                '(total 0) queue_dropped +1 seq_gaps +1 no_hand +0 no_sched +0'
+        assert ('; downlink last 1 heartbeats: sent +4 received +3 '
+                'unacknowledged now 0 (change +0; a gauge, it rises and falls, '
+                'not a loss count) queue_dropped +1 seq_gaps +1 no_hand +0 no_sched +0'
                 ) in lines[0]
     finally:
         _teardown(teensy, client, node)
