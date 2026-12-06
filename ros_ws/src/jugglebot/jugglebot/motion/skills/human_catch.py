@@ -900,7 +900,10 @@ class HumanCatchPolicy:
         the install was refused and nothing was commanded).  CATCHING ->
         HOLDING (caught), RETURNING (missed or refused after a move), WAITING
         (refused, nothing moved), or END_ATTEMPT (rule E: any code outside
-        the allowlist)."""
+        the allowlist).  The refusal itself moves nothing; after a
+        ``TILT_PIN`` at a held Tilt the node then re-seats the Platform in
+        place once the lob has landed (:meth:`begin_reseat`, 2026-12-06), a
+        separate REST it logs as ``HUMAN-CATCH-RESEAT``."""
         if self.phase != CATCHING:
             raise ValueError('on_executor_done in phase %s' % self.phase)
         code = str(code)
@@ -963,6 +966,19 @@ class HumanCatchPolicy:
         if self.phase != RETURNING:
             raise ValueError('return_done in phase %s' % self.phase)
         self.phase = WAITING
+
+    def begin_reseat(self) -> np.ndarray:
+        """WAITING -> RETURNING for an in-place re-seat REST (2026-12-06):
+        the node's safety net after a ``TILT_PIN`` refusal at a held Tilt.
+        Returns the CURRENT W (never moved here: the Platform is already
+        there, the REST only re-levels it at W, I-LEVEL-4).  Raises in any
+        other phase, or with an event pending (a lob in flight is never
+        re-seated under)."""
+        if self.phase != WAITING or self.pending is not None:
+            raise ValueError('begin_reseat in phase %s (pending %s)'
+                             % (self.phase, self.pending is not None))
+        self.phase = RETURNING
+        return self.wait_xy_mm.copy()
 
     def begin_return(self) -> Tuple[np.ndarray, bool]:
         """On entering RETURNING: ``(xy the REST should go to, moved)``.  W is

@@ -17,6 +17,14 @@ files_changed:
   - ros_ws/src/jugglebot/jugglebot/skill_node.py
   - tests/sim/test_tilt_pin_seed_frame.py
   - tests/ros/test_skill_node_human_catch_audit.py
+  - ros_ws/src/jugglebot/jugglebot/motion/skills/segments.py
+  - ros_ws/src/jugglebot/jugglebot/motion/skills/schedule.py
+  - ros_ws/src/jugglebot_interfaces/srv/InstallSegment.srv
+  - tests/ros/conftest.py
+  - tests/ros/test_unified_cycle_levelling.py
+  - tests/ros/test_levelling_frame.py
+  - tests/ros/test_install_segment.py
+  - tests/ros/test_skill_node_check.py
 subsystem: [skills, planner, levelling]
 tags: [human-catch, tilt, levelling, tilt-map]
 ---
@@ -150,9 +158,141 @@ refusals should end the goal is an owner question, not added here.
   M missed, X not confirmed (...)`, and X no longer includes R.
   `human_catch.HumanCatchPolicy.finished`'s docstring says so.
 
+## Owner decisions of 2026-12-06 (second commit)
+
+After reading the first commit's open questions the owner decided three
+things. Each is recorded with its reason.
+
+1. **"Fix the return move."** With identity inheritance a held Catch holds the
+   frame of the REST before it, and that REST was levelled at ITS seed (where
+   the previous Catch ended). The held Catch was therefore up to 0.30 deg
+   (3.9 mm at the Cup through the 748 mm lever) off map-true at the wait Site.
+   This is option 2 of `2026-12-03-tilt-pin-seed-mismatch.md`. That entry
+   rejected it because the node would have to predict the REST's terminal
+   platform pose. The prediction turns out to be closed-form, because
+   `cup_realize.decompose` places the centroid `arm * cup_axis_xy` from the
+   Cup with `arm = cup_z - 744.3`. The owner scoped it to `human_catch`
+   RESTs, so Columns and Feeds are untouched.
+2. **"Also re-seat after TILT_PIN."** This is a safety net. If a held-Tilt lob
+   is still refused `TILT_PIN` (a re-level or trim since the REST, or a case
+   nobody has found yet), the Platform re-seats in place so that the next lob
+   can plan, instead of staying stuck on the same gap. There is no
+   refusal-count limit, and the detection gates are unchanged.
+3. **The ledger counts accepted Throws.** The `docs/records.md` human_catch
+   row's Throws is N minus the refused Throws. The goal's Result and its
+   result line keep N, as the first commit left them.
+
+**I-LEVEL-4 (new row) and E8 (amended).** The E8 row read: "MUST take ONE
+correction lookup per cycle, at the seed". It now says "at the seed (a
+`human_catch` REST: at its rest Site, I-LEVEL-4)". The I-LEVEL-4 row reads: a
+`human_catch` REST (the opening REST, every return REST and the re-seat)
+carries `RestTerminal.frame_at_site`. On a FRESH origin from a seed that is
+not post-release, that REST is planned in the frame looked up at the platform
+x/y it ends at (`executor.rest_site_key_xy`). The frame is built at
+`trajectory_node._rest_site_frame` from the same reads and the same source
+token as E8, and applied at one point, `executor._segment_origin`
+(`_site_frame_seed`). A spliced REST keeps the head's frame, because
+`unified_cycle._joined_correction` refuses a joined plan whose two halves
+carry different frames (I-LEVEL-2). Every other REST keeps the lookup at its
+seed. The flag is a new wire field, `InstallSegment.rest_frame_at_site`, which
+is written only when set. A stale interface build refuses the REST
+`REST_FRAME_NOT_ON_WIRE` with nothing sent. That is the FEAT-74 P6 idiom: a
+dropped flag would silently level at the seed.
+
+**Control walk: one REST from a far Catch to the wait Site.** The seed is the
+previous Catch's terminal hold, commanded in frame `C_old`. The REST is now
+planned in `C_W`, the frame at its predicted end.
+- Knot 0. `_realize` maps the seed's plan-frame tilt into gravity through
+  `C_W` (`_seed_tilt_pins`). The rate is zero at rest. `tilt_schedule`'s
+  `rest_slew` smoothstep runs from that gravity tilt to `rest_tilt`. The whole
+  series goes back to the plan frame through `C_W`, and knot 0 is overwritten
+  with the seed's own float. So knot 0 IS the record's last knot, bit for bit,
+  and there is no step at the seam. The REST is a fresh origin, so nothing is
+  joined to the record. Its first knot equals the wire's held value, which
+  `_install_continuity_ok` measures at 0.0000 rev.
+- Across the window. Read in gravity, the seed's attitude is off the hold by
+  the frame difference `C_old` vs `C_W`, at most 5.2e-3 rad over the box and
+  0.30 deg measured. The smoothstep spreads that difference over the whole
+  REST, beside the pre-tilt slew it already carries (1.75 s at a Tilt). The
+  gate measures the result: `validate_cycle` runs on the realised plan, so
+  plan == emitted == gated. The probe below plans both Tilts with the
+  knot 0-to-1 attitude step at 1.3e-6 / 2.9e-6 rad, and a largest per-knot
+  step of 1.19e-3 / 2.70e-3 rad (the pre-tilt slew itself). This is the same
+  mechanism every fresh REST seeded live already uses: the node's lookup at
+  the seed x/y has always differed from the frame the seed was commanded in.
+  The change moves the lookup key and adds no new seam class.
+- Knot n-1. The Platform ends at `rest_site_key_xy`. The probe found the
+  prediction equal to the plan's end x/y within 2e-13 mm. The key moves with
+  the frame only through the lever (under a millimetre), so the node
+  iterates the key and the lookup three times from the mechanical frame.
+  Each pass shrinks the key's error by about 1e-3 (map gradient times `arm`).
+  The new build site is registered in `tests/ros/test_levelling_frame.py`'s
+  call-site manifest as `build:E8`. The end attitude read through
+  `C_W` is the hold within 5.8e-5 deg (4 deg) and 1.2e-4 deg (8 deg), against
+  0.2469 / 0.2467 deg before.
+- The next held Catch. Its seed is the REST's terminal. The record's frame
+  `C_W` and the node's fresh lookup at that x/y are the same frame, under the
+  same source token, so I-LEVEL-3's inheritance and a fresh lookup agree. The
+  pin's gap is 1e-4 deg instead of up to 0.25 deg.
+- 40 Hz emitter. Nothing changes: the frame is one matrix per window, applied
+  before `decompose`. The re-seat REST is an ordinary fresh REST from W to W.
+
+**The re-seat.** After a `TILT_PIN` refusal at a held Tilt (policy `tilted`),
+the node sets `reseat_after_s` = the refused lob's predicted landing + 0.5 s
+and logs `HUMAN-CATCH-RESEAT-DUE`. In WAITING, once that time has passed, with
+no executor live (so no Catch committed) and no event pending,
+`HumanCatchPolicy.begin_reseat` goes WAITING -> RETURNING at the current W.
+The return path then compiles a pre-tilt REST in place with `frame_at_site`
+and logs `HUMAN-CATCH-RESEAT in place at (x, y) mm`. Loop guards:
+- one re-seat per refusal: a later refusal moves the due time and never queues
+  a second;
+- any return REST discharges a pending re-seat, because it re-levels at W
+  anyway;
+- a refused re-seat REST ends the Attempt, the existing rule for every
+  `human_catch` REST that ends with a code, so it never re-seats itself;
+- a level goal never re-seats.
+
+The refusal still counts in `_goal_human_refused` and on the result line. The
+refusal itself still moves nothing; the re-seat is a separate, logged REST.
+
+**The ledger.** `rec_throws = result.throws - _goal_human_refused`. Nothing
+else reads the human_catch row's Throws: `tools/runtime_records.py` merges
+files and never counts.
+
+**Declined here.** The Feed CATCH (`hold_tilt`) is not given I-LEVEL-3 or
+I-LEVEL-4, which stays the 2026-12-03 decision. The closing level REST keeps
+its seed lookup, since nothing held follows it. A spliced return REST (a miss
+whose Catch record still streams when the REST is dispatched) keeps the
+Catch's frame. After this change that frame is already `C_W` (the Catch
+inherited it), so the residual is the map's change between an old and a moved
+W, bounded by the wait Site's deadband.
+
 ## Verification
 
 GATE_PLACEHOLDER
+
+Second commit (I-LEVEL-4, the re-seat and the ledger):
+- Probe (2026-12-06, `scratchpad/probe2b/probe_site.py`): the flagged return
+  REST from (150, -70) ends map-true at the wait Site within 5.8e-5 deg
+  (4 deg) and 1.2e-4 deg (8 deg), against 0.2469 / 0.2467 deg unflagged. Its
+  key prediction is within 2e-13 mm, knot 0 equals the seed bit for bit, and
+  the knot 0-to-1 tilt step is 1.3e-6 / 2.9e-6 rad.
+- Scoped readers (2026-12-06, `flock /tmp/jugglebot-tests.lock python -m pytest`
+  over the 59 test files that `grep -rlE` finds reading `RestTerminal`,
+  `compile_reload_wait`, `_segment_origin`, `install_segment(`,
+  `check_segment(`, `_hc_rest_schedule`, `_segment_request`,
+  `_request_fields`, `_wire_lacks_field`, `InstallSegment.srv`,
+  `INVARIANTS.md`, `human_catch`, `begin_return`, `_offer_record`,
+  `rest_tilt_set`, `_cycle_start_state` or the new symbols, plus the logbook,
+  plans and avoid-words tests, `-n 4 --dist loadfile -m "not nightly and not serial"`):
+  **2892 passed, 7 failed in 4817.65 s**, on a box shared with other
+  sessions' runs. Two of the failures were the known load-sensitive
+  `test_solver_worker.py` identity tests. Five were real: the REST wire-map
+  test and four request field-for-field snapshots did not yet know
+  `rest_frame_at_site`. Fixed in the tests: the flag is mapped, and
+  `site_frame` is excluded as node-built. Rerun (2026-12-06,
+  `python -m pytest tests/ros/test_skill_node_check.py tests/ros/test_install_segment.py::test_every_rest_terminal_field_is_wire_mapped_or_excluded tests/motion/test_solver_worker.py -q`):
+  **59 passed in 204.60 s**.
 
 - Red check (2026-12-06, `python scratchpad/probe2/red_old.py`, which
   monkeypatches the old `_held_seed_frame` and its 2e-3 rad bound from

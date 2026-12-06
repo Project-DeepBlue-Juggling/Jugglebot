@@ -192,3 +192,116 @@ def test_a_refused_throw_leaves_the_cap_and_is_reported_as_refused():
                            '0 missed, 1 not confirmed'), line
     assert '1 refused by the planner (nothing moved)' in line
     assert line.endswith('not counted as Feeds')
+
+
+def _rests(client):
+    from jugglebot_interfaces.srv import InstallSegment
+    return [c for c in client.calls
+            if int(c.kind) == InstallSegment.Request.KIND_REST]
+
+
+def _tilted_hc_node(tilt_deg=4.0):
+    node, client, clock, cup = _hc_node()
+    node._params['human_catch_tilt_deg'] = float(tilt_deg)
+    return node, client, clock, cup
+
+
+def _refuse_one_tilt_pin(node, clock, client, seq=0):
+    from tests.ros.test_skill_node import _response
+    good = client._response
+    client._response = _response(accepted=False, code='TILT_PIN',
+                                 message='seed attitude off the hold')
+    _event(node, clock, lead=0.60, seq=seq)
+    t_land = clock.t + 0.60
+    _tick(node, clock, clock.t + 0.005)
+    _tick(node, clock, clock.t + 0.025)            # the refused CATCH retires
+    client._response = good
+    return t_land
+
+
+def test_a_tilt_pin_refusal_reseats_in_place_once():
+    """Owner decision 2026-12-06 ("also re-seat after TILT_PIN"), with
+    I-LEVEL-4. The opening and return RESTs ask to be levelled at the wait
+    Site; a TILT_PIN refusal at a held Tilt re-seats the Platform in place
+    ONCE, only after the refused lob has landed, logs it, still books the
+    Throw as refused, and the ledger row counts accepted Throws only."""
+    from unittest.mock import MagicMock
+    node, client, clock, _cup = _tilted_hc_node()
+    _start(node, clock, n=2)
+    [opening] = _rests(client)
+    assert opening.rest_frame_at_site is True and opening.rest_tilt_set
+    w0 = _ctx(node).policy.wait_xy_mm.copy()
+    log = _lines(node)
+    t_land = _refuse_one_tilt_pin(node, clock, client)
+    assert _phase(node) == hcp.WAITING
+    assert node._goal_human_refused == 1
+    assert abs(_ctx(node).reseat_after_s
+               - (t_land + sn._HC_RESEAT_AFTER_LAND_S)) < 1e-6
+    assert any('HUMAN-CATCH-RESEAT-DUE after TILT_PIN' in t
+               for t in _texts(log))
+    # the lob is still in flight: nothing moves
+    _tick_until(node, clock, t_land + 0.4)
+    assert _phase(node) == hcp.WAITING and node._executor is None
+    assert len(_rests(client)) == 1
+    _tick(node, clock, t_land + sn._HC_RESEAT_AFTER_LAND_S + 0.01)
+    assert _phase(node) == hcp.RETURNING
+    assert any(t.startswith('HUMAN-CATCH-RESEAT in place at')
+               for t in _texts(log))
+    rest = node._executor.schedule.skills[0]
+    assert rest.kind == 'REST' and rest.rest_frame_at_site
+    assert rest.window_s >= sn.PRETILT_S
+    assert list(rest.site.cup_mm[:2]) == list(w0)  # in place, W not moved
+    _rest_to_rest(node, clock)
+    [_o, reseat] = _rests(client)
+    assert reseat.rest_frame_at_site is True and reseat.rest_tilt_set
+    assert _phase(node) == hcp.WAITING and _ctx(node).reseat_after_s is None
+    for _ in range(20):                             # once: no second re-seat
+        _tick(node, clock, clock.t + 0.1)
+    assert _phase(node) == hcp.WAITING and len(_rests(client)) == 2
+    assert node._goal_human_refused == 1
+    # two accepted Throws finish the goal of 2
+    for seq in (1, 2):
+        _plan_one(node, clock, client, seq=seq)
+        _retire(node, clock, ex.MISSED_CATCH)
+        _rest_to_rest(node, clock)
+    assert node._reload_ctx is None or _ctx(node).closing is not None
+    while node._reload_ctx is not None:             # the closing level REST
+        _rest_to_rest(node, clock)
+    gh = MagicMock(is_cancel_requested=False)
+    gh.request.pattern = 'human_catch'
+    with patch.object(node, '_offer_record',
+                      return_value=(False, '')) as offer:
+        result = node._juggle_execute(gh)
+    assert result.throws == 3                       # the Result keeps N
+    assert '1 refused by the planner (nothing moved)' in result.per_throw[-1]
+    # the ledger row's (pattern, Throws, Catches): N - refused accepted
+    assert offer.call_args.args[:3] == ('human_catch', 2, 0)
+
+
+def test_no_reseat_while_a_catch_is_committed():
+    """A later lob claimed and planned before the re-seat is due: nothing
+    re-seats under it, and its return REST (levelled at the wait Site)
+    discharges the pending re-seat."""
+    node, client, clock, _cup = _tilted_hc_node()
+    _start(node, clock)
+    _refuse_one_tilt_pin(node, clock, client)
+    assert _ctx(node).reseat_after_s is not None
+    _plan_one(node, clock, client, seq=1)
+    _tick(node, clock, _ctx(node).reseat_after_s + 0.05)
+    assert _phase(node) == hcp.CATCHING            # no REST under the Catch
+    assert len(_rests(client)) == 1
+    _retire(node, clock, ex.MISSED_CATCH)
+    assert _ctx(node).reseat_after_s is None and not _ctx(node).reseat
+    rest = node._executor.schedule.skills[0]
+    assert rest.kind == 'REST' and rest.rest_frame_at_site
+
+
+def test_a_level_goal_never_reseats():
+    """The safety net is for a held Tilt only: a level human_catch has no
+    TILT_PIN pin to re-seat for."""
+    node, client, clock, _cup = _hc_node()
+    _start(node, clock)
+    t_land = _refuse_one_tilt_pin(node, clock, client)
+    assert _ctx(node).reseat_after_s is None
+    _tick_until(node, clock, t_land + 2.0)
+    assert _phase(node) == hcp.WAITING and len(_rests(client)) == 1

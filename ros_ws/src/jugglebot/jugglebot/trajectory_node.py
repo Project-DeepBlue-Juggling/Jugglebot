@@ -5058,10 +5058,48 @@ class TrajectoryNode(Node):
                     getattr(request, 'fixed_tilt_rad', (0.0, 0.0)),
                     getattr(request, 'fixed_tilt_set', False)),
                 banking_scale=_wire_banking_scale(request))
-        return sk_seg.RestTerminal(
+        terminal = sk_seg.RestTerminal(
             rest_site_mm=np.asarray(request.rest_site_mm, dtype=float),
             t_rest_s=float(t_event_perf),
             tilt=_wire_tilt(request.rest_tilt_rad, request.rest_tilt_set))
+        if not bool(getattr(request, 'rest_frame_at_site', False)):
+            return terminal
+        # I-LEVEL-4: a human_catch REST is levelled at the Site it ends at.
+        return dataclasses.replace(terminal, frame_at_site=True,
+                                   site_frame=self._rest_site_frame(terminal))
+
+    def _rest_site_frame(self, terminal):
+        """``(levelling_correction, levelling_source)`` looked up at the
+        platform x/y ``terminal`` (a REST) ends at: I-LEVEL-4, built beside
+        row E8 from the SAME reads as :meth:`_cycle_start_state` (the
+        effective gravity offset, ``_active_tilt_map()``, the same source
+        token), so a held Catch seeded on this REST's terminal inherits a
+        frame equal to a fresh lookup there.
+
+        The key is ``executor.rest_site_key_xy`` (the rest Site through the
+        Cup lever at the end attitude), and it depends on the frame only
+        through that lever (``arm`` x the frame: under a millimetre), so the
+        key and the lookup are iterated from the mechanical frame three times;
+        each pass shrinks the key's error by the map gradient times ``arm``
+        (about 1e-3), far below the map's resolution after the third.  A map
+        lookup that raises degrades to the offset-only frame and names no
+        map, as row E8 does.
+        """
+        active_map = self._active_tilt_map()
+        offset = self._gravity_offset
+        try:
+            correction = None
+            pose = np.zeros(6)
+            for _ in range(3):
+                pose[:2] = sk_exec.rest_site_key_xy(terminal, correction)
+                correction = levelling.correction_for_pose(
+                    offset, active_map, pose)
+        except tilt_map.TiltMapError as exc:
+            correction = self._tilt_map_degraded('I-LEVEL-4 rest Site', exc)
+            active_map = None            # the fallback is offset-only
+        source = (float(offset[0]), float(offset[1]),
+                  '' if active_map is None else str(active_map.version))
+        return correction, source
 
     def _svc_install_segment(self, request, response):
         """``trajectory/install_segment`` (the registered callback). A thin

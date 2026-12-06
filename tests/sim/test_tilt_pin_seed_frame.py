@@ -197,3 +197,128 @@ def test_a_relevel_since_the_record_keeps_the_live_frame():
     res = _check(gate, record, relevel, term, sk)
     assert not res.planned
     assert 'TILT_PIN' in res.message, res.message
+
+
+# -- I-LEVEL-4: a human_catch REST is levelled at the Site it ends at ---------
+#
+# Owner decision 2026-12-06 ("fix the return move").  PROBE
+# (``scratchpad/probe2b/probe_site.py``, 2026-12-06): the return REST from
+# platform (150, -70) to the wait Site, flagged, ends at (-47.218, +2.383) mm at
+# 4 deg and (-43.692, +4.944) at 8 deg; ``rest_site_key_xy`` predicts both to
+# 2e-13 mm.  Its end attitude is 5.8e-5 deg (4 deg) and 1.2e-4 deg (8 deg) off
+# the map-true hold at that x/y, against 0.2469 / 0.2467 deg unflagged; knot 0
+# is the seed bit for bit and the knot 0 -> 1 tilt step is 1.3e-6 / 2.9e-6 rad.
+# ``RES_END`` is the map residual there (the probe's (-47.1, +2.3) to 0.2 mm,
+# 3e-6 rad of map change at the map's 1.3e-5 rad/mm gradient: a constant is
+# enough for the frame the node would build).
+
+
+def _site_rest(deg, flagged=True):
+    gate = g.HumanCatchGate(limits=LIMITS, pretilt_deg=deg,
+                            catch_mode='fixed', with_return=False)
+    lvl = nom.rest_state(gate.wait_rest_mm())
+    pose = np.array(lvl.pose, dtype=float)
+    pose[:2] = (150.0, -70.0)          # the previous Catch ended far away
+    seed0 = uc.CycleState.at_rest(pose, lvl.hand_rev,
+                                  levelling_correction=_frame(RES_FAR),
+                                  levelling_source=SOURCE)
+    term = sg.RestTerminal(rest_site_mm=gate.wait_rest_mm(), t_rest_s=1.75,
+                           tilt=gate.tilt, holds_ball=False,
+                           frame_at_site=flagged,
+                           site_frame=(_frame(RES_END), SOURCE))
+    record, res, _seg = ex.install_segment(None, seed0, sc.REST, term, 0.0,
+                                           cfg=gate.cfg, limits=gate.limits,
+                                           geom=gate.geom)
+    assert res.accepted, res.message
+    return gate, seed0, term, record
+
+
+def _held_catch(gate, record, deg):
+    t_now = record.end_s + 3.0
+    lob = next(lob for lob in g.load_lobs() if lob.id == 490)
+    sched = sc.compile_human_catch(
+        np.array([lob.fit_xy[0], lob.fit_xy[1], g.st.CATCH_CUP_Z_MM]),
+        lob.vel_mm_s, t_now + lob.plan_lead_s, t_now,
+        g.DISPATCH_LOOKAHEAD_S, fixed_tilt=gate.tilt)
+    sk = sched.skills[0]
+    lp = sk.landing_prior
+    term = ex.CatchTerminal(
+        landing_mm=lp.pos_mm, landing_vel_mm_s=lp.vel_mm_s,
+        t_land_s=float(lp.t_land_abs_s), rest_site_mm=sk.site.rest_site_mm(),
+        then_throw=None, hold_tilt=None, receive_tilt=None,
+        fixed_tilt=sk.fixed_tilt)
+    return term, sk
+
+
+@pytest.mark.parametrize('deg', [4.0, 8.0])
+def test_a_return_rest_levels_at_the_wait_site(deg):
+    """The return REST from a far Catch ends map-true at the wait Site, with
+    no step at its seam, and the next held Catch plans with ~0 gap whether it
+    inherits the REST's frame or the node looks the frame up afresh."""
+    gate, seed0, term, record = _site_rest(deg)
+    plan = np.asarray(record.plan.pose, dtype=float)
+    # The REST is planned in the Site's frame, under the same source.
+    assert np.array_equal(record.meta.levelling_correction, _frame(RES_END))
+    assert record.meta.levelling_source == SOURCE
+    # The key the node looks the frame up at IS where the Platform ends.
+    key = ex.rest_site_key_xy(term, _frame(RES_END))
+    assert np.allclose(key, plan[-1][:2], rtol=0.0, atol=1e-6)
+    # No step at the seam: knot 0 is the seed bit for bit, and the first
+    # knot moves the attitude by micro-radians (the smoothstep's start).
+    assert np.array_equal(plan[0], np.asarray(seed0.pose, dtype=float))
+    assert np.max(np.abs(plan[1][3:5] - plan[0][3:5])) < 1e-5
+    # Map-true at the wait Site: the end attitude read through the Site's
+    # frame is the hold, to the rz projection's 1e-4 deg.
+    end_g = uc._tilt_to_gravity(plan[-1][3:5], _frame(RES_END))
+    assert np.degrees(np.hypot(*(end_g - np.asarray(gate.tilt)))) < 1e-3
+    # Unflagged (the seed's frame) it was a quarter degree off.
+    _g, _s, _t, old = _site_rest(deg, flagged=False)
+    old_g = uc._tilt_to_gravity(np.asarray(old.plan.pose)[-1][3:5],
+                                _frame(RES_END))
+    assert np.degrees(np.hypot(*(old_g - np.asarray(gate.tilt)))) > 0.2
+    # The next held Catch: the node's fresh lookup at the wait Site and the
+    # inherited frame are one frame, and the seam gap is ~0.
+    cterm, sk = _held_catch(gate, record, deg)
+    live = uc.CycleState.at_rest(plan[-1], float(record.plan.hand_rev[-1]),
+                                 levelling_correction=_frame(RES_END),
+                                 levelling_source=SOURCE)
+    pin, _ = uc._seed_tilt_pins(live, live.levelling_correction)
+    assert np.degrees(np.hypot(*(pin - np.asarray(gate.tilt)))) < 1e-3
+    late = _check(gate, record, live, cterm, sk)
+    on_time = _check(gate, record, None, cterm, sk)
+    assert on_time.planned, on_time.message
+    assert late.planned, late.message
+    assert late.margin == pytest.approx(on_time.margin, abs=1e-12)
+
+
+def test_a_rest_without_the_flag_is_unchanged():
+    """Every other REST (Columns, Feeds, the closing level REST): the flag
+    defaults False on the Skill, the terminal and the wire, and an unflagged
+    REST's seed is passed through untouched, so its plan is bit for bit the
+    plan before I-LEVEL-4.  A flagged REST is re-framed only on a fresh,
+    not-post-release seed, and only when the node built the frame."""
+    site = sc.Site('W', np.array([-50.0, 0.0, 830.0]))
+    [rest] = sc.compile_reload_wait(site, 1.0, 0.0, holds_ball=False).skills
+    assert rest.rest_frame_at_site is False
+    assert sg.RestTerminal(rest_site_mm=[0, 0, 685.5],
+                           t_rest_s=1.0).frame_at_site is False
+    gate, seed0, term, _rec = _site_rest(4.0, flagged=False)
+    assert ex._site_frame_seed(seed0, sc.REST, term) is seed0
+    flagged = dataclasses.replace(term, frame_at_site=True)
+    assert ex._site_frame_seed(seed0, sc.CATCH, flagged) is seed0
+    assert ex._site_frame_seed(
+        seed0, sc.REST, dataclasses.replace(flagged, site_frame=None)) is seed0
+    post = dataclasses.replace(seed0, post_release=True)
+    assert ex._site_frame_seed(post, sc.REST, flagged) is post
+    got = ex._site_frame_seed(seed0, sc.REST, flagged)
+    assert np.array_equal(got.levelling_correction, _frame(RES_END))
+    # An unflagged REST plans exactly as with no site frame at all.
+    bare = dataclasses.replace(term, site_frame=None)
+    a, _r, _s = ex.install_segment(None, seed0, sc.REST, term, 0.0,
+                                   cfg=gate.cfg, limits=gate.limits,
+                                   geom=gate.geom)
+    b, _r, _s = ex.install_segment(None, seed0, sc.REST, bare, 0.0,
+                                   cfg=gate.cfg, limits=gate.limits,
+                                   geom=gate.geom)
+    assert np.array_equal(a.plan.pose, b.plan.pose)
+    assert np.array_equal(a.meta.levelling_correction, _frame(RES_FAR))

@@ -155,7 +155,10 @@ def _expected(**over):
         # FEAT-77 (2026-12-05): the ONE field a default request gained: every
         # request asserts the release shape the Attempt was nominated with
         # (the step by default), so a mid-Attempt switch is refused by name.
-        release_acc_step='true')
+        release_acc_step='true',
+        # I-LEVEL-4 (2026-12-06): written only for a human_catch REST, so
+        # every other request leaves it at its rosidl default.
+        rest_frame_at_site=False)
     base.update(over)
     return base
 

@@ -66,6 +66,7 @@ from jugglebot.motion.trajectory import ballistics_bc
 from jugglebot.motion.trajectory import throw_envelope
 from jugglebot.motion.trajectory.feasibility import STALE_STATE
 from jugglebot.motion.trajectory import cup_realize as cr
+from jugglebot.motion.trajectory import tilt_geometry as tg
 from jugglebot.motion.trajectory.cycle_plan import CyclePlan
 
 # ── I-PLAN-12: the REBASE continuity bar (2026-10-23) ─────────────────────────
@@ -1844,6 +1845,53 @@ def _held_seed_frame(seed: uc.CycleState, record: Optional[PlanRecord],
         levelling_source=record.meta.levelling_source)
 
 
+def rest_site_key_xy(terminal: RestTerminal, correction=None) -> np.ndarray:
+    """The platform x/y (mm) a REST ends at, from its rest Site (I-LEVEL-4).
+
+    ``cup_realize.decompose``'s own lever, read at the REST's terminal: the
+    centroid sits ``arm * cup_axis_xy`` from the Cup opening, with ``arm =
+    cup_z - CUP_TILT_CENTER_Z_MM`` and the Cup axis at the END attitude in the
+    plan frame (``terminal.tilt``, level when ``None``, through
+    ``correction``).  This is the C-LEVEL-2 lookup key the node's live read
+    of the REST's terminal rest would use, so a frame keyed here is the frame
+    a fresh lookup at the wait Site returns.  The key depends on the frame
+    only through the lever (``arm`` x the frame: under a millimetre), so the
+    node iterates key and lookup from the mechanical frame
+    (``trajectory_node._rest_site_frame``).
+    """
+    site = np.asarray(terminal.rest_site_mm, dtype=float).reshape(3)
+    tilt = (np.zeros(2) if terminal.tilt is None
+            else np.asarray(terminal.tilt, dtype=float).reshape(2))
+    plan_tilt = uc._tilts_to_plan(tilt.reshape(1, 2), correction)[0]
+    axis = np.asarray(tg.cup_axis(float(plan_tilt[0]), float(plan_tilt[1])),
+                      dtype=float)
+    arm = float(site[2]) - float(tg.CUP_TILT_CENTER_Z_MM)
+    return site[:2] - arm * axis[:2]
+
+
+def _site_frame_seed(seed: uc.CycleState, kind: str,
+                     terminal) -> uc.CycleState:
+    """``seed`` in the frame its REST's rest Site asks for (I-LEVEL-4).
+
+    Only a REST whose terminal carries ``frame_at_site`` AND a built
+    ``site_frame`` (``trajectory_node._rest_site_frame``) is re-framed, and
+    only on a FRESH origin from a seed that is not post-release (the caller
+    decides fresh; a splice keeps the head's frame, I-LEVEL-2).  Knot 0 stays
+    the seed's float exactly (``unified_cycle._realize`` writes it back), so
+    the difference between the seed's frame and the Site's is slewed inside
+    the REST's own schedule and gated with it.  Every other seed is returned
+    as is.
+    """
+    if kind != REST or not getattr(terminal, 'frame_at_site', False):
+        return seed
+    frame = getattr(terminal, 'site_frame', None)
+    if frame is None or seed.post_release:
+        return seed
+    correction, source = frame
+    return dataclasses.replace(seed, levelling_correction=correction,
+                               levelling_source=source)
+
+
 def _snap_to_release(meta: uc.CycleMeta, k_s: int,
                      dt: float, event_k: Optional[int] = None
                      ) -> Tuple[int, bool]:
@@ -2313,8 +2361,9 @@ def _segment_origin(record: Optional[PlanRecord],
         # `t0` (< 1 knot) the wire holds the record's terminal rest, which
         # is this plan's knot 0 exactly (I-INSTALL-1), so the snap is no step.
         t0 = _ceil_to_knot_grid(float(record.end_s))
-        return _Origin(True, False, _rest_seed(record), t0, 0, t0, False,
-                       None, True)
+        return _Origin(True, False,
+                       _site_frame_seed(_rest_seed(record), kind, terminal),
+                       t0, 0, t0, False, None, True)
     if fresh:
         if seed_rest is not None:
             # I-LEVEL-3: a held Catch reads its seed in the frame the record
@@ -2326,6 +2375,8 @@ def _segment_origin(record: Optional[PlanRecord],
             raise ValueError(
                 'no record and no seed_rest — a fresh origin needs the '
                 'machine state to plan from, and nothing here can invent it')
+        # I-LEVEL-4: a human_catch REST is levelled at its rest Site.
+        seed = _site_frame_seed(seed, kind, terminal)
         # `reserve_fresh_lead` (see install_segment's docstring): an
         # event-bearing fresh origin sits `lead_s` after dispatch, exactly
         # where a splice's `k_s` would, so the solve has the schedule's own
@@ -4698,7 +4749,9 @@ class SkillExecutor:
         rest_mm = (skill.rest_site_mm if skill.rest_site_mm is not None
                   else skill.site.rest_site_mm())
         return RestTerminal(rest_site_mm=rest_mm, t_rest_s=float(skill.t_abs_s),
-                            tilt=skill.rest_tilt, holds_ball=skill.holds_ball)
+                            tilt=skill.rest_tilt, holds_ball=skill.holds_ball,
+                            frame_at_site=bool(getattr(
+                                skill, 'rest_frame_at_site', False)))
 
     def _release_pos_mm(self, release_idx: int) -> np.ndarray:
         """Where the ball released by ``schedule.skills[release_idx]`` actually

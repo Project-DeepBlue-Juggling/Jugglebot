@@ -549,7 +549,7 @@ def _request_fields(request_cls) -> frozenset:
     request asks for FEAT-77's ``release_acc_step`` (one cached probe)."""
     probe = request_cls()
     return frozenset(n for n in ('fixed_tilt_set', 'banking_scale_set',
-                                 'release_acc_step')
+                                 'release_acc_step', 'rest_frame_at_site')
                      if hasattr(probe, n))
 
 
@@ -724,6 +724,10 @@ def accept_cup_decision(pattern: str, evidence: str) -> Tuple[Optional[str], boo
 #: keyword default (ONE source; config/ carries none of them). Read at goal
 #: accept only.
 _HC_HOLDING_LOG_S = 5.0     # HOLDING visibility cadence (no timeout)
+#: The in-place re-seat after a TILT_PIN refusal waits this long past the
+#: refused lob's predicted landing (2026-12-06): the Platform never moves
+#: under a Ball still arriving or bouncing off the Cup.
+_HC_RESEAT_AFTER_LAND_S = 0.5
 _HC_PARAM_NAMES = ('first_lead_s', 'plan_lead_s', 'max_fit_age_s',
                    'assoc_radius_mm', 'reaim_authority_mm', 'resend_max',
                    'mean_n', 'wait_radius_mm', 'wait_deadband_mm', 'clear_s',
@@ -3020,6 +3024,18 @@ class SkillNode(Node):
         a tilted seed, or the full Banking the caller asked to avoid. A
         default-valued terminal (no Tilt, scale 1.0) never touches the new
         fields and is never refused here."""
+        if kind == REST and getattr(terminal, 'frame_at_site', False):
+            # I-LEVEL-4: dropping the flag would level a human_catch REST at
+            # its seed, the frame error this field exists to remove.
+            if 'rest_frame_at_site' not in _request_fields(
+                    InstallSegment.Request):
+                return InstallResult(
+                    False, 'REST_FRAME_NOT_ON_WIRE',
+                    'a REST levelled at its rest Site cannot be installed: '
+                    'the built InstallSegment type has no rest_frame_at_site '
+                    'field (rebuild jugglebot_interfaces and jugglebot, '
+                    'relaunch; nothing was sent)', 0.0)
+            return None
         if kind != CATCH:
             return None
         tilted = getattr(terminal, 'fixed_tilt', None) is not None
@@ -3099,6 +3115,10 @@ class SkillNode(Node):
             req.t_event_s = float(terminal.t_rest_s)
             req.rest_site_mm = [float(v) for v in terminal.rest_site_mm]
             req.rest_tilt_set, req.rest_tilt_rad = _wire_tilt_out(terminal.tilt)
+            # I-LEVEL-4: written ONLY when set, so every other REST leaves the
+            # field at its rosidl default (the request before it existed).
+            if getattr(terminal, 'frame_at_site', False):
+                req.rest_frame_at_site = True
         return req
 
     def _checker(self, kind, terminal, t_abs_s, *, ball_id) -> 'adm.CommandVerdict':
@@ -7066,7 +7086,8 @@ class SkillNode(Node):
 
     @staticmethod
     def _hc_rest_schedule(xy, period_s: float, now: float, rest_tilt=None,
-                          level_target: bool = False):
+                          level_target: bool = False,
+                          frame_at_site: bool = False):
         """A one-REST Schedule to the wait Site ``xy`` (level, hand home, no
         Ball) with the reload bridge's t0 idiom (`_start_reload`): its
         dispatch lands one tick after ``now``. ``rest_tilt`` (FEAT-74 P3, the
@@ -7077,7 +7098,9 @@ class SkillNode(Node):
         EXPLICIT level attitude (0, 0), over at least ``PRETILT_S``: the
         smooth slew the nomination's closing level REST is planned with
         (`nominate.walk_held_tilt_chain` step 3), on the wire as
-        ``rest_tilt_set`` True with zeros. Raises ``ValueError``."""
+        ``rest_tilt_set`` True with zeros. ``frame_at_site`` (I-LEVEL-4,
+        the opening, return and re-seat RESTs): the REST is levelled at the
+        wait Site it ends at, not at its seed. Raises ``ValueError``."""
         site = Site('W', np.array([float(xy[0]), float(xy[1]),
                                    CATCH_CUP_Z_MM]))
         if rest_tilt is not None and float(np.hypot(*rest_tilt)) > 0.0:
@@ -7088,13 +7111,15 @@ class SkillNode(Node):
             period_s = max(float(period_s), PRETILT_S)
         probe = compile_reload_wait(site, period_s, now, holds_ball=False,
                                     rest_tilt=rest_tilt,
-                                    level_target=level_target)
+                                    level_target=level_target,
+                                    frame_at_site=frame_at_site)
         deficit = now - probe.skills[0].dispatch_s()
         t0 = (now + max(deficit, 0.0) + (1.0 / _TICK_HZ)
               + _DISPATCH_LOOKAHEAD_S)
         return compile_reload_wait(site, period_s, t0, holds_ball=False,
                                    rest_tilt=rest_tilt,
-                                   level_target=level_target)
+                                   level_target=level_target,
+                                   frame_at_site=frame_at_site)
 
     def _run_human_catch(self, n_throws: int, config=None) -> SimpleNamespace:
         """The ``human_catch`` branch of :meth:`_start_pattern`: the policy
@@ -7151,7 +7176,8 @@ class SkillNode(Node):
         try:
             sched = self._hc_rest_schedule(
                 xy, float(lift_s), now,
-                rest_tilt=policy.held_tilt_rad() if policy.tilted else None)
+                rest_tilt=policy.held_tilt_rad() if policy.tilted else None,
+                frame_at_site=True)
         except ValueError as exc:
             return SimpleNamespace(
                 success=False,
@@ -7162,6 +7188,10 @@ class SkillNode(Node):
             deadline_mono=math.inf, policy=policy, executor=executor,
             rest_until_s=float(sched.skills[0].t_abs_s), key=None,
             latest=None, plan_due=None, return_due=False,
+            # 2026-12-06: a TILT_PIN refusal at a held Tilt asks for ONE
+            # in-place re-seat REST, due once the refused lob has landed
+            # (`reseat_after_s`); `reseat` marks the RETURNING REST as it.
+            reseat_after_s=None, reseat=False,
             bb_ignored_logged=False, hold_since_s=None, hold_log_s=None,
             plan_error=None,
             # I-PLAN-19 (FEAT-74 P4): the last accepted install's terminal
@@ -7406,6 +7436,18 @@ class SkillNode(Node):
                                                     report=('done',))
                     end = (self._hc_install_closing(ctx, now) if closing
                            else ('done',))
+                elif (ctx.reseat_after_s is not None
+                      and now >= ctx.reseat_after_s
+                      and pol.pending is None):
+                    # The TILT_PIN safety net: ONE in-place re-seat, only
+                    # in WAITING with no executor live (no Catch committed,
+                    # checked above) and no event pending, and only after the
+                    # refused lob has landed. The RETURNING branch below
+                    # compiles it this same tick.
+                    ctx.reseat_after_s = None
+                    pol.begin_reseat()
+                    ctx.reseat = True
+                    ctx.return_due = True
                 else:
                     d = pol.poll(now)
                     if d is not None and d.log:
@@ -7431,7 +7473,14 @@ class SkillNode(Node):
                                  % (cup, now - ctx.hold_since_s))
             if pol.phase == hcp.RETURNING and ctx.return_due:
                 ctx.return_due = False
-                xy, moved = pol.begin_return()
+                # Any REST to W re-levels the Platform there (I-LEVEL-4), so
+                # it also discharges a re-seat still waiting.
+                ctx.reseat_after_s = None
+                reseat, ctx.reseat = bool(ctx.reseat), False
+                if reseat:
+                    xy, moved = pol.wait_xy_mm.copy(), False
+                else:
+                    xy, moved = pol.begin_return()
                 lift_s, lift_err = self._opening_rest_period()
                 why = lift_err
                 if not why:
@@ -7439,7 +7488,8 @@ class SkillNode(Node):
                         sched = self._hc_rest_schedule(
                             xy, max(float(pol.return_s), float(lift_s)), now,
                             rest_tilt=(pol.held_tilt_rad() if pol.tilted
-                                       else None))
+                                       else None),
+                            frame_at_site=True)
                     except ValueError as exc:
                         why = 'the return REST is refused: %s' % (exc,)
                 if why:
@@ -7456,9 +7506,16 @@ class SkillNode(Node):
                     ctx.executor = executor
                     ctx.rest_until_s = float(sched.skills[0].t_abs_s)
                     self._executor = executor
-                    lines.append('HUMAN-CATCH-RETURNING to (%.0f, %.0f) mm%s'
-                                 % (xy[0], xy[1], ' (the wait Site moved)'
-                                    if moved else ''))
+                    if reseat:
+                        lines.append(
+                            'HUMAN-CATCH-RESEAT in place at (%.0f, %.0f) mm: '
+                            'a pre-tilt REST re-levels the Platform at the '
+                            'wait Site after a TILT_PIN refusal'
+                            % (xy[0], xy[1]))
+                    else:
+                        lines.append('HUMAN-CATCH-RETURNING to (%.0f, %.0f) mm%s'
+                                     % (xy[0], xy[1], ' (the wait Site moved)'
+                                        if moved else ''))
         for line in lines:
             self.get_logger().info(line)
         return end
@@ -7812,6 +7869,21 @@ class SkillNode(Node):
                     # Throw leaves the goal's cap. A Stop or a non-allowlisted
                     # code ends the Attempt instead and is not counted here.
                     self._goal_human_refused += 1
+                    if code == 'TILT_PIN' and pol.tilted:
+                        # 2026-12-06 owner decision: re-seat in place so the
+                        # next lob can plan. One per refusal (a later one
+                        # moves the due time, never adds a second), due
+                        # once this lob has landed.
+                        aim = final_aim if final_aim is not None else (
+                            getattr(getattr(ctx, 'decision', None), 'evt',
+                                    None))
+                        land = (float(aim.landing_time_s) if aim is not None
+                                else -math.inf)
+                        ctx.reseat_after_s = land + _HC_RESEAT_AFTER_LAND_S
+                        lines.append(
+                            'HUMAN-CATCH-RESEAT-DUE after TILT_PIN: the '
+                            'Platform re-seats in place at the wait Site once '
+                            'this lob has landed')
                 if out.next == hcp.TO_HOLDING:
                     outcome = ('CAUGHT' if getattr(executor, 'human_caught', 0)
                                else 'NOT_CONFIRMED')
@@ -9040,8 +9112,12 @@ class SkillNode(Node):
         rec_throws, rec_caught = rp.record_counts(
             self._goal_reports, outcome, missed_catches=missed_catches)
         if pattern == 'human_catch':
-            # the ledger row: Throws planned for / Catches confirmed seated
-            rec_throws, rec_caught = result.throws, result.caught
+            # the ledger row: Throws the planner ACCEPTED (claimed minus
+            # refused with nothing moved, owner decision 2026-12-06) /
+            # Catches confirmed seated. The Result and its line above keep N.
+            rec_throws = max(0, int(result.throws)
+                             - int(self._goal_human_refused))
+            rec_caught = result.caught
         # Drops to date (FEAT-47): each unreleased-or-uncaught Throw, plus a
         # Ball Butler Feed that missed the Cup (the executor's
         # `missed_feed_catches`, captured at retire as `_goal_feed_missed`; a
