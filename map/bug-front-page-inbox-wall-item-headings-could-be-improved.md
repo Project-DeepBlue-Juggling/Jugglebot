@@ -4,11 +4,15 @@ kind: bug
 title: Front Page Inbox Wall Item Headings could be improved
 status: inbox
 created: '2026-12-06'
-updated: '2026-12-06T06:09:31Z'
+updated: '2026-12-06T15:49:39Z'
 owners: []
 priority: low
 effort: xs
 hardware: none
+owner: none
+radius: local
+diagnosis: confirmed
+area: map-app
 blocked_by: []
 links: []
 filed_by: harrison
