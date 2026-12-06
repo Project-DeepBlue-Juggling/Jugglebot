@@ -6047,7 +6047,7 @@ class TeensyBridgeNode(Node):
             self._sp_source = None
 
     # ═══════════════════════════════════════════════════════════
-    # Stream forwarder process (U6b, I-STREAM-3) — flag `stream_forwarder`, default OFF
+    # Stream forwarder process (U6b, I-STREAM-3) — flag `stream_forwarder`: node default OFF, robot launch default ON since 2026-12-06
     # ═══════════════════════════════════════════════════════════
     # With the flag ON the :5557 -> can-bridge forwarding runs in
     # teensy_link/stream_forwarder.py (a child process, no rclpy, no GIL shared with this

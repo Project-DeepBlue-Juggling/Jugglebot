@@ -71,7 +71,7 @@ LOGS="$MAIN/temp/logs"
 SERIES_LOG="$LOGS/bug129_series_${DATE}_series.log"
 INST="$MAIN/ros_ws/install/jugglebot/lib/python3.8/site-packages/jugglebot"
 ENVSRC="source /opt/ros/foxy/setup.bash && source $MAIN/ros_ws/install/setup.bash"
-LAUNCH_BASE="ros2 launch jugglebot jugglebot_launch.py auto_arm:=false"
+LAUNCH_BASE="ros2 launch jugglebot jugglebot_launch.py auto_arm:=false stream_forwarder:=false"  # BUG-129 measures the in-process forwarding path; the launch default is on since 2026-12-06
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 say() { local m; m="$(date +%H:%M:%S) $*"; echo "$m"; (( DRY )) || echo "$m" >> "$SERIES_LOG"; }
