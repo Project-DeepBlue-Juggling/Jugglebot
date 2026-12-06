@@ -886,9 +886,11 @@ class HumanCatchPolicy:
     def finished(self, planned: Optional[int] = None) -> bool:
         """True once ``n_throws`` events have been counted AND the machine is
         back in WAITING (a bounded Attempt ends between Throws, never in one).
-        ``planned`` is the node's count of COMPILED plans (the same number its
-        result line reports); a claim the compile then refused is not one.
-        Omitted, the policy's own claimed count stands."""
+        ``planned`` is the node's count of plans the planner ACCEPTED: compiled
+        (a claim the compile refused is not one) and not refused at install
+        with nothing moved (2026-12-06: refused Throws leave the cap; the
+        result line still reports them).  Omitted, the policy's own claimed
+        count stands."""
         n = self.claimed if planned is None else int(planned)
         return (self.n_throws > 0 and n >= self.n_throws
                 and self.phase == WAITING)

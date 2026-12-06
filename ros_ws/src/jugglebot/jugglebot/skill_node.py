@@ -1377,9 +1377,14 @@ class SkillNode(Node):
         #: the Feed figures: Throws a Catch was planned for, those confirmed
         #: seated (`SkillExecutor.human_caught`) and those the cup history
         #: called MISSED_CATCH (`missed_human_catches`); the rest abstained.
+        #: `_goal_human_refused` (2026-12-06): the claimed Throws whose Catch
+        #: the planner refused with nothing moved (TILT_PIN, SETTLE_SITE, ...);
+        #: they stay in the claimed count and the result line, but the goal's
+        #: Throw cap counts only `claimed - refused` (Throws the planner took).
         self._goal_human_claimed = 0
         self._goal_human_caught = 0
         self._goal_human_missed = 0
+        self._goal_human_refused = 0
         #: Ball Butler Feed Catches that seated (one `FeedCatchReport` each,
         #: counted as `_drain_reports` consumes them); the caught side of
         #: `_goal_feed_missed`, read by `_juggle_execute` for the ledger's
@@ -4991,6 +4996,7 @@ class SkillNode(Node):
         self._goal_human_claimed = 0
         self._goal_human_caught = 0
         self._goal_human_missed = 0
+        self._goal_human_refused = 0
         self._goal_feeds_caught = 0
         self._goal_feed_scores = []
         self._goal_record_params = ()
@@ -7391,7 +7397,11 @@ class SkillNode(Node):
                 lines.append('HUMAN-CATCH-WAITING at (%.0f, %.0f) mm'
                              % (pol.wait_xy_mm[0], pol.wait_xy_mm[1]))
             if pol.phase == hcp.WAITING:
-                if pol.finished(self._goal_human_claimed):
+                # The cap counts Throws the planner ACCEPTED (2026-12-06): a
+                # refused Catch moved nothing and is not one of the goal's
+                # Throws (it stays in the result line's refused count).
+                if pol.finished(self._goal_human_claimed
+                                - self._goal_human_refused):
                     closing, _note = self._hc_close(ctx, '', '',
                                                     report=('done',))
                     end = (self._hc_install_closing(ctx, now) if closing
@@ -7796,6 +7806,12 @@ class SkillNode(Node):
                 ctx.latest = None
                 moved = any(bool(r.accepted) for _i, _s, r in executor.results)
                 out = pol.on_executor_done(code or 'COMPLETED', moved)
+                if out.next == hcp.TO_WAITING:
+                    # a continuing refusal with nothing moved (TILT_PIN,
+                    # SETTLE_SITE, ...): the planner took no install, so the
+                    # Throw leaves the goal's cap. A Stop or a non-allowlisted
+                    # code ends the Attempt instead and is not counted here.
+                    self._goal_human_refused += 1
                 if out.next == hcp.TO_HOLDING:
                     outcome = ('CAUGHT' if getattr(executor, 'human_caught', 0)
                                else 'NOT_CONFIRMED')
@@ -9005,11 +9021,17 @@ class SkillNode(Node):
             hc_n = int(self._goal_human_claimed)
             hc_c = int(self._goal_human_caught)
             hc_m = int(self._goal_human_missed)
+            hc_r = int(self._goal_human_refused)
             result.throws, result.caught = hc_n, hc_c
+            # The leading 'C of N human Throws caught, M missed, X not
+            # confirmed' is read by tests and Sitting sheets: the refused
+            # count (2026-12-06) is appended, never inserted before it.
             hc_line = ('human_catch result: %d of %d human Throws caught, %d '
                        'missed, %d not confirmed (cup history blind or the '
-                       'Attempt ended first); not counted as Feeds'
-                       % (hc_c, hc_n, hc_m, max(0, hc_n - hc_c - hc_m)))
+                       'Attempt ended first), %d refused by the planner '
+                       '(nothing moved); not counted as Feeds'
+                       % (hc_c, hc_n, hc_m,
+                          max(0, hc_n - hc_c - hc_m - hc_r), hc_r))
             result.per_throw = list(result.per_throw) + [hc_line]
             self._log_at('INFO', hc_line)
         # The ledger counts an unverifiable final Catch (TKT-42, option 2);

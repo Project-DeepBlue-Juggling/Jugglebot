@@ -1753,7 +1753,8 @@ def _rest_seed(record: PlanRecord) -> uc.CycleState:
     """The at-rest state a plan that has ENDED leaves the machine in."""
     return uc.CycleState.at_rest(
         record.plan.pose[-1], float(record.plan.hand_rev[-1]),
-        levelling_correction=record.meta.levelling_correction)
+        levelling_correction=record.meta.levelling_correction,
+        levelling_source=record.meta.levelling_source)
 
 
 #: How close a fresh seed's pose must be to the record's terminal knot to be
@@ -1764,13 +1765,31 @@ def _rest_seed(record: PlanRecord) -> uc.CycleState:
 SEED_ON_TERMINAL_TOL = 1e-9
 
 
-#: How far the live levelling frame may sit from the record's and still be
-#: read as the SAME levelling, differing only by the tilt map's gradient over
-#: the previous window's travel (about 1.4e-3 rad at the 0.09 deg seen in
-#: BUG-176).  A re-level or a ``level_trim_deg`` change moves the frame by
-#: 3e-3 to 12e-3 rad, and C-LEVEL-1 says the NEXT install takes it, so a
-#: larger difference keeps the live frame (and the pin refuses, as before).
-FRAME_INHERIT_TOL = 2e-3
+def _same_levelling(record: PlanRecord, seed: uc.CycleState) -> bool:
+    """Were the record's frame and the seed's built from ONE levelling source?
+
+    I-LEVEL-3's identity test (2026-12-06).  Two frames built from the same
+    effective offset and the same tilt map differ only by where the map was
+    read; a re-level, a ``level_trim_deg`` change or a map reload changes the
+    source token (``CycleState.levelling_source``, built by
+    ``trajectory_node._cycle_start_state``), and C-LEVEL-1 says the NEXT
+    install takes the new frame.  An unknown source (``None``) on either side
+    with a frame present is never read as the same.  Two absent frames are
+    trivially the same frame.
+
+    It replaces a magnitude bound (``FRAME_INHERIT_TOL = 2e-3`` rad per
+    element, 2026-12-03): the map's own change across a window's travel
+    reaches 5.2e-3 rad over the +-200 mm box, the size of a re-level, so the
+    bound read map travel as a re-level and stood aside (Sitting 2026-12-06,
+    29 of 53 tilted human Throws refused ``TILT_PIN`` at 0.126-0.239 deg).
+    """
+    rec_c, live_c = record.meta.levelling_correction, seed.levelling_correction
+    if rec_c is None and live_c is None:
+        return True
+    if rec_c is None or live_c is None:
+        return False
+    rec_s, live_s = record.meta.levelling_source, seed.levelling_source
+    return rec_s is not None and live_s is not None and rec_s == live_s
 
 
 def _holds_attitude(kind: str, terminal) -> bool:
@@ -1806,8 +1825,11 @@ def _held_seed_frame(seed: uc.CycleState, record: Optional[PlanRecord],
     Only a fixed-Tilt window gets the fix: it holds ONE attitude from its
     seed, so a frame step at the seam has nowhere to go, while every other
     window re-pins knot 0 to the seed's float and slews its schedule from
-    there.  Every other window, and any seed that is not on the record's
-    terminal (the machine was moved by something else), is returned as is.
+    there.  Every other window, any seed that is not on the record's
+    terminal (the machine was moved by something else), and any seed whose
+    frame was built from a different levelling source than the record's
+    (:func:`_same_levelling`: a re-level, a trim or a map reload since) is
+    returned as is.
     """
     if record is None or not _holds_attitude(kind, terminal):
         return seed
@@ -1815,15 +1837,11 @@ def _held_seed_frame(seed: uc.CycleState, record: Optional[PlanRecord],
     pose = np.asarray(seed.pose, dtype=float).reshape(6)
     if not np.allclose(pose, term, rtol=0.0, atol=SEED_ON_TERMINAL_TOL):
         return seed
-    rec_c, live_c = record.meta.levelling_correction, seed.levelling_correction
-    if (rec_c is None) != (live_c is None):
-        return seed
-    if rec_c is not None and not np.allclose(
-            np.asarray(live_c, dtype=float), np.asarray(rec_c, dtype=float),
-            rtol=0.0, atol=FRAME_INHERIT_TOL):
+    if not _same_levelling(record, seed):
         return seed                      # re-levelled since: C-LEVEL-1
     return dataclasses.replace(
-        seed, levelling_correction=record.meta.levelling_correction)
+        seed, levelling_correction=record.meta.levelling_correction,
+        levelling_source=record.meta.levelling_source)
 
 
 def _snap_to_release(meta: uc.CycleMeta, k_s: int,

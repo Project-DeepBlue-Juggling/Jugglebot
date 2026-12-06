@@ -4651,11 +4651,21 @@ class TrajectoryNode(Node):
         # unlevelled node composes no residual, and passing the raw map here
         # would re-create the unlevelled residual-only composition at exactly
         # this new surface.
+        # I-LEVEL-3: the frame's SOURCE, built beside it from the same reads
+        # and carried wherever the matrix is copied, so a held Catch can tell
+        # map travel (same source, inherit the record's frame) from a
+        # re-level, a `level_trim_deg` change or a map reload (a new source,
+        # keep this frame) by equality, never by size.
+        active_map = self._active_tilt_map()
         try:
             correction = levelling.correction_for_pose(
-                self._gravity_offset, self._active_tilt_map(), pose)
+                self._gravity_offset, active_map, pose)
         except tilt_map.TiltMapError as exc:
             correction = self._tilt_map_degraded('E8 cycle seed pose', exc)
+            active_map = None            # the fallback is offset-only
+        source = (float(self._gravity_offset[0]),
+                  float(self._gravity_offset[1]),
+                  '' if active_map is None else str(active_map.version))
         # The RATE half of the same commanded-else-measured rule, and it is the
         # load-bearing half of the rest check below: a unified LAUNCH moves the
         # SLIDER ALONE under the z = 170 pin, so mid-launch the platform twist is
@@ -4796,7 +4806,8 @@ class TrajectoryNode(Node):
                     % (kind, lin, rest_bound, ang, ang_bound,
                        abs(hand_vel), hand_bound))
             return uc.CycleState.at_rest(
-                pose, hand_rev, levelling_correction=correction), '', ''
+                pose, hand_rev, levelling_correction=correction,
+                levelling_source=source), '', ''
         # ── THE FREE-FALL FALLBACK IS A LIE EVERYWHERE MODE_NEW REACHES ─────
         # `to_cup_state` defaults a post-release window's cup acceleration to
         # `g` — right for the case it was written for (a CHAIN from a release,
@@ -4873,7 +4884,8 @@ class TrajectoryNode(Node):
             hand_rev=hand_rev, hand_vel_rps=hand_vel,
             detach_axis=None, post_release=False,
             cup_accel_mm_s2=cup_accel,
-            levelling_correction=correction), '', ''
+            levelling_correction=correction,
+            levelling_source=source), '', ''
 
     def _hold_superseded(self, epoch0) -> bool:
         """True when a ``trajectory/hold`` has landed since ``epoch0`` was taken.

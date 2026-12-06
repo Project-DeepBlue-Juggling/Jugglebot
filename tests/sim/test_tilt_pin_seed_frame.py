@@ -22,6 +22,19 @@ the end, so the re-keyed seed reads 0.0774 deg off the hold (live 0.0769 and
 (the map file is not tracked) and composes them as ``correction_for_pose``
 does (``correction_from_offset(offset + residual)``).  Deterministic: no
 randomness, a fixed lob (490, the nearest to the wait Site).
+
+IDENTITY, NOT SIZE (2026-12-06).  The first fix inherited the record's frame
+only when the two frames differed by less than 2e-3 rad per element.  At the
+Sitting of 2026-12-06 (robot-2) the REST back to the wait Site started at far
+Catch Sites and the map's change across it was 2.2e-3 to 4.2e-3 rad, so the
+bound read map travel as a re-level and TILT_PIN refused 29 of 53 tilted human
+Throws at 0.126-0.239 deg.  PROBE (``scratchpad/probe2/probe_gap.py``,
+2026-12-06, the shipped map, ``check_segment``): a REST from platform
+(150, -70) to the wait Site gives a 0.2468 deg gap (4 deg; 0.2437 at 8 deg),
+max element difference 3.41e-3 rad, refused ``TILT_PIN`` by the 2e-3 bound
+and planned with it lifted (margin 0.672 and 0.694).  I-LEVEL-3 now compares
+the frames' ``levelling_source`` (effective offset, tilt map version) by
+equality.  ``RES_FAR`` is the map residual at (150, -70).
 """
 from __future__ import annotations
 
@@ -44,6 +57,12 @@ OFFSET = (-0.0030701, 0.0119407)
 #: Tilt map residual at the REST's seed (0, 0) and at its terminal.
 RES_START = (-0.000491, -0.001077)
 RES_END = (0.000072, 0.000148)
+#: Tilt map residual at a far Catch Site, platform (150, -70) (probe above).
+RES_FAR = (-0.003341, -0.002485)
+#: The frame source the node builds beside the matrix (I-LEVEL-3): the
+#: effective offset and the map version.  One source for every frame here
+#: unless a test re-levels.
+SOURCE = (OFFSET[0], OFFSET[1], '2026-08-10-3bf7964f')
 
 
 def _frame(res):
@@ -51,14 +70,15 @@ def _frame(res):
                                             OFFSET[1] + res[1])
 
 
-def _setup(deg):
+def _setup(deg, start_xy=(0.0, 0.0), res_start=RES_START):
     gate = g.HumanCatchGate(limits=LIMITS, pretilt_deg=deg,
                             catch_mode='fixed', with_return=False)
     lvl = nom.rest_state(gate.wait_rest_mm())
     pose = np.array(lvl.pose, dtype=float)
-    pose[:2] = 0.0
+    pose[:2] = start_xy
     seed0 = uc.CycleState.at_rest(pose, lvl.hand_rev,
-                                  levelling_correction=_frame(RES_START))
+                                  levelling_correction=_frame(res_start),
+                                  levelling_source=SOURCE)
     rest = sg.plan_segment(
         sc.REST, seed0,
         sg.RestTerminal(rest_site_mm=gate.wait_rest_mm(), t_rest_s=1.75,
@@ -81,7 +101,8 @@ def _setup(deg):
     end = np.asarray(rest.plan.pose[-1], dtype=float)
     # The node's live seed: the terminal hold, frame re-keyed at its x/y.
     live = uc.CycleState.at_rest(end, float(rest.plan.hand_rev[-1]),
-                                 levelling_correction=_frame(RES_END))
+                                 levelling_correction=_frame(RES_END),
+                                 levelling_source=SOURCE)
     return gate, record, live, term, sk
 
 
@@ -124,8 +145,55 @@ def test_the_held_seed_takes_the_records_frame_only_on_its_terminal():
     # A reload CATCH (hold_tilt) keeps the live lookup until it has been flown.
     reload_like = dataclasses.replace(term, fixed_tilt=None, hold_tilt=0.05)
     assert ex._held_seed_frame(live, record, sc.CATCH, reload_like) is live
-    # A re-level since the record (a frame further off than the map term)
-    # is the next install's frame, C-LEVEL-1: the live frame is kept.
+    # Map travel of any size, one source: the record's frame is inherited.
     far = dataclasses.replace(live, levelling_correction=np.asarray(
         live.levelling_correction, dtype=float) + 5e-3)
-    assert ex._held_seed_frame(far, record, sc.CATCH, term) is far
+    assert np.array_equal(
+        ex._held_seed_frame(far, record, sc.CATCH, term).levelling_correction,
+        rec_c)
+    # A re-level, a trim or a map reload since the record (a new source),
+    # however small the frame change, is the next install's frame
+    # (C-LEVEL-1): the live frame is kept.
+    for src in ((OFFSET[0] + 1e-4, OFFSET[1], SOURCE[2]),
+                (OFFSET[0], OFFSET[1], 'another-map'), None):
+        relevel = dataclasses.replace(live, levelling_source=src)
+        assert ex._held_seed_frame(relevel, record, sc.CATCH, term) is relevel
+
+
+@pytest.mark.parametrize('deg', [4.0, 8.0])
+def test_map_travel_far_from_the_wait_site_still_plans(deg):
+    """The 2026-12-06 refusal: the REST back to the wait Site started at a far
+    Catch Site, so the map's change across it (0.24 deg, 3.4e-3 rad per
+    element) exceeded the old 2e-3 rad bound.  One source: it plans."""
+    gate, record, live, term, sk = _setup(deg, (150.0, -70.0), RES_FAR)
+    pin, _ = uc._seed_tilt_pins(live, live.levelling_correction)
+    gap = float(np.hypot(*(pin - np.asarray(gate.tilt))))
+    assert gap > np.radians(0.2)                  # 0.2468 / 0.2437 deg
+    diff = np.max(np.abs(np.asarray(live.levelling_correction)
+                         - np.asarray(record.meta.levelling_correction)))
+    assert diff > 2e-3                            # past the retired bound
+    late = _check(gate, record, live, term, sk)
+    on_time = _check(gate, record, None, term, sk)
+    assert on_time.planned, on_time.message
+    assert late.planned, late.message
+    assert late.margin == pytest.approx(on_time.margin, abs=1e-12)
+
+
+def test_a_relevel_since_the_record_keeps_the_live_frame():
+    """The safety half: after a re-level the record's frame is stale and must
+    NOT be inherited.  The seed's source differs (a new offset), so the Catch
+    is planned in its live frame and the pin refuses, nothing moved, exactly
+    as before BUG-176's fix; the next REST re-seats the Platform."""
+    gate, record, live, term, sk = _setup(4.0)
+    # `level` measured the offset 1e-3 rad further in x than when the record
+    # was planned; the node keys the live frame on the new offset.
+    new_offset = (OFFSET[0] + 1e-3, OFFSET[1])
+    relevel = dataclasses.replace(
+        live, levelling_correction=levelling.correction_from_offset(
+            new_offset[0] + RES_END[0], new_offset[1] + RES_END[1]),
+        levelling_source=(new_offset[0], new_offset[1], SOURCE[2]))
+    got = ex._held_seed_frame(relevel, record, sc.CATCH, term)
+    assert got is relevel
+    res = _check(gate, record, relevel, term, sk)
+    assert not res.planned
+    assert 'TILT_PIN' in res.message, res.message
