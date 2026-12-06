@@ -864,6 +864,9 @@ def test_the_fixed_correlator_resolves_fed_columns_releases_correctly():
     assert assoc['release_err_bad'] == 0, assoc
     assert res['n_throws_collected'] == cfg.target_throws
     assert res['attempts'] == 1
+    # The Hop writes its own Memory row (release kind holding_start, 2026-12-06)
+    # and the gate keeps it out of the steady-Throw rows it counts.
+    assert res['n_hop_rows'] == 1
 
 
 # ---------------------------------------------------------------------------

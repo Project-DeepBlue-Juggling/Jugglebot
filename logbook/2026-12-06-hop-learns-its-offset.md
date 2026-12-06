@@ -174,3 +174,6 @@ A Sitting check: the HOP-COMMAND line reads `holding_start correction` and `hold
 growing past -30 toward about -60 mm by the fifth to seventh fed Columns Attempt (never past -70); the first-Throw
 error should fall from about 64 mm to within the scatter (sd about 16 mm in x, 11 in y), with zero Attempts lost
 at Throw 1 to a refusal of the Hop or the Feed Catch.
+
+- Integration gate (2026-12-07): the Hop's new row made every fed Columns attempt in `sim/skills_gate.py` collect one row more than it was sized for (5 for `target_throws` 4); `_on_row` now sends `holding_start` rows to the Memory and Learner but keeps them out of the steady-Throw rows the seed counts and judges (reported as `n_hop_rows`).
+- `python -m pytest tests/sim/test_skills_gate.py tests/sim/test_skills_gate_online.py -q -n 3 --dist loadfile` (2026-12-07): **43 passed in 233.60 s**.
