@@ -3,7 +3,7 @@ title: Stream delivery contract - no Attempt lost to a host delay (prevent, tole
 created: 2026-11-29
 status: active
 owner: Harrison
-last_updated: 2026-11-29
+last_updated: 2026-12-06
 pathway: stream-delivery-no-attempt-lost-to-a-host-delay
 branch: main
 scope: >-
@@ -19,7 +19,7 @@ steps:
   - {id: PS4, title: FW 56 deep frames, kind: phase, status: complete, completed: 2026-11-29, effort: l, hardware: none}
   - {id: PS5, title: FW 56 STOP event and the forwarder hold, kind: phase, status: complete, completed: 2026-11-29, effort: l, hardware: none}
   - {id: PS6, title: Bench B1, kind: phase, status: not_started, effort: s, hardware: bench-hand}
-  - {id: PS7, title: Sitting S2 and close-out, kind: phase, status: not_started, effort: m, hardware: robot}
+  - {id: PS7, title: Sitting S2 and close-out, kind: phase, status: in_progress, effort: m, hardware: robot}
 related_logbook:
   - 2026-11-29-fw54-deep-frames-stop-event-and-forwarder-hold.md
   - 2026-11-29-bridge-stall-chain-and-the-stream-delivery-contract.md
@@ -255,11 +255,31 @@ recovery by re-arm with no CLEAR_ERRORS. Record l and the event latency (target 
 
 ### Phase S7: Sitting S2 and close-out
 
-FW 56 on the robot, N = 7, C = 4, forwarder and hold on. At least 150 two-ball Attempts. Pass: none
-lost to a STOP, a refused lane or a Hand MAX_DEVIATION from delivery delay; no Guard latch after
-any STOP; Catch rate not below baseline; emitter tick CPU under 2 ms. Then: merge the held branch,
-flip the defaults, close BUG-89, BUG-58 and FEAT-40, decide FEAT-31 on the solve-time lines, one
-`/audit`, `./run_tests.sh --full`, archive.
+FW 56 on the robot, forwarder and hold on, flown as the robot build `sitting/fw56-robot-r1`
+(7-Knot frames, 4 committed). Planned: at least 150 two-ball Attempts. **Changed 2026-12-06** to what
+FEAT-78 agreed and the Sitting flew: 150 Throws. Pass: none lost to a STOP, a refused lane or a Hand
+MAX_DEVIATION from delivery delay; no Guard latch after any STOP; Catch rate not below baseline.
+The original pass line also said "emitter tick CPU under 2 ms": **that has no instrument (neither the
+log nor the bag records it) and was not measured**; it is dropped as a gate until an instrument exists.
+
+**Sitting S2 flown 2026-12-06 (sheet 2026-12-06-robot, Item FEAT-78) and passed.** 571 Throws in 28
+Attempts (337 in 16 fed Columns Attempts, the rest in rotating Columns). No Attempt ended because of a
+delivery delay: LANE_REFUSED 0, Hand MAX_DEVIATION 0, every STOP_EVENT with `latched 0`. The
+forwarder's own loop gap was 17.8 ms at most, the worst forward gap 62.5 ms, and the bridge node
+stalled 29 times, up to 68 ms, each ridden without reaching the Hand or the Legs. Record in
+`logbook/2026-12-06-sitting-debrief.md`.
+
+**What the flight did not show.** The deeper frame's tentative Knots were never needed (the worst
+delivery gap, 62.5 ms, is inside what 3-Knot frames already cover). No hold ever formed. No staleness
+E-stop occurred. The mid-stroke STOP on the robot was not seen. Those four rest on the bench Sittings
+of 2026-12-05 and the twin, not on the robot.
+
+**Owner decision, 2026-12-06.** The stall work merges to main with the stream forwarder ON by default
+(the robot launch) and the Setpoint frames left at 3 / 3 Knots (`trajectory_op.frame_knots` and
+`committed_knots` stay at their defaults). Reason for the frames: at 7 / 4 human Catch plans only 12
+of 17 lobs level against 16 at 3 / 3, so the deeper frame stays off until human Catch is fixed at
+that depth. The merge, the defaults flip, BUG-89, BUG-58 and FEAT-40 closures, FEAT-31, the audit,
+`./run_tests.sh --full` and archive remain the close-out of this phase.
 
 ## 6. Open questions
 
@@ -281,7 +301,11 @@ flip the defaults, close BUG-89, BUG-58 and FEAT-40, decide FEAT-31 on the solve
    0.05 rev resume tolerance. Inside the committed window the successor is accepted regardless.
    Past it (a frame over 95 ms late during a fresh REST) the firmware may stop a Hand that is at
    rest and the forwarder holds: an Attempt ends LANE_REFUSED, with no Guard latch. Stated in the
-   I-WIRE-8 row and pinned by tests on the held branch.
+   I-WIRE-8 row and pinned by tests on the held branch. **Measured 2026-12-06 (the bound above is
+   not changed): the robot showed Hand position steps up to 0.226 rev (7.4 mm) at the Catch to
+   fresh-origin REST handover, against the plan's 0.0689 rev envelope; the FW 53 baseline showed
+   0.148 rev with six times the velocity step, so it is no regression, but the stated envelope is
+   wrong. Owner decision pending.**
 6. **Stops from the end of the grace window: BUG-166.** Pre-existing on FW 53; not in this plan.
 7. **The Hand lane across a deliberate stop.** A hold or graceful stop publishes frames without the
    Hand lane, so a Hand that is mid-stroke plays its last frame out and then stops at cover
