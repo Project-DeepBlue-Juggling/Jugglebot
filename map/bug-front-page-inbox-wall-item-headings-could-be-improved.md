@@ -2,9 +2,9 @@
 id: BUG-189
 kind: bug
 title: Front Page Inbox Wall Item Headings could be improved
-status: inbox
+status: complete
 created: '2026-12-06'
-updated: '2026-12-06T15:49:39Z'
+updated: '2026-12-06T15:55:03Z'
 owners: []
 priority: low
 effort: xs
@@ -14,7 +14,8 @@ radius: local
 diagnosis: confirmed
 area: map-app
 blocked_by: []
-links: []
+links:
+- logbook/2026-12-07-inbox-card-leads-with-the-item-id.md
 filed_by: harrison
 parent: map-improvements
 ---
