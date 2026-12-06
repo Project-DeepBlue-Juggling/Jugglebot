@@ -741,3 +741,97 @@ def test_hc_plan_passes_the_policys_tilt_to_the_catch_and_onto_the_wire():
     cat = _catches(client)
     assert cat and cat[-1].fixed_tilt_set is True
     assert tuple(cat[-1].fixed_tilt_rad) == pol.held_tilt_rad()
+
+
+# -- the learned Landing correction (I-LEARN-3, 2026-12-06) -------------------
+
+def _learn_rows(path, n=5):
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    rows = []
+    for k in range(n):
+        for i, lg in enumerate((0.3, 0.5, 0.7)):
+            rows.append(hcl.HumanCatchRow(
+                t_abs_s=10.0 * k, track_id=k, flight_seq=0, revision=i,
+                lg_s=lg, span_s=0.3, head_x=1.0, head_y=0.0,
+                err_along_mm=-20.0, err_across_mm=-30.0,
+                truth_extrap_ms=8.0, source='bag'))
+    hcl.HumanCatchMemory(str(path)).append(rows)
+
+
+def test_learned_landing_is_off_by_default_with_the_owner_limits():
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    node, _client, _clock, _cup = _hc_node()
+    assert node._params['human_catch_learned_landing'] is False
+    for name in ('cap_mm', 'min_throws', 'ridge', 'heading_bw_deg',
+                 'truth_max_extrap_ms', 'row_gate_mm'):
+        assert node._params['human_catch_learn_' + name] == \
+            getattr(hcl.LawConfig(), name)
+    assert node._hc_policy(0).landing_law is None
+
+
+def test_learned_landing_off_plans_the_fit_bit_for_bit(tmp_path, monkeypatch):
+    """With the parameter off a file full of rows changes nothing."""
+    node, client, clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    _learn_rows(tmp_path / 'temp' / 'learn' / node._params['plant_id']
+                / 'human_catch_v1.csv')
+    _start(node, clock)
+    _plan_one(node, clock, client, lead=0.60, x=-20.0, y=30.0)
+    sched = node._executor.schedule
+    assert tuple(sched.skills[0].site.cup_mm[:2]) == (-20.0, 30.0)
+    assert _ctx(node).policy.landing_law is None
+
+
+def test_learned_landing_on_loads_the_law_and_carries_the_fit_timing(
+        tmp_path, monkeypatch):
+    node, client, clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    _learn_rows(tmp_path / 'temp' / 'learn' / node._params['plant_id']
+                / 'human_catch_v1.csv')
+    node._params['human_catch_learned_landing'] = True
+    node._params['human_catch_learn_heading_bw_deg'] = 0.0
+    log = _lines(node)
+    _start(node, clock)
+    law = _ctx(node).policy.landing_law
+    assert law is not None and law.n_throws == 5
+    assert any('HUMAN-CATCH-LAW rows=15 throws=5' in str(c)
+               for c in log.info.call_args_list)
+    seen = []
+    pol = _ctx(node).policy
+    real = pol.landing_corrected
+
+    def spy(evt):
+        seen.append(evt)
+        return real(evt)
+    pol.landing_corrected = spy
+    m = HumanThrowEvent()
+    m.track_id, m.flight_seq, m.revision = 7, 0, 0
+    m.landing_position = Point(x=-20.0, y=30.0, z=830.0)
+    m.landing_velocity = Vector3(x=700.0, y=0.0, z=-4580.0)
+    t = clock.t + 0.60
+    m.landing_time.sec = int(math.floor(t))
+    m.landing_time.nanosec = int(round((t - math.floor(t)) * 1e9))
+    m.header.stamp.sec = int(math.floor(clock.t))
+    m.header.stamp.nanosec = int(round((clock.t - math.floor(clock.t)) * 1e9))
+    m.fit_age_s = 0.01
+    m.span_s = 0.25
+    node._on_human_throw(m)
+    _tick(node, clock, clock.t + 0.005)
+    assert seen and seen[0].span_s == pytest.approx(0.25)
+    assert seen[0].t_last_s == pytest.approx(clock.t - 0.005 - 0.01, abs=1e-6)
+    cup = node._executor.schedule.skills[0].site.cup_mm
+    dx, dy, _s = law.correction(0.61, 0.25, (700.0, 0.0))
+    assert math.hypot(dx, dy) > 1.0
+    assert tuple(cup[:2]) == pytest.approx((-20.0 + dx, 30.0 + dy), abs=1e-3)
+
+
+def test_learned_landing_a_bad_file_refuses_the_goal(tmp_path, monkeypatch):
+    node, client, _clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    p = tmp_path / 'temp' / 'learn' / node._params['plant_id']
+    p.mkdir(parents=True)
+    (p / 'human_catch_v1.csv').write_text('not,the,header\n')
+    node._params['human_catch_learned_landing'] = True
+    resp = node._start_pattern(_goal('human_catch'))
+    assert resp.success is False and 'header' in resp.message
+    assert client.calls == []

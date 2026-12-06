@@ -1,0 +1,118 @@
+"""``tracking/crossing_truth.CrossingTruth`` -- the true Catch-plane crossing of
+one flight, the learned human Catch's teaching signal (I-LEARN-3).
+
+Synthetic flights: samples at 300 Hz (a synthetic rate; on the cached
+2026-12 flights no truth fell under the 20-sample gate), the ball lost or
+slowed in the Cup below the plane + 45 mm, horizontal gravity (8.5, 16.6) mm/s^2
+as the Fit used that day.  A noise-free ballistic flight must give its own
+crossing to well under a millimetre (the fit is exact for it).
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from jugglebot.tracking.crossing_truth import CrossingTruth, G_MMPS2
+
+PLANE = 833.0
+GXY = (8.5, 16.6)
+
+
+def _flight(t_end_above_mm=40.0, rate_hz=300.0, cup=True, noise=0.0,
+            seed=0):
+    """A lob from z 900 up 900 mm and down; returns (samples, true
+    crossing xy, true crossing t).  Samples stop ``t_end_above_mm`` above
+    the plane; with ``cup`` the ball then sits in a decelerating Cup."""
+    p0 = np.array([400.0, -300.0, 900.0])
+    v0 = np.array([-700.0, 500.0, 4300.0])
+    g = np.array([GXY[0], GXY[1], -G_MMPS2])
+
+    def pos(t):
+        return p0 + v0 * t + 0.5 * g * t * t
+    # crossing: z(t) = PLANE, descending root
+    a, b, c = -0.5 * G_MMPS2, v0[2], p0[2] - PLANE
+    tc = (-b - math.sqrt(b * b - 4 * a * c)) / (2 * a)
+    rng = np.random.default_rng(seed)
+    out = []
+    t = 0.0
+    while True:
+        p = pos(t)
+        if p[2] < PLANE + t_end_above_mm and t > tc / 2:
+            break
+        out.append((t, p + noise * rng.standard_normal(3)))
+        t += 1.0 / rate_hz
+    if cup:
+        last = out[-1][1]
+        for k in range(1, 20):           # in the Cup at the plane: slow
+            out.append((t + k / rate_hz,
+                        np.array([last[0], last[1], PLANE + 10.0 - 2.0 * k])))
+    return out, pos(tc)[:2], tc
+
+
+def _truth(samples, **kw):
+    ct = CrossingTruth(PLANE, GXY, **kw)
+    for t, p in samples:
+        ct.add(t, p)
+    return ct
+
+
+def test_a_ballistic_flight_gives_its_own_crossing():
+    s, xy, tc = _flight()
+    r = _truth(s).result()
+    assert r.ok and r.n_window >= 20
+    assert np.hypot(*(np.asarray(r.xy) - xy)) < 0.5
+    assert r.t_s == pytest.approx(tc, abs=1e-4)
+    assert 0.0 < r.extrap_s * 1000.0 < 30.0
+
+
+def test_the_cup_samples_after_the_cut_are_ignored():
+    s, xy, _tc = _flight(cup=True)
+    ct = _truth(s)
+    assert ct.cut
+    s2, _xy, _ = _flight(cup=False)
+    assert len(ct) == len(_truth(s2))
+    assert ct.result().t_s == pytest.approx(_truth(s2).result().t_s)
+
+
+def test_noisy_samples_stay_within_a_few_mm():
+    s, xy, _tc = _flight(noise=1.0, seed=3)
+    r = _truth(s).result()
+    assert r.ok and np.hypot(*(np.asarray(r.xy) - xy)) < 5.0
+
+
+def test_a_ball_lost_high_is_gated_extrap():
+    s, _xy, _tc = _flight(t_end_above_mm=600.0, cup=False)
+    r = _truth(s).result()
+    assert r.reason == 'EXTRAP' and r.extrap_s * 1000.0 > 30.0
+    assert _truth(s, max_extrap_ms=1e9).result().ok
+
+
+def test_too_few_samples_is_gated_samples():
+    s, _xy, _tc = _flight(rate_hz=60.0)
+    r = _truth(s).result()
+    assert r.reason == 'SAMPLES' and r.n_window < 20
+    assert not r.ok
+
+
+def test_no_samples_is_none_and_bad_samples_are_ignored():
+    ct = CrossingTruth(PLANE, GXY)
+    assert ct.result() is None
+    ct.add(float('nan'), (0, 0, 1000))
+    ct.add(0.0, (0, float('inf'), 1000))
+    assert len(ct) == 0
+    ct.add(1.0, (0, 0, 1000))
+    ct.add(0.5, (0, 0, 1000))           # out of order
+    assert len(ct) == 1
+
+
+def test_a_flight_that_never_reaches_the_plane_has_no_crossing():
+    ct = CrossingTruth(PLANE, GXY, min_samples=3)
+    for k in range(60):                 # rising fast, far above the plane
+        t = k / 300.0
+        ct.add(t, (0.0, 0.0, 5000.0 + 9000.0 * t))
+    r = ct.result()
+    assert r.reason == 'EXTRAP' or r.reason == 'NO_CROSSING'
+    assert not r.ok

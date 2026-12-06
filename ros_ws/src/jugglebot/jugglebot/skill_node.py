@@ -87,6 +87,7 @@ from jugglebot.motion.skills import nominate as nom
 from jugglebot.motion.skills import bump as sk_bump
 from jugglebot.motion.skills import executor as ex
 from jugglebot.motion.skills import human_catch as hcp
+from jugglebot.motion.skills import human_catch_learner as hcl
 from jugglebot.motion.skills import learner as lr
 from jugglebot.motion.skills import plant_model as pm
 from jugglebot.motion.skills import report as rp
@@ -742,6 +743,13 @@ _HC_DEFAULTS = {name: p.default for name, p in
 #: be compiled or sized mid-Attempt (nothing new is sent; the platform rests
 #: where the last Segment left it).
 HC_RETURN_UNSCHEDULABLE = 'REJECTED_HUMAN_CATCH_UNSCHEDULABLE'
+#: The learned Landing correction's limits (I-LEARN-3, owner 2026-12-06),
+#: each a ``human_catch_learn_<name>`` parameter defaulting to
+#: `human_catch_learner.LawConfig` (ONE source). Used only while
+#: ``human_catch_learned_landing`` is true (default false). Read at goal
+#: accept only.
+_HC_LEARN_NAMES = ('cap_mm', 'min_throws', 'ridge', 'heading_bw_deg',
+                   'truth_max_extrap_ms', 'row_gate_mm')
 #: FEAT-74 P6: an accepted CATCH reply that does not confirm the Tilt / Banking
 #: scale the request carried (a trajectory_node older than the interface).
 TILT_NOT_HONOURED = 'TILT_NOT_HONOURED'
@@ -1423,6 +1431,11 @@ class SkillNode(Node):
                                    _HC_DEFAULTS[_name])
         self.declare_parameter('human_catch_home_x_mm',
                                float(_HC_DEFAULTS['home_xy_mm'][0]))
+        # I-LEARN-3: the learned Landing correction, OFF until flown.
+        self.declare_parameter('human_catch_learned_landing', False)
+        for _name in _HC_LEARN_NAMES:
+            self.declare_parameter('human_catch_learn_' + _name,
+                                   getattr(hcl.LawConfig(), _name))
         self.declare_parameter('human_catch_home_y_mm',
                                float(_HC_DEFAULTS['home_xy_mm'][1]))
         # JP-10 (`columns_turned`): the Site pair's angle about the Platform
@@ -7029,8 +7042,32 @@ class SkillNode(Node):
         kw['max_reaims_per_throw'] = int(kw['max_reaims_per_throw'])
         home = (float(self.get_parameter('human_catch_home_x_mm').value),
                 float(self.get_parameter('human_catch_home_y_mm').value))
+        kw['landing_law'] = self._hc_landing_law()
         return hcp.HumanCatchPolicy(home_xy_mm=home, n_throws=int(n_throws),
                                     **kw)
+
+    def _hc_landing_law(self):
+        """I-LEARN-3: None while ``human_catch_learned_landing`` is false
+        (the default: the uncorrected Fit). Else the law fitted on the
+        plant's rows, ``temp/learn/<plant_id>/human_catch_v1.csv``, read only
+        (Unit 1 never writes it), and ONE ``HUMAN-CATCH-LAW`` INFO line. A
+        bad limit or an unreadable file raises ``ValueError``: the goal is
+        refused before anything moves."""
+        if not bool(self.get_parameter('human_catch_learned_landing').value):
+            return None
+        cfg = hcl.LawConfig(**{
+            name: (int if name == 'min_throws' else float)(
+                self.get_parameter('human_catch_learn_' + name).value)
+            for name in _HC_LEARN_NAMES})
+        try:
+            path = hcl.memory_path(
+                _REPO_ROOT, str(self.get_parameter('plant_id').value))
+            mem = hcl.HumanCatchMemory(path)
+        except (OSError, csv.Error) as exc:
+            raise ValueError('human_catch learned Landing file: %s' % (exc,))
+        law = hcl.HumanCatchLaw.fit(mem.rows, cfg)
+        self.get_logger().info(law.summary(path, mem.n_dropped))
+        return law
 
     def _build_hc_executor(self, sched, policy) -> SkillExecutor:
         """An executor for one ``human_catch`` Schedule (a REST or the
@@ -7224,7 +7261,11 @@ class SkillNode(Node):
             landing_vel_mm_s=tuple(float(v) for v in vel),
             landing_time_s=(float(msg.landing_time.sec)
                             + float(msg.landing_time.nanosec) * 1e-9),
-            fit_age_s=float(msg.fit_age_s), final=bool(msg.final))
+            fit_age_s=float(msg.fit_age_s), final=bool(msg.final),
+            span_s=float(msg.span_s),
+            t_last_s=(float(msg.header.stamp.sec)
+                      + float(msg.header.stamp.nanosec) * 1e-9
+                      - float(msg.fit_age_s)))
         now = self.get_clock().now().nanoseconds / 1e9
         edge_line = None
         with self._reload_lock:
