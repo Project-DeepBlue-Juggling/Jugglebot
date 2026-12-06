@@ -220,6 +220,14 @@ threshold so only section (b) shows it. The Hand sensor read held through the st
 the Ball was pinched at the Cup rim rather than loose on the Platform; the finder cannot separate
 the two. BUG-84 is confirmed for this event.
 
+Added 2026-12-06 18:20, once the full-launch scan finished (94 minutes behind the test runs): it
+agrees with the windowed run. Section (b) lists one Hand stall in the whole launch, 15:46:30.231 to
+.385, position 2.10 rev against 0.08 commanded, peak 70.5 A, TRAPPED MARKER COINCIDES with Ball 458.
+Section (a) lists four under-Hand dwells: two short ones at 15:47:48 (0.46 s and 0.34 s, Balls 475
+and 480, at the end of the last fed Columns Attempt), one of 3.09 s at 15:57:42 (Ball 667, the last
+ball resting on the Platform after the completed rotating Attempt, as its end line says), and one
+of 0.38 s at 16:03:15 (Ball 693, a human lob). None of the four coincides with a Hand stall.
+
 ## Owner decisions
 
 Made at this debrief (2026-12-06), each to be built on its own held branch for a Sitting check, not
