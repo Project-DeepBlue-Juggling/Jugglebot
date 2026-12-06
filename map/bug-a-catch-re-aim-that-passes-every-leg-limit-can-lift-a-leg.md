@@ -2,9 +2,9 @@
 id: BUG-163
 kind: bug
 title: 'A Catch re-aim that passes every Leg limit can lift a Leg off the Base: the gate checks along-Leg motion, not the load at the Base joint'
-status: in_progress
+status: complete
 created: '2026-11-29'
-updated: '2026-12-03T01:40:04Z'
+updated: '2026-12-06T02:43:38Z'
 owners:
 - night-shift
 priority: high
@@ -21,11 +21,9 @@ links:
 - logbook/2026-11-30-sitting-debrief.md
 - logbook/2026-12-02-sitting-debrief.md
 - logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
+- logbook/2026-12-06-sitting-debrief.md
 parent: learner-generalisation
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-04'
-night_skip_note: Failed 2026-12-02 (Leg 1 lifted at 96.8 % of the limit); the Base joint load gate is design work for a day Session, then flight.
 ---
 
 A Catch re-aim installed late can lift a Leg off its Base joint although it passes every Leg limit: the gate bounds along-Leg motion, and the failure is at the Base joint. Found at the Sitting of 2026-11-28 (evening).
@@ -90,6 +88,11 @@ A Catch re-aim installed late can lift a Leg off its Base joint although it pass
   - (sheet 2026-12-02-robot, step 8) [derived: ~/.ros/log/2026-12-02-21-58-04-828329-jetson-2867322/launch.log: no installed Catch planned above 5200 mm/s^2 (max 5023, 96.6 %); the owner notes say nothing about Leg Base joints for launch 1.
   - Context ~/.ros/log/2026-12-02-22-17-40-741582-jetson-2923430/launch.log: Leg 1 lifted off its Base in Attempt 6 (owner note), where a re-aim install reached 5034 mm/s^2 (96.8 %). The owner confirmed no Base joint moved in launch 1 and flipped inconclusive to fail on the launch 2 lift: a re-aim under the limit lifted a Leg.]
 
+## Sitting result (2026-12-06 13:40)
+
+- verdict: pass
+- notes: (sheet 2026-12-06-robot, step 13) [derived: Owner flipped fail to pass 2026-12-06: an audible lift that reseats does not count as a Base joint moving; the Leg 2 lift is documented. owner: Leg 2 Base joint audibly lifted on some hard Catches and reseated. launch.log: planned Leg acceleration at most 4924 mm/s^2 (94.7 % of 5200) at every installed Catch; realized Leg 2 peaks to 8370 mm/s^2 (bag, estimator may inflate)]
+
 ## Progress
 
 - 2026-11-29: Night Shift 2026-11-29: held on night-shift/2026-11-29-BUG-163: authority 15 mm refused above at nomination, Leg acc 4500 in config; (f) config and (c) robot; admissible box not re-swept, no audit or gate; unblocked by a day Session merge, then the Sitting
@@ -98,3 +101,4 @@ A Catch re-aim installed late can lift a Leg off its Base joint although it pass
 - 2026-11-30: The 5200 bar does not separate that Attempt from the others, which supports this Item's point that the gate needs the Base joint load. The held branch was not flown.
 - 2026-12-03: Failed at the Sitting of 2026-12-02: no Base joint moved in launch 1 (owner), but in launch 2 Attempt 6 Leg 1 lifted off its Base on a Catch re-aim installed at 5034 mm/s^2 (96.8 % of the limit). No installed Catch was above 5200.
 - 2026-12-03: Tilt tool, 2026-12-03: at the Leg 1 lift of 2026-12-02 the Mocap Platform pose departs from the pose the Leg encoders imply by 1.17 and 1.63 deg over two Catches, from the re-aim install on (launch median 0.22 deg, 99th percentile 0.75). A 1.0 deg threshold also flags 2 or 3 unexplained Catches per launch: a flag, not a detector.
+- 2026-12-06: Passed at the Sitting of 2026-12-06 (owner ruling): planned Leg acceleration at most 4924 mm/s^2 (94.7 % of 5200) at every installed Catch. Leg 2 Base joint audibly lifted on some hard Catches and reseated (untimed); realized Leg 2 peaks to 8370 mm/s^2 by the bag estimate. Documented, not acted on. Held branch night-shift/2026-11-29-BUG-163 stays superseded.

@@ -1,0 +1,25 @@
+---
+id: BUG-183
+kind: bug
+title: A lost Catch whose Cup evidence window is not live gets no verdict, and the next Throw from the empty Cup ends ABORTED_NO_RELEASE
+status: inbox
+created: '2026-12-06'
+updated: '2026-12-06T02:44:54Z'
+owners: []
+priority: medium
+effort: s
+hardware: none
+owner: none
+radius: local
+diagnosis: hypothesis
+area: skill-stack
+blocked_by: []
+links:
+- map/bug-aborted-no-release-three-goals-ended-because-the-throw-never.md
+- logbook/2026-12-06-sitting-debrief.md
+filed_by: claude
+---
+
+Sitting 2026-12-06, fed Columns Attempts 8 and 12 (launch.log lines 5958 and 8311). The Catch before each lost its ball, but the Cup evidence window read NOT LIVE (49 and 43 valid samples, 0 SEATED, max gap 54 and 38 ms), so no miss was declared. The Schedule then threw from an empty Cup and the Attempt ended ABORTED_NO_RELEASE.
+
+BUG-33 relabels such an end only when the Cup read EMPTY; an abstaining window escapes it. 194 windows read NOT LIVE in this launch. In Attempt 12 a marker dwelt under the Hand for 307 ms.

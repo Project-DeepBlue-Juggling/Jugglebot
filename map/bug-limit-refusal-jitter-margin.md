@@ -21,7 +21,7 @@ links:
 parent: two-ball-oval
 filed_by: claude
 night_skip: waiting-trigger
-night_skip_on: '2026-11-26'
+night_skip_on: '2026-12-06'
 night_skip_note: '2026-11-25 tally: no Attempt ended on a LIMIT refusal in 117 goals; the class has not grown.'
 ---
 

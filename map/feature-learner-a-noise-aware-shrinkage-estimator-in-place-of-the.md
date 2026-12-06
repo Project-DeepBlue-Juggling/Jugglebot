@@ -17,7 +17,7 @@ links: []
 parent: learner-generalisation
 filed_by: claude
 night_skip: out-of-reach
-night_skip_on: '2026-11-28'
+night_skip_on: '2026-12-06'
 night_skip_note: Dropped by your TKT-100 answer (option 3); night-shift/2026-11-26-FEAT-65 is left for you to delete.
 ---
 

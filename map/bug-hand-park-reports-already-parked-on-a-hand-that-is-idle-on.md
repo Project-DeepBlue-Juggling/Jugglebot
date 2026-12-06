@@ -17,7 +17,7 @@ blocked_by: []
 links: []
 filed_by: claude
 night_skip: owner-session
-night_skip_on: '2026-11-26'
+night_skip_on: '2026-12-06'
 night_skip_note: FEAT-1 phase 1 fixes it (the no-op requires Closed-loop); FEAT-1's plan waits on your decisions O1 to O7.
 ---
 

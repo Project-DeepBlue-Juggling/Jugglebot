@@ -18,8 +18,8 @@ links:
 - plans/active/hand-idle-while-active.md
 filed_by: harrison
 night_skip: owner-session
-night_skip_on: '2026-11-22'
-night_skip_note: 'TKT-27 answered: a safety-bearing plan with an arm rung, for your Session.'
+night_skip_on: '2026-12-06'
+night_skip_note: 'TKT-27 answered: a safety-bearing plan with an arm rung (plans/active/hand-idle-while-active.md), for your Session.'
 ---
 
 Owner intent, recorded 2026-09-21 while defining **Active** and **Active pose** in `CONTEXT.md`: after ACTIVATE the Legs hold the Active pose Closed-loop, and the Hand's motor controller should be **Idle**.

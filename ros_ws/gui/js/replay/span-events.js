@@ -4,10 +4,12 @@
  *   const evs = await scanBallEvents(source, t0, t1);   // [{type, label, detail, t}] with t in [t0, t1], time order
  *
  * The replay engine feeds /balls to main.js only as the playhead advances, so the event store (and the ODrive charts,
- * whose data also stops at the playhead) hold the PAST only. The IMU charts show a whole capture, data on both sides of
- * the playhead, and want the markers on both sides too. This reads /balls of the span straight from the recording:
+ * whose data also stops at the playhead) hold the PAST only. Every chart wants the markers on both sides of the playhead
+ * (the IMU charts show a whole capture, the ODrive charts any visible window), so imu-charts.js scans the whole
+ * recording range once and every chart draws the result (BUG-150).
+ * This reads /balls of the span straight from the recording:
  * source.load(i, {lite: true, topics: ['/balls']}) decodes only that topic on the worker's low-priority lane and is never
- * memoised, so a ~32 s capture costs a handful of filtered chunk decodes and leaves nothing resident. The messages go
+ * memoised, so a recording costs a handful of filtered chunk decodes and leaves nothing resident. The messages go
  * through a FRESH ball-events.js mapper (replay mode, recorded times as they are), so the markers are the very ones the
  * playhead-driven path would have produced; the result never touches the event store's ring, hence the Event Log gains
  * nothing.

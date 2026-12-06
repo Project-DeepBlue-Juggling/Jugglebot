@@ -20,8 +20,8 @@ links:
 - logbook/2026-11-30-sitting-debrief.md
 filed_by: claude
 night_skip: waiting-trigger
-night_skip_on: '2026-11-22'
-night_skip_note: Parked on your TKT-45 answer until its unpark condition fires.
+night_skip_on: '2026-12-06'
+night_skip_note: Parked on your TKT-45 answer; the 2026-11-30 STOPs show the host hold cannot win today.
 ---
 
 Filed by the 2026-11-04 debrief (2026-11-03 Sitting).

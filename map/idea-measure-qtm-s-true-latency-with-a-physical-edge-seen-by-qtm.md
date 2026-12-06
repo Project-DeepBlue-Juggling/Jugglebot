@@ -17,7 +17,7 @@ links:
 - logbook/2026-11-23-bridge-stamp-on-robot-state-and-hand-telemetry.md
 filed_by: claude
 night_skip: low-priority
-night_skip_on: '2026-11-24'
+night_skip_on: '2026-12-06'
 night_skip_note: 'Feasibility noted 2026-11-24: an LED circuit, a bridge input-capture and a flash, then one Sitting.'
 ---
 

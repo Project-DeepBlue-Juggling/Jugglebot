@@ -2,9 +2,9 @@
 id: BUG-78
 kind: bug
 title: 'Two-ball Columns runs end on a missed Catch of Ball 2 with no collision: 13 of 23 ends, mean run 22 Throws'
-status: in_progress
+status: complete
 created: '2026-11-06'
-updated: '2026-12-03T01:39:58Z'
+updated: '2026-12-06T02:43:30Z'
 owners: []
 priority: high
 effort: m
@@ -25,10 +25,8 @@ links:
 - logbook/2026-12-01-sitting-debrief.md
 - logbook/2026-12-02-sitting-debrief.md
 - logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
+- logbook/2026-12-06-sitting-debrief.md
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-03'
-night_skip_note: 'Re-read after the 2026-12-02 Sitting: the missed-Catch classes are measured in flight; no offline part named.'
 ---
 
 Two-ball Columns runs of 2026-11-06 mostly end on a smooth missed Catch of Ball 2, not on a collision (BUG-74).
@@ -138,6 +136,11 @@ Reading: leaning positive, not proven. Owner decision: try a larger value next (
 - verdict: inconclusive
 - notes: (sheet 2026-12-02-robot, step 8) [derived: ~/.ros/log/2026-12-02-21-58-04-828329-jetson-2867322/launch.log: no installed Catch planned above 5200 mm/s^2 (max 5023); Platform tilt against the receive hold not read (no bag tool); the owner confirmed at the debrief that no Leg Base joint moved in launch 1; 2 Attempts ended LANE_REFUSED on a guard latch with the Hand first to cross (lines 1645, 2375), no Leg latch.]
 
+## Sitting result (2026-12-06 13:40)
+
+- verdict: pass
+- notes: (sheet 2026-12-06-robot, step 13) [derived: Owner flipped fail to pass 2026-12-06: an audible lift that reseats does not count as a Base joint moving; the Leg 2 lift is documented. owner: Leg 2 Base joint audibly lifted on some hard Catches and reseated. Measured clauses met: planned Leg acceleration at most 4924 mm/s^2 over 385 installed Catches, tilt at most 0.22 deg above hold (catch_tilt_vs_hold.py), no guard latch]
+
 ## Progress
 
 - 2026-11-06: 2026-11-06 20:20 Sitting: goals 2 and 4 are smooth Ball 2 misses with the ball deflected at Cup height: sideways speed jumps to 1.8 and 0.3 m/s within 30 ms, cup raw 0 throughout, so a false EMPTY and a late fit are out for these two. Ball 45 and 37 mm off the Platform origin at z 1000 (caught median 19, p90 36), Platform at 406 and 784 mm/s. Rim, Cone or edge: mocap cannot say.
@@ -158,3 +161,4 @@ Reading: leaning positive, not proven. Owner decision: try a larger value next (
 - 2026-12-02: Same Sitting: Ball 2 no longer dominates. It was the first Ball lost in 5 of 14 missed-Catch ends (19 of 22 on 11-30); the main class is now a Ball whose own Throw lands 80 to 240 mm from its Site (8 of 14, 4 seen as collisions). The do: lines that say to fly after BUG-160's refit are stale.
 - 2026-12-03: Flown at the Sitting of 2026-12-02, verdict unresolved: no Base joint moved in launch 1 and no installed Catch planned above 5200 (max 5023), but the Platform tilt against the receive hold was not read; no bag tool for it exists.
 - 2026-12-03: Tool built 2026-12-03: tools/probes/catch_tilt_vs_hold.py reads the Platform tilt against the planned hold per Catch. On 2026-12-02 the worst excess is 0.26 deg (launch 1) and 0.40 deg (launch 2) against the 3.5 deg bar. The log prints one hold per Attempt, so the bar tests the Feed Catch; Holding-start Attempts print none.
+- 2026-12-06: Passed at the Sitting of 2026-12-06 (owner ruling): 16 fed Columns Attempts at 15 mm authority, planned Leg acceleration at most 4924 mm/s^2 over 385 Catches, tilt at most 0.22 deg above hold, no guard latch. Leg 2 Base joint audibly lifted on some hard Catches and reseated; the owner rules that is not a joint moving. First ends on Ball 2: 9 of 14.

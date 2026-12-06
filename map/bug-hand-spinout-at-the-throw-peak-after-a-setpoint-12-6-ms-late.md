@@ -20,8 +20,8 @@ links:
 - logbook/2026-12-01-sitting-debrief.md
 filed_by: sitting-debrief 2026-11-18
 night_skip: sitting
-night_skip_on: '2026-12-03'
-night_skip_note: 'Re-read after the 2026-12-02 Sitting: the 500 Hz replay needs the Hand captures in the live checkout; the rest needs flight.'
+night_skip_on: '2026-12-06'
+night_skip_note: On the 2026-12-06-robot Sitting sheet; the 500 Hz replay needs the Hand captures in the live checkout, the rest flies.
 ---
 
 Sitting of 2026-11-18, launch 1, first Columns Attempt, 10:41:49.256 (temp/logs/launch_2026-11-18_1.log lines 545-575; temp/hand_capture/hand_capture_20261118_103811.csv). Related: BUG-57, FEAT-49, BUG-89. The owner reports nothing physical changed on the Hand since 2026-11-13.

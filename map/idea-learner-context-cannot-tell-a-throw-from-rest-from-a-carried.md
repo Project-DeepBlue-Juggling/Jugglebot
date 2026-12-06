@@ -18,7 +18,7 @@ links:
 - logbook/2026-11-13-sitting-debrief.md
 filed_by: claude
 night_skip: low-priority
-night_skip_on: '2026-11-26'
+night_skip_on: '2026-12-06'
 night_skip_note: The ask is met in code (release_kind in context and Memory, 2026-11-25); the bias question is learner-efficacy's.
 ---
 

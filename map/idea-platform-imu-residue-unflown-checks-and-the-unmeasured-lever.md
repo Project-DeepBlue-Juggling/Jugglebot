@@ -17,7 +17,7 @@ links:
 - plans/archived/platform-imu.md
 filed_by: claude
 night_skip: low-priority
-night_skip_on: '2026-11-26'
+night_skip_on: '2026-12-06'
 night_skip_note: Ring-frequency gap answered for x 2026-11-25; the rest are Sitting checks (lever arm, forced gap, Armed upload).
 ---
 

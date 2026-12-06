@@ -16,7 +16,7 @@ blocked_by: []
 links: []
 filed_by: claude
 night_skip: out-of-reach
-night_skip_on: '2026-11-26'
+night_skip_on: '2026-12-06'
 night_skip_note: Harness landed 2026-11-25; the remaining nodes and the launch file need real rclpy launches, refused at night.
 ---
 

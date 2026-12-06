@@ -4,7 +4,7 @@ kind: feature
 title: Fly the stream forwarder A/B on FW 53 and name the bridge stall
 status: in_progress
 created: '2026-11-29'
-updated: '2026-12-03T22:27:44Z'
+updated: '2026-12-06T02:44:38Z'
 owners: []
 priority: high
 effort: s
@@ -21,8 +21,8 @@ links:
 parent: stream-delivery-no-attempt-lost-to-a-host-delay
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-05'
-night_skip_note: 'On the 2026-12-04-robot Sitting sheet: one more arm B launch and a forwarder fault path; nothing offline left.'
+night_skip_on: '2026-12-06'
+night_skip_note: On the 2026-12-06-robot Sitting sheet; one more arm B launch and a forwarder fault path, nothing offline left.
 ---
 
 Plan `plans/active/stream-delivery-contract.md`, phase PS2. The setpoint forwarding path can now run in its own process with no rclpy (`stream_forwarder:=true`, I-STREAM-3), so nothing inside `teensy_bridge_node` can delay a Knot. This Sitting compares it with the in-process path on unchanged firmware (FW 53) and, with the stall watchdog at 30 ms, names what stalls the bridge for 34 to 58 ms.
@@ -72,3 +72,4 @@ Expected with the forwarder on, on FW 53: the firmware sequence-gap count climbs
 - 2026-12-03: Arm B passed at the Sitting of 2026-12-02: one forwarder stall of 21.7 ms against 39 bridge stalls above 30 ms in arm A; lane refusals 0 of 25 against 2 of 26. With the forwarder on, the bridge's whole-process watchdog still caught 19 stalls of 31 to 60 ms, none followed by a STOP.
 - 2026-12-03: Owner, 2026-12-03: keep the forwarder default off; fly one more arm B launch and one forwarder fault path at the next Sitting (Sitting section rewritten).
 - 2026-12-04: Sheet 2026-12-04-robot leaves out this Item's Soft E-stop step: the GUI has no control that raises a Soft E-stop (the Guard raises it), so the step cannot be done as written. The owner is asked which operator action should stand for it.
+- 2026-12-06: Sitting 2026-12-06: its second arm was in effect flown by FEAT-78 on FW 56: forwarder in its own FIFO20 process, loop gap 17.8 ms max, forward gap 62.5 ms max, while teensy_bridge_node stalled 29 times (32 to 68 ms); 28 of 29 dumps show the main thread idle in rclpy wait. Baseline 2026-11-30 on FW 53: forward gap 137 ms.

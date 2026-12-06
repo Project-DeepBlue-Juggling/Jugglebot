@@ -1,0 +1,254 @@
+closed:
+  at: 2026-12-06 13:40
+  items:
+  - BUG-163
+  - BUG-174
+  - BUG-178
+  - BUG-78
+  - FEAT-76
+  - FEAT-78
+  - IDEA-12
+confirmed:
+  at: 2026-12-06 13:40
+  changed:
+  - BUG-163
+  - BUG-174
+  - BUG-78
+  - FEAT-76
+derived:
+  13:
+    BUG-163:
+      by: sitting-debrief 2026-12-06
+      criterion: no planned Leg acceleration above 5200 mm/s^2 at any installed Catch
+        (read from the launch log) and no Leg base joint moves.
+      evidence: 'Owner flipped fail to pass 2026-12-06: an audible lift that reseats
+        does not count as a Base joint moving; the Leg 2 lift is documented. owner:
+        Leg 2 Base joint audibly lifted on some hard Catches and reseated. launch.log:
+        planned Leg acceleration at most 4924 mm/s^2 (94.7 % of 5200) at every installed
+        Catch; realized Leg 2 peaks to 8370 mm/s^2 (bag, estimator may inflate)'
+      verdict: pass
+    BUG-174:
+      by: sitting-debrief 2026-12-06
+      criterion: a cause is found at the encoder, its coupling or its cable and is
+        fixed, and Leg 0 then flies the Sitting's Columns Attempts with no drive fault.
+      evidence: 'Owner flipped fail to pass 2026-12-06: closed as not reproduced;
+        it reopens if Leg 0 faults again. owner inspection found nothing at the encoder,
+        coupling or cable and the paint line is intact, so no cause was found or fixed;
+        Leg 0 then flew 571 Throws (peak 11.3 A) with 0 SPINOUT, MISSING_ESTIMATE
+        or drive-fault lines in launch.log'
+      verdict: pass
+    BUG-178:
+      by: sitting-debrief 2026-12-06
+      criterion: a data row. The debrief compares completed Attempts and ends at skill
+        6 or earlier between Empty starts and Holding starts that followed a failure.
+      evidence: 'launch.log start lines: 15 Empty starts (1 end at skill 6 or earlier,
+        312 of 329 caught), 1 Holding start (ended at Throw 10, no release, 7 of 8
+        caught); the alternation was not flown, so no comparison'
+      verdict: data
+    BUG-78:
+      by: sitting-debrief 2026-12-06
+      criterion: 'no Leg base joint moves and no Attempt ends on a Leg guard latch;
+        the debrief reads the realized Leg acceleration per Catch (bar: no planned
+        Leg acceleration above 5200 mm/s^2 per installed Catch) and the Platform tilt
+        (none more than 3.5 deg above the planned receive hold, the angle the launch
+        log prints as `hold tilt N deg`; reworded 2026-11-30, because the bare 3.5
+        deg bar fails by design under the 10 deg hold).'
+      evidence: 'Owner flipped fail to pass 2026-12-06: an audible lift that reseats
+        does not count as a Base joint moving; the Leg 2 lift is documented. owner:
+        Leg 2 Base joint audibly lifted on some hard Catches and reseated. Measured
+        clauses met: planned Leg acceleration at most 4924 mm/s^2 over 385 installed
+        Catches, tilt at most 0.22 deg above hold (catch_tilt_vs_hold.py), no guard
+        latch'
+      verdict: pass
+    FEAT-76:
+      by: sitting-debrief 2026-12-06
+      criterion: every Stow arrives and ends Idle, no Leg lags its neighbours at arrival,
+        peak Leg current setpoint in every descent is 6 A or less, and the Columns
+        goal shows Leg currents above 8 A with no Guard trip (the debrief reads the
+        currents from the bag).
+      evidence: 'Owner flipped inconclusive to pass 2026-12-06: the limit and its
+        restore are shown on 4 powered Stows; the Tilt and Soft E-stop Stows are accepted
+        as unflown. bag /robot_state: 4 Stows ended Idle, peak Leg current setpoint
+        3.5 A (bar 6 A); Columns Leg currents to 14.9 A, no Guard trip. Not judged:
+        Leg 1 arrived last in all four (0.3 s behind, 0.7 s at stand-down) and the
+        criterion gives no bar; the Tilt Stow and Soft E-stop Stows were not flown'
+      verdict: pass
+    FEAT-78:
+      by: sitting-debrief 2026-12-06
+      criterion: at least 150 Throws of fed two-ball Columns flown; no Attempt ended
+        by a firmware STOP, a LANE_REFUSED or a Hand MAX_DEVIATION; no Guard latch
+        after any STOP; no forwarder loop stall above 25 ms; every Stow completes.
+      evidence: 'launch.log 2026-12-06-12-38-04: 337 Throws in 16 fed Columns Attempts
+        (571 with rotating); 28 ends = 26 MISSED_CATCH, 2 ABORTED_NO_RELEASE; LANE_REFUSED
+        0, MAX_DEVIATION 0; all 56 STOP_EVENT lines latched 0; bag /link_status fwd_loop_gap_max
+        17.8 ms, gt25 = 0; Stows at 12:42:07 and 13:10:37 ended Idle'
+      verdict: pass
+  17:
+    IDEA-12:
+      by: sitting-debrief 2026-12-06
+      criterion: at 10 deg per Beat, one Attempt with 36 consecutive Catches (one
+        full turn of the pair) and no install refusal.
+      evidence: 'launch.log lines 18608 to 21752: six 10 deg Attempts, best 28 Catches
+        of 30 Throws (310 of 360 deg); 23 of 117 re-aims refused, none ended an Attempt;
+        no stop, lapse or LANE_REFUSED in any of the 12 rotating Attempts. 5 deg best
+        56 of 57'
+      verdict: fail
+schema: 2
+steps:
+  1:
+    comments: ''
+    saved_at: '2026-12-06 12:37:49'
+    status: done
+  2:
+    comments: ''
+    saved_at: '2026-12-06 12:37:50'
+    status: done
+  3:
+    comments: ''
+    saved_at: '2026-12-06 12:37:52'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-06 12:37:57'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-06 12:37:58'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-06 12:39:14'
+    status: done
+  7:
+    comments: ''
+    saved_at: '2026-12-06 12:39:38'
+    status: done
+  8:
+    comments: ''
+    saved_at: '2026-12-06 12:41:42'
+    status: done
+  9:
+    comments: ''
+    saved_at: '2026-12-06 12:42:23'
+    status: done
+  10:
+    comments: ''
+    saved_at: '2026-12-06 12:42:21'
+    status: done
+  11:
+    comments: ''
+    saved_at: '2026-12-06 12:42:42'
+    status: done
+  12:
+    comments: ''
+    saved_at: '2026-12-06 12:42:44'
+    status: done
+  13:
+    comments: 'Nothing too unsual happened across all 16 attempts. Leg 2 teased becoming
+      separated a few times, but never actually did, and I don''t think this is worth
+      worrying about for now. Overall, super successful, with one run beating the
+      standing record! We''re almost up to a triple digit attempt now! Attempts: 1
+      - Ball 2 steadily moved further and further -ve x, until being uncatchable 2
+      - Messy Ball1 throw was uncatchable 3 - Same as attempt 1 4 - Ended with a mid-air
+      collision. Was otherwise fairly clean 5 - Decent run. Ball2 hit the top of the
+      Platform after ~30 throws 6 - Very slight mid-air collision after only a few
+      throws 7 - Similar to attempts 1 and 3 8 - Didn''t see what caused the attempt
+      to end 9 - Messy Ball1 throw 10 - Same as attempt 6 11 - Seemed like a Ball2
+      throw was a little too low, making it uncatchable. Ball2 kinda jammed under
+      the hand, but not enough to trigger a rescue 12 - Ended with a messy catch 13
+      - Very nice run. Ended with a messy catch 14 - Same as attempt 12 15 - Very
+      nice attempt. Ended with a messy catch 16 - Ended with a very slight mid-air
+      collision'
+    saved_at: '2026-12-06 12:59:27'
+    status: done
+  14:
+    comments: 'Here''s what 14a reports: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (sitting/fw56-robot-r1) $ python3 -c "import sys,rclpy; from diagnostic_msgs.msg
+      import DiagnosticStatus as D; rclpy.init(); n=rclpy.create_node(''ls_peek'');
+      m=[]; n.create_subscription(D,''/link_status'',m.append,10); any(rclpy.spin_once(n,timeout_sec=0.5)
+      or m for _ in range(40)); print({k.key:k.value for k in m[0].values if k.key
+      in sys.argv[1:]} if m else ''NO /link_status message in 20 s (launch not up,
+      or not yet discovered)'')" fwd_hold_frames fwd_hold_arm_releases fwd_hold_events_rx
+      fwd_hold_ev_to_hold_ms_max fwd_lat_min_ms fwd_lat_p50_ms fwd_lat_max_ms fwd_loop_gap_max_ms
+      fwd_drops_total fwd_sched {''fwd_sched'': ''FIFO20'', ''fwd_drops_total'': ''0'',
+      ''fwd_loop_gap_max_ms'': ''6.2'', ''fwd_lat_min_ms'': ''4.8'', ''fwd_lat_p50_ms'':
+      ''5.5'', ''fwd_lat_max_ms'': ''7.6'', ''fwd_hold_events_rx'': ''90'', ''fwd_hold_frames'':
+      ''0'', ''fwd_hold_arm_releases'': ''0'', ''fwd_hold_ev_to_hold_ms_max'': ''n/a''}
+      " 14b had a large printout. Here''s the end few entries: " 962:12:54:26.244
+      teensy WARN firmware scheduler STOP (+1, total 13) while streaming: Hand cover
+      lapsed under a plan with no Hand track: only the Hand group stopped (legs did
+      not), and 7 frames without a Hand arrived in the last 3 heartbeats, so the Hand
+      holds where it was by design until the next Hand frame; not a link or firmware
+      fault (BUG-119). fw_sched last 10 heartbeats: expired +0 superseded +0 stale
+      +0 refused +0 hand_c1_stops +0 future_drops +0 q_overflow +0; frame age at bridge
+      receipt max 9.8 ms, <=25 ms 40, <=50 ms 0, <=70 ms 0, >70 ms 0; downlink last
+      10 heartbeats: sent +45 received +44 lost +0 (total 2) queue_dropped +0 seq_gaps
+      +0 no_hand +7 no_sched +0. bridge :5557 drain dropped 0 frames since start (newest-only
+      forward) 964:12:54:27.757 teensy WARN firmware STOP_EVENT #26 Hand RESUME: entry
+      1796522066.116478, final [0.061] rev, latched 0, event->forwarder 2.2 ms 1007:12:55:07.448
+      teensy WARN firmware STOP_EVENT #27 Hand C2_STOP: entry 1796522107.441478, final
+      [0.061] rev, latched 0, event->forwarder 2.2 ms 1011:12:55:07.577 teensy WARN
+      firmware scheduler STOP (+1, total 14) while streaming: Hand cover lapsed under
+      a plan with no Hand track: only the Hand group stopped (legs did not), and 6
+      frames without a Hand arrived in the last 3 heartbeats, so the Hand holds where
+      it was by design until the next Hand frame; not a link or firmware fault (BUG-119).
+      fw_sched last 10 heartbeats: expired +0 superseded +0 stale +0 refused +0 hand_c1_stops
+      +0 future_drops +0 q_overflow +0; frame age at bridge receipt max 10.8 ms, <=25
+      ms 40, <=50 ms 0, <=70 ms 0, >70 ms 0; downlink last 10 heartbeats: sent +45
+      received +44 lost +1 (total 2) queue_dropped +0 seq_gaps +0 no_hand +6 no_sched
+      +0. bridge :5557 drain dropped 0 frames since start (newest-only forward) 1014:12:55:09.054
+      teensy WARN firmware STOP_EVENT #28 Hand RESUME: entry 1796522107.441478, final
+      [0.061] rev, latched 0, event->forwarder 1.9 ms 1204:12:57:32.556 teensy WARN
+      firmware STOP_EVENT #29 Hand C2_STOP: entry 1796522252.491477, final [0.061]
+      rev, latched 0, event->forwarder 1.8 ms 1209:12:57:32.654 teensy WARN firmware
+      scheduler STOP (+1, total 15) while streaming: Hand cover lapsed under a plan
+      with no Hand track: only the Hand group stopped (legs did not), and 8 frames
+      without a Hand arrived in the last 3 heartbeats, so the Hand holds where it
+      was by design until the next Hand frame; not a link or firmware fault (BUG-119).
+      fw_sched last 10 heartbeats: expired +0 superseded +0 stale +0 refused +0 hand_c1_stops
+      +0 future_drops +0 q_overflow +0; frame age at bridge receipt max 12.8 ms, <=25
+      ms 40, <=50 ms 0, <=70 ms 0, >70 ms 0; downlink last 10 heartbeats: sent +46
+      received +44 lost +1 (total 3) queue_dropped +0 seq_gaps +0 no_hand +8 no_sched
+      +0. bridge :5557 drain dropped 0 frames since start (newest-only forward) 1211:12:57:32.752
+      teensy WARN firmware STOP_EVENT #30 Hand RESUME: entry 1796522252.491477, final
+      [0.061] rev, latched 0, event->forwarder 1.8 ms "'
+    saved_at: '2026-12-06 13:00:34'
+    status: done
+  15:
+    comments: ''
+    saved_at: '2026-12-06 13:01:00'
+    status: done
+  16:
+    comments: 'Attempts: 1 - Really messy start. Somewhat expected on a fresh memory
+      2 - Ball2 hit the top of the Platform 3 - Really great run. Ended with a ball
+      hitting the top of the Platform 4 - Messy Ball1 catch wasn''t able to be reigned
+      in 5 - Ended with a slight mid-air collision 6 - Ended with a messy catch Overall,
+      these were great attempts!'
+    saved_at: '2026-12-06 13:06:09'
+    status: done
+  18:
+    comments: ''
+    saved_at: '2026-12-06 13:10:54'
+    status: done
+  19:
+    comments: ''
+    saved_at: '2026-12-06 13:10:56'
+    status: done
+  20:
+    comments: ''
+    saved_at: '2026-12-06 13:12:41'
+    status: done
+  21:
+    comments: ''
+    saved_at: '2026-12-06 13:12:42'
+    status: done
+verdicts:
+  17:
+    IDEA-12:
+      notes: 'Attempts: 1 - Good run. 26 catches ended with a very slight mid-air
+        collision 2 - Same as attempt 1 3 - Ended with a Ball hitting the Platform
+        4 - Very slight mid-air collision made a ball uncatchable 5 - Ball1 landed
+        slightly out of reach 6 - Mid-air collision Overall, a similar level of success
+        as for 5 deg increments. No complete revolution was achieved, but we got damn
+        close.'
+      saved_at: '2026-12-06 13:10:27'

@@ -2,9 +2,9 @@
 id: BUG-174
 kind: bug
 title: Leg 0 tripped SPINOUT_DETECTED at its 20 A current clamp during a Columns Catch
-status: in_progress
+status: complete
 created: '2026-12-02'
-updated: '2026-12-03T01:39:40Z'
+updated: '2026-12-06T02:43:46Z'
 owners: []
 priority: high
 effort: s
@@ -19,10 +19,8 @@ links:
 - bug-a-catch-re-aim-that-passes-every-leg-limit-can-lift-a-leg
 - logbook/2026-12-02-sitting-debrief.md
 - logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
+- logbook/2026-12-06-sitting-debrief.md
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-03'
-night_skip_note: Cause unknown; its Sitting section (Leg 0 inspection, then Columns flights) is ready to fly.
 ---
 
 At the Sitting of 2026-12-02 (sheet 2026-12-01-robot, second launch, 08:50:51) Leg 0 tripped SPINOUT_DETECTED alone during a two-ball Columns Attempt at 14/14 caught. It was back-driven at its 20 A current clamp near the end of a routine fast move, during a Catch re-aim planned at 5054 mm/s^2 (97.2 % of the 5200 limit).
@@ -57,9 +55,15 @@ A comparison of Leg 0's ODrive configuration with its backup JSON is also worth 
   - (sheet 2026-12-02-robot, step 8) [derived: bag ~/Desktop/rosbags/2026-12-02_21-58-05: Leg 0 peak 10.1 A measured in launch 1 Columns (other Legs 14.1, 14.2, 9.5, 8.7, 8.8 A), no SPINOUT_DETECTED; step 2 inspection marked done with no comment.
   - Pass on the wording only: Leg 0 faulted again in launch 3 (~/.ros/log/2026-12-02-22-36-49-593560-jetson-3313562/launch.log line 5176, CURRENT_LIMIT_VIOLATION then SPINOUT_DETECTED) with the same estimate-freeze signature. The owner flipped pass to fail at the debrief: the Item stays open on the encoder diagnosis.]
 
+## Sitting result (2026-12-06 13:40)
+
+- verdict: pass
+- notes: (sheet 2026-12-06-robot, step 13) [derived: Owner flipped fail to pass 2026-12-06: closed as not reproduced; it reopens if Leg 0 faults again. owner inspection found nothing at the encoder, coupling or cable and the paint line is intact, so no cause was found or fixed; Leg 0 then flew 571 Throws (peak 11.3 A) with 0 SPINOUT, MISSING_ESTIMATE or drive-fault lines in launch.log]
+
 ## Progress
 
 - 2026-12-03: Failed at the Sitting of 2026-12-02: Columns flew clean (Leg 0 peak 10.1 A) but Leg 0 faulted again in launch 3, CURRENT_LIMIT_VIOLATION then SPINOUT_DETECTED. In both events of the day its position estimate froze mid-move at 3.2 to 3.7 rev/s before the current rose.
 - 2026-12-03: Launch 3 numbers: 34.1 A measured against a 20 A setpoint, bus steady at 45.3 V, Leg 0 the least-loaded Leg at that Tilt. External-load hypothesis withdrawn; leading cause the encoder losing track (slip or cable). Sitting section rewritten to encoder checks before powering; FEAT-76 covers the Stow after such a fault.
 - 2026-12-03: Mocap against encoder, 2026-12-03: in the morning fault Leg 0's encoder stepped +0.090 rev (6.4 mm, about 20 sigma) in one step at the freeze, flat through the fast moves before it. That fits frozen or lost counts better than a slow slip. In the evening fault there is no step at the freeze; a 0.06 to 0.08 rev offset appears only in the recovery descent.
 - 2026-12-03: Same check, controls: no slow drift in the two fault-free launches (Leg 0 against the others' mean, 0.5 to 0.6 mm peak to peak). The morning step is 0.63 of a pole pair; a half pole pair is not excluded for the evening. Slip of the coupling against an electrical dropout is not separated: the paint mark and the cable-wiggle check decide it.
+- 2026-12-06: Closed as not reproduced at the Sitting of 2026-12-06 (owner ruling): encoder mount, coupling, cable and Base joints inspected, nothing found, paint line intact; Leg 0 then flew 571 Throws (peak 11.3 A) with no SPINOUT, MISSING_ESTIMATE or current-limit line. Reopen if Leg 0 faults again.

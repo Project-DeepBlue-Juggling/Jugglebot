@@ -2,9 +2,9 @@
 id: FEAT-76
 kind: feature
 title: Stow after a Leg fault runs under a per-Leg current limit, so a Leg with a lost encoder reference cannot drive hard into its end stop
-status: in_progress
+status: complete
 created: '2026-12-03'
-updated: '2026-12-03T22:27:38Z'
+updated: '2026-12-06T02:43:22Z'
 owners: []
 priority: high
 effort: m
@@ -16,10 +16,8 @@ blocked_by: []
 links:
 - map/bug-leg-0-tripped-spinout-detected-at-its-20-a-current-clamp.md
 - logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
+- logbook/2026-12-06-sitting-debrief.md
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-05'
-night_skip_note: 'On the 2026-12-04-robot Sitting sheet: FW 55 is flashed; the first FW 55 Stow after a Leg fault is its check.'
 ---
 
 Owner ask at the debrief of the Sitting of 2026-12-02. At 22:52 Leg 0 disarmed CURRENT_LIMIT_VIOLATION (34.1 A measured against a 20 A setpoint) after its position estimate froze mid-move.
@@ -47,6 +45,13 @@ It is firmware, so it needs a flash: can-bridge FW 55 (54 is left by name to the
 - record: the clock time of each Stow and anything seen or heard at the Platform during the descents.
 - minutes: 15
 
+## Sitting result (2026-12-06 13:40)
+
+- verdict: pass
+- notes (split into bullets):
+  - (sheet 2026-12-06-robot, step 13) [derived: Owner flipped inconclusive to pass 2026-12-06: the limit and its restore are shown on 4 powered Stows; the Tilt and Soft E-stop Stows are accepted as unflown. bag /robot_state: 4 Stows ended Idle, peak Leg current setpoint 3.5 A (bar 6 A); Columns Leg currents to 14.9 A, no Guard trip.
+  - Not judged: Leg 1 arrived last in all four (0.3 s behind, 0.7 s at stand-down) and the criterion gives no bar; the Tilt Stow and Soft E-stop Stows were not flown]
+
 ## Progress
 
 - 2026-12-03: Built 2026-12-03 on offline/feat76-stow-current-limit (I-FW-23, 8 A proposed). Held: needs the 8 A number confirmed by the owner, a rebase onto FW 54, a flash as FW 55 and its Sitting check.
@@ -54,3 +59,4 @@ It is firmware, so it needs a flash: can-bridge FW 55 (54 is left by name to the
 - 2026-12-03: Audit 2026-12-03: nothing blocks the flash. Follow-ups: reject a host limit push during a descent, count failed lowerings, native tests for the deferred stow and the RETURN exits, a bench-Leg deferred stow (its stop is a velocity step).
 - 2026-12-03: Flashed 2026-12-03 12:38 as can-bridge FW 55 (main 5fec16a1). Receipt: the BridgeIdentity frame read fw_version=53 before and fw_version=55, protocol_version=14 after. Full gate green on the FW 55 tree. Waits on its Sitting check; no FW 55 Stow has been flown.
 - 2026-12-04: Sheet 2026-12-04-robot leaves out this Item's Soft E-stop step: the GUI has no control that raises a Soft E-stop (the Guard raises it), so the step cannot be done as written. The owner is asked which operator action should stand for it.
+- 2026-12-06: Passed at the Sitting of 2026-12-06 (owner ruling): 4 Stows ended Idle, peak Leg current setpoint 3.5 A (bar 6 A), Columns Leg currents to 14.9 A with no Guard trip. Leg 1 arrived last each time (0.3 s, 0.7 s at stand-down). The Tilt Stow and Soft E-stop Stows are accepted as unflown.
