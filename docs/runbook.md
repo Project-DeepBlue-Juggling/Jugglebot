@@ -57,6 +57,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 - BUG-142 [Robot] Hand park reports already parked on a Hand that is Idle on its bottom stop: no ## Sitting section
 - BUG-156 [Robot] IMU Charts appear out-of-sync in live viewer: no ## Sitting section
 - BUG-166 [Bench hand] Hand stop from the end of the grace window overruns the stroke clip at high Apex: no ## Sitting section
+- BUG-185 [Robot] After an emitter freeze the hold has no Hand track and the forwarder holds before the stop curve ends, so any freeze on FW 56 ends the Attempt in a refusal: no ## Sitting section
 - BUG-27 [Robot] can-bridge CAN3 analog drive path has a load-dependent hardware fault (the Jugglebot loom stays on CAN2): no ## Sitting section
 - BUG-29 [Robot] RestTerminal.holds_ball never reaches the node: every REST is rebuilt as holding a ball: no ## Sitting section
 - BUG-32 [Robot] Oval CATCH solve CPU (81 ms p50) leaves no margin under the 150 ms unpinned re-aim cliff: no ## Sitting section
@@ -87,6 +88,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 - IDEA-26 [Robot] Platform IMU residue: unflown checks and the unmeasured lever arm: no ## Sitting section
 - IDEA-28 [Robot] Measure QTM's true latency with a physical edge seen by QTM and the bridge: no ## Sitting section
 - IDEA-31 [Robot] The oval on the shared Memory: compile the oval on compile_beats, then fly it on plant jugglebot: no ## Sitting section
+- IDEA-34 [Robot] Owner design view: orient each human Catch per Throw so the Cup axis is colinear with the ball velocity at the Catch: no ## Sitting section
 
 ## Questions a Sitting can answer
 

@@ -4,9 +4,14 @@ kind: bug
 title: After an emitter freeze the hold has no Hand track and the forwarder holds before the stop curve ends, so any freeze on FW 56 ends the Attempt in a refusal
 status: inbox
 created: '2026-12-06'
-updated: '2026-12-06T15:14:40Z'
+updated: '2026-12-06T15:52:27Z'
 owners: []
 priority: medium
+effort: m
+hardware: robot
+owner: hands
+radius: subsystem
+diagnosis: hypothesis
 area: can-bridge
 blocked_by: []
 links:

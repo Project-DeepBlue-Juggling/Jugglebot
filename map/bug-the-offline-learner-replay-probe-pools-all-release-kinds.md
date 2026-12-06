@@ -4,10 +4,15 @@ kind: bug
 title: The offline Learner replay probe pools all release kinds
 status: inbox
 created: '2026-12-07'
-updated: '2026-12-06T15:15:30Z'
+updated: '2026-12-06T15:52:35Z'
 owners: []
 priority: low
-area: skill-stack
+effort: s
+hardware: none
+owner: none
+radius: local
+diagnosis: confirmed
+area: learner
 blocked_by: []
 links: []
 filed_by: claude
