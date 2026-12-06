@@ -164,7 +164,7 @@ bandwidth 50 mm) separates the two is not checked here.
 
 ## Verification
 
-GATE_PLACEHOLDER
+Full-tier gate on the integration branch offline/fixes-2026-12-06-int-audit at d94f529e (this change merged with the other four of 2026-12-06), run 2026-12-07, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`: parallel phase 13,012 passed, 58 skipped, 1 xfailed in 1008.51 s; serial phase 18 passed; RESULT PASS. An earlier run on 863b64ad (2026-12-07) failed with 222 failures in four classes, each fixed on the branch before this run. Not yet flown.
 
 Scoped (2026-12-06, `python -m pytest -q -n 3 tests/motion/test_skills_executor.py tests/motion/test_skills_executor_learner.py tests/motion/test_plant_model.py tests/motion/test_learner.py tests/motion/test_memory.py tests/motion/test_migrate_memory_schema_v2.py tests/firmware/test_hand_copied_constants.py tests/motion/test_skills_nominate.py tests/ros/test_skill_node.py`): 994 passed, 2 failed in 7056.84 s on a loaded box: `test_skills_executor_learner.py::test_the_holding_start_commands_the_model_command_and_writes_no_row` pinned the old no-row design and was rewritten as `::test_the_holding_start_commands_its_kinds_command_and_writes_its_row` (rerun 2026-12-06, `python -m pytest -q tests/motion/test_skills_executor_learner.py`: 8 passed); `tests/ros/test_skill_node.py::test_reload_with_a_ball_already_in_hand_skips_bb_reload` fails identically on unmodified origin/main 58a72c92 (2026-12-06, run alone with the change stashed: 1 failed), so it is pre-existing and not this change's.
 

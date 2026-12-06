@@ -243,7 +243,7 @@ inside a guard that cannot raise into the Mocap callback.
 
 ## Verification
 
-GATE_PLACEHOLDER
+Full-tier gate on the integration branch offline/fixes-2026-12-06-int-audit at d94f529e (this change merged with the other four of 2026-12-06), run 2026-12-07, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`: parallel phase 13,012 passed, 58 skipped, 1 xfailed in 1008.51 s; serial phase 18 passed; RESULT PASS. An earlier run on 863b64ad (2026-12-07) failed with 222 failures in four classes, each fixed on the branch before this run. Not yet flown.
 
 - Integration gate (2026-12-07): `ros_ws/docs/choreography.md` lacked the new `human_throw_truth` topic (`ball_tracker_node` to `skill_node`, `HumanThrowTruth`); regenerated with `python tools/gen_choreography_map.py`, a 6-line addition and nothing else.
 - `python -m pytest tests/ros/test_choreography_map.py -q` (2026-12-07): **29 passed in 14.06 s**.

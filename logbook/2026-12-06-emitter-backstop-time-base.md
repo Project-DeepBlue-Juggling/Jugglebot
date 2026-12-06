@@ -69,6 +69,6 @@ with the priors at the ship site, and every reset nulls the priors, so a stale s
 (Event B bug 2) and the forwarder can send a pure hold before the stop curve ends (bug 3). Both are separate
 design Items.
 
-Verification: GATE_PLACEHOLDER
+Verification: Full-tier gate on the integration branch offline/fixes-2026-12-06-int-audit at d94f529e (this change merged with the other four of 2026-12-06), run 2026-12-07, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`: parallel phase 13,012 passed, 58 skipped, 1 xfailed in 1008.51 s; serial phase 18 passed; RESULT PASS. An earlier run on 863b64ad (2026-12-07) failed with 222 failures in four classes, each fixed on the branch before this run. Not yet flown.
 - Integration gate (2026-12-07): three backstop tests hard-coded the depth-3 cap of 2 and failed in the depth 7/4 tier; they now take the cap from the node's own `frame_knots` and pause 2 cap + 1 Knots (5 at depth 3, as before), and the Leg pause case became its own test.
 - `python -m pytest tests/ros/test_trajectory_node.py -q` (2026-12-07), plain and with `JUGGLEBOT_TEST_FRAME_DEPTH=7/4 ... -m "not nightly"`: **182 passed in 9.31 s** and **182 passed in 9.56 s**.

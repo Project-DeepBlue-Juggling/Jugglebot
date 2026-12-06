@@ -283,7 +283,7 @@ W, bounded by the wait Site's deadband.
 
 ## Verification
 
-GATE_PLACEHOLDER
+Full-tier gate on the integration branch offline/fixes-2026-12-06-int-audit at d94f529e (this change merged with the other four of 2026-12-06), run 2026-12-07, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`: parallel phase 13,012 passed, 58 skipped, 1 xfailed in 1008.51 s; serial phase 18 passed; RESULT PASS. An earlier run on 863b64ad (2026-12-07) failed with 222 failures in four classes, each fixed on the branch before this run. Not yet flown.
 
 Second commit (I-LEVEL-4, the re-seat and the ledger):
 - Probe (2026-12-06, `scratchpad/probe2b/probe_site.py`): the flagged return
