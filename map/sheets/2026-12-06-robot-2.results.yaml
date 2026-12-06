@@ -4,4 +4,48 @@ steps:
     comments: ''
     saved_at: '2026-12-06 15:26:06'
     status: done
+  2:
+    comments: 'Looks good to me: (venv) jetson:/home/jetson/Desktop/Jugglebot/ros_ws/src/jugglebot/Teensy_code_canbridge/
+      (main) $ grep -n "BRIDGE_FW_CHECK\|PLATFORM_FW_CHECK\|stream forwarder started\|NOT
+      running SCHED_FIFO\|REFUSING TO START\|wire budget\|bridge_merge_timers ON\|aim
+      learner\|Traceback" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-06_2.log 16:15:26:36.831
+      skill wire budget: emit_lead_knots=0 WIRE_READ_KNOTS=3 LEAD_KNOTS=9 HANDOFF_LEAD_KNOTS=17
+      FRESH_THROW_LEAD_KNOTS=13 CATCH_FREEZE_S=0.250 BUMP_FREEZE_LEAD_S=0.225 FRESH_REST_REBASE_S=0.075
+      20:15:26:37.185 trajectory wire budget: emit_lead_knots=0 WIRE_READ_KNOTS=3
+      LEAD_KNOTS=9 HANDOFF_LEAD_KNOTS=17 FRESH_THROW_LEAD_KNOTS=13 CATCH_FREEZE_S=0.250
+      BUMP_FREEZE_LEAD_S=0.225 FRESH_REST_REBASE_S=0.075 29:15:26:37.561 teensy FEAT-72
+      bridge_merge_timers ON: 18 default-group timers merged into 3 dispatchers (periods
+      1, 0.01, 0.1 s); 2 left as plain timers 31:15:26:37.588 teensy PLATFORM_FW_CHECK:
+      OK — Platform Teensy v15 35:15:26:37.708 ball_butler Ball Butler node up: aim
+      learner ON g=0.3 cap 40 mm; jugglebot c=(-4, +11) mm from 2.3 h ago, n=55; aim
+      correction table off 41:15:26:37.959 teensy stream forwarder started (pid 162730,
+      FIFO20): :5557 forwarding runs in that process, not in this node 44:15:26:38.132
+      teensy BRIDGE_FW_CHECK: OK — can-bridge v56 [install_skew=0] (venv) jetson:/home/jetson/Desktop/Jugglebot/ros_ws/src/jugglebot/Teensy_code_canbridge/
+      (main) $ python3 -c "import sys,rclpy; from diagnostic_msgs.msg import DiagnosticStatus
+      as D; rclpy.init(); n=rclpy.create_node(''ls_peek''); m=[]; n.create_subscription(D,''/link_status'',m.append,10);
+      any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print({k.key:k.value
+      for k in m[0].values if k.key in sys.argv[1:]} if m else ''NO /link_status message
+      in 20 s (launch not up, or not yet discovered)'')" bridge_fw_version rig_bench
+      fwd_fault_injection stream_forwarder fwd_event_socket fwd_alive fwd_sched fault_state
+      {''fault_state'': ''NONE'', ''rig_bench'': ''0'', ''bridge_fw_version'': ''56
+      (proto 15)'', ''stream_forwarder'': ''1'', ''fwd_alive'': ''1'', ''fwd_sched'':
+      ''FIFO20'', ''fwd_fault_injection'': ''0'', ''fwd_event_socket'': ''1''}'
+    saved_at: '2026-12-06 15:27:16'
+    status: done
+  3:
+    comments: ''
+    saved_at: '2026-12-06 15:27:36'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-06 15:28:48'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-06 15:28:58'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-06 15:29:01'
+    status: done
 verdicts: {}
