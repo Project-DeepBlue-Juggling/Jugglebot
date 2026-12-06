@@ -1396,12 +1396,11 @@ class _PendingOutcome:
     #: A fed columns schedule's Holding start throw (owner decision, 2026-10-05,
     #: R5 sitting-6 prep — read straight off
     #: :attr:`~jugglebot.motion.skills.schedule.Skill.entry_hop` at
-    #: registration, THROW only). Shares ``shadow_landing``'s command bypass
-    #: in :meth:`SkillExecutor._command_u` (``u = y_d`` exactly, no learner)
-    #: and its NO-MEMORY-ROW treatment in
-    #: :meth:`_finalise_outcome` — a cross-site throw from the feed site
-    #: would pool with that site's vertical column throws in the learner's
-    #: memory (same release-site ``x``) and corrupt both. UNLIKE
+    #: registration, THROW only). Its command is :meth:`SkillExecutor._hop_command`
+    #: and, since 2026-12-06, it WRITES its memory row in its own release
+    #: kind ``holding_start`` (:func:`_release_kind`; until then it wrote
+    #: none, because a cross-site throw keyed by the feed site's xy alone
+    #: would have pooled with that site's vertical column throws). UNLIKE
     #: ``shadow_landing`` it does NOT override the possession latch: this
     #: ball is caught in the ordinary way (it is not landing on a ball
     #: already held), so ``caught`` is read normally and the OUTCOME line is
@@ -1596,6 +1595,18 @@ def release_site_of(skill: Skill):
     if skill.kind == CATCH and tt is not None:
         return tt.release_site_or(skill.site)
     return skill.site
+
+
+def _release_kind(skill: Skill) -> str:
+    """The Learner's release kind of the Throw ``skill`` releases
+    (I-LEARN-1): ``'holding_start'`` for the Hop that opens a Holding start
+    (``skill.entry_hop``, 2026-12-06: a cross-Site Throw of a ball seated
+    since before the Attempt, whose landing offset is its own; it learns it
+    from its own rows and never pools with the release Site's vertical
+    Throws), ``'carried'`` iff :func:`_is_carried`, else ``'free_cup'``."""
+    if getattr(skill, 'entry_hop', False):
+        return 'holding_start'
+    return 'carried' if _is_carried(skill) else 'free_cup'
 
 
 def _is_carried(skill: Skill) -> bool:
@@ -3373,8 +3384,10 @@ class SkillExecutor:
         throws fly 0.94-0.97 (u_apex ~0.871 for y_d 0.95). So the hop now
         does a READ-ONLY learner query at the release site's column context
         (see :meth:`_hop_command`): the correction ``u - y_d`` a P1 column
-        throw would get is added to the hop's own ``y_d``. It still writes NO
-        memory row (the pooling argument above stands). Until 2026-11-06 its
+        throw would get is added to the hop's own ``y_d``. Since 2026-12-06
+        it is a Learner Throw of its own release kind ``holding_start``
+        (:meth:`_hop_command`, I-LEARN-1) and writes its row; the pooling
+        argument above is why that kind exists. Until 2026-11-06 its
         apex was also clipped to the same-site box's range; with a checker the
         envelope resolution below replaces that, without one the apex is
         unclipped.
@@ -3420,6 +3433,14 @@ class SkillExecutor:
             (dy, apex), off, never_refuse=entry_hop)
         if ctx is not None:
             self._ctx_cache[idx] = ctx
+        if entry_hop and self.lateral_authority_m is not None:
+            # The hop's fallback (the envelope's model command) obeys the
+            # hop's lateral clip about ``dy`` too: since 2026-12-06 its model
+            # command is the holding_start law's, which may sit further than
+            # the clip from ``dy`` (I-LEARN-1).
+            a = abs(self.lateral_authority_m)
+            u_model = (dy + np.clip(np.asarray(u_model[0], dtype=float)
+                                    - dy, -a, a), float(u_model[1]))
         if self.checker is not None:
             if entry_hop:
                 u_cand = self._hop_command(idx, site, dy, apex, x, ctx=ctx)
@@ -3518,8 +3539,10 @@ class SkillExecutor:
         over ``flight_s(model apex)`` -- the closed form the envelope check
         uses); ``dwell_s`` = :meth:`_context_dwell_s` (``skill``'s index
         ``idx``; ``schedule.dwell_for(ball_id)`` for an unchanged stream,
-        NaN when the Schedule cannot say); ``ball_id``; ``release_kind`` = ``'carried'``
-        iff :func:`_is_carried`, else ``'free_cup'``; ``seat_offset_m``.
+        NaN when the Schedule cannot say); ``ball_id``; ``release_kind`` =
+        :func:`_release_kind` (``'holding_start'`` for the Hop that opens a
+        Holding start, ``'carried'`` iff :func:`_is_carried`, else
+        ``'free_cup'``); ``seat_offset_m``.
 
         The circle (the model command needs the context, the context needs
         the model command's velocity) is broken ONCE, never iterated: the
@@ -3547,7 +3570,7 @@ class SkillExecutor:
             release_m=release_mm / 1000.0,
             release_vel_mps=_vel_mps(y_dd),
             dwell_s=dwell, ball_id=skill.ball_id,
-            release_kind='carried' if _is_carried(skill) else 'free_cup',
+            release_kind=_release_kind(skill),
             seat_offset_m=np.asarray(seat_offset_m, dtype=float).reshape(2))
         if not self._takes_context:
             return ctx, (dy.copy(), apex)
@@ -4202,20 +4225,28 @@ class SkillExecutor:
         raises or returns non-finite falls back to ``u = y_d`` -- never a
         refusal.
 
-        A context Learner (P1): the hop commands its MODEL command
-        ``learner.model_command(ctx, y_d)`` -- the plant model's global gain
-        and offsets are the correction it used to borrow from the column
-        context -- with the same lateral clip about ``dy`` and still no row.
-        ``ctx`` None (it could not be built) falls back to ``y_d``."""
+        A context Learner (P1): since 2026-12-06 the hop is a Learner Throw
+        of its OWN release kind, ``'holding_start'`` (:func:`_release_kind`;
+        I-LEARN-1): it commands ``learner.command(ctx, y_d)``, the plant
+        model's shared K and the holding_start lateral law plus the residual
+        of earlier hop rows only, with the same lateral clip about ``dy``,
+        and :meth:`_finalise_outcome` writes its row. Until then it commanded
+        the free_cup MODEL command and wrote no row, so its own offset (+44,
+        -47 mm in fixed Columns, Sitting 2026-12-06-robot-2) was never
+        learned. ``ctx`` None (it could not be built) falls back to ``y_d``."""
         if self.learner is None:
             return dy, apex
         y_d_si = np.array([dy[0], dy[1], apex])
+        rows = None
         try:
             if self._takes_context:
                 if ctx is None:
                     raise ValueError('no throw context')
-                u = np.asarray(self.learner.model_command(ctx, y_d_si),
+                u = np.asarray(self.learner.command(ctx, y_d_si),
                                dtype=float).reshape(3)
+                evidence = getattr(self.learner, 'evidence', None)
+                if evidence is not None:
+                    rows = int(evidence(ctx)[1])
             else:
                 u = np.asarray(self.learner.command(x, y_d_si),
                                dtype=float).reshape(3)
@@ -4234,11 +4265,18 @@ class SkillExecutor:
         u_apex = float(u[2])
         identity = abs(u_apex - apex) < 1e-9 and not np.any(d_dy)
         self._learned_u.add(idx)
+        if rows is None:       # an old-API Learner (test duck type)
+            tail = 'writes a holding_start row'
+            what = '%s column correction' % (site.name,)
+        else:
+            tail = 'holding_start rows used %d' % (rows,)
+            what = '%s holding_start correction' % (site.name,)
         self._pending_notes.append(
-            'HOP-COMMAND skill %d: %s column correction%s: apex '
-            '%.3f -> %.3f m, dy (%+.0f, %+.0f) mm (no memory row)'
-            % (idx, site.name, ' (identity -- no rows near)' if identity
-               else '', apex, u_apex, d_dy[0] * 1000.0, d_dy[1] * 1000.0))
+            'HOP-COMMAND skill %d: %s%s: apex '
+            '%.3f -> %.3f m, dy (%+.0f, %+.0f) mm (%s)'
+            % (idx, what, ' (identity -- no rows near)' if identity
+               else '', apex, u_apex, d_dy[0] * 1000.0, d_dy[1] * 1000.0,
+               tail))
         return u_dy, u_apex
 
     # ── terminals ──
@@ -7798,14 +7836,15 @@ class SkillExecutor:
         # (`row=True`): only the memory row is skipped, not the account of
         # what happened.
         #
-        # `entry_hop` (owner decision, 2026-10-05, R5 sitting-6 prep): the
-        # SAME no-memory-row treatment, for the SAME reason -- `u = y_d`
-        # exactly (`_command_u`'s bypass) and a cross-site throw from the
-        # feed site would pool with that site's vertical column throws in
-        # the memory (same release-site `x`) and corrupt both. UNLIKE
-        # `shadow_landing` the possession latch is NOT overridden here --
-        # this ball is caught in the ordinary way, so `caught` (above) is
-        # already read normally for it.
+        # `entry_hop` WRITES its row since 2026-12-06 (owner: "let the hop
+        # learn its own offset in the Memory"). From 2026-10-05 it wrote
+        # none: its command was `u = y_d` (then a borrowed column
+        # correction), and a cross-site Throw from the feed Site keyed by
+        # release-Site xy alone would have pooled with that Site's vertical
+        # Throws and corrupted both. Its context now carries its own release
+        # kind, `holding_start` (`_release_kind`; I-LEARN-1), so it pools
+        # only with other Holding start Hops. Its possession latch is never
+        # overridden: the ball is caught in the ordinary way.
         #
         # `catch_time_offset_s` != 0 (debug A/B, 2026-10-22): the catch plan
         # was deliberately shifted, so a miss may be the offset's doing, not
@@ -7818,7 +7857,7 @@ class SkillExecutor:
         # A release with no context (one that could not be built for an
         # old-API Learner) writes no row and says so.
         no_ctx = pend.ctx is None
-        if (not pend.shadow_landing and not pend.entry_hop
+        if (not pend.shadow_landing
                 and not offset_in_force and not no_ctx):
             c = pend.ctx
             exp = Experience(
@@ -7831,7 +7870,7 @@ class SkillExecutor:
         if offset_in_force:
             self._report(pend, row=False, apex_m=apex_obs_m,
                          no_row_reason='catch_time_offset in force')
-        elif no_ctx and not pend.shadow_landing and not pend.entry_hop:
+        elif no_ctx and not pend.shadow_landing:
             self._report(pend, row=False, apex_m=apex_obs_m,
                          no_row_reason='no learner context for this release')
         else:
@@ -7841,7 +7880,7 @@ class SkillExecutor:
                  % (pend.t_seat_s - float(pend.t_land_scheduled_s)))
         shadow = (' (Stop: landed on the held ball, by design; not counted)'
                   if pend.shadow_landing else '')
-        hop = ' (Holding start, no learner row)' if pend.entry_hop else ''
+        hop = ' (Holding start)' if pend.entry_hop else ''
         if self._row_unverified(pend):
             caught = 'unverifiable'
             shadow = (' (the goal ended on a Stop; final Catch unverifiable, '

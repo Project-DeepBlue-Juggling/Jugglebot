@@ -58,8 +58,11 @@ _LOG = logging.getLogger(__name__)
 #: The memory file schema this module reads and writes.
 SCHEMA_VERSION = 2
 
-#: The two release kinds a row can carry (``executor._is_carried``).
-RELEASE_KINDS = ('free_cup', 'carried')
+#: The release kinds a row can carry (``executor._throw_context``: ``carried`` iff
+#: ``executor._is_carried``, ``holding_start`` for the Hop that opens a Holding start since
+#: 2026-12-06, else ``free_cup``). A reader older than 2026-12-06 DROPS a ``holding_start`` row as
+#: malformed (logged, counted in ``n_dropped``) and keeps the rest of the file.
+RELEASE_KINDS = ('free_cup', 'carried', 'holding_start')
 
 #: The PHYSICAL band an observed apex ``y[2]`` may occupy, as a multiple of
 #: the commanded apex ``u[2]``, for the row to be a row about THIS throw.

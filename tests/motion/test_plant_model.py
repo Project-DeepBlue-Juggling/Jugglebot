@@ -55,8 +55,9 @@ def test_t_u1_forward_inverse_round_trip_for_random_theta_and_sites(offsets):
             sx, ball = (-0.15, 0.0, 0.125)[i % 3], i % 2
             u = _cmd(rng)
             m.observe(u, _plant(th, u, sx, ball, ndx, ndy) + rng.normal(0, 0.002, 3), sx, ball, 'free_cup')
-        # free_cup rows only: the carried kind's lateral law (BUG-138, '@carried') stays at prior
-        assert [n for n in m.at_prior() if not n.endswith('@carried')] == []
+        # free_cup rows only: the other kinds' lateral laws (BUG-138 '@carried', 2026-12-06
+        # '@holding_start') stay at prior
+        assert [n for n in m.at_prior() if '@' not in n] == []
         for _ in range(10):
             y = np.array([rng.uniform(-0.1, 0.1), rng.uniform(-0.1, 0.1), rng.uniform(0.5, 1.5)])
             sx, ball = rng.uniform(-0.3, 0.3), int(rng.integers(0, 2))
@@ -160,7 +161,7 @@ def test_t_u2_an_uncertain_parameter_reports_its_prior():
     names = m.param_names
     # at ONE off-centre Site b_x and s are confounded (only b_x + s x is seen), so BOTH stay at
     # their prior: b_x's marginal sd keeps |x| sd_s = 22.5 mm > 15 mm. Axis 0 is then L2's.
-    carried = {n for n in names if n.endswith('@carried')}     # no carried rows (BUG-138)
+    carried = {n for n in names if '@' in n}     # no carried / holding_start rows (BUG-138)
     assert set(m.at_prior()) == {'b_x', 's', 'delta1_x', 'delta1_y'} | carried
     raw, rep, sd = m.raw(), m.theta(), m.sd()
     i_s = names.index('s')
@@ -508,8 +509,9 @@ def test_the_summary_names_the_parameters_still_at_their_prior():
     m = PlantModel()
     assert 'at prior: K, b_x, b_y, s' in m.summary()
     m2 = _converged(np.random.default_rng(9))
-    # free_cup rows only: just the carried kind's lateral law (BUG-138) is left at its prior
-    assert 'at prior: b_x@carried, b_y@carried, s@carried' in m2.summary()
+    # free_cup rows only: just the other kinds' lateral laws (BUG-138) are left at their prior
+    assert ('at prior: b_x@carried, b_y@carried, s@carried, b_x@holding_start, '
+            'b_y@holding_start, s@holding_start') in m2.summary()
     assert '100 accepted / 0 rejected' in m2.summary()
 
 
@@ -568,8 +570,8 @@ def test_pin_production_equals_the_probe_prototype_on_400_corpus_rows(monkeypatc
     np.testing.assert_allclose(models[0].theta()[:n6], PIN_THETA_OFFSETS, rtol=0, atol=1e-9)
     np.testing.assert_allclose(models[1].theta()[:n4], PIN_THETA_DEFAULT, rtol=0, atol=1e-9)
     for m in models:
-        carried = [i for i, n in enumerate(m.param_names) if n.endswith('@carried')]
-        assert len(carried) == (len(m.param_names) - 1) // 2
+        carried = [i for i, n in enumerate(m.param_names) if '@' in n]
+        assert len(carried) == 2 * (len(m.param_names) - 1) // 3
         assert np.all(m.raw()[carried] == 0.0)
         assert set(m.param_names[i] for i in carried) <= set(m.at_prior())
     assert np.array_equal(accs[1], acc)
@@ -702,7 +704,8 @@ def test_bug138_an_empty_kind_is_the_identity_laterally_whatever_the_other_kind_
         np.testing.assert_array_equal(
             m.forward_rows(np.tile(y, (2, 1)), np.array([sx, sx]), 0, 'carried')[:, :2],
             np.tile(y[:2], (2, 1)))
-    assert set(m.at_prior()) == {'b_x@carried', 'b_y@carried', 's@carried'}
+    assert set(m.at_prior()) == {'b_x@carried', 'b_y@carried', 's@carried',
+                                 'b_x@holding_start', 'b_y@holding_start', 's@holding_start'}
 
 
 def test_bug138_release_kind_is_validated():

@@ -2588,7 +2588,7 @@ def test_an_entry_hop_throw_borrows_the_p1_column_correction(sites):
     assert terminal.flight_s != pytest.approx(sc.flight_s(APEX_M))
     assert np.allclose(terminal.target_mm,
                        p2.catch_site_mm() + np.array([0.0, -10.0, 0.0]))
-    assert any('HOP-COMMAND skill 0' in ln and 'no memory row' in ln
+    assert any('HOP-COMMAND skill 0' in ln and 'writes a holding_start row' in ln
                for ln in lines)
 
 
@@ -2627,6 +2627,87 @@ def test_an_entry_hop_lateral_correction_is_clipped_to_the_authority(sites):
     assert terminal.flight_s == pytest.approx(sc.flight_s(0.871), abs=1e-9)
 
 
+#: The Hop's landing bias relative to its COMMAND [m] measured at Sitting 2026-12-06-robot-2 (fixed
+#: Columns, n 19): it landed (+44, -47) mm off under the borrowed free_cup correction (-20, -30) mm,
+#: so the plant moved it (+64, -17) mm from where it was commanded. Scatter sd (16, 11) mm.
+HOP_BIAS_M = np.array([0.064, -0.017])
+HOP_SD_M = np.array([0.016, 0.011])
+
+
+def _hop_row(ctx, u, y, t):
+    from jugglebot.motion.skills import memory as _mem
+    return _mem.Experience(
+        site_xy_m=np.asarray(ctx.site_xy_m), release_m=np.asarray(ctx.release_m),
+        release_vel_mps=np.asarray(ctx.release_vel_mps), dwell_s=ctx.dwell_s,
+        seat_offset_m=np.asarray(ctx.seat_offset_m), u=u, y=y, t_abs_s=t,
+        ball_id=0, release_kind=ctx.release_kind, caught=True)
+
+
+def test_the_hop_learns_its_own_offset_in_its_own_release_kind(sites):
+    """2026-12-06 (owner: let the hop learn its own offset in the Memory). A
+    REAL Learner whose free_cup law at P1 has learned a (+20, +30) mm offset
+    from P1's vertical Throws, then 12 Hops from P1 that land (+64, -17) mm
+    from their command (Sitting 2026-12-06-robot-2, with its measured
+    scatter). Each Hop is commanded by the executor (lateral clip 30 mm about
+    ``y_d``) and its row observed in kind ``holding_start``:
+
+    * the first Hop commands the identity laterally (no holding_start rows),
+      not the free_cup correction it used to borrow;
+    * the Hop's rows never move a P1 vertical Throw's lateral command;
+    * the command moves the right way (x down, y up) and converges: y to
+      +17 mm (inside the clip), x to the clip's -30 mm, so the landing bias
+      falls from |(+64, -17)| = 66 mm to about |(+34, 0)| = 34 mm. The x
+      remainder is the clip's (an owner question, the clip is unchanged)."""
+    from jugglebot.motion.skills import learner as _lr
+    from jugglebot.motion.skills import plant_model as _pm
+    p1, p2 = sites
+    rng = np.random.default_rng(20261206)
+    K_TRUE = 1.075
+    learner = _lr.Learner(_pm.PlantModel(), _lr.LearnerConfig(c_max_xy_m=0.030))
+    # P1's vertical (free_cup) Throws: 40 rows landing (+20, +30) mm off.
+    col = _single_throw_schedule(p1, ball_id=0, t_release=T0_ABS + LAUNCH_S)
+    probe = ex.SkillExecutor(col, _FakeInstaller(), learner=learner)
+    y_d = np.array([0.0, 0.0, APEX_M])
+    for i in range(40):
+        c, (um_dy, um_apex) = probe._throw_context(
+            col.skills[0], p1, p1.throw_site_mm(), p1, (np.zeros(2), APEX_M),
+            np.zeros(2))
+        u = learner.command(c, y_d)
+        y = np.array([u[0] + 0.020, u[1] + 0.030, K_TRUE * u[2]])
+        y[:2] += rng.normal(0.0, 0.004, 2)
+        assert learner.observe(_hop_row(c, u, y, float(i)))
+    assert c.release_kind == 'free_cup'
+    col_before = learner.command(c, y_d)
+    assert col_before[0] == pytest.approx(-0.020, abs=0.004)
+    assert col_before[1] == pytest.approx(-0.030, abs=0.004)
+
+    d_dys, biases = [], []
+    for n in range(12):
+        sch, inst, x, lines = _hop_setup(sites, learner,
+                                         lateral_authority_m=0.030)
+        _x, u_dy, u_apex = x._u_cache[0]
+        ctx = x._ctx_cache[0]
+        assert ctx.release_kind == 'holding_start'
+        hop_line = [ln for ln in lines if 'HOP-COMMAND skill 0' in ln][0]
+        assert 'holding_start rows used %d' % min(n, 16) in hop_line
+        d_dys.append(np.asarray(u_dy, dtype=float))
+        land = u_dy + HOP_BIAS_M + rng.normal(0.0, HOP_SD_M)
+        biases.append(land)
+        u = np.array([u_dy[0], u_dy[1], u_apex])
+        assert learner.observe(_hop_row(ctx, u, np.array(
+            [land[0], land[1], K_TRUE * u_apex]), 100.0 + n))
+    # the first Hop: the identity laterally (the free_cup (-20, -30) is NOT borrowed)
+    np.testing.assert_allclose(d_dys[0], [0.0, 0.0], atol=1e-12)
+    # no contamination: a P1 vertical Throw's lateral command is bit-identical
+    np.testing.assert_array_equal(learner.command(c, y_d)[:2], col_before[:2])
+    # converged (the last four Hops): x at the clip, y at the bias, inside the clip
+    late = np.array(d_dys[-4:])
+    np.testing.assert_allclose(late[:, 0], -0.030, atol=1e-12)
+    assert np.all(np.abs(late[:, 1] - 0.017) < 0.010), late[:, 1]
+    mean_land = np.mean(biases[-4:], axis=0)
+    assert np.hypot(*mean_land) < 0.045, mean_land     # was |(+64, -17)| = 66 mm
+
+
 def test_a_shadow_landing_throw_still_bypasses_the_learner(sites):
     """`shadow_landing` keeps its plain bypass (2026-10-11 change is hop only)."""
     p1, p2 = sites
@@ -2643,14 +2724,16 @@ def test_a_shadow_landing_throw_still_bypasses_the_learner(sites):
     assert terminal.flight_s == pytest.approx(sc.flight_s(APEX_M))
 
 
-def test_an_entry_hop_throw_writes_no_memory_row_but_reports_normally(sites):
-    """The Holding start's THROW 0 shares `shadow_landing`'s NO-MEMORY-ROW
-    treatment (a cross-site throw from the feed site would pool with that
-    site's vertical column throws in the learner's memory and corrupt
-    both) but NONE of its possession-latch override: this ball is caught
-    in the ordinary way, so `caught` reads normally and the OUTCOME line
-    is reported exactly like any other throw's, just tagged so an operator
-    can tell it was the Holding start."""
+def test_an_entry_hop_throw_writes_a_holding_start_row_and_reports_normally(sites):
+    """The Holding start's THROW 0 writes its memory row in its OWN release
+    kind, ``holding_start`` (2026-12-06, owner: let the hop learn its own
+    offset; until then it wrote none, because a cross-site throw from the
+    feed site keyed by that site's xy alone would have pooled with the
+    site's vertical column throws). It has none of ``shadow_landing``'s
+    possession-latch override: this ball is caught in the ordinary way, so
+    `caught` reads normally and the OUTCOME line is reported exactly like
+    any other throw's, just tagged so an operator can tell it was the
+    Holding start."""
     p1, p2 = sites
     t_release = ROS_T0
     t_land = t_release + FLIGHT_S
@@ -2669,8 +2752,7 @@ def test_an_entry_hop_throw_writes_no_memory_row_but_reports_normally(sites):
                         t_land_abs_s=t_land)
     inst = _FakeInstaller()
     experiences = []
-    # a correcting learner is wired (2026-10-11: the hop borrows its P1
-    # column correction read-only) -- it must still yield NO memory row.
+    # a correcting learner is wired: the row is written, in its own kind.
     x = ex.SkillExecutor(hop_sch, inst, tracker=lambda b: land,
                          observer=lambda b, t: ex.CAUGHT_EVIDENCE,
                          learner=_FakeLearner(u=[0.0, 0.0, 0.871]),
@@ -2681,11 +2763,13 @@ def test_an_entry_hop_throw_writes_no_memory_row_but_reports_normally(sites):
     while t < t_end:
         lines.extend(x.tick(t))
         t += 0.02
-    # NO memory row, same as `shadow_landing` -- but `caught` reads NORMALLY
-    # (the observer saw SEATED evidence for THIS ball's own catch, not a
-    # latched-over reading of some other ball).
-    assert experiences == []
+    # ONE row, kind holding_start; `caught` reads NORMALLY (the observer saw
+    # SEATED evidence for THIS ball's own catch, not a latched-over reading).
+    assert len(experiences) == 1
+    assert experiences[0].release_kind == 'holding_start'
+    assert experiences[0].caught is True
     outcome = [ln for ln in lines if 'OUTCOME' in ln][0]
+    assert 'no learner row' not in outcome
     assert 'caught=True' in outcome
     assert 'Holding start' in outcome
 
