@@ -4,7 +4,7 @@ kind: bug
 title: Catch re-aim refused INFEASIBLE on 8.4 % of Throws at the P2 Sitting, 15 of 69 on the turned pair
 status: in_progress
 created: '2026-11-06'
-updated: '2026-11-30T11:05:25Z'
+updated: '2026-12-06T02:44:17Z'
 owners: []
 priority: medium
 effort: s
@@ -259,3 +259,4 @@ From TKT-113, option 1. A second re-aim with under 0.20 s between its splice and
 - 2026-11-29: TKT-113 answered (option 1): a second re-aim with under 0.20 s left after its splice is now declined before the solve (SECOND-WINDOW, I-CATCH-9). Replay on November's logs: 228 of 430 refused solves removed, 18 of 1,365 installed given up. On main; waits on a colcon build and the Sitting section above (detail below).
 - 2026-11-30: Failed at the Sitting of 2026-11-30 on the literal third clause: 18 SECOND-WINDOW lines, the probe's declined-by-the-fence counts 0 and 0, but 3 fenced Catches were then missed, one after a Throw 176 mm off its landing. Refused re-aims (38 in the launch, 3 to 15 mm each) never decided an end. Turned Columns: 0 of 5 Attempts completed at 90 deg, 0 of 3 at 45 deg.
 - 2026-11-30: The third clause should be reworded to misses the fence caused.
+- 2026-12-06: Sitting 2026-12-06 (4 committed Knots): rotating Columns 62 of 292 re-aims refused (0.21) against 12 of 311 on fixed Columns (0.04); INFEASIBLE 27, WINDOW_TOO_SHORT 26, SPLICE_TOO_LATE 5. A refusal sat on the ending Catch in 3 of 12 rotating Attempts.

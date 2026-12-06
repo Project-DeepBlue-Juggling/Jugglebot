@@ -2,9 +2,9 @@
 id: FEAT-78
 kind: feature
 title: 'First robot flight of the stall work: FW 56 with 7-Knot frames and the forwarder hold, 150 Throws of fed Columns'
-status: in_progress
+status: complete
 created: '2026-12-05'
-updated: '2026-12-05T13:47:47Z'
+updated: '2026-12-06T02:43:14Z'
 owners: []
 priority: high
 effort: m
@@ -16,11 +16,9 @@ blocked_by: []
 links:
 - plans/active/stream-delivery-contract.md
 - logbook/2026-12-05c-sitting-debrief.md
+- logbook/2026-12-06-sitting-debrief.md
 parent: stream-delivery-no-attempt-lost-to-a-host-delay
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-06'
-night_skip_note: On the 2026-12-06-robot Sitting sheet on build sitting/fw56-robot-r1 (fed and rotating Columns only); flight only.
 ---
 
 First flight of the stall work on the robot, plan `plans/active/stream-delivery-contract.md` phase PS7: can-bridge FW 56 / PROTOCOL 15, 7 Knots per frame with 4 committed, and the stream forwarder with its hold.
@@ -53,7 +51,13 @@ First flight of the stall work on the robot, plan `plans/active/stream-delivery-
 - The Catch rate against the 2026-12-02 baseline (25 Attempts with the forwarder on).
 - The plan's emitter tick CPU under 2 ms: no measurement of it exists yet.
 
+## Sitting result (2026-12-06 13:40)
+
+- verdict: pass
+- notes: (sheet 2026-12-06-robot, step 13) [derived: launch.log 2026-12-06-12-38-04: 337 Throws in 16 fed Columns Attempts (571 with rotating); 28 ends = 26 MISSED_CATCH, 2 ABORTED_NO_RELEASE; LANE_REFUSED 0, MAX_DEVIATION 0; all 56 STOP_EVENT lines latched 0; bag /link_status fwd_loop_gap_max 17.8 ms, gt25 = 0; Stows at 12:42:07 and 13:10:37 ended Idle]
+
 ## Progress
 
 - 2026-12-05: Sitting sheet 2026-12-06-robot drafted (FW 56 on the robot, build branch sitting/fw56-robot-r1).
 - 2026-12-06: Build sitting/fw56-robot-r1 (9eeba4fc) is for fed Columns and rotating Columns only: at 7-Knot frames human_catch plans fewer lobs (12 of 17 level against 16 at the default depth), so no human Throws on this build. In the sim a fed Columns Attempt ends LIMIT_ACC near 70 Throws at either depth.
+- 2026-12-06: Passed at the Sitting of 2026-12-06: 571 Throws in 28 Attempts (337 fed Columns), no end caused by a delivery delay, no Guard latch, forwarder loop gap 17.8 ms max while the bridge node stalled 29 times (to 68 ms). The 7-Knot frames and the hold were never exercised. Owner: merge with the forwarder on, frames stay 3.

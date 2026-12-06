@@ -1,3 +1,98 @@
+closed:
+  at: 2026-12-06 13:40
+  items:
+  - BUG-163
+  - BUG-174
+  - BUG-178
+  - BUG-78
+  - FEAT-76
+  - FEAT-78
+  - IDEA-12
+confirmed:
+  at: 2026-12-06 13:40
+  changed:
+  - BUG-163
+  - BUG-174
+  - BUG-78
+  - FEAT-76
+derived:
+  13:
+    BUG-163:
+      by: sitting-debrief 2026-12-06
+      criterion: no planned Leg acceleration above 5200 mm/s^2 at any installed Catch
+        (read from the launch log) and no Leg base joint moves.
+      evidence: 'Owner flipped fail to pass 2026-12-06: an audible lift that reseats
+        does not count as a Base joint moving; the Leg 2 lift is documented. owner:
+        Leg 2 Base joint audibly lifted on some hard Catches and reseated. launch.log:
+        planned Leg acceleration at most 4924 mm/s^2 (94.7 % of 5200) at every installed
+        Catch; realized Leg 2 peaks to 8370 mm/s^2 (bag, estimator may inflate)'
+      verdict: pass
+    BUG-174:
+      by: sitting-debrief 2026-12-06
+      criterion: a cause is found at the encoder, its coupling or its cable and is
+        fixed, and Leg 0 then flies the Sitting's Columns Attempts with no drive fault.
+      evidence: 'Owner flipped fail to pass 2026-12-06: closed as not reproduced;
+        it reopens if Leg 0 faults again. owner inspection found nothing at the encoder,
+        coupling or cable and the paint line is intact, so no cause was found or fixed;
+        Leg 0 then flew 571 Throws (peak 11.3 A) with 0 SPINOUT, MISSING_ESTIMATE
+        or drive-fault lines in launch.log'
+      verdict: pass
+    BUG-178:
+      by: sitting-debrief 2026-12-06
+      criterion: a data row. The debrief compares completed Attempts and ends at skill
+        6 or earlier between Empty starts and Holding starts that followed a failure.
+      evidence: 'launch.log start lines: 15 Empty starts (1 end at skill 6 or earlier,
+        312 of 329 caught), 1 Holding start (ended at Throw 10, no release, 7 of 8
+        caught); the alternation was not flown, so no comparison'
+      verdict: data
+    BUG-78:
+      by: sitting-debrief 2026-12-06
+      criterion: 'no Leg base joint moves and no Attempt ends on a Leg guard latch;
+        the debrief reads the realized Leg acceleration per Catch (bar: no planned
+        Leg acceleration above 5200 mm/s^2 per installed Catch) and the Platform tilt
+        (none more than 3.5 deg above the planned receive hold, the angle the launch
+        log prints as `hold tilt N deg`; reworded 2026-11-30, because the bare 3.5
+        deg bar fails by design under the 10 deg hold).'
+      evidence: 'Owner flipped fail to pass 2026-12-06: an audible lift that reseats
+        does not count as a Base joint moving; the Leg 2 lift is documented. owner:
+        Leg 2 Base joint audibly lifted on some hard Catches and reseated. Measured
+        clauses met: planned Leg acceleration at most 4924 mm/s^2 over 385 installed
+        Catches, tilt at most 0.22 deg above hold (catch_tilt_vs_hold.py), no guard
+        latch'
+      verdict: pass
+    FEAT-76:
+      by: sitting-debrief 2026-12-06
+      criterion: every Stow arrives and ends Idle, no Leg lags its neighbours at arrival,
+        peak Leg current setpoint in every descent is 6 A or less, and the Columns
+        goal shows Leg currents above 8 A with no Guard trip (the debrief reads the
+        currents from the bag).
+      evidence: 'Owner flipped inconclusive to pass 2026-12-06: the limit and its
+        restore are shown on 4 powered Stows; the Tilt and Soft E-stop Stows are accepted
+        as unflown. bag /robot_state: 4 Stows ended Idle, peak Leg current setpoint
+        3.5 A (bar 6 A); Columns Leg currents to 14.9 A, no Guard trip. Not judged:
+        Leg 1 arrived last in all four (0.3 s behind, 0.7 s at stand-down) and the
+        criterion gives no bar; the Tilt Stow and Soft E-stop Stows were not flown'
+      verdict: pass
+    FEAT-78:
+      by: sitting-debrief 2026-12-06
+      criterion: at least 150 Throws of fed two-ball Columns flown; no Attempt ended
+        by a firmware STOP, a LANE_REFUSED or a Hand MAX_DEVIATION; no Guard latch
+        after any STOP; no forwarder loop stall above 25 ms; every Stow completes.
+      evidence: 'launch.log 2026-12-06-12-38-04: 337 Throws in 16 fed Columns Attempts
+        (571 with rotating); 28 ends = 26 MISSED_CATCH, 2 ABORTED_NO_RELEASE; LANE_REFUSED
+        0, MAX_DEVIATION 0; all 56 STOP_EVENT lines latched 0; bag /link_status fwd_loop_gap_max
+        17.8 ms, gt25 = 0; Stows at 12:42:07 and 13:10:37 ended Idle'
+      verdict: pass
+  17:
+    IDEA-12:
+      by: sitting-debrief 2026-12-06
+      criterion: at 10 deg per Beat, one Attempt with 36 consecutive Catches (one
+        full turn of the pair) and no install refusal.
+      evidence: 'launch.log lines 18608 to 21752: six 10 deg Attempts, best 28 Catches
+        of 30 Throws (310 of 360 deg); 23 of 117 re-aims refused, none ended an Attempt;
+        no stop, lapse or LANE_REFUSED in any of the 12 rotating Attempts. 5 deg best
+        56 of 57'
+      verdict: fail
 schema: 2
 steps:
   1:

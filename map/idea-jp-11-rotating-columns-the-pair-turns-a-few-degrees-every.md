@@ -4,7 +4,7 @@ kind: idea
 title: 'JP-11 Rotating columns: the pair turns a few degrees every Beat'
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-05T12:26:00Z'
+updated: '2026-12-06T02:43:54Z'
 owners: []
 priority: medium
 effort: l
@@ -62,6 +62,13 @@ Blocked on per-Beat Sites: the executor, admissible box and learner all assume a
   - Attempts: 1 - Ball-ball collision ended it pretty quickly 2 - LANE_REFUSED 3 - MAX_DEVIATION then LANE_REFUSED (sheet 2026-11-30-robot, step 26) [derived: launch log 2026-11-30-19-47-17 lines 14210-15657: three Attempts at 10 deg per Beat, 7 of 8 (MISSED_CATCH Ball 2), 9 of 9 and 21 of 21 (both LANE_REFUSED after a Hand cover lapse; the last 2 and 3 counted Catches never flew). Longest run about 18 Catches against 36.
   - Five Catch re-aim installs refused (lines 14432, 14500, 15277, 15429, 15450). At 5 deg per Beat the best was 26 of 27; at 20 deg, 10 of 12.]
 
+## Sitting result (2026-12-06 13:40)
+
+- verdict: fail
+- notes (split into bullets):
+  - Attempts: 1 - Good run. 26 catches ended with a very slight mid-air collision 2 - Same as attempt 1 3 - Ended with a Ball hitting the Platform 4 - Very slight mid-air collision made a ball uncatchable 5 - Ball1 landed slightly out of reach 6 - Mid-air collision Overall, a similar level of success as for 5 deg increments. No complete revolution was achieved, but we got damn close.
+  - (sheet 2026-12-06-robot, step 17) [derived: launch.log lines 18608 to 21752: six 10 deg Attempts, best 28 Catches of 30 Throws (310 of 360 deg); 23 of 117 re-aims refused, none ended an Attempt; no stop, lapse or LANE_REFUSED in any of the 12 rotating Attempts. 5 deg best 56 of 57]
+
 ## Progress
 
 - 2026-11-27: 2026-11-27 design (offline): JP-11 needs no yaw support; the rotation can be explicit per-Beat Sites on compile_beats, as the held Centre and orbit branch did. Every rotating Throw is cross-site and gets no command-time admissibility check; a new rule is proposed. The Learner follows about 40 % of the turning pull (estimate). Build of four units proposed; owner to decide.
@@ -70,3 +77,4 @@ Blocked on per-Beat Sites: the executor, admissible box and learner all assume a
 - 2026-11-30: (replay) rotating does not ask for larger re-aims than plain Columns (first re-aim 18.6, 20.0, 22.1 mm at 5, 10, 20 deg against 19.9 to 20.4). True runs: 5 deg 25 and 12; 10 deg 6, 7, 18; 20 deg 11, 6, 4. The missed-Catch ends share a Throw landing 40 to 45 mm off aim, not the Feed; the Learner commands about (-33, -22) mm at one Site from a Memory keyed on fixed Sites.
 - 2026-11-30: Before the next flight: BUG-167 is fixed; the Hand cover lapses need FEAT-72; fly the first re-test with the Learner on the model command (or keyed on the turn angle); re-fly 5 and 10 deg only. Re-aim installs were refused on 0.24 and 0.13 of Catches at 5 and 10 deg (WINDOW_TOO_SHORT, INFEASIBLE on 3 to 26 mm asks); none ended an Attempt.
 - 2026-12-05: Re-fly planned on sheet 2026-12-06-robot (5 and 10 deg, fresh plant_id so the Learner starts on the model command; the 20 deg step dropped).
+- 2026-12-06: Failed at the Sitting of 2026-12-06: 10 deg best 28 Catches of 30 (310 of 360 deg); 5 deg best 56 of 57, a record. No stop, lapse or LANE_REFUSED in 12 Attempts on the stall build. Loss rate matches fixed Columns (4 to 7 ends per 100 Throws), so a full turn is about a 1 in 8 chance per Attempt. Re-aim refusals 0.2 per re-aim against 0.04 fixed.
