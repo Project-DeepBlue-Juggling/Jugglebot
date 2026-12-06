@@ -741,3 +741,319 @@ def test_hc_plan_passes_the_policys_tilt_to_the_catch_and_onto_the_wire():
     cat = _catches(client)
     assert cat and cat[-1].fixed_tilt_set is True
     assert tuple(cat[-1].fixed_tilt_rad) == pol.held_tilt_rad()
+
+
+# -- the learned Landing correction (I-LEARN-3, 2026-12-06) -------------------
+
+def _learn_rows(path, n=5):
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    rows = []
+    for k in range(n):
+        for i, lg in enumerate((0.3, 0.5, 0.7)):
+            rows.append(hcl.HumanCatchRow(
+                t_abs_s=10.0 * k, track_id=k, flight_seq=0, revision=i,
+                lg_s=lg, span_s=0.3, head_x=1.0, head_y=0.0,
+                err_along_mm=-20.0, err_across_mm=-30.0,
+                truth_extrap_ms=8.0, source='bag'))
+    hcl.HumanCatchMemory(str(path)).append(rows)
+
+
+def test_learned_landing_is_off_by_default_with_the_owner_limits():
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    node, _client, _clock, _cup = _hc_node()
+    assert node._params['human_catch_learned_landing'] is False
+    for name in ('cap_mm', 'min_throws', 'ridge', 'heading_bw_deg',
+                 'truth_max_extrap_ms', 'row_gate_mm'):
+        assert node._params['human_catch_learn_' + name] == \
+            getattr(hcl.LawConfig(), name)
+    assert node._hc_policy(0).landing_law is None
+
+
+def test_learned_landing_off_plans_the_fit_bit_for_bit(tmp_path, monkeypatch):
+    """With the parameter off a file full of rows changes nothing."""
+    node, client, clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    _learn_rows(tmp_path / 'temp' / 'learn' / node._params['plant_id']
+                / 'human_catch_v1.csv')
+    _start(node, clock)
+    _plan_one(node, clock, client, lead=0.60, x=-20.0, y=30.0)
+    sched = node._executor.schedule
+    assert tuple(sched.skills[0].site.cup_mm[:2]) == (-20.0, 30.0)
+    assert _ctx(node).policy.landing_law is None
+
+
+def test_learned_landing_on_loads_the_law_and_carries_the_fit_timing(
+        tmp_path, monkeypatch):
+    node, client, clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    _learn_rows(tmp_path / 'temp' / 'learn' / node._params['plant_id']
+                / 'human_catch_v1.csv')
+    node._params['human_catch_learned_landing'] = True
+    node._params['human_catch_learn_heading_bw_deg'] = 0.0
+    log = _lines(node)
+    _start(node, clock)
+    law = _ctx(node).policy.landing_law
+    assert law is not None and law.n_throws == 5
+    assert any('HUMAN-CATCH-LAW rows=15 throws=5' in str(c)
+               for c in log.info.call_args_list)
+    seen = []
+    pol = _ctx(node).policy
+    real = pol.landing_corrected
+
+    def spy(evt):
+        seen.append(evt)
+        return real(evt)
+    pol.landing_corrected = spy
+    m = HumanThrowEvent()
+    m.track_id, m.flight_seq, m.revision = 7, 0, 0
+    m.landing_position = Point(x=-20.0, y=30.0, z=830.0)
+    m.landing_velocity = Vector3(x=700.0, y=0.0, z=-4580.0)
+    t = clock.t + 0.60
+    m.landing_time.sec = int(math.floor(t))
+    m.landing_time.nanosec = int(round((t - math.floor(t)) * 1e9))
+    m.header.stamp.sec = int(math.floor(clock.t))
+    m.header.stamp.nanosec = int(round((clock.t - math.floor(clock.t)) * 1e9))
+    m.fit_age_s = 0.01
+    m.span_s = 0.25
+    node._on_human_throw(m)
+    _tick(node, clock, clock.t + 0.005)
+    assert seen and seen[0].span_s == pytest.approx(0.25)
+    assert seen[0].t_last_s == pytest.approx(clock.t - 0.005 - 0.01, abs=1e-6)
+    cup = node._executor.schedule.skills[0].site.cup_mm
+    dx, dy, _s = law.correction(0.61, 0.25, (700.0, 0.0))
+    assert math.hypot(dx, dy) > 1.0
+    assert tuple(cup[:2]) == pytest.approx((-20.0 + dx, 30.0 + dy), abs=1e-3)
+
+
+def test_learned_landing_a_bad_file_refuses_the_goal(tmp_path, monkeypatch):
+    node, client, _clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    p = tmp_path / 'temp' / 'learn' / node._params['plant_id']
+    p.mkdir(parents=True)
+    (p / 'human_catch_v1.csv').write_text('not,the,header\n')
+    node._params['human_catch_learned_landing'] = True
+    resp = node._start_pattern(_goal('human_catch'))
+    assert resp.success is False and 'header' in resp.message
+    assert client.calls == []
+
+
+# -- the learned Landing correction learns during a Sitting (Unit 2) ----------
+
+def _stamp(msg_time, t):
+    msg_time.sec = int(math.floor(t))
+    msg_time.nanosec = int(round((t - math.floor(t)) * 1e9))
+
+
+def _rev(node, clock, *, lead, x=-20.0, y=30.0, track=7, seq=0, rev=0,
+         vx=700.0, span=0.25, fit_age=0.01):
+    """A revision with the Fit timing fields the live rows read."""
+    m = HumanThrowEvent()
+    m.track_id, m.flight_seq, m.revision = track, seq, rev
+    m.landing_position = Point(x=float(x), y=float(y), z=830.0)
+    m.landing_velocity = Vector3(x=float(vx), y=0.0, z=-4580.0)
+    _stamp(m.landing_time, clock.t + lead)
+    _stamp(m.header.stamp, clock.t)
+    m.fit_age_s = float(fit_age)
+    m.span_s = float(span)
+    node._on_human_throw(m)
+
+
+def _truth(node, clock, *, x, y, track=7, seq=0, extrap=0.006, reason=''):
+    from jugglebot_interfaces.msg import HumanThrowTruth
+    m = HumanThrowTruth()
+    m.track_id, m.flight_seq = track, seq
+    m.crossing = Point(x=float(x), y=float(y), z=830.0)
+    _stamp(m.crossing_time, clock.t + 0.3)
+    m.extrap_s = float(extrap)
+    m.n_window, m.n_samples, m.reason = 40, 200, reason
+    node._on_human_truth(m)
+
+
+def _sync_learning(node):
+    """The worker thread runs inline (the real one is pinned below)."""
+    node._hc_learn_submit = lambda fn, *a: fn(*a)
+
+
+def _runtime_rows(node):
+    from jugglebot import runtime_paths as rtp
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    return hcl.HumanCatchMemory(rtp.runtime_human_catch_path(
+        sn._REPO_ROOT, node._params['plant_id']))
+
+
+def test_record_only_is_the_default_and_moves_nothing(tmp_path, monkeypatch):
+    node, client, clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    assert node._params['human_catch_learn_record'] is True
+    assert node._params['human_catch_learned_landing'] is False
+    _sync_learning(node)
+    log = _lines(node)
+    _start(node, clock)
+    assert any(t.startswith('HUMAN-CATCH-LAW record-only rows=0 ')
+               and 'correction=off' in t for t in _texts(log))
+    _rev(node, clock, lead=0.60)
+    _tick(node, clock, clock.t + 0.005)
+    assert _phase(node) == hcp.CATCHING
+    n_catch = len(_catches(client))
+    cup = node._executor.schedule.skills[0].site.cup_mm
+    assert tuple(cup[:2]) == (-20.0, 30.0)          # the Fit, bit for bit
+    _rev(node, clock, lead=0.40, x=-24.0, y=31.0, rev=1)
+    _truth(node, clock, x=-30.0, y=10.0)
+    rows = _runtime_rows(node).rows
+    assert [r.revision for r in rows] == [0, 1]
+    assert rows[0].err_along_mm == pytest.approx(10.0)
+    assert rows[0].err_across_mm == pytest.approx(20.0)
+    assert rows[0].outcome == 'CATCHING' and rows[0].source == 'live'
+    assert _ctx(node).policy.landing_law is None
+    assert len(_catches(client)) == n_catch          # nothing new was sent
+    truth = [t for t in _texts(log) if t.startswith('HUMAN-CATCH-TRUTH')]
+    assert truth == ['HUMAN-CATCH-TRUTH id 7 seq 0 crossing=(-30,10) '
+                     'extrap_ms=6 aim=(-20,30) err_aim=(+10,+20) |e|=22 '
+                     'rows=+2/2 record-only']
+
+
+def test_learning_refits_between_throws_never_during_a_flight(
+        tmp_path, monkeypatch):
+    node, client, clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    _learn_rows(tmp_path / 'temp' / 'learn' / node._params['plant_id']
+                / 'human_catch_v1.csv')
+    node._params['human_catch_learned_landing'] = True
+    node._params['human_catch_learn_heading_bw_deg'] = 0.0
+    _sync_learning(node)
+    log = _lines(node)
+    _start(node, clock)
+    assert any('HUMAN-CATCH-LAW rows=15 throws=5' in t
+               and 'correction=active record=on' in t for t in _texts(log))
+    pol = _ctx(node).policy
+    law_a = pol.landing_law
+    _rev(node, clock, lead=0.60)
+    _tick(node, clock, clock.t + 0.005)
+    assert pol.law_for((7, 0)) is law_a
+    # this Throw's truth (errors unlike the seeded rows) refits the law...
+    _rev(node, clock, lead=0.40, x=-24.0, y=31.0, rev=1)
+    _rev(node, clock, lead=0.30, x=-25.0, y=31.0, rev=2)
+    _truth(node, clock, x=-90.0, y=60.0)
+    law_b = pol.landing_law
+    assert law_b is not law_a and law_b.n_throws == 6
+    assert len(_runtime_rows(node)) == 15 + 3
+    # ...but a re-aim of the claimed Throw keeps the law it started with
+    _rev(node, clock, lead=0.55, x=-22.0, y=30.0, rev=3)
+    lg = 0.55 + 0.01
+    da = law_a.correction(lg, 0.25, (700.0, 0.0))
+    db = law_b.correction(lg, 0.25, (700.0, 0.0))
+    assert math.hypot(da[0] - db[0], da[1] - db[1]) > 1.0
+    assert tuple(_ctx(node).latest.landing_mm[:2]) == pytest.approx(
+        (-22.0 + da[0], 30.0 + da[1]), abs=1e-6)
+    assert any(t.startswith('HUMAN-CATCH-TRUTH id 7 seq 0 ')
+               and 'rows=+3/18 law_throws=6 active=yes learning' in t
+               for t in _texts(log))
+    # the next Throw takes the refitted law
+    _retire(node, clock, ex.MISSED_CATCH)
+    _rest_to_rest(node, clock)
+    _rev(node, clock, lead=0.60, track=8)
+    _tick(node, clock, clock.t + 0.005)
+    assert pol.law_for((8, 0)) is law_b
+
+
+def test_a_rows_write_failure_is_logged_and_the_sitting_carries_on(
+        tmp_path, monkeypatch):
+    node, client, clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    _sync_learning(node)
+    log = _lines(node)
+    _start(node, clock)
+    learn = _ctx(node).learn
+
+    def broken(rows):
+        raise OSError('disk full')
+    learn.memory.append = broken
+    _rev(node, clock, lead=0.60)
+    _tick(node, clock, clock.t + 0.005)
+    _truth(node, clock, x=-30.0, y=10.0)
+    warns = [str(c.args[0]) for c in log.warning.call_args_list]
+    assert any(w.startswith('HUMAN-CATCH-ROWS-NOT-WRITTEN id 7 seq 0: 1 rows')
+               and 'disk full' in w for w in warns)
+    assert any('record-only write-failed' in t for t in _texts(log))
+    assert _phase(node) == hcp.CATCHING
+    _retire(node, clock, ex.MISSED_CATCH)
+    assert _phase(node) == hcp.RETURNING
+
+
+def test_a_gated_truth_gives_one_line_and_no_rows(tmp_path, monkeypatch):
+    node, client, clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    _sync_learning(node)
+    log = _lines(node)
+    _start(node, clock)
+    _rev(node, clock, lead=0.60)
+    _truth(node, clock, x=float('nan'), y=float('nan'), reason='SAMPLES')
+    assert len(_runtime_rows(node)) == 0
+    assert ('HUMAN-CATCH-TRUTH id 7 seq 0 none reason=SAMPLES (no rows) '
+            'record-only') in _texts(log)
+    # a truth for a flight this Attempt never saw is ignored
+    _truth(node, clock, x=0.0, y=0.0, track=99)
+    assert not any('id 99' in t for t in _texts(log))
+
+
+def test_the_goal_start_line_says_the_correction_is_inactive_under_min_throws(
+        tmp_path, monkeypatch):
+    node, client, clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    _learn_rows(tmp_path / 'temp' / 'learn' / node._params['plant_id']
+                / 'human_catch_v1.csv', n=2)
+    node._params['human_catch_learned_landing'] = True
+    log = _lines(node)
+    _start(node, clock)
+    assert any('HUMAN-CATCH-LAW rows=6 throws=2' in t
+               and 'correction=inactive (2 of min 3 Throws)' in t
+               for t in _texts(log))
+
+
+def test_recording_off_and_learning_off_reads_no_truth(tmp_path, monkeypatch):
+    node, client, clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    node._params['human_catch_learn_record'] = False
+    _sync_learning(node)
+    log = _lines(node)
+    _start(node, clock)
+    assert _ctx(node).learn is None
+    _rev(node, clock, lead=0.60)
+    _truth(node, clock, x=-30.0, y=10.0)
+    assert not any('HUMAN-CATCH-LAW' in t or 'HUMAN-CATCH-TRUTH' in t
+                   for t in _texts(log))
+    assert len(_runtime_rows(node)) == 0
+
+
+def test_a_record_only_file_problem_never_refuses_the_goal(tmp_path, monkeypatch):
+    node, client, clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    p = tmp_path / 'temp' / 'learn' / node._params['plant_id']
+    p.mkdir(parents=True)
+    (p / 'human_catch_v1.csv').write_text('not,the,header\n')
+    log = _lines(node)
+    _start(node, clock)
+    assert _ctx(node).learn is None
+    assert any('not recording this Attempt' in str(c.args[0])
+               for c in log.warning.call_args_list)
+
+
+def test_the_rows_are_written_on_the_worker_thread(tmp_path, monkeypatch):
+    import threading
+    node, client, clock, _cup = _hc_node()
+    monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
+    _start(node, clock)
+    learn = _ctx(node).learn
+    seen = []
+    real = learn.memory.append
+
+    def spy(rows):
+        seen.append(threading.current_thread().name)
+        return real(rows)
+    learn.memory.append = spy
+    _rev(node, clock, lead=0.60)
+    _truth(node, clock, x=-30.0, y=10.0)
+    node._hc_learn_pool.shutdown(wait=True)
+    assert seen and seen[0].startswith('hc_learn')
+    assert seen[0] != threading.current_thread().name
+    assert len(_runtime_rows(node)) == 1

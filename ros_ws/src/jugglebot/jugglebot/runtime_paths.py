@@ -29,6 +29,11 @@ empty.
   through the runtime copy, not only the git-tracked ``jugglebot`` one, so
   there is one rule (an untracked plant's tracked-side file is simply a local
   file the merge also writes back).
+* human Catch rows (I-LEARN-3): tracked
+  ``<root>/temp/learn/<plant_id>/human_catch_v1.csv``
+  (``human_catch_learner.memory_path``) -> runtime
+  ``<root>/temp/runtime/learn/<plant_id>/human_catch_v1.csv``, the Memory's
+  rules exactly (append-only, header + rows, a ``rows`` count in the seed).
 
 **Seeding** (:func:`ensure_seeded`, called on first load and before every
 write): if the runtime file is ABSENT, the tracked file's bytes are read once
@@ -215,6 +220,21 @@ def runtime_memory_path(root: str, plant_id: str) -> str:
                         os.path.basename(tracked))
 
 
+def tracked_human_catch_path(root: str, plant_id: str) -> str:
+    """``human_catch_learner.memory_path``:
+    ``<root>/temp/learn/<plant_id>/human_catch_v1.csv`` (lazy import, as
+    :func:`tracked_memory_path`)."""
+    from jugglebot.motion.skills import human_catch_learner as _hcl
+    return _hcl.memory_path(root, plant_id)
+
+
+def runtime_human_catch_path(root: str, plant_id: str) -> str:
+    """``<root>/temp/runtime/learn/<plant_id>/human_catch_v1.csv``."""
+    tracked = tracked_human_catch_path(root, plant_id)  # validates plant_id
+    return os.path.join(runtime_base(root), 'learn', plant_id,
+                        os.path.basename(tracked))
+
+
 def seed_path(runtime: str) -> str:
     return runtime + SEED_SUFFIX
 
@@ -381,6 +401,16 @@ def live_memory_path(root: str, plant_id: str) -> Tuple[str, Seeding]:
     if not os.path.exists(runtime) and not os.path.exists(tracked):
         _mem.refuse_unmigrated_v1(tracked)
     return runtime, ensure_seeded(runtime, tracked, memory=True)
+
+
+def live_human_catch_path(root: str, plant_id: str
+                          ) -> Tuple[str, str, Seeding]:
+    """``(runtime, tracked, seeding)``: the human Catch rows file the robot
+    loads and appends to for ``plant_id`` (I-LEARN-3), seeded from the
+    tracked one like the Memory (``memory=True``: the seed counts rows)."""
+    tracked = tracked_human_catch_path(root, plant_id)
+    runtime = runtime_human_catch_path(root, plant_id)
+    return runtime, tracked, ensure_seeded(runtime, tracked, memory=True)
 
 
 def live_records_path(root: str) -> Tuple[str, Seeding]:

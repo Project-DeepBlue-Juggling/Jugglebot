@@ -30,6 +30,7 @@ from jugglebot_interfaces.msg import (
     BallStateArray,
     BallState,
     HumanThrowEvent,
+    HumanThrowTruth,
 )
 from geometry_msgs.msg import Point, PoseStamped, Vector3, Vector3Stamped
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -48,6 +49,7 @@ from jugglebot.tracking.human_throw_event import (
     HumanThrowEventEmitter,
 )
 from jugglebot.tracking import trapped_ball
+from jugglebot.tracking.crossing_truth import TruthCollector
 from jugglebot.ball_possession import announced_source, require_identity_fields
 from jugglebot.robot_frame import RobotFrame
 
@@ -228,6 +230,14 @@ class BallTrackerNode(Node):
         self._human_pub = self.create_publisher(
             HumanThrowEvent, 'human_throws', 10)
         self._human_emitter = None
+        # I-LEARN-3 (learned human Catch, Unit 2): each served human Throw's
+        # true Catch-plane crossing from its RAW matched markers, published
+        # once per flight on `human_throw_truth` for skill_node's rows. Log
+        # only for the robot: nothing here changes /balls or /human_throws.
+        self._human_truth_pub = self.create_publisher(
+            HumanThrowTruth, 'human_throw_truth', 10)
+        self._human_truth = TruthCollector()
+        self._human_truth_failed = False
         # (track id -> flight_seq) in the air when the flag was last turned on:
         # those flights are stale to a fresh emitter and are never served.
         self._human_stale_flights = {}
@@ -377,6 +387,7 @@ class BallTrackerNode(Node):
         elif self._human_emitter is not None:
             self._human_emitter = None
             self._human_stale_flights = {}
+            self._human_truth = TruthCollector()
 
         self._check_trapped(markers, labels, current_time)
 
@@ -491,8 +502,64 @@ class BallTrackerNode(Node):
                 if fit is None or fit.flight_seq != stale[bid]:
                     del stale[bid]  # track gone or on a later flight
             fits = {bid: f for bid, f in fits.items() if bid not in stale}
-        for ev in emitter.step(self._tracker.active_balls, fits, current_time):
+        events = emitter.step(self._tracker.active_balls, fits, current_time)
+        for ev in events:
             self._human_pub.publish(self._human_event_to_msg(ev))
+        self._step_human_truth(events, current_time)
+
+    def _step_human_truth(self, events, current_time: float) -> None:
+        """Feed and finish the served flights' truths (`TruthCollector`):
+        open a key at its first published event, feed every ball the matcher
+        matched THIS frame its raw marker, publish each flight that ended.
+        Never raises into the Mocap callback: a failure is logged once and the
+        truth stops for the rest of the run (/balls and /human_throws go on)."""
+        if self._human_truth_failed:
+            return
+        try:
+            col = self._human_truth
+            fits = self._tracker.flight_fits
+            g = self._tracker.gravity_world_xy_mmps2
+            for ev in events:
+                col.open((ev.track_id, ev.flight_seq), ev.landing_z_mm, g,
+                         current_time)
+            live = {}
+            for ball in self._tracker.active_balls:
+                fit = fits.get(ball.id)
+                if fit is None:
+                    continue
+                live[ball.id] = fit.flight_seq
+                if (ball.last_seen == current_time
+                        and ball.last_marker_mm is not None):
+                    col.sample(ball.id, fit.flight_seq, current_time,
+                               ball.last_marker_mm)
+            for done in col.step(current_time, live):
+                self._human_truth_pub.publish(self._human_truth_to_msg(done))
+        except Exception as exc:  # noqa: BLE001 - log-only feature must not hurt the tracker
+            self._human_truth_failed = True
+            self.get_logger().error(
+                'human Throw truth disabled for this run (%s: %s); /balls and '
+                '/human_throws are unaffected' % (type(exc).__name__, exc))
+
+    @staticmethod
+    def _human_truth_to_msg(done) -> HumanThrowTruth:
+        msg = HumanThrowTruth()
+        msg.header.stamp = _seconds_to_time(done.t_s)
+        msg.header.frame_id = "base"
+        msg.track_id = int(done.key[0])
+        msg.flight_seq = int(done.key[1])
+        r = done.result
+        nan = float('nan')
+        usable_xy = r is not None and math.isfinite(r.xy[0])
+        msg.crossing = Point(x=float(r.xy[0]) if usable_xy else nan,
+                             y=float(r.xy[1]) if usable_xy else nan,
+                             z=float(done.plane_z_mm))
+        if r is not None and math.isfinite(r.t_s):
+            msg.crossing_time = _seconds_to_time(r.t_s)
+        msg.extrap_s = float(r.extrap_s) if r is not None else nan
+        msg.n_window = int(min(r.n_window, 65535)) if r is not None else 0
+        msg.n_samples = int(min(done.n_samples, 65535))
+        msg.reason = str(done.reason)
+        return msg
 
     @staticmethod
     def _human_event_to_msg(ev: _EmitterEvent) -> HumanThrowEvent:
