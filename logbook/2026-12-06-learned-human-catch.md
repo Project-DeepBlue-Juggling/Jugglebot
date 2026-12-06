@@ -244,3 +244,6 @@ inside a guard that cannot raise into the Mocap callback.
 ## Verification
 
 GATE_PLACEHOLDER
+
+- Integration gate (2026-12-07): `ros_ws/docs/choreography.md` lacked the new `human_throw_truth` topic (`ball_tracker_node` to `skill_node`, `HumanThrowTruth`); regenerated with `python tools/gen_choreography_map.py`, a 6-line addition and nothing else.
+- `python -m pytest tests/ros/test_choreography_map.py -q` (2026-12-07): **29 passed in 14.06 s**.

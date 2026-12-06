@@ -182,6 +182,12 @@
 - **subscribers:** `ball_tracker_node`, `skill_node`
 - **type:** `jugglebot_interfaces.msg.HandTelemetryMessage`
 
+### `human_throw_truth`
+
+- **publishers:** `ball_tracker_node`
+- **subscribers:** `skill_node`
+- **type:** `jugglebot_interfaces.msg.HumanThrowTruth`
+
 ### `human_throws`
 
 - **publishers:** `ball_tracker_node`
