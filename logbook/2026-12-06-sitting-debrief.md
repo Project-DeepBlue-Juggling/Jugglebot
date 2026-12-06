@@ -81,7 +81,7 @@ the process was not being scheduled. So the credit belongs to the forwarder proc
 own wake gaps (24 warnings, 46 to 54 ms) still reach the firmware, and they were inside the cover.
 
 **Every firmware STOP was by design.** 56 STOP_EVENT lines are 28 events: two Leg stops at the
-disarm edges before the two Stows, and 26 Hand stops at reload Attempt starts under a plan with no
+disarm edges before the two Stows, and 26 Hand stops at the start of Attempts that open with a Feed under a plan with no
 Hand track (the BUG-119 kind, Hand at rest at 0.061 rev), each followed by a RESUME within 1.7 s and
 before the first Throw. No hold frame was sent, which is right: each next Hand frame passed the
 resume test. The forwarder counted 168 events, three copies of each.
