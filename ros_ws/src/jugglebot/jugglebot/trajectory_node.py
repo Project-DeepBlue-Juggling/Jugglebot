@@ -22,8 +22,10 @@ Design (mirrors the discipline of the earlier validated 40 Hz command path):
   * **All motion flows through ``planner`` → ``feasibility.validate``** — the
     ``trajectory/hold`` and ``trajectory/go_home`` services construct plans only
     through the planner, so nothing bypasses the gate.
-  * **Defence-in-depth step bound** in the emitter: if a per-knot ``|Δu0|`` ever
-    exceeds the motor step bound, the node freezes to a hold at the last good pose
+  * **Defence-in-depth step bound** in the emitter: if ``|Δu0|`` since the last
+    shipped frame ever exceeds the per-knot motor step bound times the Knots
+    elapsed between the two frames (``_emit_step_knots``, capped at
+    ``_emit_step_cap``), the node freezes to a hold at the last good pose
     and logs ERROR (the gate should already prevent this; it is a backstop).
 
 Phase 2 adds the profiled point-to-point move surface: ``trajectory/go_to_pose``
@@ -465,6 +467,55 @@ def _ceil_to_grid(t: float, dt: float) -> float:
     """
     k = math.ceil(t / dt - 1e-9)
     return k * dt
+
+
+# ── Emitter step backstop time base (2026-12-06, Event B) ───────────────────
+# The `_emit_once` step backstops (Leg `max_step_rev`, Hand
+# `hand_vel_limit_rps x knot_dt_s`) are per-Knot VELOCITY bounds. They compare
+# this frame's u0 with the last SHIPPED frame's u0, and those two frames are
+# one Knot apart only on an on-time tick: an overrun skips forward
+# (`_emitter_loop`) and a backstop freeze ships nothing on its tick, so the gap
+# can be 2 or more Knots. Judging a 2-Knot gap against a 1-Knot bound tripped
+# falsely at a Throw release on 2026-12-06 15:53:49 (Hand 5.780 rev in 50 ms,
+# 116 rev/s, against 5.000 rev) and ended the Attempt LANE_REFUSED. The bound
+# is therefore scaled by the Knots elapsed between the two frames' grid knots,
+# never widened in rate (the pump's 2026-09-17 rate gate is the precedent).
+#
+# The multiplier is capped at the Setpoint frame depth minus 1 (owner decision
+# 2026-12-06; `_emit_step_cap(frame_knots)`, 2 at the shipped 3-Knot frames, 6
+# at 7, never below 1; the depth is the emitter's own `frame_knots`). The
+# firmware's cover is that many Knots plus a grace: a gap beyond it means the
+# firmware has already run out of the last frame's Knots and stopped the lane
+# itself, so the host check need not tolerate more, and uncapped a long pause
+# would widen the check out of existence. ACCEPTED COST: a legitimate
+# plan that moves faster than the per-Knot limits allow across a gap beyond
+# the cap (for example a Throw above about 133 rev/s after two skipped ticks at
+# depth 3, or a Leg above 8 rev/s) still trips falsely and freezes to a hold.
+# That is accepted because the firmware has stopped the lane by then anyway, so
+# the freeze costs no continuity the lane still had.
+
+
+def _emit_step_cap(frame_knots: int) -> int:
+    """Largest Knot multiplier of the step backstops: frame depth minus 1, at
+    least 1."""
+    return max(1, int(frame_knots) - 1)
+
+
+def _emit_step_knots(t_k: float, last_t_k: Optional[float], dt: float,
+                     max_knots: int) -> int:
+    """Knots elapsed from the last shipped frame's grid knot to this one.
+
+    Both arguments are ``_emitter_loop`` grid instants (exact multiples of
+    ``dt`` up to float noise), so the ratio is an integer up to that noise and
+    rounding to nearest recovers it exactly. The result is at least 1 (no prior,
+    or a repeated or backward knot from a direct test caller, is judged as one
+    Knot: the pre-2026-12-06 bound) and at most ``max_knots``. The step
+    backstop's bound is the one-Knot bound times this count.
+    """
+    if last_t_k is None:
+        return 1
+    n = int(math.floor((float(t_k) - float(last_t_k)) / float(dt) + 0.5))
+    return max(1, min(int(max_knots), n))
 
 
 def _solve_cpu_suffix(reply) -> str:
@@ -949,6 +1000,10 @@ class TrajectoryNode(Node):
         self._seq = 0
         self._last_motor_rev = None       # prior emitted u0 (step-bound defence)
         self._last_hand_rev = None        # prior emitted hand_rev (7th-channel step defence)
+        # Grid knot t_k of the last SHIPPED frame, the time base of both step
+        # backstops (`_emit_step_knots`). Written with the two priors above on
+        # every send and read only while a prior is set, so it needs no reset.
+        self._last_ship_t_k = None
         self._last_pose = self._neutral_pose.copy()
         # Latest emitted frame's gravity-FF torque vector (TRUE Nm, extension-
         # positive) — stashed by the 40 Hz emitter, republished at 5 Hz on
@@ -1734,17 +1789,28 @@ class TrajectoryNode(Node):
                     self._handoff = None
         motor_rev = np.asarray(frame['motor_rev'], dtype=float)
 
-        # Defence-in-depth per-knot step bound (the gate should already prevent
-        # this; this is the last line before the wire). On violation: freeze to a
-        # hold at the last good pose and skip this frame. The next tick emits the
-        # hold (u0 == last good ⇒ zero step) so streaming resumes within one 25 ms
-        # knot — far inside the 250 ms staleness window.
+        # Defence-in-depth step bound, per elapsed Knot (the gate should already
+        # prevent this; this is the last line before the wire). On violation:
+        # freeze to a hold at the last good pose and skip this frame. The next
+        # tick (2 Knots after the last shipped frame) emits the hold (u0 == last
+        # good, zero step) so streaming resumes within about 50 ms, far inside
+        # the 250 ms staleness window.
+        #
+        # Both bounds are one-Knot velocity bounds times the Knots elapsed since
+        # the last SHIPPED frame (`_emit_step_knots`, capped at
+        # `_emit_step_cap`: frame depth minus 1): a skipped tick or a freeze tick puts 2 Knots
+        # between the frames compared, and a 1-Knot bound then trips on a
+        # continuous plan (2026-12-06 Event B). The rates never change.
+        step_knots = _emit_step_knots(
+            now, self._last_ship_t_k, self._limits.knot_dt_s,
+            _emit_step_cap(self._emitter.frame_knots))
         if self._last_motor_rev is not None:
             step = float(np.max(np.abs(motor_rev - self._last_motor_rev)))
-            if step > self._limits.max_step_rev:
+            leg_bound = self._limits.max_step_rev * step_knots
+            if step > leg_bound:
                 self._last_rejection = (
-                    f"emitter step {step:.3f} rev > {self._limits.max_step_rev} "
-                    "bound — froze to hold")
+                    f"emitter step {step:.3f} rev > {leg_bound:.3f} "
+                    f"bound ({step_knots} knot): froze to hold")
                 self.get_logger().error(
                     self._last_rejection, throttle_duration_sec=1.0)
                 # Exempt from the planner gate on purpose: this backstop must
@@ -1765,12 +1831,12 @@ class TrajectoryNode(Node):
         hand_rev = frame.get('hand_rev')
         if hand_rev is not None and self._last_hand_rev is not None:
             hand_bound = (self._limits.hand_vel_limit_rps
-                          * self._limits.knot_dt_s)
+                          * self._limits.knot_dt_s * step_knots)
             hand_step = abs(float(hand_rev) - self._last_hand_rev)
             if hand_step > hand_bound:
                 self._last_rejection = (
                     f"emitter hand step {hand_step:.3f} rev > {hand_bound:.3f} "
-                    "bound — froze to hold")
+                    f"bound ({step_knots} knot): froze to hold")
                 self.get_logger().error(
                     self._last_rejection, throttle_duration_sec=1.0)
                 with self._plan_lock:
@@ -1781,6 +1847,7 @@ class TrajectoryNode(Node):
         self._pub.send(frame)
         self._last_motor_rev = motor_rev
         self._last_hand_rev = float(hand_rev) if hand_rev is not None else None
+        self._last_ship_t_k = now
         self._last_pose = np.asarray(frame['pose_6dof'], dtype=float)
         # Stash (only) the FF torque vector this frame shipped, for the 5 Hz
         # leg_torques_diagnostic republish (_publish_status). This is the ONLY
