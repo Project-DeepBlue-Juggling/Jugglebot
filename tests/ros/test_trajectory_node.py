@@ -2552,22 +2552,37 @@ def test_hand_prior_clears_on_handless_frame():
 # Both backstops compare this frame with the last frame SHIPPED, which is two
 # or more Knots back after an overrun skip-forward or a freeze tick. Their
 # one-Knot bounds are scaled by the elapsed Knots (`_emit_step_knots`), capped
-# at `EMIT_STEP_MAX_KNOTS`; the velocity limits themselves do not change.
+# at the frame depth minus 1 (`_emit_step_cap`); the velocity limits themselves do not change.
 # Event B: a Throw release at about 116 rev/s across one skipped tick moved
 # the Hand 5.780 rev between shipped frames and tripped the 5.000 rev bound.
 
 _EVENT_B_HAND_RPS = 116.0
 
 
+def test_the_step_backstop_cap_is_the_frame_depth_minus_one():
+    """Owner decision 2026-12-06: past depth - 1 Knots the firmware's cover
+    has lapsed and it has stopped the lane, so the host need not tolerate more."""
+    assert _tn._emit_step_cap(3) == 2
+    assert _tn._emit_step_cap(7) == 6
+    assert _tn._emit_step_cap(1) == 1                  # never below 1
+    dt = 0.025
+    assert _tn._emit_step_knots(60.0, 10.0, dt, _tn._emit_step_cap(7)) == 6
+    assert _tn._emit_step_knots(60.0, 10.0, dt, _tn._emit_step_cap(3)) == 2
+    node = _node()                                     # the node uses its own depth
+    assert _tn._emit_step_cap(node._emitter.frame_knots) == 2
+
+
 def test_emit_step_knots_counts_grid_knots_with_floor_and_cap():
     dt = 0.025
-    k = _tn._emit_step_knots
+    cap = 2
+    k = lambda t, last, dt_, max_knots=cap: _tn._emit_step_knots(
+        t, last, dt_, max_knots)
     assert k(10.0, None, dt) == 1                      # no prior: one Knot
     assert k(10.0, 10.0, dt) == 1                      # same knot (direct caller)
     assert k(10.0, 10.05, dt) == 1                     # backward: floored at 1
     assert k(10.025, 10.0, dt) == 1
     assert k(10.05, 10.0, dt) == 2                     # one skipped tick
-    assert k(10.075, 10.0, dt) == _tn.EMIT_STEP_MAX_KNOTS == 2   # capped
+    assert k(10.075, 10.0, dt) == 2                     # capped
     assert k(60.0, 10.0, dt) == 2                      # a long pause stays capped
     assert k(10.05, 10.0, dt, max_knots=4) == 2
     # Accumulated float noise on an hours-old perf_counter grid (the loop's
@@ -2638,7 +2653,7 @@ def test_a_long_pause_keeps_the_hand_backstop_at_its_cap():
     node._emit_once(t0 + dt)
     node._emit_once(t0 + 6 * dt)
     assert len(pub.frames) == 1
-    assert f'({_tn.EMIT_STEP_MAX_KNOTS} knot)' in node._last_rejection
+    assert '(2 knot)' in node._last_rejection
     assert node._active_plan.kind == 'hold'
 
 
@@ -2674,9 +2689,39 @@ def test_leg_discontinuity_above_the_scaled_bound_still_trips(knots, offset_rev)
     node, pub = _leg_prior_case(knots, offset_rev)
     assert len(pub.frames) == 1                        # NOT sent
     assert node._last_rejection.startswith('emitter step')
-    shown = min(knots, _tn.EMIT_STEP_MAX_KNOTS)
+    shown = min(knots, 2)
     assert f'({shown} knot)' in node._last_rejection
     assert node._active_plan.kind == 'hold'
+
+
+def test_the_last_shipped_stamp_is_written_only_with_the_priors_and_resets_clear_them():
+    """Why `_last_ship_t_k` needs no reset of its own (audit 2026-12-06): it is
+    read only while a prior exists, so the invariant is that the stamp is
+    written together with the priors and every reset nulls the priors."""
+    import inspect
+    import re
+    src = inspect.getsource(_tn.TrajectoryNode)
+    writes = [m.start() for m in re.finditer(r'self\._last_ship_t_k = (?!None)', src)]
+    assert len(writes) == 1                            # one writer: the ship site
+    ship = src[writes[0] - 200:writes[0]]
+    assert 'self._last_motor_rev = motor_rev' in ship
+    assert 'self._last_hand_rev = ' in ship
+    # Behaviour: a ship sets all three; a reset leaves a stale stamp but no
+    # priors, so the first frame after it runs no step check and ships.
+    node, pub = _seeded_stream_node()
+    dt = node._limits.knot_dt_s
+    t1 = node._plan_t0 + dt
+    node._emit_once(t1)
+    assert node._last_motor_rev is not None and node._last_ship_t_k == t1
+    node._freeze_in_place()
+    assert node._last_motor_rev is None and node._last_hand_rev is None
+    stale = node._last_ship_t_k
+    node._last_pose = node._last_pose + 0.0
+    with node._plan_lock:
+        node._plan_t0 = t1 + dt
+    node._emit_once(t1 + 2 * dt)                       # frame ships, no check
+    assert len(pub.frames) == 2
+    assert node._last_ship_t_k == t1 + 2 * dt != stale
 
 
 # ── `_commanded_hand_state` sources (2)/(3) report REST, not telemetry noise

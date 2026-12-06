@@ -25,7 +25,7 @@ Design (mirrors the discipline of the earlier validated 40 Hz command path):
   * **Defence-in-depth step bound** in the emitter: if ``|Δu0|`` since the last
     shipped frame ever exceeds the per-knot motor step bound times the Knots
     elapsed between the two frames (``_emit_step_knots``, capped at
-    ``EMIT_STEP_MAX_KNOTS``), the node freezes to a hold at the last good pose
+    ``_emit_step_cap``), the node freezes to a hold at the last good pose
     and logs ERROR (the gate should already prevent this; it is a backstop).
 
 Phase 2 adds the profiled point-to-point move surface: ``trajectory/go_to_pose``
@@ -481,17 +481,28 @@ def _ceil_to_grid(t: float, dt: float) -> float:
 # is therefore scaled by the Knots elapsed between the two frames' grid knots,
 # never widened in rate (the pump's 2026-09-17 rate gate is the precedent).
 #
-# The multiplier is capped at EMIT_STEP_MAX_KNOTS so a long pause cannot widen
-# the check out of existence. 2 is the smallest cap that removes the measured
-# false trip (one skipped tick), and it equals the firmware's cover in Knots
-# at the shipped depth (frame_knots - 1 = 2): a gap beyond it means the
-# firmware already ran out of the last frame's Knots and stopped the lane, so
-# a wider bound would protect no continuity. OWNER TO CONFIRM (2026-12-06).
-EMIT_STEP_MAX_KNOTS = 2
+# The multiplier is capped at the Setpoint frame depth minus 1 (owner decision
+# 2026-12-06; `_emit_step_cap(frame_knots)`, 2 at the shipped 3-Knot frames, 6
+# at 7, never below 1; the depth is the emitter's own `frame_knots`). The
+# firmware's cover is that many Knots plus a grace: a gap beyond it means the
+# firmware has already run out of the last frame's Knots and stopped the lane
+# itself, so the host check need not tolerate more, and uncapped a long pause
+# would widen the check out of existence. ACCEPTED COST: a legitimate
+# plan that moves faster than the per-Knot limits allow across a gap beyond
+# the cap (for example a Throw above about 133 rev/s after two skipped ticks at
+# depth 3, or a Leg above 8 rev/s) still trips falsely and freezes to a hold.
+# That is accepted because the firmware has stopped the lane by then anyway, so
+# the freeze costs no continuity the lane still had.
+
+
+def _emit_step_cap(frame_knots: int) -> int:
+    """Largest Knot multiplier of the step backstops: frame depth minus 1, at
+    least 1."""
+    return max(1, int(frame_knots) - 1)
 
 
 def _emit_step_knots(t_k: float, last_t_k: Optional[float], dt: float,
-                     max_knots: int = EMIT_STEP_MAX_KNOTS) -> int:
+                     max_knots: int) -> int:
     """Knots elapsed from the last shipped frame's grid knot to this one.
 
     Both arguments are ``_emitter_loop`` grid instants (exact multiples of
@@ -1778,19 +1789,21 @@ class TrajectoryNode(Node):
                     self._handoff = None
         motor_rev = np.asarray(frame['motor_rev'], dtype=float)
 
-        # Defence-in-depth per-knot step bound (the gate should already prevent
-        # this; this is the last line before the wire). On violation: freeze to a
-        # hold at the last good pose and skip this frame. The next tick emits the
-        # hold (u0 == last good ⇒ zero step) so streaming resumes within one 25 ms
-        # knot — far inside the 250 ms staleness window.
+        # Defence-in-depth step bound, per elapsed Knot (the gate should already
+        # prevent this; this is the last line before the wire). On violation:
+        # freeze to a hold at the last good pose and skip this frame. The next
+        # tick (2 Knots after the last shipped frame) emits the hold (u0 == last
+        # good, zero step) so streaming resumes within about 50 ms, far inside
+        # the 250 ms staleness window.
         #
         # Both bounds are one-Knot velocity bounds times the Knots elapsed since
         # the last SHIPPED frame (`_emit_step_knots`, capped at
-        # EMIT_STEP_MAX_KNOTS): a skipped tick or a freeze tick puts 2 Knots
+        # `_emit_step_cap`: frame depth minus 1): a skipped tick or a freeze tick puts 2 Knots
         # between the frames compared, and a 1-Knot bound then trips on a
         # continuous plan (2026-12-06 Event B). The rates never change.
-        step_knots = _emit_step_knots(now, self._last_ship_t_k,
-                                      self._limits.knot_dt_s)
+        step_knots = _emit_step_knots(
+            now, self._last_ship_t_k, self._limits.knot_dt_s,
+            _emit_step_cap(self._emitter.frame_knots))
         if self._last_motor_rev is not None:
             step = float(np.max(np.abs(motor_rev - self._last_motor_rev)))
             leg_bound = self._limits.max_step_rev * step_knots

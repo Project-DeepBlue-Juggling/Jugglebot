@@ -49,6 +49,22 @@ frame's Knots and stopped the lane, so a wider bound would protect no continuity
 two skipped ticks (3 Knots, about 9.5 rev at 127 rev/s) still passes under 10 rev; above about 133 rev/s it
 would trip, which is accepted. With deeper frames (7 Knots) the owner may prefer `frame_knots - 1`.
 
+**Owner decision, 2026-12-06: the cap follows the frame depth.** The cap is not a literal 2 but the Setpoint
+frame depth minus 1, at least 1 (`_emit_step_cap(self._emitter.frame_knots)`; 2 at the shipped 3 Knots, 6 if
+frames go to 7). Reason: past frame depth minus 1 Knots the firmware's cover has lapsed and it has stopped the
+lane itself, so the host check need not tolerate more. The 200 rev/s Hand limit and the 0.3 rev Leg bound per
+Knot are unchanged. This replaces the "owner may prefer `frame_knots - 1`" note above.
+
+**Accepted false trip beyond the cap.** A gap past the cap (3 or more Knots at depth 3, two consecutive skipped
+ticks) is still judged against the capped bound, so a legitimate plan faster than about 133 rev/s on the Hand or
+8 rev/s on a Leg still freezes to a hold. Accepted: the firmware has already stopped the lane by then, so the
+freeze costs no continuity the lane still had, and uncapped the check would vanish on a long pause. The old code
+tripped there too, so it is not a regression.
+
+**Why `_last_ship_t_k` is not reset.** It is read only while a prior frame value exists, is written only together
+with the priors at the ship site, and every reset nulls the priors, so a stale stamp can never widen a bound.
+`test_the_last_shipped_stamp_is_written_only_with_the_priors_and_resets_clear_them` pins it.
+
 **What it does not fix.** After a real trip, the freeze still holds at the last frame's u0 with no Hand track
 (Event B bug 2) and the forwarder can send a pure hold before the stop curve ends (bug 3). Both are separate
 design Items.
