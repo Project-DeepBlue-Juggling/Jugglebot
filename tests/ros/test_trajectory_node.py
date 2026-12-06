@@ -2569,7 +2569,11 @@ def test_the_step_backstop_cap_is_the_frame_depth_minus_one():
     assert _tn._emit_step_knots(60.0, 10.0, dt, _tn._emit_step_cap(7)) == 6
     assert _tn._emit_step_knots(60.0, 10.0, dt, _tn._emit_step_cap(3)) == 2
     node = _node()                                     # the node uses its own depth
-    assert _tn._emit_step_cap(node._emitter.frame_knots) == 2
+    depth = node._emitter.frame_knots
+    assert depth == hw.JB_TRAJ_FRAME_KNOTS             # 3 shipped, 7 in the depth tier
+    assert _tn._emit_step_cap(depth) == hw.JB_TRAJ_FRAME_KNOTS - 1
+    if hw.JB_TRAJ_FRAME_KNOTS == 3:
+        assert _tn._emit_step_cap(depth) == 2          # the shipped value, literally
 
 
 def test_emit_step_knots_counts_grid_knots_with_floor_and_cap():
@@ -2645,15 +2649,25 @@ def test_a_hand_discontinuity_above_the_scaled_bound_still_trips(knots, jump_rev
     assert node._active_plan.kind == 'hold'
 
 
+def _pause_knots(node):
+    """``(cap, pause)``: the node's step cap (frame depth - 1) and a pause of
+    2 cap + 1 Knots, past the cap at any depth (5 Knots at the shipped depth 3,
+    13 at depth 7)."""
+    cap = _tn._emit_step_cap(node._emitter.frame_knots)
+    return cap, 2 * cap + 1
+
+
 def test_a_long_pause_keeps_the_hand_backstop_at_its_cap():
-    """5 Knots between shipped frames at 116 rev/s is 14.5 rev, over the
-    capped 2-Knot bound of 10.0 rev: a pause never disables the check."""
+    """2 cap + 1 Knots between shipped frames at 116 rev/s (2.9 rev a Knot) is
+    5.8 cap + 2.9 rev, over the capped bound of 5.0 cap rev at any cap: a pause
+    never disables the check.  At depth 3: 5 Knots, 14.5 rev over 10.0 rev."""
     node, pub, t0, dt, _ = _hand_ramp_node(
         lambda t: (1.0 + _EVENT_B_HAND_RPS * t, _EVENT_B_HAND_RPS))
+    cap, pause = _pause_knots(node)
     node._emit_once(t0 + dt)
-    node._emit_once(t0 + 6 * dt)
+    node._emit_once(t0 + (1 + pause) * dt)
     assert len(pub.frames) == 1
-    assert '(2 knot)' in node._last_rejection
+    assert f'({cap} knot)' in node._last_rejection
     assert node._active_plan.kind == 'hold'
 
 
@@ -2682,15 +2696,31 @@ def test_leg_backstop_scales_with_the_knots_since_the_last_shipped_frame():
     assert 'emitter step' not in (node._last_rejection or '')
 
 
-@pytest.mark.parametrize('knots, offset_rev', [(1, 0.35), (2, 0.65), (5, 0.9)])
+@pytest.mark.parametrize('knots, offset_rev', [(1, 0.35), (2, 0.65)])
 def test_leg_discontinuity_above_the_scaled_bound_still_trips(knots, offset_rev):
-    """Above 0.3 rev in one Knot, above 0.6 rev in two, and above the capped
-    0.6 rev after a 5-Knot pause (0.9 rev, only 7.2 rev/s, still trips)."""
+    """Above 0.3 rev in one Knot and above 0.6 rev in two (both under every
+    cap: the cap is at least 2 at any shipped depth)."""
     node, pub = _leg_prior_case(knots, offset_rev)
     assert len(pub.frames) == 1                        # NOT sent
     assert node._last_rejection.startswith('emitter step')
-    shown = min(knots, 2)
-    assert f'({shown} knot)' in node._last_rejection
+    assert f'({knots} knot)' in node._last_rejection
+    assert node._active_plan.kind == 'hold'
+
+
+def test_leg_discontinuity_after_a_long_pause_trips_at_the_capped_bound():
+    """After a pause of 2 cap + 1 Knots, (cap + 1) x 0.3 rev trips the capped
+    bound of cap x 0.3 rev though it is well under the 12 rev/s Leg limit
+    over the pause.  At depth 3: 0.9 rev after 5 Knots (7.2 rev/s) over the
+    capped 0.6 rev."""
+    probe, _ = _seeded_stream_node()
+    cap, pause = _pause_knots(probe)
+    one_knot = probe._limits.max_step_rev
+    offset = (cap + 1) * one_knot
+    assert offset / pause < one_knot                   # a speed under the limit
+    node, pub = _leg_prior_case(pause, offset)
+    assert len(pub.frames) == 1                        # NOT sent
+    assert node._last_rejection.startswith('emitter step')
+    assert f'({cap} knot)' in node._last_rejection
     assert node._active_plan.kind == 'hold'
 
 

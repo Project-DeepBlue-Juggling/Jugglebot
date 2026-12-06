@@ -70,3 +70,5 @@ with the priors at the ship site, and every reset nulls the priors, so a stale s
 design Items.
 
 Verification: GATE_PLACEHOLDER
+- Integration gate (2026-12-07): three backstop tests hard-coded the depth-3 cap of 2 and failed in the depth 7/4 tier; they now take the cap from the node's own `frame_knots` and pause 2 cap + 1 Knots (5 at depth 3, as before), and the Leg pause case became its own test.
+- `python -m pytest tests/ros/test_trajectory_node.py -q` (2026-12-07), plain and with `JUGGLEBOT_TEST_FRAME_DEPTH=7/4 ... -m "not nightly"`: **182 passed in 9.31 s** and **182 passed in 9.56 s**.
