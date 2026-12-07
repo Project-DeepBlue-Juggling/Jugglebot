@@ -154,9 +154,11 @@ inline CanFrame encode_sdo_write(uint8_t axis, uint16_t endpoint_id, float value
 
 // ── clip_position (odrive.clip_position) ──────────────────────────────────────
 // Clamp a Jugglebot setpoint (pre-inversion) to [0, max]. Caller negates for legs.
-inline float clip_position(uint8_t axis, float setpoint) {
+// `floor` is the lower bound (0 for every producer but the Leg lane, FW 57: the lane
+// carries a Leg resting on its stop below zero, down to the Stow window's minimum).
+inline float clip_position(uint8_t axis, float setpoint, float floor = 0.0f) {
   const float max_pos = is_leg(axis) ? LEG_MOTOR_MAX_POSITION : HAND_MOTOR_MAX_POSITION;
-  if (setpoint < 0.0f) return 0.0f;
+  if (setpoint < floor) return floor;
   if (setpoint > max_pos) return max_pos;
   return setpoint;
 }
@@ -164,8 +166,9 @@ inline float clip_position(uint8_t axis, float setpoint) {
 // ── Full leg/hand setpoint TX (port of can_node._send_position_target) ────────
 //  clip → leg_sign → int16 scale (vel*scale, tor*scale) → clamp int16 → encode.
 inline CanFrame encode_leg_setpoint(uint8_t axis, float setpoint_rev,
-                                    float vel_ff_rps, float torque_ff_Nm) {
-  float pos = clip_position(axis, setpoint_rev);
+                                    float vel_ff_rps, float torque_ff_Nm,
+                                    float floor = 0.0f) {
+  float pos = clip_position(axis, setpoint_rev, floor);
   pos       = leg_sign(axis, pos);
   float vff = leg_sign(axis, vel_ff_rps);
   float tff = leg_sign(axis, torque_ff_Nm);

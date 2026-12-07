@@ -5392,7 +5392,7 @@ TEST_CASE("U3 lane_release_at_rest finishes a ramp; lane_release cuts it; a late
   CHECK(u.wire[0].back() == 0.8f);
 }
 
-TEST_CASE("U3 lane_seed: one frame at the encoder, from the encoder (record forgotten), clipped") {
+TEST_CASE("U3 lane_seed: one frame at the encoder, from the encoder (record forgotten), unclipped in range") {
   using namespace lane;
   reset_interp_test();
   float enc[6] = {0, 0.7f, 0, 0, 0, 0};
@@ -5405,7 +5405,8 @@ TEST_CASE("U3 lane_seed: one frame at the encoder, from the encoder (record forg
   CHECK(t.wire[1][0] == 0.7f);
   write_pos_vel(axes[1], -0.05f, 0.0f, fake_mono_us());   // below the clip floor (on the stop)
   o = lane_seed(1);
-  CHECK(o.pos == 0.0f);                               // the choke clips (the Hand's seed does not)
+  CHECK(o.sent);
+  CHECK(o.pos == -0.05f);                             // FW 57 A: a Leg on its stop is seeded where it is
   CHECK(interp_leg_slew_clamps(1) == 0u);             // measured from the encoder, not the last frame
   fake_advance(MOTOR_FB_STALENESS_US + 10000);
   o = lane_seed(1);

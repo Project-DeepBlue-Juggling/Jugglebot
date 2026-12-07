@@ -212,7 +212,8 @@ TEST_CASE("activate SETUP emits the 3-frame per-leg preamble (seed, PASSTHROUGH,
   activate_step();             // consumes the start + configures leg 0 this tick
 
   REQUIRE(cs_sent_count() == 3);
-  const auto f0 = ODrive::encode_leg_setpoint(0, 0.0f, 0.0f, 0.0f);
+  // FW 57 Part A: the seed is the measured -0.10 rev, never clipped to 0.
+  const auto f0 = ODrive::encode_leg_setpoint(0, -0.10f, 0.0f, 0.0f, STOW_WINDOW_MIN_REV);
   CHECK(cs_sent_at(0).id == f0.id);
   CHECK(memcmp(cs_sent_at(0).buf, f0.buf, 8) == 0);
   const auto f1 = ODrive::encode_set_controller_mode(
@@ -222,7 +223,7 @@ TEST_CASE("activate SETUP emits the 3-frame per-leg preamble (seed, PASSTHROUGH,
   const auto f2 = ODrive::encode_set_state(0, ODriveState::CLOSED_LOOP);
   CHECK(cs_sent_at(2).id == f2.id);
   CHECK(memcmp(cs_sent_at(2).buf, f2.buf, 8) == 0);
-  CHECK(goal_posted(0, 0.0f));
+  CHECK(goal_posted(0, -0.10f));
   CHECK(axes[0].input_mode == (uint8_t)ODriveInputMode::PASSTHROUGH);
 }
 
@@ -2089,12 +2090,12 @@ TEST_CASE("I-FW-23: the RETURN descends under the Stow limit; arrival restores t
 // =============================================================================
 static constexpr float LANE_TICK_BOUND = LEG_LANE_SLEW_RPS * (INTERP_PERIOD_US * 1e-6f) + LEG_TX_SLEW_EPS_REV;
 static constexpr float LANE_DSTEP_BOUND = 2.0f * LANE_DEC_RPS2 * 4e-6f + 1e-6f;   // landing tick: two brake decrements
-struct LegTrace { bool have; float last, last_step, max_step, max_dstep, max_pos; int n; };
+struct LegTrace { bool have; float last, last_step, max_step, max_dstep, max_pos; int n; float first; };
 static LegTrace g_tr[NUM_LEGS];
 static int g_leg_frames = 0, g_leg_trap_modes = 0, g_leg_idles = 0, g_hand_idles = 0;
 static uint64_t g_isr_k = 0;
 static void trace_reset() {
-  for (auto& t : g_tr) t = LegTrace{false, 0.0f, 0.0f, 0.0f, 0.0f, -1e9f, 0};
+  for (auto& t : g_tr) t = LegTrace{false, 0.0f, 0.0f, 0.0f, 0.0f, -1e9f, 0, 0.0f};
   g_leg_frames = g_leg_trap_modes = g_leg_idles = g_hand_idles = 0;
   g_isr_k = 0;
 }
@@ -2125,6 +2126,7 @@ static void trace_consume() {
       t.last_step = st;
     }
     if (p > t.max_pos) t.max_pos = p;
+    if (!t.have) t.first = p;
     t.have = true; t.last = p; ++t.n;
   }
   cs_clear_sent();
@@ -2166,6 +2168,39 @@ TEST_CASE("FW 57 U3: ACTIVATE ramps the Legs on the lane in PASSTHROUGH; OK at a
   const int n = g_leg_frames;
   run_ms(100, 0x3F);
   CHECK(g_leg_frames == n);                                    // nothing more to a released Leg
+}
+
+// FW 57 Part A: a Leg resting on its stop at -0.10 rev is seeded where it is, and the
+// move up to the first goal is a lane ramp: no first-frame jump, no frame step above
+// the lane bound anywhere, nothing clipped or clamped.
+TEST_CASE("FW 57 A: a Leg at -0.10 rev is seeded at -0.10 and rises by lane ramp, no step") {
+  lane_start(0x3F);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) REQUIRE(axes[i].pos_rev == doctest::Approx(-0.10f));
+  run_ms(1600, 0x3F);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    CHECK(fabsf(g_tr[i].first - (-0.10f)) <= LANE_TICK_BOUND);   // first frame = the encoder
+    CHECK(g_tr[i].max_step <= LANE_TICK_BOUND);
+    CHECK(activate_result(i) == ACTIVATE_OK);
+  }
+  CHECK(interp_leg_slew_clamps(0) == 0u);
+  CHECK(interp_leg_lane_slew_clamps() == 0u);
+}
+
+TEST_CASE("FW 57 A: a seed outside the physical range is refused and counted, never clipped") {
+  full_reset(0x01);
+  const uint32_t r0 = interp_leg_tx_refused(0);
+  axes[0].pos_rev = STOW_WINDOW_MIN_REV - 0.05f;
+  cs_clear_sent();
+  LegTxOutcome o = lane_seed(0);
+  CHECK_FALSE(o.sent);
+  CHECK(cs_sent_count() == 0);
+  CHECK(interp_leg_tx_refused(0) == r0 + 1);
+  axes[0].pos_rev = LEG_MOTOR_MAX_POSITION + 0.05f;
+  CHECK_FALSE(lane_seed(0).sent);
+  axes[0].pos_rev = NAN;
+  CHECK_FALSE(lane_seed(0).sent);
+  axes[0].pos_rev = STOW_WINDOW_MIN_REV + 0.001f;              // inside the Stow window: sent as is
+  CHECK(lane_seed(0).sent);
 }
 
 // The 2026-12-07 replay (unit11): ACTIVATE_TO / AXIS_ALL with the Hand stuck at

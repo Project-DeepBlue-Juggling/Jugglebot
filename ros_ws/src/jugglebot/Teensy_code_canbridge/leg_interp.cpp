@@ -367,6 +367,16 @@ static inline LegTxDecision leg_tx_decide(float p, float v, float tor, LegTxWho 
   return d;
 }
 
+// FW 57 (Part A): the range of a Leg position on the wire. Every producer but the
+// lane keeps [0, max]. The lane's floor is the Stow window's minimum, because a Leg
+// resting on its stop after Homing reads about -0.10 rev and a seed or a hold there
+// must be sent where the Leg IS: clipping it to 0 was an unprofiled pull of up to
+// 0.10 rev (7 mm) at the drive's speed limit. GOALS keep their protection: a goal
+// below the window is clipped onto its floor, above max onto max.
+static inline float floor_for(LegTxWho who) { return (who == LegTxWho::LANE) ? STOW_WINDOW_MIN_REV : 0.0f; }
+static inline float clip_for(uint8_t i, float p, LegTxWho who) { return ODrive::clip_position(i, p, floor_for(who)); }
+static inline float lane_clip(uint8_t i, float p) { return ODrive::clip_position(i, p, STOW_WINDOW_MIN_REV); }
+
 void leg_position_tx_invalidate(uint8_t i) {
   if (i < NUM_LEGS) s_ltx_valid[i] = false;
 }
@@ -375,7 +385,7 @@ LegTxOutcome leg_position_tx(uint8_t i, float p, float v, float tor, LegTxWho wh
                              float anchor, uint64_t now_us) {
   LegTxOutcome o{TxResult::FAILED, false, false, p, v};
   if (i >= NUM_LEGS) return o;                                 // the Hand: encode_hand_setpoint
-  p = ODrive::clip_position(i, p);                             // the encoder's own clip, first
+  p = clip_for(i, p, who);                                     // the encoder's own clip, first
   const bool have_ref = s_ltx_valid[i] && now_us >= s_ltx_us[i]
                         && (now_us - s_ltx_us[i]) <= LEG_TX_GAP_US;
   const uint64_t dt_us = have_ref ? (now_us - s_ltx_us[i]) : (uint64_t)LEG_TX_GAP_US;
@@ -388,12 +398,12 @@ LegTxOutcome leg_position_tx(uint8_t i, float p, float v, float tor, LegTxWho wh
   LegTxDecision d = leg_tx_decide(p, v, tor, who, anchor, enc_fresh, have_ref, s_ltx_pos[i], dt_us);
   if (!d.send) { ++s_leg_tx_refused[i]; return o; }
   if (d.clamped) {
-    d.pos = ODrive::clip_position(i, d.pos);                   // an out-of-range encoder reference
+    d.pos = clip_for(i, d.pos, who);                           // an out-of-range encoder reference
     ++s_leg_slew_clamps[i];
     if (d.excess > s_leg_slew_excess_max[i]) s_leg_slew_excess_max[i] = d.excess;
     if (who == LegTxWho::LANE) ++s_leg_lane_slew_clamps;
   }
-  o.r = can_jugglebot_tx(ODrive::encode_leg_setpoint(i, d.pos, d.vel, d.tor), TxCls::LEGS);
+  o.r = can_jugglebot_tx(ODrive::encode_leg_setpoint(i, d.pos, d.vel, d.tor, floor_for(who)), TxCls::LEGS);
   if (o.r != TxResult::FAILED) { s_ltx_pos[i] = d.pos; s_ltx_us[i] = now_us; s_ltx_valid[i] = true; }
   o.sent = true; o.clamped = d.clamped; o.pos = d.pos; o.vel = d.vel;
   return o;
@@ -491,13 +501,13 @@ static bool lane_take_goal(uint8_t i, float goal, float acc, uint64_t now) {
   }
   if (!(s_lane_owned & bit)) {
     const bool rec = s_ltx_valid[i] && now >= s_ltx_us[i] && (now - s_ltx_us[i]) <= LEG_TX_GAP_US;
-    s_lane_pos[i] = rec ? s_ltx_pos[i] : ODrive::clip_position(i, enc);
+    s_lane_pos[i] = rec ? s_ltx_pos[i] : lane_clip(i, enc);
     s_lane_vel[i] = 0.0f;
     s_lane_owned = (uint8_t)(s_lane_owned | bit);
   }
   s_lane_refused = (uint8_t)(s_lane_refused & ~bit);
   s_lane_rel_rest = (uint8_t)(s_lane_rel_rest & ~bit);   // a new goal cancels a pending release at rest
-  s_lane_goal[i] = ODrive::clip_position(i, goal);   // the wire's own range: never chase a clipped goal
+  s_lane_goal[i] = lane_clip(i, goal);   // the wire's own range: never chase a clipped goal
   s_lane_acc[i]  = acc;
   s_lane_at_goal = (uint8_t)(s_lane_at_goal & ~bit);
   return true;
@@ -531,7 +541,7 @@ static bool lane_take_stop(uint8_t i, float lo, float hi, bool sd, uint64_t now)
   float pos = s_lane_pos[i], vel = s_lane_vel[i];
   if (!owned) {
     const bool rec = s_ltx_valid[i] && now >= s_ltx_us[i] && (now - s_ltx_us[i]) <= LEG_TX_GAP_US;
-    pos = rec ? s_ltx_pos[i] : ODrive::clip_position(i, enc);
+    pos = rec ? s_ltx_pos[i] : lane_clip(i, enc);
     float mv = sd ? axes[i].vel_rps : 0.0f;
     if (!std::isfinite(mv)) mv = 0.0f;
     if (mv >  LEG_LANE_SLEW_RPS) mv =  LEG_LANE_SLEW_RPS;
@@ -543,7 +553,7 @@ static bool lane_take_stop(uint8_t i, float lo, float hi, bool sd, uint64_t now)
   g = g < a ? a : (g > b ? b : g);
   s_lane_pos[i]  = pos;
   s_lane_vel[i]  = vel;
-  s_lane_goal[i] = ODrive::clip_position(i, g);
+  s_lane_goal[i] = lane_clip(i, g);
   s_lane_acc[i]  = LANE_DEC_RPS2;
   s_lane_owned   = (uint8_t)(s_lane_owned | bit);
   s_lane_refused = (uint8_t)(s_lane_refused & ~bit);
@@ -653,6 +663,7 @@ bool lane_stop(uint8_t i, float seg_lo, float seg_hi, bool stopping_distance) {
   __set_PRIMASK(pm);
   return true;
 }
+static constexpr float SEED_RANGE_TOL_REV = 0.01f;   // a seed this far outside the range is clipped; beyond, refused
 LegTxOutcome lane_seed(uint8_t i) {
   LegTxOutcome o{TxResult::FAILED, false, false, 0.0f, 0.0f};
   if (i >= NUM_LEGS) return o;
@@ -660,10 +671,17 @@ LegTxOutcome lane_seed(uint8_t i) {
   // The record is forgotten first: the drive is about to (re)enter CLOSED_LOOP, so
   // the frame that matters is the encoder, never the last one sent before the ladder.
   leg_position_tx_invalidate(i);
-  // The reference is the encoder as the wire can carry it: a Leg resting below the
-  // clip floor (on its stop after Homing, -0.10 rev) is seeded at the floor without
-  // the choke reading the clip as a slew violation (the frame is the same either way).
-  const float enc = ODrive::clip_position(i, axes[i].pos_rev);
+  // The seed is the Leg's measured position, unclipped inside the physical range: a
+  // Leg resting on its stop after Homing (-0.10 rev) is held exactly where it is.
+  // An encoder outside [Stow window minimum, max] by more than SEED_RANGE_TOL_REV is
+  // not a position the Platform can be in: refused and counted, never clipped.
+  const float enc = axes[i].pos_rev;
+  if (!std::isfinite(enc) || enc < STOW_WINDOW_MIN_REV - SEED_RANGE_TOL_REV
+      || enc > LEG_MOTOR_MAX_POSITION + SEED_RANGE_TOL_REV) {
+    ++s_leg_tx_refused[i];
+    __set_PRIMASK(pm);
+    return o;
+  }
   o = leg_position_tx(i, enc, 0.0f, 0.0f, LegTxWho::LANE, enc, micros64());
   __set_PRIMASK(pm);
   return o;
