@@ -56,6 +56,7 @@
 #include "leg_homing.h"       // homing_active (no concurrent cold-start moves)
 #include "leg_activate.h"     // activate_active (no concurrent cold-start moves)
 #include "leg_stow_gate.h"    // leg_idle_permitted (bench or Stow), odrive_set_state_tx, leg_freeze_tx (I-FW-19)
+#include "leg_interp.h"       // the Leg lane (FW 57 U4): lane_seed / lane_goal / lane_release*
 #include "time_base.h"        // micros64, atomic_read_u64, rx_older_than
 
 namespace CanBridge {
@@ -98,6 +99,15 @@ static uint64_t s_t_phase_us = 0;     // current sub-phase entry (settle clock)
 static uint64_t s_t_abort_us = 0;     // ABORT_WAIT entry (CL_CONFIRM_WAIT_US clock)
 static float    s_seed[NUM_LEGS] = { 0.0f };   // measured pos at configure: freeze segment [seed, STOW]
 static uint8_t  s_result[NUM_AXES] = { DEACTIVATE_NONE };
+// FW 57 U4: the Legs this ladder has put on the Leg lane and not yet let go, and the
+// Legs it has IDLEd (a de-energised Leg is released from the lane at once; a Leg
+// still energised is released only once at rest, never in the middle of a ramp).
+static constexpr uint8_t LEG_BITS_D = (uint8_t)((1u << NUM_LEGS) - 1u);
+static uint8_t  s_lane_legs = 0;
+static uint8_t  s_idled     = 0;
+// FW 57 U4 (design 3.4): a Hand IDLE whose send was refused or failed is counted,
+// never dropped silently (U5 uplinks it).
+static volatile uint32_t s_hand_idle_fail = 0;
 
 // ── Bus / fault gate (mirror leg_activate::activate_allowed). Never drive a
 //    confirmed-dead bus or an E-STOP'd system. ───────────────────────────────
@@ -138,11 +148,27 @@ static uint8_t resolve_targets(uint8_t axis) {
 // aborts, the hand is already in its safe state. (The Hand is exempt from
 // I-FW-19: the gate passes it straight through.)
 // Returns the mask with HAND_AXIS cleared.
-static uint8_t idle_hand_now(uint8_t mask) {
-  if (!(mask & (uint8_t)(1u << HAND_AXIS))) return mask;
-  (void)odrive_set_state_tx(HAND_AXIS, ODriveState::IDLE, TxCls::OTHER, Who::LADDER);
-  s_result[HAND_AXIS] = DEACTIVATE_OK;
-  return (uint8_t)(mask & (uint8_t)~(1u << HAND_AXIS));
+// FW 57 U4: returns the send's result; a result other than SENT is counted. The Hand
+// leaves the ladder either way (it has no Leg to hold), but a failed IDLE is FAILED,
+// not OK, so the host does not read a still-energised Hand as de-energised.
+static DeResult idle_hand_now(uint8_t& mask) {
+  if (!(mask & (uint8_t)(1u << HAND_AXIS))) return DeResult::SENT;
+  const DeResult r = odrive_set_state_tx(HAND_AXIS, ODriveState::IDLE, TxCls::OTHER, Who::LADDER);
+  if (r != DeResult::SENT) s_hand_idle_fail = s_hand_idle_fail + 1;
+  s_result[HAND_AXIS] = (r == DeResult::SENT) ? DEACTIVATE_OK : DEACTIVATE_FAILED;
+  mask = (uint8_t)(mask & (uint8_t)~(1u << HAND_AXIS));
+  return r;
+}
+
+// Let go of the ladder's Legs: the IDLEd ones (and all of them on a dead bus) at
+// once, the rest once they rest (a freeze or the descent in progress is finished).
+static void release_lane_legs(bool all_now) {
+  if (s_lane_legs == 0) return;
+  const uint8_t now_mask = all_now ? s_lane_legs : (uint8_t)(s_lane_legs & s_idled);
+  const uint8_t at_rest  = (uint8_t)(s_lane_legs & ~now_mask);
+  if (now_mask) lane_release(now_mask);
+  if (at_rest)  lane_release_at_rest(at_rest);
+  s_lane_legs = 0;
 }
 
 static inline bool is_live(uint8_t i) {
@@ -152,9 +178,12 @@ static inline bool is_live(uint8_t i) {
 
 // End the ladder, sending NOTHING. Every target leg not already IDLE'd at arrival
 // gets `result` (the hand left s_targets in the first tick with its own result).
-static void end_ladder(uint8_t result) {
+static void end_ladder(uint8_t result, bool lane_now = false) {
   for (uint8_t i = 0; i < NUM_LEGS; ++i)
     if (is_live(i)) s_result[i] = result;
+  s_idled |= s_done;
+  release_lane_legs(lane_now);
+  s_idled = 0;
   s_phase = DPhase::IDLE;
   s_targets = 0;
   s_done = 0;
@@ -164,7 +193,8 @@ static void end_ladder(uint8_t result) {
 // is at Stow; a refusal puts nothing on CAN and sets that leg's HELD bit.
 static void gated_idle_live() {
   for (uint8_t i = 0; i < NUM_LEGS; ++i)
-    if (is_live(i)) (void)odrive_set_state_tx(i, ODriveState::IDLE, TxCls::OTHER, Who::LADDER);
+    if (is_live(i) && odrive_set_state_tx(i, ODriveState::IDLE, TxCls::OTHER, Who::LADDER) == DeResult::SENT)
+      s_idled |= (uint8_t)(1u << i);   // de-energised: the lane lets go of it at once
 }
 
 // One tick of the pre-descent abort (ABORT_WAIT). At Stow (e.g. DEACTIVATE of an
@@ -174,7 +204,7 @@ static void gated_idle_live() {
 // configured legs hold their measured seed in TRAP_TRAJ, the others hold their
 // stream pose, HELD (fw53_design.md 3.1). Bus down ends at once with no frame.
 static void abort_wait_step(uint64_t now) {
-  if (fault_can_bus_down()) { end_ladder(DEACTIVATE_FAILED); return; }
+  if (fault_can_bus_down()) { end_ladder(DEACTIVATE_FAILED, true); return; }
   if (leg_abort_idle_verdict(now, s_t_abort_us) == AbortIdle::WAIT) return;
   gated_idle_live();
   end_ladder(DEACTIVATE_FAILED);
@@ -204,6 +234,9 @@ void deactivate_init() {
   s_phase = DPhase::IDLE;
   s_targets = 0;
   s_done = 0;
+  s_lane_legs = 0;
+  s_idled = 0;
+  s_hand_idle_fail = 0;
   for (uint8_t i = 0; i < NUM_LEGS; ++i) s_seed[i] = 0.0f;
   for (uint8_t i = 0; i < NUM_AXES; ++i) s_result[i] = DEACTIVATE_NONE;
 }
@@ -241,6 +274,8 @@ uint16_t deactivate_request(uint8_t axis) {
   return RpcStatus::OK;
 }
 
+uint32_t deactivate_hand_idle_fail_count() { return s_hand_idle_fail; }
+
 bool deactivate_active() { return s_phase != DPhase::IDLE || s_start_req; }
 
 uint8_t deactivate_result(uint8_t axis) {
@@ -264,7 +299,7 @@ void deactivate_step() {
       if (s_targets & (uint8_t)(1u << i)) s_result[i] = DEACTIVATE_RUNNING;
     // The hand de-energises here and leaves the ladder (see idle_hand_now). A
     // hand-only DEACTIVATE (axis == HAND_AXIS) is therefore complete in this tick.
-    s_targets = idle_hand_now(s_targets);
+    (void)idle_hand_now(s_targets);   // the result is counted inside; the Hand leaves the ladder either way
     if (s_targets == 0) { s_phase = DPhase::IDLE; return; }
     s_setup_idx = 0;   // SETUP configures one leg per tick starting here
     s_t_start_us = micros64();
@@ -278,7 +313,7 @@ void deactivate_step() {
 
   // ── Aborts before the descent is commanded (checked before any drive). ──
   if (s_phase == DPhase::SETUP || s_phase == DPhase::COMMAND) {
-    if (fault_can_bus_down())              { end_ladder(DEACTIVATE_FAILED); return; }   // nothing to a dead bus
+    if (fault_can_bus_down())              { end_ladder(DEACTIVATE_FAILED, true); return; }   // nothing to a dead bus
     if (!deactivate_allowed() || timed_out) { abort_before_descent(now, now); return; }
   }
 
@@ -301,28 +336,30 @@ void deactivate_step() {
       // a coupled platform must not lower a subset (that tilts it). The abort is
       // the pre-descent one: IDLE only from Stow, else hold (FW 53).
       if (axes[i].active_errors != 0) { abort_before_descent(now, now); return; }
-      // Seed the ACTUAL current position (NON-clipped) so CLOSED_LOOP holds in
-      // place, then the whole descent is TRAP_TRAJ-profiled with no clip-snap.
-      // leg_sign applies the ODrive convention (Jugglebot positive=extension).
+      // FW 57 U4: the Leg lane owns the descent, so the drive is in PASSTHROUGH and the
+      // bridge, not the drive's TRAP_TRAJ planner, generates the profile. The seed is
+      // one lane frame at the MEASURED position (through the choke, unclipped inside
+      // the physical range) and the lane holds it until COMMAND: no traj limits, no
+      // TRAP_TRAJ, no far target. leg_sign applies the ODrive convention.
       const float cur = axes[i].pos_rev;  // single-word atomic read, Jugglebot conv
       s_seed[i] = cur;                    // one end of this leg's freeze segment
       bool ok = true;
-      ok = can_jugglebot_send(
-               ODrive::encode_set_input_pos(i, ODrive::leg_sign(i, cur), 0, 0)) && ok;
-      ok = can_jugglebot_send(
-               ODrive::encode_set_traj_vel_limit(i, JBOp::GENTLE_MOVE_VEL_LIMIT_RPS)) && ok;
-      ok = can_jugglebot_send(
-               ODrive::encode_set_traj_acc_limits(
-                   i, ODriveDefaults::TRAP_ACC_LIMIT_RPS2,
-                   ODriveDefaults::TRAP_DEC_LIMIT_RPS2)) && ok;
+      const LegTxOutcome seed = lane_seed(i);
+      ok = seed.sent && seed.r != TxResult::FAILED && ok;
+      if (seed.sent) {
+        float hold[NUM_LEGS] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        hold[i] = seed.pos;
+        lane_goal((uint8_t)(1u << i), hold, ODriveDefaults::TRAP_ACC_LIMIT_RPS2);
+        s_lane_legs |= (uint8_t)(1u << i);
+      }
       ok = can_jugglebot_send(
                ODrive::encode_set_controller_mode(
-                   i, ODriveControlMode::POSITION, ODriveInputMode::TRAP_TRAJ)) && ok;
+                   i, ODriveControlMode::POSITION, ODriveInputMode::PASSTHROUGH)) && ok;
       ok = (odrive_set_state_tx(i, ODriveState::CLOSED_LOOP, TxCls::OTHER, Who::LADDER)
                 == DeResult::SENT) && ok;
       if (!ok) { abort_before_descent(now, now); return; }
       axes[i].controller_mode = (uint8_t)ODriveControlMode::POSITION;   // commanded-mode record
-      axes[i].input_mode      = (uint8_t)ODriveInputMode::TRAP_TRAJ;    // (axis_state.h)
+      axes[i].input_mode      = (uint8_t)ODriveInputMode::PASSTHROUGH;  // (axis_state.h)
       ++s_setup_idx;   // next target leg on the next tick
       break;
     }
@@ -339,22 +376,25 @@ void deactivate_step() {
       const ClConfirm cc = legs_cl_confirm(s_targets, now);
       if (cc == ClConfirm::WAIT) break;
       if (cc != ClConfirm::CONFIRMED) { abort_before_descent(now, legs_last_cl_cmd_us(s_targets)); return; }
+      // FW 57 U4: a Leg the lane refused to take at its seed (stale encoder in the ISR)
+      // has no ramp to ride: the pre-descent abort, nothing has moved.
+      if (lane_refused_mask() & s_targets & LEG_BITS_D) { abort_before_descent(now, now); return; }
+      // I-FW-23 (FEAT-76): the Stow current limit is queued ahead of the lane's first
+      // descending frame (Set_Input_Pos 0x0C outranks Set_Limits 0x0F by CAN ID, so the
+      // lowering may land up to one frame time, about 0.13 ms, after it), so the
+      // descent, and any end stop a shifted reference meets on it, is taken at
+      // STOW_LEG_CURR_LIMIT_A. stow_descent_step restores the flight limit at every end
+      // but BUS_DOWN. Lowered here and not in SETUP: the pre-descent aborts hold the
+      // posed Platform, and they hold at the flight limit.
+      float stow[NUM_LEGS];
       for (uint8_t i = 0; i < NUM_LEGS; ++i) {
-        if (!(s_targets & (uint8_t)(1u << i))) continue;
-        // Position-only target (vel_ff = tor_ff = 0). encode_leg_setpoint clips to
-        // [0,max] + applies leg_sign. The ODrive TRAP_TRAJ planner trajectories
-        // from the seeded current (active) pos DOWN to the STOW pose.
-        // I-FW-23 (FEAT-76): the Stow current limit is sent just ahead of the target
-        // (Set_Input_Pos 0x0C outranks Set_Limits 0x0F by CAN ID, so the lowering may
-        // land up to one frame time, about 0.13 ms, after the target), so the descent,
-        // and any end stop a shifted reference meets on it, is taken at
-        // STOW_LEG_CURR_LIMIT_A. stow_descent_step restores the flight limit at
-        // every end but BUS_DOWN. Lowered here and not in SETUP: the pre-descent
-        // aborts hold the posed Platform, and they hold at the flight limit.
-        (void)stow_limit_lower_tx(i);
-        can_jugglebot_send(
-            ODrive::encode_leg_setpoint(i, STOW_OFF_POSE_REV, 0.0f, 0.0f));
+        stow[i] = STOW_OFF_POSE_REV;
+        if (s_targets & (uint8_t)(1u << i)) (void)stow_limit_lower_tx(i);
       }
+      // One lane goal for every target Leg: the descent starts on one ISR tick, the
+      // Legs ramp in parallel at 30 rev/s^2 to 2.5 rev/s, brake at 30 and land on Stow.
+      lane_goal((uint8_t)(s_targets & LEG_BITS_D), stow, ODriveDefaults::TRAP_ACC_LIMIT_RPS2);
+      s_lane_legs |= (uint8_t)(s_targets & LEG_BITS_D);
       s_phase = DPhase::MONITOR;  // stay active through the physical descent
       break;
     }
@@ -377,9 +417,13 @@ void deactivate_step() {
       for (uint8_t i = 0; i < NUM_LEGS; ++i)
         if (newly & (uint8_t)(1u << i))
           s_result[i] = (r == DescentStep::TIMED_OUT) ? DEACTIVATE_FAILED : DEACTIVATE_OK;
+      if (newly) {                       // FW 57 U4: an IDLEd Leg leaves the lane at once
+        lane_release(newly);
+        s_lane_legs = (uint8_t)(s_lane_legs & ~newly);
+      }
       if (r == DescentStep::RUNNING) break;
-      if (r == DescentStep::ARRIVED) { s_phase = DPhase::IDLE; s_targets = 0; s_done = 0; return; }
-      end_ladder(DEACTIVATE_FAILED);   // BUS_DOWN, DROPPED, TIMED_OUT: the live legs FAILED
+      if (r == DescentStep::ARRIVED) { s_idled |= s_done; release_lane_legs(false); s_idled = 0; s_phase = DPhase::IDLE; s_targets = 0; s_done = 0; return; }
+      end_ladder(DEACTIVATE_FAILED, r == DescentStep::BUS_DOWN);   // BUS_DOWN, DROPPED, TIMED_OUT: the live legs FAILED
       return;
     }
     default:

@@ -99,6 +99,7 @@ uint16_t deactivate_request(uint8_t axis);
 void deactivate_step();
 
 bool    deactivate_active();             // a deactivate is pending or running
+uint32_t deactivate_hand_idle_fail_count(); // FW 57 U4: Hand IDLE sends not SENT (cumulative; U5 uplinks)
 uint8_t deactivate_result(uint8_t axis); // last DeactivateResult for an axis (0..6, hand included)
 
 }  // namespace CanBridge

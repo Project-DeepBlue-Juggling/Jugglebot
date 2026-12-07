@@ -14,15 +14,11 @@ The one sanctioned use is inside the body of ``leg_position_tx`` in
 ``leg_interp.cpp``. A Hand frame uses ``encode_hand_setpoint`` (the same bytes,
 a different name), so the rule can stay lexical.
 
-MIGRATION (design section 8). U1 lands the choke and moves the stream frame and
-the hold flush onto it; ``_ALLOWLIST`` below is the exact multiset of the Leg
-sites still sending directly (the TRAP_TRAJ ladders, their seeds, the freeze and
-the deferred Stow). They stay direct on purpose: the choke alone would clamp a
-TRAP_TRAJ ladder's single far target to one tick of travel and the ladder would
-never arrive. U2 (the lane, deferred Stow), U3 (ACTIVATE, the freeze) and U4
-(DEACTIVATE) migrate their sites and DELETE the entries; the comparison is exact,
-so a migrated site left in the list fails as loudly as a new direct site. U4
-empties the list and adds ``test_allowlist_is_empty``.
+MIGRATION (design section 8), COMPLETE at U4. U1 landed the choke; U2 (the lane, the
+deferred Stow), U3 (ACTIVATE, the freeze) and U4 (DEACTIVATE) moved the remaining
+direct Leg sends onto it and deleted their allowlist entries. ``_ALLOWLIST`` is now
+EMPTY and ``test_allowlist_is_empty`` pins it: a new direct Leg position send fails
+the lint with no exemption to add it to.
 
 Matching is on comment-stripped source lines, whitespace-collapsed, so a site is
 identified by its code text rather than a line number that drifts.
@@ -51,12 +47,7 @@ _FORBIDDEN = re.compile(
 # U2 moved the deferred Stow onto the Leg lane (through the choke as LegTxWho::LANE);
 # U3 moved ACTIVATE (seed, rise, RETURN) and the freeze (lane_stop) onto it,
 # exact multiset. Each later unit deletes the entries it migrates.
-_ALLOWLIST: list[tuple[str, str]] = [
-    # U4: DEACTIVATE's SETUP seed.
-    ("leg_deactivate.cpp", "ODrive::encode_set_input_pos(i, ODrive::leg_sign(i, cur), 0, 0)) && ok;"),
-    # U4: DEACTIVATE's one far target.
-    ("leg_deactivate.cpp", "ODrive::encode_leg_setpoint(i, STOW_OFF_POSE_REV, 0.0f, 0.0f));"),
-]
+_ALLOWLIST: list[tuple[str, str]] = []   # empty since U4 (FW 57): no direct Leg position send remains
 
 
 def _strip_comments(src: str) -> str:
@@ -141,6 +132,12 @@ def test_leg_position_encoders_only_in_the_choke():
     assert not migrated, (
         "These allowlisted direct Leg sites no longer exist: delete their _ALLOWLIST "
         f"entries in this file:\n{sorted(migrated.elements())}")
+
+
+def test_allowlist_is_empty():
+    """FW 57 U4: every Leg position send goes through the choke; nothing is exempt."""
+    assert _ALLOWLIST == []
+    assert not list(direct_sites()), "a direct Leg position send exists outside leg_position_tx"
 
 
 def test_the_choke_encodes_exactly_once():

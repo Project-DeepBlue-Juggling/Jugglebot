@@ -53,15 +53,12 @@ def test_the_stow_constant_reaches_the_wire_only_through_the_gate():
 
 
 def test_every_stow_target_is_preceded_by_the_lowering():
-    # Each firmware site that sends a Leg its Stow target over TRAP_TRAJ.
-    for name in ("leg_deactivate.cpp",):
-        lines = _src(name).splitlines()
-        sites = [k for k, l in enumerate(lines)
-                 if "encode_leg_setpoint(i, STOW_OFF_POSE_REV" in l]
-        assert sites, name
-        for k in sites:
-            window = "\n".join(lines[max(0, k - 8):k])
-            assert "stow_limit_lower_tx(i)" in window, (name, k + 1)
+    # FW 57 U4: DEACTIVATE's COMMAND posts one Leg lane goal to Stow; the lowering is
+    # queued for every target Leg before that goal is posted.
+    dea = _src("leg_deactivate.cpp")
+    assert "encode_leg_setpoint" not in re.sub(r"//[^\n]*", "", dea)
+    assert "stow_limit_lower_tx(i)" in dea
+    assert dea.index("stow_limit_lower_tx(i)") < dea.index("lane_goal((uint8_t)(s_targets & LEG_BITS_D), stow,")
     # FW 57 U3: ACTIVATE's RETURN is one Leg lane goal to Stow (start_return); the
     # lowering is queued for every target Leg before that goal is posted.
     act = _src("leg_activate.cpp")

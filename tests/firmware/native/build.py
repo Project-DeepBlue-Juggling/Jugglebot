@@ -193,7 +193,7 @@ _BINARIES = {
     # FW 53 U2: the ladder's leg state changes go through the Stow gate (I-FW-19).
     "test_leg_deactivate": (
         NATIVE_DIR / "test_leg_deactivate.cpp",
-        ["axis_state", "ball_butler_state", "coldstart_hal", "leg_stow_gate", "lane_stub"],
+        ["axis_state", "ball_butler_state", "coldstart_hal", "leg_stow_gate", "fault_hand_dev_stub"],
     ),
     # FW 53 U4: the A6 twin + Homing's frames through the gate (HOMING_OWNER).
     "test_leg_homing": (

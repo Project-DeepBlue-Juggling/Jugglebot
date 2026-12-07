@@ -56,7 +56,6 @@ _MOTION_ENCODERS = (
 _ALLOWED_MOTION_TUS = {
     "leg_interp.cpp": "the 500 Hz streamed lane — THE hand master",
     "leg_activate.cpp": "the one-shot ACTIVATE park (behind the coldstart interlock)",
-    "leg_deactivate.cpp": "the legs' profiled descent (the hand only ever IDLEs)",
     "leg_homing.cpp": "the homing drive onto the hardstop (behind the interlock)",
     # FW 57 U3: leg_stow_gate.cpp left this list. Its hold (leg_freeze_tx) is now a
     # Leg lane stop (lane_stop in leg_interp.cpp), so it encodes no motion frame.
