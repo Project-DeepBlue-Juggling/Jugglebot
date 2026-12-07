@@ -104,6 +104,21 @@ void activate_step();
 
 bool    activate_active();             // an activate is pending or running
 uint8_t activate_result(uint8_t axis); // last ActivateResult for an axis (0..6, hand included)
+// FW 57 U3 (design 3.4): the ladder's ignored send results, counted (cumulative
+// since activate_init; U5 uplinks them). The site is the latest failure's.
+enum ActivateTxSite : uint8_t {
+  ACTIVATE_TXF_NONE = 0,
+  ACTIVATE_TXF_HAND_TARGET = 1,   // the Hand's park / HAND_MOVE_TO target frame
+  ACTIVATE_TXF_HAND_IDLE   = 2,   // idle_hand_if_targeted
+  ACTIVATE_TXF_LEG_IDLE    = 3,   // gated_idle_legs (TX_FAILED only; a gate refusal is HELD)
+  ACTIVATE_TXF_STOW_LIMIT  = 4,   // the RETURN's Stow current-limit frame
+  ACTIVATE_TXF_HAND_MODE   = 5,   // the Hand's PASSTHROUGH hand-off
+};
+uint32_t activate_tx_fail_count();
+uint8_t  activate_tx_fail_site();
+// Fix 3: ACTIVATEs whose Legs finished OK and whose Hand was IDLEd at the 10 s
+// clock outside HAND_TARGET_REACHED_POS_TOL_REV (U5 reports it as HAND_PARK_TIMEOUT).
+uint32_t activate_hand_park_timeouts();
 
 // ── Hand stall guard (FW 36, BUG-56) ─────────────────────────────────────────
 //  While the ladder (ACTIVATE or HAND_MOVE_TO) targets the hand, every tick checks

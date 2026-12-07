@@ -72,6 +72,7 @@
 #include "leg_homing.h"       // homing_active (no concurrent cold-start moves)
 #include "leg_deactivate.h"   // deactivate_active (no concurrent cold-start moves)
 #include "leg_stow_gate.h"    // odrive_set_state_tx, leg_idle_permitted, stow_descent_step (I-FW-19)
+#include "leg_interp.h"       // the Leg lane (FW 57 U3): lane_seed / lane_goal / lane_release*
 #include "time_base.h"        // micros64
 
 namespace CanBridge {
@@ -116,7 +117,20 @@ static uint8_t  s_result[NUM_AXES] = { ACTIVATE_NONE };
 static constexpr uint8_t LEG_BITS = (uint8_t)((1u << NUM_LEGS) - 1u);
 static float    s_seed[NUM_LEGS] = { 0.0f };  // measured pos at configure: one end of the freeze segment
 static uint8_t  s_done = 0;           // RETURN: Legs IDLE'd at Stow (the gate SENT)
-static uint8_t  s_ret_unsent = 0;     // RETURN: Legs whose Stow target has not reached the wire yet
+// FW 57 U3: the Legs this ladder has put on the Leg lane and not yet let go. Every
+// ladder end releases them (release_lane_legs), or the stream never reaches them.
+static uint8_t  s_lane_legs = 0;
+// FW 57 U3 (design 3.4): ignored send results, counted (U5 uplinks them).
+static volatile uint32_t s_tx_fail = 0;          // cumulative, every site below
+static volatile uint8_t  s_tx_fail_site = 0;     // the latest site (ActivateTxSite)
+static volatile uint32_t s_hand_park_timeouts = 0;   // fix 3: the Legs done, the Hand Idled at the clock
+static void count_tx_fail(uint8_t site) { s_tx_fail = s_tx_fail + 1; s_tx_fail_site = site; }
+static void release_lane_legs(bool immediate) {
+  if (s_lane_legs == 0) return;
+  if (immediate) lane_release(s_lane_legs);      // Legs IDLEd, or a dead bus: stop generating now
+  else           lane_release_at_rest(s_lane_legs);   // never cut a ramp: let go once landed
+  s_lane_legs = 0;
+}
 static uint64_t s_t_abort_us = 0;     // ABORT_WAIT / RETURN entry (their own clocks)
 
 // ── Hand stall guard (FW 36, BUG-56) — activate-task owned, s_stalled read by
@@ -212,19 +226,19 @@ static void hm_post(uint16_t id, uint16_t status, uint8_t outcome, float target,
   }
   __set_PRIMASK(pm);
 }
-// Command every target's trajectory target (COMMAND, and a HAND_MOVE_TO retarget
-// in MONITOR — both through this ONE loop, so the hand's setpoint has one cold-start
-// wire path). Position-only target (vel_ff = tor_ff = 0). encode_leg_setpoint clips
-// to the axis's [0,max] (defence against a bad target) + applies leg_sign
-// (identity on axis 6). The ODrive TRAP_TRAJ planner trajectories from the
-// seeded current pos (or, on a retarget, from the current state) to here. It is
-// the SAME encoder the 500 Hz hand lane uses — no second hand codec.
+// Command every target's move (COMMAND, and a HAND_MOVE_TO retarget in MONITOR,
+// both through this ONE function). FW 57 U3: the Legs get a lane goal, all in one
+// call so the rise starts on one ISR tick (parallel, even Platform rise); the lane
+// ramps them at TRAP_ACC_LIMIT_RPS2 / GENTLE_MOVE_VEL_LIMIT_RPS / LANE_DEC_RPS2,
+// the flown TRAP_TRAJ profile, in 0.005 rev frames whatever the drive's input mode.
+// The Hand keeps its one TRAP_TRAJ target (encode_hand_park clips to its
+// [0, max]); a refused Hand frame is counted, not retried (Q6: never re-dispatch).
 static void command_targets() {
-  for (uint8_t i = 0; i < NUM_AXES; ++i) {
-    if (!(s_targets & (uint8_t)(1u << i))) continue;
-    can_jugglebot_send(
-        ODrive::encode_leg_setpoint(i, activate_target_rev(i), 0.0f, 0.0f));
-  }
+  const uint8_t legs = (uint8_t)(s_targets & LEG_BITS);
+  if (legs) { lane_goal(legs, s_leg_target, ODriveDefaults::TRAP_ACC_LIMIT_RPS2); s_lane_legs |= legs; }
+  if (s_targets & (uint8_t)(1u << HAND_AXIS))
+    if (!can_jugglebot_send(ODrive::encode_hand_park(activate_target_rev(HAND_AXIS))))
+      count_tx_fail(ACTIVATE_TXF_HAND_TARGET);
 }
 
 // Terminal reply for the move in flight (only when a HAND_MOVE_TO owns the ladder).
@@ -266,16 +280,20 @@ static uint8_t resolve_targets(uint8_t axis) {
 // ── The abort paths (FW 53 U3; see the header comment) ──────────────────────
 // End the ladder, sending NOTHING: every axis still in s_targets gets `result`,
 // and a HAND_MOVE_TO in flight is answered with `hm_status` / `hm_outcome`.
+// FW 57 U3: and releases the ladder's Legs from the lane: at rest by default (a
+// freeze or a return in progress is finished, never cut), at once (`lane_now`) when
+// the Legs were IDLEd or the bus is dead.
 static void end_ladder(uint8_t result,
                        uint16_t hm_status = JbUdp::RpcStatus::ERR_REJECTED,
-                       uint8_t hm_outcome = HAND_MOVE_ABORTED) {
+                       uint8_t hm_outcome = HAND_MOVE_ABORTED,
+                       bool lane_now = false) {
   for (uint8_t i = 0; i < NUM_AXES; ++i)
     if (s_targets & (uint8_t)(1u << i)) s_result[i] = result;
   hm_finish(hm_status, hm_outcome);
+  release_lane_legs(lane_now);
   s_phase = APhase::IDLE;
   s_targets = 0;
   s_done = 0;
-  s_ret_unsent = 0;
 }
 
 // The Hand is IDLEd on every abort (exempt from I-FW-19: the gate passes it
@@ -283,7 +301,8 @@ static void end_ladder(uint8_t result,
 static void idle_hand_if_targeted() {
   constexpr uint8_t HB = (uint8_t)(1u << HAND_AXIS);
   if (!(s_targets & HB)) return;
-  (void)odrive_set_state_tx(HAND_AXIS, ODriveState::IDLE, TxCls::OTHER, Who::LADDER);
+  if (odrive_set_state_tx(HAND_AXIS, ODriveState::IDLE, TxCls::OTHER, Who::LADDER) != DeResult::SENT)
+    count_tx_fail(ACTIVATE_TXF_HAND_IDLE);   // the Hand is exempt from the gate: not SENT is a TX failure
   s_result[HAND_AXIS] = ACTIVATE_FAILED;
   s_targets = (uint8_t)(s_targets & (uint8_t)~HB);
 }
@@ -292,54 +311,72 @@ static void idle_hand_if_targeted() {
 // Platform at Stow, or the bench); a refusal sends nothing and sets HELD.
 static void gated_idle_legs() {
   for (uint8_t i = 0; i < NUM_LEGS; ++i)
-    if (s_targets & (uint8_t)(1u << i))
-      (void)odrive_set_state_tx(i, ODriveState::IDLE, TxCls::OTHER, Who::LADDER);
+    if ((s_targets & (uint8_t)(1u << i)) &&
+        odrive_set_state_tx(i, ODriveState::IDLE, TxCls::OTHER, Who::LADDER) == DeResult::TX_FAILED)
+      count_tx_fail(ACTIVATE_TXF_LEG_IDLE);   // a gate refusal (REFUSED) is HELD, not a TX failure
 }
 
 // ABORT_WAIT, one tick: nothing has been commanded to move. Wait (bounded) while
 // the only refusals are unconfirmed CLOSED_LOOP sends, then ask for the IDLEs.
 static void abort_wait_step(uint64_t now) {
-  if (fault_can_bus_down()) { end_ladder(ACTIVATE_FAILED); return; }   // nothing to a dead bus
+  if (fault_can_bus_down()) {   // nothing to a dead bus; the lane stops generating at once
+    end_ladder(ACTIVATE_FAILED, JbUdp::RpcStatus::ERR_REJECTED, HAND_MOVE_ABORTED, true); return;
+  }
   if (leg_abort_idle_verdict(now, s_t_abort_us) == AbortIdle::WAIT) return;
   gated_idle_legs();
-  end_ladder(ACTIVATE_FAILED);
+  end_ladder(ACTIVATE_FAILED);   // pre-rise: the lane holds each seed, so at rest is now
 }
 
-// RETURN: (re-)send the Stow target to every Leg whose frame has not reached the
-// wire. The DEACTIVATE COMMAND frame byte for byte (position-only; vel_ff =
-// tor_ff = 0; encode_leg_setpoint clips to [0, max] and applies leg_sign). The
-// ODrive TRAP_TRAJ planner re-plans from its own setpoint (position AND velocity,
-// so no step): a Leg rising at 2.5 rev/s decelerates through zero at
-// TRAP_ACC_LIMIT_RPS2 (0.104 rev higher, 0.083 s later), then descends at the
-// gentle cruise and decelerates into Stow. Because TRAP_ACC_LIMIT_RPS2 >=
-// TRAP_DEC_LIMIT_RPS2, the reversal apex never passes the Active target the rise
-// was already planned to stop at (logbook 2026-11-25-fw53-u3-activate-returns-to-stow).
+// RETURN (FW 57 U3): one lane goal, Stow, for every target Leg. The lane brakes a
+// rising Leg through zero at LANE_DEC_RPS2 (0.104 rev higher, 83 ms later), then
+// descends at 2.5 rev/s and brakes into Stow: the FW 53 TRAP_TRAJ profile, but
+// generated here in 0.005 rev frames, so no input mode the host has set since can
+// turn it into a step (2026-12-07: a 0.0 target to PASSTHROUGH Legs, 12 rev/s).
+// Because the lane accelerates away at TRAP_ACC_LIMIT_RPS2 >= its brake, the
+// reversal apex never passes the Active target the rise was already braking to
+// (logbook 2026-11-25-fw53-u3-activate-returns-to-stow). The goal is a mailbox
+// write, so there is no unsent frame to retry: the lane re-sends every tick.
 static_assert(ODriveDefaults::TRAP_ACC_LIMIT_RPS2 >= ODriveDefaults::TRAP_DEC_LIMIT_RPS2,
               "RETURN apex bound: the reversal apex stays at or below the Active target "
               "only while TRAP_ACC_LIMIT_RPS2 >= TRAP_DEC_LIMIT_RPS2");
-static void send_return_targets() {
+static void start_return() {
+  const uint8_t legs = (uint8_t)(s_targets & LEG_BITS);
+  float stow[NUM_LEGS];
   for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    stow[i] = STOW_OFF_POSE_REV;
     const uint8_t bit = (uint8_t)(1u << i);
-    if (!(s_ret_unsent & bit)) continue;
-    // I-FW-23 (FEAT-76): the return descends under the Stow current limit, sent
-    // once per Leg ahead of its Stow target (a retried target does not resend it);
-    // stow_descent_step restores the flight limit at every end but BUS_DOWN.
-    if (!(stow_limit_mask() & bit)) (void)stow_limit_lower_tx(i);
-    if (can_jugglebot_send(ODrive::encode_leg_setpoint(i, STOW_OFF_POSE_REV, 0.0f, 0.0f)))
-      s_ret_unsent = (uint8_t)(s_ret_unsent & (uint8_t)~bit);
+    // I-FW-23 (FEAT-76): the return descends under the Stow current limit, queued
+    // ahead of the lane's first descending frame; stow_descent_step restores the
+    // flight limit at every end but BUS_DOWN.
+    if ((legs & bit) && !(stow_limit_mask() & bit) && !stow_limit_lower_tx(i))
+      count_tx_fail(ACTIVATE_TXF_STOW_LIMIT);
   }
+  lane_goal(legs, stow, ODriveDefaults::TRAP_ACC_LIMIT_RPS2);
+  s_lane_legs |= legs;
 }
+
+// Target Legs that disarmed themselves (CL-confirmed heartbeat, not CL).
+static uint8_t dropped_legs(uint64_t now);
 
 // RETURN, one tick: the descent monitor shared with DEACTIVATE (leg_stow_gate.h).
 // The freeze segment (a timeout or a disarmed Leg during the return) is the hull of
 // the Leg's seed, its Active target and Stow: every point the rise and the reversal
 // can reach. The ACTIVATE is FAILED in every outcome; the IDLEs at Stow clear HELD.
+// FW 57 U3: a dropped Leg leaves the lane at once; bus down stops the lane at once.
 static void return_step(uint64_t now) {
   const bool timed_out = now - s_t_abort_us > A_TIMEOUT_US;
+  const uint8_t dropped = (uint8_t)(dropped_legs(now) & ~s_done);
   const DescentStep r = stow_descent_step((uint8_t)(s_targets & LEG_BITS), s_done,
                                           s_seed, s_leg_target, timed_out, now);
-  if (r != DescentStep::RUNNING) { end_ladder(ACTIVATE_FAILED); return; }
-  send_return_targets();
+  if (r == DescentStep::RUNNING) return;
+  if (r == DescentStep::BUS_DOWN) {
+    end_ladder(ACTIVATE_FAILED, JbUdp::RpcStatus::ERR_REJECTED, HAND_MOVE_ABORTED, true); return;
+  }
+  if (r == DescentStep::DROPPED && (dropped & s_lane_legs)) {
+    lane_release((uint8_t)(dropped & s_lane_legs));
+    s_lane_legs = (uint8_t)(s_lane_legs & ~dropped);
+  }
+  end_ladder(ACTIVATE_FAILED);
 }
 
 // A Soft E-stop, commands-not-allowed, a timeout, an errored target, a refused
@@ -351,12 +388,15 @@ static void abort_ladder(uint64_t now,
   idle_hand_if_targeted();
   if ((s_targets & LEG_BITS) == 0) { end_ladder(ACTIVATE_FAILED, hm_status, hm_outcome); return; }
   if (s_phase == APhase::MONITOR) {
-    if (leg_idle_permitted(now)) { gated_idle_legs(); end_ladder(ACTIVATE_FAILED); return; }
+    if (leg_idle_permitted(now)) {
+      gated_idle_legs();
+      end_ladder(ACTIVATE_FAILED, JbUdp::RpcStatus::ERR_REJECTED, HAND_MOVE_ABORTED, true);
+      return;
+    }
     s_done = 0;
-    s_ret_unsent = (uint8_t)(s_targets & LEG_BITS);
     s_t_abort_us = now;
     s_phase = APhase::RETURN;
-    send_return_targets();
+    start_return();
     return;
   }
   s_t_abort_us = now;
@@ -379,7 +419,7 @@ static void abort_unconfirmed(uint64_t now) {
 // anyway), the Legs get nothing.
 static void abort_bus_down(uint16_t hm_status, uint8_t hm_outcome) {
   idle_hand_if_targeted();
-  end_ladder(ACTIVATE_FAILED, hm_status, hm_outcome);
+  end_ladder(ACTIVATE_FAILED, hm_status, hm_outcome, true);
 }
 
 // Target Legs that disarmed themselves mid-rise (CL-confirmed heartbeat, not CL).
@@ -397,7 +437,11 @@ static void abort_dropped(uint8_t dropped) {
   idle_hand_if_targeted();
   for (uint8_t i = 0; i < NUM_LEGS; ++i)
     if ((s_targets & (uint8_t)(1u << i)) && !(dropped & (uint8_t)(1u << i)))
-      (void)leg_freeze_tx(i, s_seed[i], s_leg_target[i]);
+      (void)leg_freeze_tx(i, s_seed[i], s_leg_target[i]);   // a lane stop (FW 57 U3)
+  if (dropped & s_lane_legs) {                                // the free Leg leaves the lane now
+    lane_release((uint8_t)(dropped & s_lane_legs));
+    s_lane_legs = (uint8_t)(s_lane_legs & ~dropped);
+  }
   end_ladder(ACTIVATE_FAILED);
 }
 
@@ -418,7 +462,10 @@ void activate_init() {
   s_phase = APhase::IDLE;
   s_targets = 0;
   s_done = 0;
-  s_ret_unsent = 0;
+  s_lane_legs = 0;
+  s_tx_fail = 0;
+  s_tx_fail_site = 0;
+  s_hand_park_timeouts = 0;
   s_t_abort_us = 0;
   for (uint8_t i = 0; i < NUM_LEGS; ++i) s_seed[i] = 0.0f;
   for (uint8_t i = 0; i < NUM_AXES; ++i) s_result[i] = ACTIVATE_NONE;
@@ -597,6 +644,9 @@ static void hm_consume() {
 uint8_t activate_result(uint8_t axis) {
   return (axis < NUM_AXES) ? s_result[axis] : (uint8_t)ACTIVATE_NONE;
 }
+uint32_t activate_tx_fail_count()      { return s_tx_fail; }
+uint8_t  activate_tx_fail_site()       { return s_tx_fail_site; }
+uint32_t activate_hand_park_timeouts() { return s_hand_park_timeouts; }
 
 bool activate_stalled(uint8_t axis) { return axis < NUM_AXES && s_stalled[axis]; }
 
@@ -626,7 +676,7 @@ static bool hand_stall_guard(uint64_t now) {
   s_stall_timing = false;
   s_targets = (uint8_t)(s_targets & (uint8_t)~HB);
   hm_finish(JbUdp::RpcStatus::ERR_REJECTED, HAND_MOVE_STALLED);   // HAND_MOVE_TO only
-  if (s_targets == 0) { s_phase = APhase::IDLE; return true; }
+  if (s_targets == 0) { release_lane_legs(false); s_phase = APhase::IDLE; return true; }
   return false;                     // an ACTIVATE's legs carry on
 }
 
@@ -738,6 +788,13 @@ void activate_step() {
     abort_ladder(now, JbUdp::RpcStatus::ERR_BUS_DOWN, HAND_MOVE_ABORTED); return;
   }
   if (now - s_t_start_us > A_TIMEOUT_US) {
+    // FW 57 U3 (fix 3, Q9): a Leg still targeted RETURNs (abort_ladder). With the
+    // Legs already done (OK, released, out of s_targets) only the Hand is left: it is
+    // IDLEd and FAILED by the same call, and the Legs get nothing (2026-12-07: a Hand
+    // held at 0.0613 rev sent six PASSTHROUGH Legs to Stow at 12 rev/s).
+    if (s_phase == APhase::MONITOR && (s_targets & LEG_BITS) == 0 &&
+        (s_targets & (uint8_t)(1u << HAND_AXIS)) && s_mode == AMode::ACTIVATE)
+      s_hand_park_timeouts = s_hand_park_timeouts + 1;
     abort_ladder(now, JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_TIMEOUT); return;
   }
   if (hand_stall_guard(now)) return;   // FW 36: a stalled hand is IDLEd and dropped
@@ -764,45 +821,64 @@ void activate_step() {
       // "refuse to enter CLOSED_LOOP if errors present"). ANY errored target fails
       // the whole op (a coupled platform must not activate a subset — that tilts it).
       if (axes[i].active_errors != 0) { abort_ladder(now); return; }
-      // Seed the ACTUAL current position (NON-clipped) so CLOSED_LOOP holds in
-      // place even at the sub-zero hardstop — the whole move is then TRAP_TRAJ-
-      // profiled with no clip-snap off the hardstop. leg_sign applies the ODrive
-      // convention (Jugglebot positive=extension → ODrive negative).
       const float cur = axes[i].pos_rev;  // single-word atomic read, Jugglebot conv
-      if (i < NUM_LEGS) s_seed[i] = cur;  // one end of this leg's freeze segment
       bool ok = true;
-      ok = can_jugglebot_send(
-               ODrive::encode_set_input_pos(i, ODrive::leg_sign(i, cur), 0, 0)) && ok;
-      // TRAP_TRAJ speed ceiling, axis-agnostic on purpose. JBOp::GENTLE_MOVE_VEL_LIMIT_RPS
-      // is the op's OWN constant (not a LEG_* number), and it is the right one for
-      // axis 6 too: 2.5 rev/s × Geometry::HAND_MM_PER_REV ≈ 81 mm/s of carriage travel,
-      // so even a re-activate from catch-prime (9.96 rev) is a 4 s controlled walk
-      // inside the 10 s GENTLE_MOVE_TIMEOUT_S rather than a blind lunge. The
-      // streaming lane's 200-300 rev/s ceilings are for a planned, guarded throw;
-      // a cold-start park must never inherit them. (There is no generated hand
-      // trap-traj limit; if one is ever added this is its single consumer.)
-      ok = can_jugglebot_send(
-               ODrive::encode_set_traj_vel_limit(i, activate_traj_vel_rps())) && ok;
-      ok = can_jugglebot_send(
-               ODrive::encode_set_traj_acc_limits(
-                   i, ODriveDefaults::TRAP_ACC_LIMIT_RPS2,
-                   ODriveDefaults::TRAP_DEC_LIMIT_RPS2)) && ok;
-      ok = can_jugglebot_send(
-               ODrive::encode_set_controller_mode(
-                   i, ODriveControlMode::POSITION, ODriveInputMode::TRAP_TRAJ)) && ok;
-      // Through the gate (not gated: CLOSED_LOOP is no de-energise), which stamps
-      // the Leg's CL-command time for the Stow predicate and leg_dropped_out.
-      ok = (odrive_set_state_tx(i, ODriveState::CLOSED_LOOP, TxCls::OTHER, Who::LADDER)
-                == DeResult::SENT) && ok;
-      // I-FW-23 (FEAT-76): every rise starts at the flight current limit, whatever
-      // the lowered bit says. It closes the two ways a Leg could leave a Stow
-      // descent still at STOW_LEG_CURR_LIMIT_A: a bus loss mid-descent (no restore
-      // frame can go out) and a bridge reboot mid-descent (the bit is lost). The
-      // Leg is at Stow here, so the order after CLOSED_LOOP costs nothing.
-      if (i < NUM_LEGS) ok = stow_limit_flight_tx(i) && ok;
-      if (!ok) { abort_ladder(now, JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_ABORTED); return; }
-      axes[i].controller_mode = (uint8_t)ODriveControlMode::POSITION;   // commanded-mode record
-      axes[i].input_mode      = (uint8_t)ODriveInputMode::TRAP_TRAJ;    // (axis_state.h)
+      if (i < NUM_LEGS) {
+        // FW 57 U3 (I-FW-24): a Leg is moved by the Leg lane from here to the
+        // ladder's end, in POSITION/PASSTHROUGH; the mode is no longer
+        // safety-bearing (every frame is within 0.005 rev of the last). In order:
+        //   * the seed, one frame at the encoder through the choke NOW (queued ahead
+        //     of the mode and CLOSED_LOOP frames, so the drive engages on it); the
+        //     choke clips it to the wire's [0, max] (a Leg below the floor engages
+        //     at 0.0, at most its depth below the floor away);
+        //   * the lane takes the Leg at that seed (goal = seed: a hold, a frame per
+        //     500 Hz tick) until COMMAND gives every Leg its target in one call;
+        //   * POSITION/PASSTHROUGH, CLOSED_LOOP through the gate (which stamps the
+        //     CL-command time), the flight current limit (I-FW-23).
+        // No traj limits: the lane, not the drive, owns the profile.
+        s_seed[i] = cur;                 // one end of this leg's freeze segment
+        const LegTxOutcome seed = lane_seed(i);
+        ok = seed.sent && seed.r != TxResult::FAILED && ok;
+        if (seed.sent) {
+          float hold[NUM_LEGS] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+          hold[i] = seed.pos;
+          lane_goal((uint8_t)(1u << i), hold, ODriveDefaults::TRAP_ACC_LIMIT_RPS2);
+          s_lane_legs |= (uint8_t)(1u << i);
+        }
+        ok = can_jugglebot_send(
+                 ODrive::encode_set_controller_mode(
+                     i, ODriveControlMode::POSITION, ODriveInputMode::PASSTHROUGH)) && ok;
+        ok = (odrive_set_state_tx(i, ODriveState::CLOSED_LOOP, TxCls::OTHER, Who::LADDER)
+                  == DeResult::SENT) && ok;
+        // I-FW-23 (FEAT-76): every rise starts at the flight current limit, whatever
+        // the lowered bit says (a bus loss or a reboot mid-descent can leave it low).
+        ok = stow_limit_flight_tx(i) && ok;
+        if (!ok) { abort_ladder(now, JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_ABORTED); return; }
+        axes[i].controller_mode = (uint8_t)ODriveControlMode::POSITION;   // commanded-mode record
+        axes[i].input_mode      = (uint8_t)ODriveInputMode::PASSTHROUGH;  // (axis_state.h)
+      } else {
+        // The Hand (HAND_AXIS): unchanged, a TRAP_TRAJ park (out of I-FW-24's scope).
+        // Seed the ACTUAL position (NON-clipped) so CLOSED_LOOP holds in place even
+        // on the stop, then the gentle traj limits, TRAP_TRAJ, CLOSED_LOOP.
+        // GENTLE_MOVE_VEL_LIMIT_RPS x HAND_MM_PER_REV is about 81 mm/s of carriage, so
+        // a re-activate from catch-prime (9.96 rev) is a 4 s walk inside the 10 s
+        // GENTLE_MOVE_TIMEOUT_S; the streaming lane's ceilings are never inherited.
+        ok = can_jugglebot_send(ODrive::encode_hand_seed(cur)) && ok;
+        ok = can_jugglebot_send(
+                 ODrive::encode_set_traj_vel_limit(i, activate_traj_vel_rps())) && ok;
+        ok = can_jugglebot_send(
+                 ODrive::encode_set_traj_acc_limits(
+                     i, ODriveDefaults::TRAP_ACC_LIMIT_RPS2,
+                     ODriveDefaults::TRAP_DEC_LIMIT_RPS2)) && ok;
+        ok = can_jugglebot_send(
+                 ODrive::encode_set_controller_mode(
+                     i, ODriveControlMode::POSITION, ODriveInputMode::TRAP_TRAJ)) && ok;
+        ok = (odrive_set_state_tx(i, ODriveState::CLOSED_LOOP, TxCls::OTHER, Who::LADDER)
+                  == DeResult::SENT) && ok;
+        if (!ok) { abort_ladder(now, JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_ABORTED); return; }
+        axes[i].controller_mode = (uint8_t)ODriveControlMode::POSITION;
+        axes[i].input_mode      = (uint8_t)ODriveInputMode::TRAP_TRAJ;
+      }
       ++s_setup_idx;   // next target leg on the next tick
       break;
     }
@@ -818,61 +894,72 @@ void activate_step() {
       const ClConfirm cc = legs_cl_confirm((uint8_t)(s_targets & LEG_BITS), now);
       if (cc == ClConfirm::WAIT) break;
       if (cc != ClConfirm::CONFIRMED) { abort_unconfirmed(now); return; }
+      // FW 57 U3: a Leg the lane refused to take at its seed (stale encoder in the
+      // ISR) has no ramp to ride: the pre-rise abort, nothing has moved.
+      if (lane_refused_mask() & s_targets & LEG_BITS) { abort_ladder(now); return; }
       command_targets();
       s_phase = APhase::MONITOR;  // stay active through the physical move
       break;
     }
     case APhase::MONITOR: {
-      // Wait until every target leg reaches the active pose AND settles. The
-      // start position is far from the target, so the position check prevents a
-      // false "done" from the leg merely sitting still at the start. The leg ramps
-      // up far from target (|pos−target| large), so it cannot satisfy both until
-      // the move has actually completed. Timeout (above) bounds a stall.
-      bool all_done = true;
-      for (uint8_t i = 0; i < NUM_AXES; ++i) {
-        if (!(s_targets & (uint8_t)(1u << i))) continue;
-        const float pos = axes[i].pos_rev;  // Jugglebot conv (== activate_target_rev conv)
-        const float vel = axes[i].vel_rps;
-        if (fabsf(pos - activate_target_rev(i)) > JBOp::TARGET_REACHED_POS_TOL_REV ||
-            fabsf(vel) > JBOp::TARGET_REACHED_VEL_TOL_RPS) {
-          all_done = false;
+      // FW 57 U3 (fix 3): the Legs and the Hand finish SEPARATELY. The Legs are done
+      // when every target Leg's lane has landed on its target (at rest) and its
+      // encoder is inside TARGET_REACHED_POS_TOL_REV (0.01) and settled; then they
+      // are OK at once, released from the lane (at rest, so the landing frame is
+      // what the drive holds) and leave s_targets: nothing later in this ladder,
+      // abort or timeout, can send them a target. The Hand (TRAP_TRAJ park) is done
+      // inside HAND_TARGET_REACHED_POS_TOL_REV (0.03): the rough Hand hunts +-0.015
+      // rev at its park. A Leg's position check also stops a false "done" at the
+      // start; a Leg the lane does not own (its start refused) has only the encoder.
+      const uint8_t legs = (uint8_t)(s_targets & LEG_BITS);
+      if (lane_refused_mask() & legs) { abort_ladder(now); return; }
+      if (legs) {
+        const uint8_t owned = lane_owned_mask(), at = lane_at_goal_mask();
+        bool legs_done = true;
+        for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+          const uint8_t bit = (uint8_t)(1u << i);
+          if (!(legs & bit)) continue;
+          const float pos = axes[i].pos_rev;  // Jugglebot conv (== activate_target_rev conv)
+          const float vel = axes[i].vel_rps;
+          if (fabsf(pos - activate_target_rev(i)) > JBOp::TARGET_REACHED_POS_TOL_REV ||
+              fabsf(vel) > JBOp::TARGET_REACHED_VEL_TOL_RPS ||
+              ((owned & bit) && !(at & bit)))
+            legs_done = false;
+        }
+        if (legs_done) {
+          for (uint8_t i = 0; i < NUM_LEGS; ++i)
+            if (legs & (uint8_t)(1u << i)) s_result[i] = ACTIVATE_OK;
+          release_lane_legs(false);
+          s_targets = (uint8_t)(s_targets & (uint8_t)~legs);
         }
       }
-      if (all_done) {
-        // ── Hand hand-off to the streamed lane (skill-stack R1) ───────────────
-        // The hand is the ONE axis whose next commander is the 2 ms interp tick,
-        // and that lane commands in POSITION/PASSTHROUGH. Leaving axis 6 in
-        // TRAP_TRAJ is the FW 18 fault class in a new dress: the ODrive would
-        // treat every streamed set_input_pos as a fresh trajectory target and
-        // the lane would move the hand late and softly with nothing in telemetry
-        // saying why. So ACTIVATE hands over explicitly, here, after the park has
-        // ARRIVED — input_pos is already the parked target, so the mode change is
-        // motion-free (pos_setpoint == input_pos == HAND_ACTIVATE_POSITION_REV).
-        // The legs stay in TRAP_TRAJ holding the active pose exactly as before;
-        // the host's post-activate _run_configure is still their hand-off.
-        if (s_targets & (uint8_t)(1u << HAND_AXIS)) {
+      constexpr uint8_t HB = (uint8_t)(1u << HAND_AXIS);
+      if (s_targets & HB) {
+        const float pos = axes[HAND_AXIS].pos_rev;
+        const float vel = axes[HAND_AXIS].vel_rps;
+        if (fabsf(pos - activate_target_rev(HAND_AXIS)) <= JBOp::HAND_TARGET_REACHED_POS_TOL_REV &&
+            fabsf(vel) <= JBOp::TARGET_REACHED_VEL_TOL_RPS) {
+          // ── Hand hand-off to the streamed lane (skill-stack R1) ───────────────
+          // The Hand's next commander is the 2 ms interp tick, which commands in
+          // POSITION/PASSTHROUGH; left in TRAP_TRAJ every streamed set_input_pos
+          // would be a fresh trajectory target (the FW 18 class). The park has
+          // ARRIVED, so input_pos is the parked target and the change is
+          // motion-free. A refused frame: the Hand alone is IDLEd and FAILED (a
+          // TRAP_TRAJ Hand is a silently inert lane); the Legs are not touched.
           if (!can_jugglebot_send(ODrive::encode_set_controller_mode(
-                  HAND_AXIS, ODriveControlMode::POSITION,
-                  ODriveInputMode::PASSTHROUGH))) {
-            // A hand left in TRAP_TRAJ is a silently-inert lane: fail it loudly.
-            // FW 53: ONLY the Hand is IDLEd. The Legs are at their target in
-            // TRAP_TRAJ holding the Active pose and get nothing; they are OK.
+                  HAND_AXIS, ODriveControlMode::POSITION, ODriveInputMode::PASSTHROUGH))) {
+            count_tx_fail(ACTIVATE_TXF_HAND_MODE);
             idle_hand_if_targeted();
-            for (uint8_t i = 0; i < NUM_LEGS; ++i)
-              if (s_targets & (uint8_t)(1u << i)) s_result[i] = ACTIVATE_OK;
             hm_finish(JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_ABORTED);
-            s_phase = APhase::IDLE;
-            s_targets = 0;
-            return;
+          } else {
+            axes[HAND_AXIS].input_mode = (uint8_t)ODriveInputMode::PASSTHROUGH;
+            s_result[HAND_AXIS] = ACTIVATE_OK;
+            s_targets = (uint8_t)(s_targets & (uint8_t)~HB);
+            hm_finish(JbUdp::RpcStatus::OK, HAND_MOVE_ARRIVED);   // HAND_MOVE_TO: arrived + handed off
           }
-          axes[HAND_AXIS].input_mode = (uint8_t)ODriveInputMode::PASSTHROUGH;
         }
-        for (uint8_t i = 0; i < NUM_AXES; ++i)
-          if (s_targets & (uint8_t)(1u << i)) s_result[i] = ACTIVATE_OK;
-        hm_finish(JbUdp::RpcStatus::OK, HAND_MOVE_ARRIVED);   // HAND_MOVE_TO: arrived + handed off
-        s_phase = APhase::IDLE;
-        s_targets = 0;
       }
+      if (s_targets == 0) { release_lane_legs(false); s_phase = APhase::IDLE; }
       break;
     }
     default:

@@ -185,6 +185,24 @@ uint8_t  interp_torque_clamp_mask();
 //   lane_at_goal_mask(): owned Legs whose lane sits on its goal at rest.
 void lane_goal(uint8_t mask, const float goal[NUM_LEGS], float acc_rps2);
 void lane_release(uint8_t mask);
+// FW 57 U3 (task context, PRIMASK taken inside, mailbox like lane_goal):
+//   lane_release_at_rest(mask): ownership ends on the tick each Leg's lane lands on
+//     its goal at rest (at once if it is there); a pending goal or stop is finished
+//     first, so a ladder end never cuts a ramp mid-move. Every ladder end that leaves
+//     a Leg energised uses it; lane_release (immediate) is for Legs IDLEd or a dead bus.
+//   lane_stop(i, lo, hi, stopping_distance): the freeze (leg_freeze_tx). The Leg is
+//     braked at LANE_DEC_RPS2 onto its stopping point (or, without the stopping
+//     distance, moved to its measured position), clamped to [lo, hi], and released
+//     there at rest. A Leg the lane does not own is taken from its record or encoder
+//     with its measured speed (capped at 2.5 rev/s). Returns false only on a bad Leg
+//     index or a non-finite segment (the ISR's refusals show in lane_refused_mask).
+//   lane_seed(i): one frame at Leg i's encoder through the choke, NOW, from task
+//     context, after forgetting the choke's record: the ladder SETUP's seed, queued
+//     ahead of the mode and CLOSED_LOOP frames. Clipped to the wire's range by the
+//     choke. Refused (outcome.sent false, counted) on a stale encoder.
+void lane_release_at_rest(uint8_t mask);
+bool lane_stop(uint8_t i, float seg_lo, float seg_hi, bool stopping_distance);
+LegTxOutcome lane_seed(uint8_t i);
 uint8_t lane_owned_mask();
 uint8_t lane_at_goal_mask();
 uint8_t lane_refused_mask();            // Legs whose latest start was refused (cleared by a new goal)

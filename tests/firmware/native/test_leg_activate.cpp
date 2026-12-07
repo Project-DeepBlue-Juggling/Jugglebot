@@ -54,11 +54,26 @@ static bool g_sib_deactivate = false;
 bool homing_active()     { return g_sib_homing; }
 bool deactivate_active() { return g_sib_deactivate; }
 uint8_t homing_axis_in_flight() { return 0xFF; }   // leg_stow_gate.o needs it; no HOME here
+// FW 57 U3: leg_interp.cpp (the real Leg lane and choke, #included below) reads the
+// time base; the ladder never depends on the wall anchor, so these are inert.
+bool     time_synced()        { return true; }
+uint64_t time_anchor_age_us() { return 0; }
+bool     time_base_last_jump(uint64_t*, int64_t*) { return false; }
 }
 
 #include "leg_activate.cpp"   // the unit under test
+#include "leg_interp.cpp"     // FW 57 U3: the Leg lane the ladder moves the Legs with
 
 using namespace CanBridge;
+
+// FW 57 U3: the Leg lane's mailbox (leg_interp.cpp's statics, #included above). A
+// ladder tick with no ISR tick after it leaves what it commanded the Legs there: a
+// goal (the seed hold, the rise, the RETURN to Stow) or a stop (the freeze).
+static bool goal_posted(uint8_t i, float g) {
+  return (s_lane_req_mask & (1u << i)) != 0 && s_lane_req_goal[i] == g;
+}
+static bool stop_posted(uint8_t i) { return (s_lane_stop_mask & (1u << i)) != 0; }
+static int n_stops_posted() { int n = 0; for (uint8_t i = 0; i < NUM_LEGS; ++i) n += stop_posted(i); return n; }
 
 static constexpr uint64_t T0 = 100000000ull;   // 100 s: every staged age fits below it
 static constexpr int64_t  FRESH_HB  = 50000;   // 50 ms
@@ -96,6 +111,7 @@ static void full_reset(uint8_t present_mask) {
   g_sib_deactivate = false;
   present_only(present_mask);
   activate_init();
+  interp_reset();            // FW 57 U3: the lane and the choke start empty
   cs_record_limits(false);   // I-FW-23 frames: asserted by the "I-FW-23:" cases only
 }
 
@@ -183,32 +199,31 @@ TEST_CASE("activate_request accepts a valid request and is idempotent") {
 
 // ── SETUP ladder: per-leg preamble byte-parity, one leg per tick ──────────────
 
-TEST_CASE("activate SETUP emits the 5-frame per-leg preamble byte-identical to the encoders") {
+// FW 57 U3: a Leg's SETUP is the seed (through the choke, clipped to the wire's
+// floor), POSITION/PASSTHROUGH and CLOSED_LOOP (the flight-limit frame is recorded
+// only by the I-FW-23 cases); no traj limits, no TRAP_TRAJ. The lane takes the Leg
+// at its seed (goal posted = the seed).
+TEST_CASE("activate SETUP emits the 3-frame per-leg preamble (seed, PASSTHROUGH, CLOSED_LOOP) and holds the seed on the lane") {
   full_reset(0x01);            // leg 0 present
-  axes[0].pos_rev = -0.10f;    // seeded at the sub-zero hardstop (NON-clipped)
+  axes[0].pos_rev = -0.10f;    // on the sub-zero hardstop: seeded at the clip floor
   REQUIRE(activate_request(0) == JbUdp::RpcStatus::OK);
 
   cs_clear_sent();
   activate_step();             // consumes the start + configures leg 0 this tick
 
-  REQUIRE(cs_sent_count() == 5);
-  const auto f0 = ODrive::encode_set_input_pos(0, ODrive::leg_sign(0, -0.10f), 0, 0);
+  REQUIRE(cs_sent_count() == 3);
+  const auto f0 = ODrive::encode_leg_setpoint(0, 0.0f, 0.0f, 0.0f);
   CHECK(cs_sent_at(0).id == f0.id);
   CHECK(memcmp(cs_sent_at(0).buf, f0.buf, 8) == 0);
-  const auto f1 = ODrive::encode_set_traj_vel_limit(0, JBOp::GENTLE_MOVE_VEL_LIMIT_RPS);
+  const auto f1 = ODrive::encode_set_controller_mode(
+      0, ODriveControlMode::POSITION, ODriveInputMode::PASSTHROUGH);
   CHECK(cs_sent_at(1).id == f1.id);
   CHECK(memcmp(cs_sent_at(1).buf, f1.buf, 8) == 0);
-  const auto f2 = ODrive::encode_set_traj_acc_limits(
-      0, ODriveDefaults::TRAP_ACC_LIMIT_RPS2, ODriveDefaults::TRAP_DEC_LIMIT_RPS2);
+  const auto f2 = ODrive::encode_set_state(0, ODriveState::CLOSED_LOOP);
   CHECK(cs_sent_at(2).id == f2.id);
   CHECK(memcmp(cs_sent_at(2).buf, f2.buf, 8) == 0);
-  const auto f3 = ODrive::encode_set_controller_mode(
-      0, ODriveControlMode::POSITION, ODriveInputMode::TRAP_TRAJ);
-  CHECK(cs_sent_at(3).id == f3.id);
-  CHECK(memcmp(cs_sent_at(3).buf, f3.buf, 8) == 0);
-  const auto f4 = ODrive::encode_set_state(0, ODriveState::CLOSED_LOOP);
-  CHECK(cs_sent_at(4).id == f4.id);
-  CHECK(memcmp(cs_sent_at(4).buf, f4.buf, 8) == 0);
+  CHECK(goal_posted(0, 0.0f));
+  CHECK(axes[0].input_mode == (uint8_t)ODriveInputMode::PASSTHROUGH);
 }
 
 TEST_CASE("activate SETUP aborts (leaves the leg errored, no CLOSED_LOOP) on a pre-existing ODrive error") {
@@ -243,10 +258,9 @@ TEST_CASE("activate COMMAND emits the active-pose leg_setpoint after SETUP + set
   cs_clear_sent();
   activate_step();                 // COMMAND fires the target
 
-  REQUIRE(cs_sent_count() == 1);
-  const auto tgt = ODrive::encode_leg_setpoint(0, JBOp::ACTIVATE_POSITION_REVS[0], 0.0f, 0.0f);
-  CHECK(cs_sent_at(0).id == tgt.id);
-  CHECK(memcmp(cs_sent_at(0).buf, tgt.buf, 8) == 0);
+  // FW 57 U3: the rise is a lane goal (the ISR ramps it), never a frame from here.
+  CHECK(cs_sent_count() == 0);
+  CHECK(goal_posted(0, JBOp::ACTIVATE_POSITION_REVS[0]));
 }
 
 // ── Safety crux: any abort leaves the targeted legs in IDLE ────────────────────
@@ -429,15 +443,13 @@ TEST_CASE("the legs' activate is unchanged when the hand rides along") {
   cs_clear_sent();
   run_to_monitor(2);                         // one SETUP tick per present axis
 
-  // 5 + 5 preamble frames, then BOTH targets in the one COMMAND tick.
-  REQUIRE(cs_sent_count() == 12);
-  const auto leg_tgt = ODrive::encode_leg_setpoint(0, JBOp::ACTIVATE_POSITION_REVS[0], 0.0f, 0.0f);
-  CHECK(cs_sent_at(10).id == leg_tgt.id);
-  CHECK(memcmp(cs_sent_at(10).buf, leg_tgt.buf, 8) == 0);
-  const auto hand_tgt = ODrive::encode_leg_setpoint(
-      HAND_AXIS, JBOp::HAND_ACTIVATE_POSITION_REV, 0.0f, 0.0f);
-  CHECK(cs_sent_at(11).id == hand_tgt.id);
-  CHECK(memcmp(cs_sent_at(11).buf, hand_tgt.buf, 8) == 0);
+  // FW 57 U3: 3 (Leg) + 5 (Hand, unchanged TRAP_TRAJ) preamble frames, then in the
+  // one COMMAND tick the Hand's target frame and the Leg's lane goal.
+  REQUIRE(cs_sent_count() == 9);
+  CHECK(goal_posted(0, JBOp::ACTIVATE_POSITION_REVS[0]));
+  const auto hand_tgt = ODrive::encode_hand_park(JBOp::HAND_ACTIVATE_POSITION_REV);
+  CHECK(cs_sent_at(8).id == hand_tgt.id);
+  CHECK(memcmp(cs_sent_at(8).buf, hand_tgt.buf, 8) == 0);
 }
 
 TEST_CASE("an abort with the hand targeted leaves the HAND in IDLE too") {
@@ -1316,15 +1328,12 @@ TEST_CASE("ACTIVATE_TO: COMMAND sends the caller's six Leg targets and the uncha
   REQUIRE(activate_to_request(t) == JbUdp::RpcStatus::OK);
   cs_clear_sent();
   run_to_monitor(7);
-  // 7 x 5 preamble frames, then the seven targets in the one COMMAND tick.
-  REQUIRE(cs_sent_count() == 7 * 5 + 7);
-  for (uint8_t i = 0; i < 6; ++i) {
-    const auto f = ODrive::encode_leg_setpoint(i, t[i], 0.0f, 0.0f);
-    CHECK(cs_sent_at(35 + i).id == f.id);
-    CHECK(memcmp(cs_sent_at(35 + i).buf, f.buf, 8) == 0);
-  }
-  const auto hand = ODrive::encode_leg_setpoint(HAND_AXIS, JBOp::HAND_ACTIVATE_POSITION_REV, 0.0f, 0.0f);
-  CHECK(memcmp(cs_sent_at(41).buf, hand.buf, 8) == 0);
+  // FW 57 U3: 6 x 3 + 5 preamble frames, then the Hand's target frame; the six Leg
+  // targets are lane goals posted in the same COMMAND tick.
+  REQUIRE(cs_sent_count() == 6 * 3 + 5 + 1);
+  for (uint8_t i = 0; i < 6; ++i) CHECK(goal_posted(i, t[i]));
+  const auto hand = ODrive::encode_hand_park(JBOp::HAND_ACTIVATE_POSITION_REV);
+  CHECK(memcmp(cs_sent_at(23).buf, hand.buf, 8) == 0);
 
   // MONITOR: Legs parked on the CONSTANTS are NOT done (the leveled targets are
   // up to 0.027 rev away, past TARGET_REACHED_POS_TOL_REV) ...
@@ -1352,11 +1361,8 @@ TEST_CASE("ACTIVATE after an ACTIVATE_TO is bit-identical to ACTIVATE: the const
   REQUIRE(activate_request(JbUdp::RpcArgs::AXIS_ALL) == JbUdp::RpcStatus::OK);
   cs_clear_sent();
   run_to_monitor(6);
-  REQUIRE(cs_sent_count() == 6 * 5 + 6);
-  for (uint8_t i = 0; i < 6; ++i) {
-    const auto f = ODrive::encode_leg_setpoint(i, JBOp::ACTIVATE_POSITION_REVS[i], 0.0f, 0.0f);
-    CHECK(memcmp(cs_sent_at(30 + i).buf, f.buf, 8) == 0);
-  }
+  REQUIRE(cs_sent_count() == 6 * 3);              // FW 57 U3: the targets are lane goals
+  for (uint8_t i = 0; i < 6; ++i) CHECK(goal_posted(i, JBOp::ACTIVATE_POSITION_REVS[i]));
 }
 
 // ── FW 53 U3 (I-FW-19): the ACTIVATE abort table, with the owner's return to Stow ──
@@ -1493,9 +1499,8 @@ TEST_CASE("Soft E-stop mid-rise (Hand fault): Hand IDLE, Legs returned to Stow, 
   abort_mid_rise(0x3F);
   CHECK(sent_exact(ODrive::encode_set_state(HAND_AXIS, ODriveState::IDLE)));
   CHECK(n_cmd(ODriveCmd::set_requested_state) == 1);            // the Hand only
-  for (uint8_t i = 0; i < NUM_LEGS; ++i)
-    CHECK(sent_exact(ODrive::encode_leg_setpoint(i, STOW_OFF_POSE_REV, 0.0f, 0.0f)));
-  CHECK(cs_sent_count() == 7);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) CHECK(goal_posted(i, STOW_OFF_POSE_REV));   // FW 57 U3: a lane goal
+  CHECK(cs_sent_count() == 1);
   CHECK(activate_result(HAND_AXIS) == ACTIVATE_FAILED);
   CHECK(activate_result(0) == ACTIVATE_RUNNING);                // the ladder owns the return
   CHECK(activate_request(JbUdp::RpcArgs::AXIS_ALL) != JbUdp::RpcStatus::OK);
@@ -1537,33 +1542,29 @@ TEST_CASE("HAND_STALL latch mid-rise: Hand IDLE, the rising Leg returns to Stow"
   cs_clear_sent();
   activate_step();
   CHECK(s_phase == APhase::RETURN);
-  CHECK(sent_exact(ODrive::encode_leg_setpoint(0, STOW_OFF_POSE_REV, 0.0f, 0.0f)));
+  CHECK(goal_posted(0, STOW_OFF_POSE_REV));
   CHECK(n_cmd(ODriveCmd::set_requested_state, 0) == 0);
 }
 
-// Mutation caught: the timeout mid-rise IDLEs (FW 52). Also: a Stow frame the TX
-// path refuses is re-sent on the next RETURN tick.
-TEST_CASE("timeout mid-rise returns to Stow; a refused Stow frame is re-sent") {
+// Mutation caught: the timeout mid-rise IDLEs (FW 52). FW 57 U3: the RETURN is one
+// lane goal per Leg (a mailbox write the ISR re-sends every tick), so there is no
+// refused Stow frame to re-send; the ladder sends no Leg frame of its own.
+TEST_CASE("timeout mid-rise returns to Stow by a lane goal, no frame from the ladder") {
   homed(0x03);
   to_monitor(JbUdp::RpcArgs::AXIS_ALL);
   cs_set_mono(s_t_start_us + A_TIMEOUT_US + 1);
   legs_confirmed(0x03, ST_CL, 1.6f, 0.0f);                     // blocked at 1.6 rev
-  cs_set_send_fail_index(0);                                   // leg 0's Stow frame refused
   cs_clear_sent();
   activate_step();
-  cs_set_send_fail_index(-1);
   REQUIRE(s_phase == APhase::RETURN);
   CHECK(n_cmd(ODriveCmd::set_requested_state) == 0);
-  CHECK(cs_sent_count() == 1);                                 // leg 1's Stow target
+  CHECK(cs_sent_count() == 0);
+  CHECK(goal_posted(0, STOW_OFF_POSE_REV));
+  CHECK(goal_posted(1, STOW_OFF_POSE_REV));
   cs_advance(10000);
   cs_clear_sent();
   activate_step();
-  CHECK(cs_sent_count() == 1);
-  CHECK(sent_exact(ODrive::encode_leg_setpoint(0, STOW_OFF_POSE_REV, 0.0f, 0.0f)));
-  cs_advance(10000);
-  cs_clear_sent();
-  activate_step();
-  CHECK(cs_sent_count() == 0);                                 // nothing left unsent
+  CHECK(cs_sent_count() == 0);
 }
 
 // Mutations caught: no return timeout (the ladder never ends); the return timeout
@@ -1586,11 +1587,11 @@ TEST_CASE("the return's own timeout: freeze within [seed, target], HELD, no IDLE
   activate_step();
   CHECK_FALSE(activate_active());
   CHECK(n_cmd(ODriveCmd::set_requested_state) == 0);
-  REQUIRE(cs_sent_count() == 2);
+  CHECK(cs_sent_count() == 0);                                 // FW 57 U3: the freeze is a lane stop
   for (uint8_t i = 0; i < 2; ++i) {
     const float t = leg_freeze_target(0.8f, -0.5f, HOMED, JBOp::ACTIVATE_POSITION_REVS[i]);
     CHECK(t == doctest::Approx(0.8f - 0.25f / 60.0f));
-    CHECK(sent_exact(ODrive::encode_set_input_pos(i, ODrive::leg_sign(i, t), 0, 0)));
+    CHECK(stop_posted(i));
     CHECK(activate_result(i) == ACTIVATE_FAILED);
   }
   CHECK(leg_held_mask() == 0x03);
@@ -1646,11 +1647,10 @@ TEST_CASE("a target Leg that disarms itself mid-rise freezes the others on [seed
   activate_step();
   CHECK_FALSE(activate_active());
   CHECK(n_cmd(ODriveCmd::set_requested_state) == 0);
-  CHECK(n_cmd(ODriveCmd::set_input_pos) == 5);
-  CHECK(n_cmd(ODriveCmd::set_input_pos, 2) == 0);
+  CHECK(n_stops_posted() == 5);                                // FW 57 U3: five lane stops
+  CHECK_FALSE(stop_posted(2));
   const float t0 = leg_freeze_target(1.0f, 2.5f, HOMED, JBOp::ACTIVATE_POSITION_REVS[0]);
   CHECK(t0 == doctest::Approx(1.0f + 6.25f / 60.0f));
-  CHECK(sent_exact(ODrive::encode_set_input_pos(0, ODrive::leg_sign(0, t0), 0, 0)));
   for (uint8_t i = 0; i < NUM_LEGS; ++i) CHECK(activate_result(i) == ACTIVATE_FAILED);
   CHECK(leg_held_mask() == 0x3B);
 }
@@ -1674,14 +1674,12 @@ TEST_CASE("audit: a Leg's error before its heartbeat mid-rise freezes the others
   activate_step();
   CHECK_FALSE(activate_active());
   CHECK(n_cmd(ODriveCmd::set_requested_state) == 0);           // no IDLE
-  CHECK(n_cmd(ODriveCmd::set_input_pos) == 5);                 // five freeze frames ...
-  CHECK(n_cmd(ODriveCmd::set_input_pos, 3) == 0);              // ... none to Leg 3
+  CHECK(n_stops_posted() == 5);                                // five lane stops (FW 57 U3) ...
+  CHECK_FALSE(stop_posted(3));                                 // ... none to Leg 3
   for (uint8_t i = 0; i < NUM_LEGS; ++i) {
     CHECK_FALSE(sent_exact(ODrive::encode_leg_setpoint(i, STOW_OFF_POSE_REV, 0.0f, 0.0f)));
     CHECK(activate_result(i) == ACTIVATE_FAILED);
   }
-  const float t0 = leg_freeze_target(1.0f, 2.5f, HOMED, JBOp::ACTIVATE_POSITION_REVS[0]);
-  CHECK(sent_exact(ODrive::encode_set_input_pos(0, ODrive::leg_sign(0, t0), 0, 0)));
   CHECK(leg_held_mask() == 0x37);
 }
 
@@ -1700,8 +1698,8 @@ TEST_CASE("audit: a Leg's error before its heartbeat during the return freezes t
   activate_step();
   CHECK_FALSE(activate_active());
   CHECK(n_cmd(ODriveCmd::set_requested_state) == 0);
-  CHECK(n_cmd(ODriveCmd::set_input_pos) == 5);
-  CHECK(n_cmd(ODriveCmd::set_input_pos, 3) == 0);
+  CHECK(n_stops_posted() == 5);                                // FW 57 U3: lane stops
+  CHECK_FALSE(stop_posted(3));
   for (uint8_t i = 0; i < NUM_LEGS; ++i) {
     CHECK_FALSE(sent_exact(ODrive::encode_leg_setpoint(i, STOW_OFF_POSE_REV, 0.0f, 0.0f)));
     CHECK(activate_result(i) == ACTIVATE_FAILED);
@@ -1794,14 +1792,13 @@ static uint64_t run_to_command(uint8_t axis) {
   REQUIRE(s_phase == APhase::COMMAND);
   return t_last_cl;
 }
+// FW 57 U3: a Leg's target is a lane goal (posted, not sent); the Hand's a frame.
 static size_t n_targets_sent() {
   size_t n = 0;
-  for (size_t k = 0; k < cs_sent_count(); ++k) {
-    const uint8_t a = ODrive::axis_of(cs_sent_at(k).id);
-    if (a >= NUM_AXES) continue;
-    const auto f = ODrive::encode_leg_setpoint(a, activate_target_rev(a), 0.0f, 0.0f);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) if (goal_posted(i, activate_target_rev(i))) ++n;
+  const auto f = ODrive::encode_hand_park(activate_target_rev(HAND_AXIS));
+  for (size_t k = 0; k < cs_sent_count(); ++k)
     if (cs_sent_at(k).id == f.id && memcmp(cs_sent_at(k).buf, f.buf, 8) == 0) ++n;
-  }
   return n;
 }
 
@@ -1831,7 +1828,7 @@ TEST_CASE("U8: after Homing, staggered confirmations; no target to any axis unti
   activate_step();
   CHECK(s_phase == APhase::MONITOR);
   CHECK(n_targets_sent() == 7);                    // six Legs and the Hand, one tick
-  CHECK(cs_sent_count() == 7);
+  CHECK(cs_sent_count() == 1);                     // FW 57 U3: the Hand's frame; the Legs' goals are posted
 }
 
 // Mutation caught: the error check removed.
@@ -2006,7 +2003,7 @@ TEST_CASE("U8: a slow engage (post-settle IDLE, no error) waits; CLOSED_LOOP com
     activate_step();
     CHECK(s_phase == APhase::MONITOR);
     CHECK(n_targets_sent() == 6);
-    CHECK(cs_sent_count() == 6);
+    CHECK(cs_sent_count() == 0);                   // FW 57 U3: lane goals, no frame
   }
   SUBCASE("never engages: IDLE with no error to the bound, the pre-rise abort IDLEs from Stow, no motion") {
     cs_set_mono(t_last_cl + CL_CONFIRM_WAIT_US + 10000);
@@ -2081,4 +2078,252 @@ TEST_CASE("I-FW-23: the RETURN descends under the Stow limit; arrival restores t
     CHECK(lim_curr_of(cs_sent_at((size_t)k)) == doctest::Approx(ODriveDefaults::LEG_CURR_LIMIT_A));
   }
   CHECK(stow_limit_mask() == 0);
+}
+
+// =============================================================================
+//  FW 57 U3: ACTIVATE on the Leg lane (design-fw57 3.1, 3.3, 4). These cases run
+//  the REAL 500 Hz ISR (interp_isr, #included leg_interp.cpp) every 2 ms and the
+//  ladder every 10 ms, with a plant that tracks each Leg's last Set_Input_Pos
+//  exactly (fresh CLOSED_LOOP heartbeat + encoder, the lane's speed), and record
+//  every frame on CAN3.
+// =============================================================================
+static constexpr float LANE_TICK_BOUND = LEG_LANE_SLEW_RPS * (INTERP_PERIOD_US * 1e-6f) + LEG_TX_SLEW_EPS_REV;
+static constexpr float LANE_DSTEP_BOUND = 2.0f * LANE_DEC_RPS2 * 4e-6f + 1e-6f;   // landing tick: two brake decrements
+struct LegTrace { bool have; float last, last_step, max_step, max_dstep, max_pos; int n; };
+static LegTrace g_tr[NUM_LEGS];
+static int g_leg_frames = 0, g_leg_trap_modes = 0, g_leg_idles = 0, g_hand_idles = 0;
+static uint64_t g_isr_k = 0;
+static void trace_reset() {
+  for (auto& t : g_tr) t = LegTrace{false, 0.0f, 0.0f, 0.0f, 0.0f, -1e9f, 0};
+  g_leg_frames = g_leg_trap_modes = g_leg_idles = g_hand_idles = 0;
+  g_isr_k = 0;
+}
+static void trace_consume() {
+  for (size_t k = 0; k < cs_sent_count(); ++k) {
+    const CsSentFrame& f = cs_sent_at(k);
+    const uint8_t a = ODrive::axis_of(f.id), c = ODrive::cmd_of(f.id);
+    if (a == HAND_AXIS && f.id == ODrive::encode_set_state(HAND_AXIS, ODriveState::IDLE).id &&
+        memcmp(f.buf, ODrive::encode_set_state(HAND_AXIS, ODriveState::IDLE).buf, 8) == 0) ++g_hand_idles;
+    if (a >= NUM_LEGS) continue;
+    ++g_leg_frames;
+    if (c == ODriveCmd::set_controller_mode) {
+      uint32_t im; memcpy(&im, &f.buf[4], 4);
+      if (im != (uint32_t)ODriveInputMode::PASSTHROUGH) ++g_leg_trap_modes;
+    }
+    if (c == ODriveCmd::set_requested_state) {
+      uint32_t st; memcpy(&st, f.buf, 4);
+      if (st == (uint32_t)ODriveState::IDLE) ++g_leg_idles;
+    }
+    if (c != ODriveCmd::set_input_pos) continue;
+    float raw; memcpy(&raw, f.buf, 4);
+    const float p = ODrive::leg_sign(a, raw);
+    LegTrace& t = g_tr[a];
+    if (t.have) {
+      const float st = p - t.last;
+      if (fabsf(st) > t.max_step) t.max_step = fabsf(st);
+      if (t.n >= 2 && fabsf(st - t.last_step) > t.max_dstep) t.max_dstep = fabsf(st - t.last_step);
+      t.last_step = st;
+    }
+    if (p > t.max_pos) t.max_pos = p;
+    t.have = true; t.last = p; ++t.n;
+  }
+  cs_clear_sent();
+}
+// ms of robot time: the ISR every 2 ms, the ladder every 10 ms. `follow`: Legs whose
+// encoder tracks their last frame exactly (CLOSED_LOOP heartbeat, fresh).
+static void run_ms(int ms, uint8_t follow) {
+  for (int k = 0; k < ms / 2; ++k) {
+    cs_advance(2000);
+    interp_isr();
+    trace_consume();
+    for (uint8_t i = 0; i < NUM_LEGS; ++i)
+      if ((follow & (1u << i)) && g_tr[i].have)
+        cs_stage_leg(i, (uint8_t)ST_CL, g_tr[i].last,
+                     (lane_owned_mask() & (1u << i)) ? lane_vel(i) : 0.0f, 0, 0);
+    if ((++g_isr_k % 5) == 0) { activate_step(); trace_consume(); }
+  }
+}
+static void lane_start(uint8_t present) {
+  homed(present);
+  trace_reset();
+  REQUIRE(activate_request(JbUdp::RpcArgs::AXIS_ALL) == JbUdp::RpcStatus::OK);
+}
+
+TEST_CASE("FW 57 U3: ACTIVATE ramps the Legs on the lane in PASSTHROUGH; OK at arrival, released") {
+  lane_start(0x3F);
+  run_ms(1600, 0x3F);
+  CHECK_FALSE(activate_active());
+  CHECK(g_leg_trap_modes == 0);                                // the Legs are never put in TRAP_TRAJ
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    CHECK(activate_result(i) == ACTIVATE_OK);
+    CHECK(g_tr[i].max_step <= LANE_TICK_BOUND);                // no frame step above 0.005 rev
+    CHECK(g_tr[i].max_dstep <= LANE_DSTEP_BOUND);              // accel and brake at 30 rev/s^2
+    CHECK(g_tr[i].last == doctest::Approx(JBOp::ACTIVATE_POSITION_REVS[i]).epsilon(1e-6));
+    CHECK(axes[i].input_mode == (uint8_t)ODriveInputMode::PASSTHROUGH);
+  }
+  CHECK(lane_owned_mask() == 0);                               // released: the stream can have them
+  CHECK(interp_leg_lane_slew_clamps() == 0u);
+  const int n = g_leg_frames;
+  run_ms(100, 0x3F);
+  CHECK(g_leg_frames == n);                                    // nothing more to a released Leg
+}
+
+// The 2026-12-07 replay (unit11): ACTIVATE_TO / AXIS_ALL with the Hand stuck at
+// 0.0613 rev for the whole 10 s clock. FW 56 timed out and sent six PASSTHROUGH Legs
+// a 0.0 target (12 rev/s descent). Now the Legs end OK at their arrival, nothing is
+// ever sent to them again, and the Hand alone is IDLEd and FAILED at the clock.
+TEST_CASE("FW 57 U3: 2026-12-07 replay, Hand stuck at 0.0613 rev: Legs OK at arrival, no Leg frame after, Hand IDLE") {
+  lane_start((uint8_t)(0x3F | HAND_BIT));
+  axes[HAND_AXIS].pos_rev = 0.0613f;
+  axes[HAND_AXIS].vel_rps = 0.0f;
+  run_ms(1600, 0x3F);
+  REQUIRE(activate_active());                                  // the Hand keeps the ladder open
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) CHECK(activate_result(i) == ACTIVATE_OK);
+  CHECK(activate_result(HAND_AXIS) == ACTIVATE_RUNNING);
+  CHECK(lane_owned_mask() == 0);
+  const int legs_before = g_leg_frames;
+  float held[NUM_LEGS];
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) held[i] = g_tr[i].last;
+  run_ms(9000, 0x3F);                                          // past the 10 s clock
+  CHECK_FALSE(activate_active());
+  CHECK(activate_result(HAND_AXIS) == ACTIVATE_FAILED);
+  CHECK(g_hand_idles == 1);
+  CHECK(activate_hand_park_timeouts() == 1u);
+  CHECK(g_leg_frames == legs_before);                          // no Leg frame of any kind: no Stow
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    CHECK(activate_result(i) == ACTIVATE_OK);
+    CHECK(g_tr[i].last == held[i]);
+  }
+  CHECK(leg_held_mask() == 0);
+}
+
+TEST_CASE("FW 57 U3: the Hand park band is 0.03 rev for the Hand only (0.02 passes, 0.05 fails)") {
+  SUBCASE("0.02 rev") {
+    lane_start((uint8_t)(0x3F | HAND_BIT));
+    axes[HAND_AXIS].pos_rev = JBOp::HAND_ACTIVATE_POSITION_REV + 0.02f;
+    run_ms(1600, 0x3F);
+    CHECK_FALSE(activate_active());
+    CHECK(activate_result(HAND_AXIS) == ACTIVATE_OK);
+    CHECK(axes[HAND_AXIS].input_mode == (uint8_t)ODriveInputMode::PASSTHROUGH);
+  }
+  SUBCASE("0.05 rev") {
+    lane_start((uint8_t)(0x3F | HAND_BIT));
+    axes[HAND_AXIS].pos_rev = JBOp::HAND_ACTIVATE_POSITION_REV + 0.05f;
+    run_ms(10600, 0x3F);
+    CHECK_FALSE(activate_active());
+    CHECK(activate_result(HAND_AXIS) == ACTIVATE_FAILED);
+    for (uint8_t i = 0; i < NUM_LEGS; ++i) CHECK(activate_result(i) == ACTIVATE_OK);
+  }
+  static_assert(JBOp::HAND_TARGET_REACHED_POS_TOL_REV == 0.03f, "owner 2026-12-07");
+  static_assert(JBOp::TARGET_REACHED_POS_TOL_REV == 0.01f, "the Legs keep 0.01 rev");
+}
+
+// An abort mid-rise (Soft E-stop) RETURNs the Legs to Stow on the lane: they brake
+// through zero at 30 rev/s^2 (apex never past the Active target), descend at 2.5
+// rev/s and land on Stow; no frame steps more than 0.005 rev. The host's commanded
+// mode since (the RPC refusal is U5) changes nothing: the lane never sends a far
+// target, so PASSTHROUGH and TRAP_TRAJ see the same 0.005 rev frames.
+TEST_CASE("FW 57 U3: abort mid-rise returns by a lane ramp, every frame within 0.005 rev, whatever the mode") {
+  uint8_t host_mode = (uint8_t)ODriveInputMode::PASSTHROUGH;
+  SUBCASE("host left PASSTHROUGH") { host_mode = (uint8_t)ODriveInputMode::PASSTHROUGH; }
+  SUBCASE("host left TRAP_TRAJ")   { host_mode = (uint8_t)ODriveInputMode::TRAP_TRAJ; }
+  lane_start(0x3F);
+  run_ms(500, 0x3F);                                           // mid-rise, cruising
+  REQUIRE(s_phase == APhase::MONITOR);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    REQUIRE(lane_vel(i) == doctest::Approx(LEG_LANE_SLEW_RPS));
+    axes[i].input_mode = host_mode;                            // the host's mode record, changed mid-ladder
+  }
+  cs_set_guard_estop(true);
+  run_ms(3000, 0x3F);
+  CHECK_FALSE(activate_active());
+  CHECK(g_leg_idles == 6);                                     // IDLEd at Stow through the gate
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    CHECK(activate_result(i) == ACTIVATE_FAILED);
+    CHECK(g_tr[i].max_step <= LANE_TICK_BOUND);
+    CHECK(g_tr[i].max_dstep <= LANE_DSTEP_BOUND);
+    CHECK(g_tr[i].max_pos <= JBOp::ACTIVATE_POSITION_REVS[i]);
+    CHECK(g_tr[i].last == STOW_OFF_POSE_REV);
+  }
+  CHECK(lane_owned_mask() == 0);
+  CHECK(leg_held_mask() == 0);
+  CHECK(interp_leg_lane_slew_clamps() == 0u);
+}
+
+// A Leg disarms itself mid-rise: the others are frozen by a lane stop (brake at 30
+// onto pos + v|v|/60, then hold and release there), the free Leg leaves the lane at
+// once and gets no frame. The ladder ends FAILED/HELD.
+TEST_CASE("FW 57 U3: a freeze mid-move brakes at 30 rev/s^2 onto the stopping point, holds, is released") {
+  lane_start(0x3F);
+  run_ms(500, 0x3F);
+  REQUIRE(s_phase == APhase::MONITOR);
+  float p0[NUM_LEGS];
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) p0[i] = g_tr[i].last;
+  const int n2 = g_tr[2].n;
+  confirmed(2, ST_IDLE, g_tr[2].last, 0.0f);                   // Leg 2 disarmed itself
+  cs_set_guard_estop(true);
+  // Up to the next ladder tick the lane keeps rising; the stop is taken then.
+  run_ms(400, 0x3B);
+  CHECK_FALSE(activate_active());
+  CHECK(leg_held_mask() == 0x3B);
+  CHECK(g_tr[2].n <= n2 + 5);                                  // at most the ticks before the abort
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    CHECK(activate_result(i) == ACTIVATE_FAILED);
+    if (i == 2) continue;
+    CHECK(g_tr[i].max_step <= LANE_TICK_BOUND);
+    CHECK(g_tr[i].max_dstep <= LANE_DSTEP_BOUND);
+    // At most 5 ticks more of cruise, then 0.104 rev of brake.
+    CHECK(g_tr[i].last - p0[i] <= 0.025f + 0.105f);
+    CHECK(g_tr[i].last - p0[i] >= 0.100f);
+  }
+  CHECK(lane_owned_mask() == 0);                               // landed and let go
+  const int n = g_leg_frames;
+  run_ms(100, 0x3B);
+  CHECK(g_leg_frames == n);
+}
+
+// Every ladder end lets go of the lane (or the stream never reaches those Legs).
+TEST_CASE("FW 57 U3: every exit path releases the lane") {
+  SUBCASE("pre-rise Soft E-stop in SETUP (HELD from a posed Platform)") {
+    full_reset(0x3F);
+    for (uint8_t i = 0; i < NUM_LEGS; ++i)
+      cs_stage_leg(i, (uint8_t)ST_CL, JBOp::ACTIVATE_POSITION_REVS[i], 0.0f, FRESH_HB, FRESH_ENC);
+    trace_reset();
+    REQUIRE(activate_to_request(JBOp::ACTIVATE_POSITION_REVS) == JbUdp::RpcStatus::OK);
+    run_ms(20, 0x00);
+    REQUIRE(lane_owned_mask() != 0);
+    cs_set_guard_estop(true);
+    run_ms(500, 0x00);
+    CHECK_FALSE(activate_active());
+    CHECK(lane_owned_mask() == 0);
+  }
+  SUBCASE("bus down mid-rise: released at once") {
+    lane_start(0x3F);
+    run_ms(500, 0x3F);
+    cs_set_can_bus_down(true);
+    run_ms(12, 0x3F);
+    CHECK_FALSE(activate_active());
+    CHECK(lane_owned_mask() == 0);
+  }
+  SUBCASE("the return's own timeout: frozen, then released at rest") {
+    lane_start(0x03);
+    run_ms(500, 0x03);
+    cs_set_guard_estop(true);
+    run_ms(400, 0x00);                                         // the Legs stop following: blocked
+    REQUIRE(s_phase == APhase::RETURN);
+    run_ms(10000, 0x00);
+    CHECK_FALSE(activate_active());
+    CHECK(leg_held_mask() == 0x03);
+    run_ms(200, 0x00);
+    CHECK(lane_owned_mask() == 0);
+  }
+  SUBCASE("a Leg's errored SETUP frame (refused seed): pre-rise abort, released") {
+    lane_start(0x3F);
+    cs_set_send_fail_index(0);                                 // Leg 0's seed frame
+    run_ms(200, 0x3F);
+    cs_set_send_fail_index(-1);
+    run_ms(500, 0x3F);
+    CHECK_FALSE(activate_active());
+    CHECK(lane_owned_mask() == 0);
+  }
 }

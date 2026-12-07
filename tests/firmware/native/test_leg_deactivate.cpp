@@ -40,6 +40,7 @@
 #include "can_buses.h"
 #include "leg_stow_gate.h"
 #include "coldstart_hal.h"
+#include "lane_stub.h"   // FW 57 U3: leg_freeze_tx posts a lane stop (recorded here)
 
 // ── Sibling cold-start predicates (the two DEACTIVATE excludes) ───────────────
 namespace CanBridge {
@@ -543,19 +544,18 @@ TEST_CASE("MONITOR timeout mid-descent: freeze frames within [0, seed], no IDLE"
   confirmed(0, ST_CL, 0.8f, 0.0f);                 // leg 0 blocked at 0.8 rev
   confirmed(1, ST_CL, 0.02f, -2.0f);               // leg 1 still moving, 2 cm above the bottom
   cs_clear_sent();
+  lane_stub_reset();
   deactivate_step();
   CHECK_FALSE(deactivate_active());
   CHECK(count_set_state() == 0);
-  REQUIRE(cs_sent_count() == 2);
+  // FW 57 U3: the freeze is a lane stop on [0, seed] (the lane brakes onto the
+  // stopping point; test_leg_interp "U3 lane_stop:"), no frame from the ladder.
+  CHECK(cs_sent_count() == 0);
+  CHECK(g_lane_stop_mask == 0x03);
   for (uint8_t i = 0; i < 2; ++i) {
-    float pos = 0.0f, vel = 0.0f; uint64_t ts = 0;
-    snapshot_pos_vel(axes[i], pos, vel, ts);
-    const float t = leg_freeze_target(pos, vel, POSED, STOW_OFF_POSE_REV);
-    CHECK(t >= 0.0f);
-    CHECK(t <= POSED);
-    const auto f = ODrive::encode_set_input_pos(i, ODrive::leg_sign(i, t), 0, 0);
-    CHECK(cs_sent_at(i).id == f.id);
-    CHECK(memcmp(cs_sent_at(i).buf, f.buf, 8) == 0);
+    CHECK(fminf(g_lane_stop_last[i].lo, g_lane_stop_last[i].hi) == STOW_OFF_POSE_REV);
+    CHECK(fmaxf(g_lane_stop_last[i].lo, g_lane_stop_last[i].hi) == doctest::Approx(POSED));
+    CHECK(g_lane_stop_last[i].sd);
     CHECK(deactivate_result(i) == DEACTIVATE_FAILED);
   }
   CHECK(leg_freeze_target(0.02f, -2.0f, POSED, 0.0f) == 0.0f);   // the clamp at Stow bites
@@ -615,14 +615,12 @@ TEST_CASE("a target Leg reported IDLE mid-descent freezes the others") {
 
   confirmed(2, ST_IDLE, 1.4f, 0.0f);               // leg 2 disarmed itself
   cs_clear_sent();
+  lane_stub_reset();
   deactivate_step();
   CHECK_FALSE(deactivate_active());
   CHECK(count_set_state() == 0);
-  CHECK(cs_sent_count() == 5);
-  for (size_t k = 0; k < cs_sent_count(); ++k) {
-    CHECK(ODrive::cmd_of(cs_sent_at(k).id) == ODriveCmd::set_input_pos);
-    CHECK(ODrive::axis_of(cs_sent_at(k).id) != 2);
-  }
+  CHECK(cs_sent_count() == 0);                     // FW 57 U3: five lane stops, no frame
+  CHECK(g_lane_stop_mask == 0x3B);
   CHECK(leg_freeze_target(1.4f, -2.5f, POSED, 0.0f) == doctest::Approx(1.4f - 6.25f / 60.0f));
   for (uint8_t i = 0; i < NUM_LEGS; ++i) CHECK(deactivate_result(i) == DEACTIVATE_FAILED);
   CHECK(leg_held_mask() == 0x3B);                  // everyone but leg 2
@@ -640,17 +638,14 @@ TEST_CASE("audit: a Leg's error before its heartbeat mid-descent freezes the oth
   axes[2].active_errors = 0x1000;
   cs_set_guard_estop(true);                        // the Soft E-stop the error raised
   cs_clear_sent();
+  lane_stub_reset();
   deactivate_step();
   CHECK_FALSE(deactivate_active());
   CHECK(count_set_state() == 0);
-  CHECK(cs_sent_count() == 5);
-  for (size_t k = 0; k < cs_sent_count(); ++k) {
-    CHECK(ODrive::cmd_of(cs_sent_at(k).id) == ODriveCmd::set_input_pos);
-    CHECK(ODrive::axis_of(cs_sent_at(k).id) != 2);
-    float f; std::memcpy(&f, cs_sent_at(k).buf, 4);
-    const uint8_t ax = ODrive::axis_of(cs_sent_at(k).id);
-    CHECK(f == doctest::Approx(ODrive::leg_sign(ax, leg_freeze_target(1.4f, -2.5f, POSED, 0.0f))));
-  }
+  CHECK(cs_sent_count() == 0);                     // FW 57 U3: five lane stops, no frame
+  CHECK(g_lane_stop_mask == 0x3B);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i)
+    if (i != 2) CHECK(g_lane_stop_last[i].sd);
   for (uint8_t i = 0; i < NUM_LEGS; ++i) CHECK(deactivate_result(i) == DEACTIVATE_FAILED);
   CHECK(leg_held_mask() == 0x3B);
 }
@@ -1155,14 +1150,13 @@ TEST_CASE("I-FW-23: a Leg dropping out mid-descent: the others are frozen, then 
   for (uint8_t i = 0; i < NUM_LEGS; ++i) confirmed(i, ST_CL, 1.1f, -2.5f);
   axes[0].active_errors = 0x4000000u;   // SPINOUT_DETECTED mid-descent
   cs_clear_sent();
+  lane_stub_reset();
   deactivate_step();
   CHECK_FALSE(deactivate_active());
+  CHECK(g_lane_stop_mask == 0x3E);   // FW 57 U3: the five frozen by lane stops (posted this tick)
   for (uint8_t i = 1; i < NUM_LEGS; ++i) {
-    const int frz = first_id(ODrive::encode_set_input_pos(i, 0.0f, 0, 0).id);
     const int lim = last_limits(i);
-    REQUIRE(frz >= 0);
     REQUIRE(lim >= 0);
-    CHECK(frz < lim);   // re-targeted before its authority rises
     CHECK(limits_curr(cs_sent_at((size_t)lim)) == doctest::Approx(ODriveDefaults::LEG_CURR_LIMIT_A));
   }
   CHECK(stow_limit_mask() == 0);
@@ -1181,15 +1175,17 @@ TEST_CASE("I-FW-23: a MONITOR timeout above Stow freezes and restores the flight
   cs_advance(D_TIMEOUT_US);
   for (uint8_t i = 0; i < NUM_LEGS; ++i) confirmed(i, ST_CL, i == 0 ? 0.049f : STOW_OFF_POSE_REV);
   cs_clear_sent();
+  lane_stub_reset();
   deactivate_step();
   CHECK_FALSE(deactivate_active());
   CHECK(deactivate_result(0) == DEACTIVATE_FAILED);
   CHECK(count_set_state() == 0);      // above Stow: held, never IDLE'd
-  const int frz = first_id(ODrive::encode_set_input_pos(0, 0.0f, 0, 0).id);
+  // FW 57 U3: the freeze is a lane stop posted in this tick (its frames leave from
+  // the next 500 Hz tick, so they follow the restore frame: the lane is braking
+  // under the flight limit, design-fw57 section 4 "Freeze").
+  CHECK((g_lane_stop_mask & 0x01) != 0);
   const int lim = last_limits(0);
-  REQUIRE(frz >= 0);
   REQUIRE(lim >= 0);
-  CHECK(frz < lim);
   CHECK(stow_limit_mask() == 0);
 }
 

@@ -189,6 +189,19 @@ inline CanFrame encode_leg_setpoint(uint8_t axis, float setpoint_rev,
 inline CanFrame encode_hand_setpoint(float setpoint_rev, float vel_ff_rps, float torque_ff_Nm) {
   return encode_leg_setpoint(HAND_AXIS, setpoint_rev, vel_ff_rps, torque_ff_Nm);
 }
+// FW 57 U3: the Hand's one-shot TRAP_TRAJ park / HAND_MOVE_TO target (ACTIVATE's
+// COMMAND). The same bytes as encode_hand_setpoint, a different name so the streamed
+// setpoint keeps exactly one producer (tests/firmware/test_hand_single_master.py).
+inline CanFrame encode_hand_park(float target_rev) {
+  return encode_leg_setpoint(HAND_AXIS, target_rev, 0.0f, 0.0f);
+}
+// FW 57 U3: the Hand's ladder SETUP seed, Set_Input_Pos at the measured position,
+// NOT clipped (so a Hand resting on its stop below the clip floor is held there
+// when CLOSED_LOOP engages, as FW 26 does). A Hand-only name so the I-FW-24 lint
+// (tests/firmware/test_leg_position_choke_lint.py) can stay lexical.
+inline CanFrame encode_hand_seed(float pos_rev) {
+  return encode_set_input_pos(HAND_AXIS, pos_rev, 0, 0);
+}
 
 // ── Decoders (data = 8-byte CAN payload) ──────────────────────────────────────
 struct Heartbeat { uint8_t state; uint8_t procedure_result; bool trajectory_done; };

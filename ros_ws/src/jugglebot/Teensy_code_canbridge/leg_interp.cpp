@@ -444,6 +444,13 @@ static float    s_lane_req_goal[NUM_LEGS] = {0, 0, 0, 0, 0, 0};   // mailbox (PR
 static float    s_lane_req_acc[NUM_LEGS]  = {0, 0, 0, 0, 0, 0};
 static volatile uint8_t s_lane_req_mask = 0;
 static volatile uint8_t s_lane_rel_mask = 0;
+// FW 57 U3: the stop (the ladders' freeze) and the release at rest.
+static float    s_lane_stop_lo[NUM_LEGS] = {0, 0, 0, 0, 0, 0};    // mailbox: the stop's segment
+static float    s_lane_stop_hi[NUM_LEGS] = {0, 0, 0, 0, 0, 0};
+static volatile uint8_t s_lane_stop_mask = 0;                  // mailbox: a stop request per Leg
+static volatile uint8_t s_lane_stop_sd   = 0;                  // bit i: the stop brakes over its stopping distance
+static volatile uint8_t s_lane_rest_req  = 0;                  // mailbox: release once at rest on the goal
+static volatile uint8_t s_lane_rel_rest  = 0;                  // ISR: owned Legs let go on the tick they land
 
 // One profile step, pure (no state, no I/O) so the native test can pin it.
 struct LaneStep { float pos, vel; bool at_goal; };
@@ -489,9 +496,59 @@ static bool lane_take_goal(uint8_t i, float goal, float acc, uint64_t now) {
     s_lane_owned = (uint8_t)(s_lane_owned | bit);
   }
   s_lane_refused = (uint8_t)(s_lane_refused & ~bit);
+  s_lane_rel_rest = (uint8_t)(s_lane_rel_rest & ~bit);   // a new goal cancels a pending release at rest
   s_lane_goal[i] = ODrive::clip_position(i, goal);   // the wire's own range: never chase a clipped goal
   s_lane_acc[i]  = acc;
   s_lane_at_goal = (uint8_t)(s_lane_at_goal & ~bit);
+  return true;
+}
+
+// FW 57 U3: stop Leg i inside [lo, hi] and let it go once it rests there. ISR
+// context. The freeze of FW 53 (leg_freeze_tx) as a lane move: no far target, no
+// step, whatever input mode the drive is in.
+//   * Owned Leg: the lane keeps its own position and speed; with the stopping
+//     distance the goal is pos + v|v|/(2 LANE_DEC_RPS2) (the lane brakes onto it at
+//     30 rev/s^2, the FW 53 formula on the lane's own state, so it is reached with no
+//     overshoot), without it the goal is the measured position (fresh encoder; else
+//     the lane's own position).
+//   * Leg not owned (a drive moving under another commander): taken like a goal,
+//     starting from the choke's record or the encoder, but WITH the measured speed
+//     (capped at the lane's 2.5 rev/s) when the stopping distance applies, so a Leg
+//     descending at 2.5 rev/s is braked, not stopped dead.
+//   The goal is clamped to the segment, then to the wire's range. Refused (counted,
+//   refused bit) on a non-present Leg or, when not owned, a stale encoder.
+static bool lane_take_stop(uint8_t i, float lo, float hi, bool sd, uint64_t now) {
+  const uint8_t bit = (uint8_t)(1u << i);
+  const uint64_t ts = atomic_read_u64(&axes[i].pos_timestamp_us);
+  const float enc = axes[i].pos_rev;
+  const bool enc_ok = ((ts == 0u) || !rx_older_than(now, ts, MOTOR_FB_STALENESS_US)) && std::isfinite(enc);
+  const bool owned = (s_lane_owned & bit) != 0;
+  if (!leg_present(i) || (!owned && !enc_ok)) {
+    s_lane_refused = (uint8_t)(s_lane_refused | bit);
+    ++s_lane_start_refused[i];
+    return false;
+  }
+  float pos = s_lane_pos[i], vel = s_lane_vel[i];
+  if (!owned) {
+    const bool rec = s_ltx_valid[i] && now >= s_ltx_us[i] && (now - s_ltx_us[i]) <= LEG_TX_GAP_US;
+    pos = rec ? s_ltx_pos[i] : ODrive::clip_position(i, enc);
+    float mv = sd ? axes[i].vel_rps : 0.0f;
+    if (!std::isfinite(mv)) mv = 0.0f;
+    if (mv >  LEG_LANE_SLEW_RPS) mv =  LEG_LANE_SLEW_RPS;
+    if (mv < -LEG_LANE_SLEW_RPS) mv = -LEG_LANE_SLEW_RPS;
+    vel = mv;
+  }
+  float g = sd ? pos + vel * std::fabs(vel) / (2.0f * LANE_DEC_RPS2) : (enc_ok ? enc : pos);
+  const float a = lo < hi ? lo : hi, b = lo < hi ? hi : lo;
+  g = g < a ? a : (g > b ? b : g);
+  s_lane_pos[i]  = pos;
+  s_lane_vel[i]  = vel;
+  s_lane_goal[i] = ODrive::clip_position(i, g);
+  s_lane_acc[i]  = LANE_DEC_RPS2;
+  s_lane_owned   = (uint8_t)(s_lane_owned | bit);
+  s_lane_refused = (uint8_t)(s_lane_refused & ~bit);
+  s_lane_at_goal = (uint8_t)(s_lane_at_goal & ~bit);
+  s_lane_rel_rest = (uint8_t)(s_lane_rel_rest | bit);
   return true;
 }
 
@@ -505,12 +562,20 @@ static void lane_tick(uint64_t now, bool tx_ok) {
   if (dt_us > LEG_TX_GAP_US) dt_us = LEG_TX_GAP_US;
   s_lane_last_us = now;
   const uint8_t rel = s_lane_rel_mask, req = s_lane_req_mask;
-  if (rel | req) {
-    s_lane_rel_mask = 0; s_lane_req_mask = 0;
-    s_lane_owned   = (uint8_t)(s_lane_owned & ~rel);
-    s_lane_at_goal = (uint8_t)(s_lane_at_goal & ~rel);
+  const uint8_t stp = s_lane_stop_mask, rst = s_lane_rest_req;
+  if (rel | req | stp | rst) {
+    // Order: releases, goals, stops, then the releases at rest (the task side keeps
+    // at most one of release / goal / stop pending per Leg, the later call winning).
+    s_lane_rel_mask = 0; s_lane_req_mask = 0; s_lane_stop_mask = 0; s_lane_rest_req = 0;
+    s_lane_owned    = (uint8_t)(s_lane_owned & ~rel);
+    s_lane_at_goal  = (uint8_t)(s_lane_at_goal & ~rel);
+    s_lane_rel_rest = (uint8_t)(s_lane_rel_rest & ~rel);
     for (uint8_t i = 0; i < NUM_LEGS; ++i)
       if (req & (1u << i)) (void)lane_take_goal(i, s_lane_req_goal[i], s_lane_req_acc[i], now);
+    for (uint8_t i = 0; i < NUM_LEGS; ++i)
+      if (stp & (1u << i))
+        (void)lane_take_stop(i, s_lane_stop_lo[i], s_lane_stop_hi[i], (s_lane_stop_sd & (1u << i)) != 0, now);
+    s_lane_rel_rest = (uint8_t)(s_lane_rel_rest | (rst & s_lane_owned));
   }
   const uint8_t owned = s_lane_owned;
   if (owned == 0u) return;
@@ -538,6 +603,14 @@ static void lane_tick(uint64_t now, bool tx_ok) {
     axes[i].target_torque_Nm = 0.0f;
   }
   s_lane_at_goal = at;
+  // FW 57 U3: a Leg released at rest lets go on the tick its landing frame went out;
+  // the drive holds that frame (the goal), as it holds the last stream frame.
+  const uint8_t land = (uint8_t)(at & s_lane_rel_rest);
+  if (land) {
+    s_lane_owned    = (uint8_t)(s_lane_owned & ~land);
+    s_lane_at_goal  = (uint8_t)(s_lane_at_goal & ~land);
+    s_lane_rel_rest = (uint8_t)(s_lane_rel_rest & ~land);
+  }
 }
 
 void lane_goal(uint8_t mask, const float goal[NUM_LEGS], float acc_rps2) {
@@ -545,16 +618,55 @@ void lane_goal(uint8_t mask, const float goal[NUM_LEGS], float acc_rps2) {
   for (uint8_t i = 0; i < NUM_LEGS; ++i)
     if (mask & (1u << i)) { s_lane_req_goal[i] = goal[i]; s_lane_req_acc[i] = acc_rps2; }
   mask &= (uint8_t)((1u << NUM_LEGS) - 1u);
-  s_lane_rel_mask = (uint8_t)(s_lane_rel_mask & ~mask);   // the later call wins
-  s_lane_req_mask = (uint8_t)(s_lane_req_mask | mask);
+  s_lane_rel_mask  = (uint8_t)(s_lane_rel_mask & ~mask);   // the later call wins
+  s_lane_stop_mask = (uint8_t)(s_lane_stop_mask & ~mask);
+  s_lane_rest_req  = (uint8_t)(s_lane_rest_req & ~mask);
+  s_lane_req_mask  = (uint8_t)(s_lane_req_mask | mask);
   __set_PRIMASK(pm);
 }
 void lane_release(uint8_t mask) {
   const uint32_t pm = __get_PRIMASK(); __disable_irq();
   mask &= (uint8_t)((1u << NUM_LEGS) - 1u);
-  s_lane_req_mask = (uint8_t)(s_lane_req_mask & ~mask);
-  s_lane_rel_mask = (uint8_t)(s_lane_rel_mask | mask);
+  s_lane_req_mask  = (uint8_t)(s_lane_req_mask & ~mask);
+  s_lane_stop_mask = (uint8_t)(s_lane_stop_mask & ~mask);
+  s_lane_rest_req  = (uint8_t)(s_lane_rest_req & ~mask);
+  s_lane_rel_mask  = (uint8_t)(s_lane_rel_mask | mask);
   __set_PRIMASK(pm);
+}
+void lane_release_at_rest(uint8_t mask) {
+  const uint32_t pm = __get_PRIMASK(); __disable_irq();
+  mask &= (uint8_t)((1u << NUM_LEGS) - 1u);
+  s_lane_rel_mask = (uint8_t)(s_lane_rel_mask & ~mask);   // a pending goal or stop is kept and finished
+  s_lane_rest_req = (uint8_t)(s_lane_rest_req | mask);
+  __set_PRIMASK(pm);
+}
+bool lane_stop(uint8_t i, float seg_lo, float seg_hi, bool stopping_distance) {
+  if (i >= NUM_LEGS || !std::isfinite(seg_lo) || !std::isfinite(seg_hi)) return false;
+  const uint8_t bit = (uint8_t)(1u << i);
+  const uint32_t pm = __get_PRIMASK(); __disable_irq();
+  s_lane_stop_lo[i] = seg_lo;
+  s_lane_stop_hi[i] = seg_hi;
+  s_lane_stop_sd   = stopping_distance ? (uint8_t)(s_lane_stop_sd | bit) : (uint8_t)(s_lane_stop_sd & ~bit);
+  s_lane_req_mask  = (uint8_t)(s_lane_req_mask & ~bit);    // the later call wins
+  s_lane_rel_mask  = (uint8_t)(s_lane_rel_mask & ~bit);
+  s_lane_stop_mask = (uint8_t)(s_lane_stop_mask | bit);
+  __set_PRIMASK(pm);
+  return true;
+}
+LegTxOutcome lane_seed(uint8_t i) {
+  LegTxOutcome o{TxResult::FAILED, false, false, 0.0f, 0.0f};
+  if (i >= NUM_LEGS) return o;
+  const uint32_t pm = __get_PRIMASK(); __disable_irq();
+  // The record is forgotten first: the drive is about to (re)enter CLOSED_LOOP, so
+  // the frame that matters is the encoder, never the last one sent before the ladder.
+  leg_position_tx_invalidate(i);
+  // The reference is the encoder as the wire can carry it: a Leg resting below the
+  // clip floor (on its stop after Homing, -0.10 rev) is seeded at the floor without
+  // the choke reading the clip as a slew violation (the frame is the same either way).
+  const float enc = ODrive::clip_position(i, axes[i].pos_rev);
+  o = leg_position_tx(i, enc, 0.0f, 0.0f, LegTxWho::LANE, enc, micros64());
+  __set_PRIMASK(pm);
+  return o;
 }
 uint8_t  lane_owned_mask()   { return s_lane_owned; }
 uint8_t  lane_at_goal_mask() { return s_lane_at_goal; }
@@ -2810,6 +2922,7 @@ void interp_reset() {
   s_stow_complete = false;
   s_lane_last_us = 0; s_lane_owned = 0; s_lane_at_goal = 0; s_lane_refused = 0;
   s_lane_req_mask = 0; s_lane_rel_mask = 0;
+  s_lane_stop_mask = 0; s_lane_stop_sd = 0; s_lane_rest_req = 0; s_lane_rel_rest = 0;
   s_recover_slewing = false;
   s_output_enabled_prev = false;
   s_recover_speed = 0.0f;
@@ -2945,8 +3058,11 @@ void interp_begin_stow() {
 void interp_end_stow() {
   const uint32_t pm = __get_PRIMASK(); __disable_irq();
   s_stow_active = false;
-  s_lane_req_mask = 0;
-  s_lane_rel_mask = (uint8_t)((1u << NUM_LEGS) - 1u);
+  // Every Leg is let go, except one a freeze (lane_stop, the CONFIRM timeout) has
+  // claimed since its last ISR tick: that stop is the newer instruction and is kept,
+  // whichever of the fault machine's two end-of-Stow calls comes after it.
+  s_lane_req_mask = 0; s_lane_rest_req = 0;
+  s_lane_rel_mask = (uint8_t)(((1u << NUM_LEGS) - 1u) & ~s_lane_stop_mask);
   __set_PRIMASK(pm);
 }
 bool interp_stow_active() { return s_stow_active; }

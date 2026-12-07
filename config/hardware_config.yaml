@@ -872,6 +872,12 @@ jugglebot_operational:
                                          # reactive-platform behaviour.
   target_reached_pos_tol_rev: 0.01       # Position tolerance for target-reached check {rev}
   target_reached_vel_tol_rps: 0.1        # Velocity tolerance for target-reached check {rev/s}
+  hand_target_reached_pos_tol_rev: 0.03  # Hand-only park/arrival position tolerance {rev} (FW 57, owner
+                                         # 2026-12-07): the rough Hand hunts +-0.015 rev at its park, so the
+                                         # Legs' 0.01 held a Hand-including ACTIVATE open for its whole 10 s
+                                         # clock (2026-12-07: Hand at 0.0613 rev). 0.03 rev = 0.98 mm of
+                                         # carriage at 32.567 mm/rev. Used by the can-bridge ACTIVATE /
+                                         # HAND_MOVE_TO arrival; the Legs keep target_reached_pos_tol_rev.
   gentle_move_vel_limit_rps: 2.5         # Velocity limit during gentle moves {rev/s}
   ladder_dec_limit_rps2: 30.0            # Leg lane braking rate {rev/s^2} (FW 57, owner 2026-12-07 Q2): every
                                          # bridge-generated Leg ramp (the deferred Stow now, ACTIVATE/DEACTIVATE/

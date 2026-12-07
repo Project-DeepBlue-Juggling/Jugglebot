@@ -163,6 +163,7 @@ namespace JBOp {
   constexpr bool RELOAD_PLATFORM_OPEN_LOOP = true;
   constexpr float TARGET_REACHED_POS_TOL_REV = 0.01f;
   constexpr float TARGET_REACHED_VEL_TOL_RPS = 0.1f;
+  constexpr float HAND_TARGET_REACHED_POS_TOL_REV = 0.03f;
   constexpr float GENTLE_MOVE_VEL_LIMIT_RPS = 2.5f;
   constexpr float LADDER_DEC_LIMIT_RPS2 = 30.0f;
   constexpr float STOW_LEG_CURR_LIMIT_A = 8.0f;

@@ -29,6 +29,7 @@
 #include "leg_homing.h"
 #include "leg_stow_gate.h"
 #include "coldstart_hal.h"
+#include "lane_stub.h"   // FW 57 U3: leg_freeze_tx posts a lane stop (recorded here)
 
 namespace CanBridge {
 static uint8_t g_homing_axis = 0xFF;
@@ -296,31 +297,40 @@ TEST_CASE("12: the Hand passes ungated; Leg refusals bump the census and set HEL
 }
 
 // ── 13 ── mutations: freezing at the raw position; no clamp; sending on a stale encoder
-TEST_CASE("13: the freeze target is the stopping point clamped to the segment; a stale encoder sends nothing") {
+TEST_CASE("13: the freeze target is the stopping point clamped to the segment; the freeze is a lane stop (FW 57 U3)") {
   const float d = 2.5f * 2.5f / (2.0f * ODriveDefaults::TRAP_DEC_LIMIT_RPS2);   // 0.104 rev
   CHECK(leg_freeze_target(1.0f, -2.5f, 2.0f, 0.0f) == doctest::Approx(1.0f - d));
   CHECK(leg_freeze_target(1.0f,  2.5f, 0.0f, 2.0f) == doctest::Approx(1.0f + d));
   CHECK(leg_freeze_target(0.05f, -2.5f, 0.0f, 2.0f) == 0.0f);   // clamped to the segment's low end
   CHECK(leg_freeze_target(1.95f,  2.5f, 2.0f, 0.0f) == 2.0f);   // high end, endpoints given reversed
 
+  // FW 57 U3 (I-FW-24): the freeze is a Leg lane stop, never a one-shot target.
+  // leg_freeze_tx posts lane_stop(leg, seg, stopping_distance) and sends NOTHING
+  // itself; the lane (leg_interp.cpp, test_leg_interp "U3 lane_stop:") brakes onto
+  // the stopping point above and holds. A stale encoder is the lane's refusal.
   reset_all();
+  lane_stub_reset();
   cs_stage_leg(3, CL, 1.0f, -2.5f, FRESH_HB, FRESH_ENC);
   REQUIRE(leg_freeze_tx(3, 2.0f, 0.0f));
-  REQUIRE(cs_sent_count() == 1);
-  CHECK(sent_axis(0) == 3);
-  CHECK(sent_cmd(0) == ODriveCmd::set_input_pos);
-  CHECK(sent_f32(0) == doctest::Approx(-(1.0f - d)));     // Leg sign: the wire is ODrive convention
-  CHECK(leg_held_mask() == (uint8_t)(1u << 3));
-
-  // Stale encoder: no frame, the Leg is still marked HELD.
-  reset_all();
-  cs_stage_leg(4, CL, 1.0f, -2.5f, FRESH_HB, 151000);
-  CHECK_FALSE(leg_freeze_tx(4, 2.0f, 0.0f));
   CHECK(cs_sent_count() == 0);
+  CHECK(g_lane_stop_calls == 1);
+  CHECK(g_lane_stop_mask == (uint8_t)(1u << 3));
+  CHECK(g_lane_stop_last[3].lo == 2.0f);
+  CHECK(g_lane_stop_last[3].hi == 0.0f);
+  CHECK(g_lane_stop_last[3].sd);
+  CHECK(leg_held_mask() == (uint8_t)(1u << 3));
+  REQUIRE(leg_freeze_tx(4, 0.0f, 1.0f, /*stopping_distance=*/false));
+  CHECK_FALSE(g_lane_stop_last[4].sd);
+  // A non-finite segment: no stop, still HELD (the caller decided to hold it).
+  reset_all();
+  lane_stub_reset();
+  CHECK_FALSE(leg_freeze_tx(4, NAN, 0.0f));
+  CHECK(g_lane_stop_calls == 0);
   CHECK(leg_held_mask() == (uint8_t)(1u << 4));
   // Hand / out of range: nothing.
   CHECK_FALSE(leg_freeze_tx(HAND_AXIS, 0.0f, 1.0f));
   CHECK(cs_sent_count() == 0);
+  CHECK(g_lane_stop_calls == 0);
 }
 
 // ── 14 ── mutation: diverging the window from DEACTIVATE's arrival constants ───

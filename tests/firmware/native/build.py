@@ -80,6 +80,11 @@ _OBJECTS = {
     # #includes the REAL fault_machine.cpp, which defines the symbol itself,
     # and linking both would be a duplicate-definition error.
     "fault_hand_dev_stub": NATIVE_DIR / "fault_hand_dev_stub.cpp",
+    # FW 57 U3: leg_freeze_tx (leg_stow_gate.o) is a lane stop. A driver that links the
+    # Stow gate WITHOUT #including leg_interp.cpp links this recording stub; one that
+    # #includes leg_interp.cpp (test_fault_machine, stall_chain, test_leg_activate)
+    # has the real lane and must not link it (duplicate definition).
+    "lane_stub":         NATIVE_DIR / "lane_stub.cpp",
 }
 
 # Test binaries: (driver source, objects to link). Each driver #includes the .cpp
@@ -122,7 +127,7 @@ _BINARIES = {
     # (hal_shims/Arduino.h) swallows the console/park lines.
     "test_gpio_poll": (
         NATIVE_DIR / "test_gpio_poll.cpp",
-        ["axis_state", "ball_butler_state", "fake_hal", "leg_stow_gate"],
+        ["axis_state", "ball_butler_state", "fake_hal", "leg_stow_gate", "lane_stub"],
     ),
     # The Platform Teensy's Hand fan decision: a pure header, so nothing to link.
     # The driver includes it by relative path, not through INCLUDES, because that
@@ -179,25 +184,27 @@ _BINARIES = {
     # inline, and links coldstart_hal (NOT fake_hal — that would ODR-clash on the
     # module's own *_active and lacks the can_buses_stats/fault gate these use).
     # FW 53 U3: the abort paths go through the Stow gate and its shared descent monitor.
+    # FW 57 U3: the driver also #includes leg_interp.cpp, the REAL Leg lane and choke the
+    # ladder now moves the Legs with (time-base stubs inline in the driver).
     "test_leg_activate": (
         NATIVE_DIR / "test_leg_activate.cpp",
-        ["axis_state", "ball_butler_state", "coldstart_hal", "leg_stow_gate"],
+        ["axis_state", "ball_butler_state", "coldstart_hal", "leg_stow_gate", "fault_hand_dev_stub"],
     ),
     # FW 53 U2: the ladder's leg state changes go through the Stow gate (I-FW-19).
     "test_leg_deactivate": (
         NATIVE_DIR / "test_leg_deactivate.cpp",
-        ["axis_state", "ball_butler_state", "coldstart_hal", "leg_stow_gate"],
+        ["axis_state", "ball_butler_state", "coldstart_hal", "leg_stow_gate", "lane_stub"],
     ),
     # FW 53 U4: the A6 twin + Homing's frames through the gate (HOMING_OWNER).
     "test_leg_homing": (
         NATIVE_DIR / "test_leg_homing.cpp",
-        ["axis_state", "ball_butler_state", "coldstart_hal", "leg_stow_gate"],
+        ["axis_state", "ball_butler_state", "coldstart_hal", "leg_stow_gate", "lane_stub"],
     ),
     # FW 53 (I-FW-19): the Stow predicate, the de-energise wrappers, the hold and the HELD census,
     # against the cold-start fake (recording CAN3 TX, controllable clock, cs_stage_leg).
     "test_leg_stow_gate": (
         NATIVE_DIR / "test_leg_stow_gate.cpp",
-        ["axis_state", "ball_butler_state", "coldstart_hal", "leg_stow_gate"],
+        ["axis_state", "ball_butler_state", "coldstart_hal", "leg_stow_gate", "lane_stub"],
     ),
     # UDP-framing coverage: EXECUTE the hand-written C++ UDP framing (the network
     # trust boundary). Pure header (udp_protocol.h) — no linked objects.
@@ -222,7 +229,7 @@ _BINARIES = {
     # inline in the driver (routing isolation), so no leg_*/relay/version .cpp link.
     "test_rpc_dispatch": (
         NATIVE_DIR / "test_rpc_dispatch.cpp",
-        ["axis_state", "ball_butler_state", "fake_hal", "leg_stow_gate"],
+        ["axis_state", "ball_butler_state", "fake_hal", "leg_stow_gate", "lane_stub"],
     ),
     # TX tri-state coverage: EXECUTE can_buses.h's header-inline classify_tx_write()
     # + the tx_reached_the_wire / tx_was_deferred predicates and the TxCls census

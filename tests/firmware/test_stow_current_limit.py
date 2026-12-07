@@ -54,7 +54,7 @@ def test_the_stow_constant_reaches_the_wire_only_through_the_gate():
 
 def test_every_stow_target_is_preceded_by_the_lowering():
     # Each firmware site that sends a Leg its Stow target over TRAP_TRAJ.
-    for name in ("leg_deactivate.cpp", "leg_activate.cpp"):
+    for name in ("leg_deactivate.cpp",):
         lines = _src(name).splitlines()
         sites = [k for k, l in enumerate(lines)
                  if "encode_leg_setpoint(i, STOW_OFF_POSE_REV" in l]
@@ -62,6 +62,13 @@ def test_every_stow_target_is_preceded_by_the_lowering():
         for k in sites:
             window = "\n".join(lines[max(0, k - 8):k])
             assert "stow_limit_lower_tx(i)" in window, (name, k + 1)
+    # FW 57 U3: ACTIVATE's RETURN is one Leg lane goal to Stow (start_return); the
+    # lowering is queued for every target Leg before that goal is posted.
+    act = _src("leg_activate.cpp")
+    body = act[act.index("static void start_return() {"):]
+    body = body[:body.index("\n}")]
+    assert "stow_limit_lower_tx(i)" in body
+    assert body.index("stow_limit_lower_tx(i)") < body.index("lane_goal(legs, stow,")
     # The deferred stow lowers before interp_begin_stow and restores in end_stow.
     fm = _src("fault_machine.cpp")
     assert fm.index("stow_limit_lower_tx(i)") < fm.index("interp_begin_stow();")

@@ -47,23 +47,15 @@ _FORBIDDEN = re.compile(
     r"|\barb_id\s*\([^;]*\bODriveCmd::set_input_pos\b"
 )
 
-# The Leg sites still sending directly after FW 57 U2 (file, collapsed code line),
-# U2 moved the deferred Stow onto the Leg lane (through the choke as LegTxWho::LANE),
+# The Leg sites still sending directly after FW 57 U3 (file, collapsed code line).
+# U2 moved the deferred Stow onto the Leg lane (through the choke as LegTxWho::LANE);
+# U3 moved ACTIVATE (seed, rise, RETURN) and the freeze (lane_stop) onto it,
 # exact multiset. Each later unit deletes the entries it migrates.
 _ALLOWLIST: list[tuple[str, str]] = [
-    # U3: ACTIVATE's one far TRAP_TRAJ target (Legs and the Hand share this line
-    # until U3 splits it: Legs to the lane, the Hand to encode_hand_setpoint).
-    ("leg_activate.cpp", "ODrive::encode_leg_setpoint(i, activate_target_rev(i), 0.0f, 0.0f));"),
-    # U3: the RETURN target.
-    ("leg_activate.cpp", "if (can_jugglebot_send(ODrive::encode_leg_setpoint(i, STOW_OFF_POSE_REV, 0.0f, 0.0f)))"),
-    # U3: the SETUP seed (Set_Input_Pos at the encoder).
-    ("leg_activate.cpp", "ODrive::encode_set_input_pos(i, ODrive::leg_sign(i, cur), 0, 0)) && ok;"),
     # U4: DEACTIVATE's SETUP seed.
     ("leg_deactivate.cpp", "ODrive::encode_set_input_pos(i, ODrive::leg_sign(i, cur), 0, 0)) && ok;"),
     # U4: DEACTIVATE's one far target.
     ("leg_deactivate.cpp", "ODrive::encode_leg_setpoint(i, STOW_OFF_POSE_REV, 0.0f, 0.0f));"),
-    # U3: leg_freeze_tx, the stopping-point target.
-    ("leg_stow_gate.cpp", "ODrive::encode_set_input_pos(leg, ODrive::leg_sign(leg, target), 0, 0), TxCls::SAFETY));"),
 ]
 
 

@@ -134,20 +134,20 @@ DeResult odrive_reboot_tx(uint8_t axis, uint8_t cls, Who who);
 // on ODrive::encode_sdo_read.
 DeResult odrive_sdo_write_tx(uint8_t axis, uint16_t endpoint_id, float value, uint8_t cls, Who who);
 
-// The hold, for a Closed-loop POSITION/TRAP_TRAJ Leg (fw53_design.md 3):
-// target = clamp(pos + v*|v| / (2 * TRAP_DEC_LIMIT_RPS2), [min(lo,hi), max(lo,hi)]),
-// sent as set_input_pos(leg, leg_sign(target), 0, 0) on TxCls::SAFETY. Stopping
-// at the stopping point avoids TRAP_TRAJ's decelerate-past-and-return; clamping to
-// the Leg's own commanded segment means a glitched encoder can never command
-// travel outside the path already commanded. Sends NOTHING (returns false) when
-// the encoder stamp is 0 or older than MOTOR_FB_STALENESS_US, or any input is
-// non-finite: the ODrive then finishes its existing, in-stroke target. Always
-// sets the Leg's HELD bit (the caller has decided to hold it). Hand / out of
-// range: false, no frame, no bit. True iff the frame reached the wire.
-// stopping_distance = false (FW 53 audit follow-up, the deferred-stow CONFIRM
-// timeout): target = clamp(pos) only. For a Leg that may be in PASSTHROUGH, where
-// set_input_pos is an unprofiled step, the measured position is the one target that
-// commands no motion; in TRAP_TRAJ it is still a profiled move.
+// The hold (fw53_design.md 3; FW 57 U3, I-FW-24: a Leg lane stop, never a one-shot
+// target). Posts lane_stop (leg_interp.h): the lane brakes the Leg at LANE_DEC_RPS2
+// (== TRAP_DEC_LIMIT_RPS2, static_asserted) onto its stopping point
+// pos + v*|v| / (2 * LANE_DEC_RPS2), the formula of leg_freeze_target below, on the
+// lane's own command when the lane owns the Leg (no step), else on the encoder with
+// the measured speed (capped at 2.5 rev/s); clamped to [min(lo,hi), max(lo,hi)] so a
+// glitched encoder can never command travel outside the path already commanded;
+// then released there at rest (the drive holds that frame). Every frame is within
+// 0.005 rev of the last, whatever the drive's input mode. A stale encoder on a Leg
+// the lane does not own is refused in the ISR (nothing sent: the drive holds what it
+// has). Always sets the Leg's HELD bit. Hand / out of range / non-finite segment:
+// false (no bit for the Hand). True iff the stop was posted.
+// stopping_distance = false (the deferred-stow CONFIRM timeout): the goal is the
+// measured position (the lane's own if the encoder is stale), reached by the lane.
 bool  leg_freeze_tx(uint8_t leg, float seg_lo, float seg_hi, bool stopping_distance = true);
 // The pure target arithmetic behind leg_freeze_tx (exposed for the native test).
 float leg_freeze_target(float pos, float vel, float seg_lo, float seg_hi);

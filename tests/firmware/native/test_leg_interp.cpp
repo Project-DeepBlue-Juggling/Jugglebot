@@ -5280,3 +5280,134 @@ TEST_CASE("lane: the deferred Stow keeps its 10 rev/s^2 rise and 2.5 rev/s desce
   CHECK(lane_owned_mask() == 0u);
   CHECK(e.wire[0].empty());
 }
+
+// ── FW 57 U3: lane_stop (the freeze), lane_release_at_rest, lane_seed ─────────
+TEST_CASE("U3 lane_stop: a freeze mid-move brakes at 30 rev/s^2 onto pos + v|v|/60, holds, and lets go at rest") {
+  using namespace lane;
+  reset_interp_test();
+  float enc[6] = {0.0f, 0, 0, 0, 0, 0};
+  present(0x1, enc);
+  float g[6] = {2.2f, 0, 0, 0, 0, 0};
+  lane_goal(0x1, g, 30.0f);
+  Trace t;
+  for (int k = 0; k < 200; ++k) tick(t);              // cruising at 2.5 rev/s
+  REQUIRE(lane_vel(0) == doctest::Approx(2.5f));
+  const float p0 = lane_pos(0);
+  REQUIRE(lane_stop(0, 0.0f, 2.2f, true));
+  lane_release_at_rest(0x1);                          // the ladder's end right after (end_ladder)
+  Trace s;
+  int n = 0;
+  while ((lane_owned_mask() & 0x1) && n < 200) { tick(s); ++n; }
+  CHECK_FALSE((lane_owned_mask() & 0x1));               // released on its landing tick
+  CHECK(n >= 40); CHECK(n <= 45);                     // 83 ms of brake
+  CHECK(max_wire_step(s.wire[0], p0) <= B);
+  for (size_t k = 1; k < s.vel[0].size(); ++k)        // never faster than the brake, landing aside
+    CHECK(s.vel[0][k - 1] - s.vel[0][k] <= 2.0f * 30.0f * 0.002f + 1e-4f);
+  CHECK(s.wire[0].back() == doctest::Approx(p0 + 6.25f / 60.0f).epsilon(0.01));
+  CHECK(interp_leg_lane_slew_clamps() == 0u);
+  Trace h; tick(h); tick(h);
+  CHECK(h.wire[0].empty());                           // released: the drive holds the landing frame
+}
+
+TEST_CASE("U3 lane_stop: clamped to the segment; without the stopping distance the goal is the encoder") {
+  using namespace lane;
+  reset_interp_test();
+  float enc[6] = {0.0f, 0, 0, 0, 0, 0};
+  present(0x1, enc);
+  float g[6] = {1.0f, 0, 0, 0, 0, 0};
+  lane_goal(0x1, g, 30.0f);
+  Trace t;
+  run_until(t, 0x1, 1000);
+  REQUIRE(lane_pos(0) == 1.0f);
+  // At rest on 1.0: the stop with the stopping distance stays put.
+  REQUIRE(lane_stop(0, 0.0f, 2.0f, true));
+  tick(t);
+  CHECK_FALSE((lane_owned_mask() & 0x1));
+  CHECK(t.wire[0].back() == 1.0f);
+  // Not owned, stopping_distance false: the goal is the measured position (the
+  // deferred-Stow CONFIRM freeze), clamped to the segment; reached by a ramp.
+  write_pos_vel(axes[0], 1.3f, 0.0f, fake_mono_us());
+  REQUIRE(lane_stop(0, 0.0f, 1.2f, false));
+  Trace u;
+  for (int k = 0; k < 200 && !(u.ticks > 0 && !(lane_owned_mask() & 0x1)); ++k) tick(u, INTERP_PERIOD_US, false);
+  CHECK(u.wire[0].back() == 1.2f);                    // clamped to the segment's high end
+  CHECK(max_wire_step(u.wire[0], 1.0f) <= B);
+  CHECK_FALSE((lane_owned_mask() & 0x1));
+  CHECK(!lane_stop(6, 0.0f, 1.0f, true));
+  CHECK(!lane_stop(0, NAN, 1.0f, true));
+}
+
+TEST_CASE("U3 lane_stop: a Leg the lane does not own is braked from its MEASURED speed, not stopped dead") {
+  using namespace lane;
+  reset_interp_test();
+  float enc[6] = {0, 0, 0, 1.5f, 0, 0};
+  present(0x8, enc);
+  write_pos_vel(axes[3], 1.5f, -2.5f, fake_mono_us());  // descending under another commander
+  REQUIRE(lane_stop(3, 0.0f, 2.0f, true));
+  Trace t;
+  tick(t, INTERP_PERIOD_US, false);
+  REQUIRE(t.wire[3].size() == 1u);
+  CHECK(t.wire[3][0] < 1.5f);                         // the first frame continues the descent
+  CHECK(t.wire[3][0] >= 1.5f - B);
+  int n = 1;
+  while ((lane_owned_mask() & 0x8) && n < 200) { tick(t, INTERP_PERIOD_US, false); ++n; }
+  CHECK(t.wire[3].back() == doctest::Approx(1.5f - 6.25f / 60.0f).epsilon(0.01));
+  CHECK(max_wire_step(t.wire[3], 1.5f) <= B);
+  // Stale encoder on a Leg not owned: refused, nothing sent.
+  reset_interp_test();
+  present(0x8, enc);
+  fake_advance(MOTOR_FB_STALENESS_US + 10000);
+  REQUIRE(lane_stop(3, 0.0f, 2.0f, true));
+  Trace r; tick(r, INTERP_PERIOD_US, false);
+  CHECK(r.wire[3].empty());
+  CHECK((lane_refused_mask() & 0x8) != 0);
+}
+
+TEST_CASE("U3 lane_release_at_rest finishes a ramp; lane_release cuts it; a later goal cancels the release") {
+  using namespace lane;
+  reset_interp_test();
+  float enc[6] = {0.0f, 0, 0, 0, 0, 0};
+  present(0x3, enc);
+  float g[6] = {0.5f, 0.5f, 0, 0, 0, 0};
+  lane_goal(0x3, g, 30.0f);
+  lane_release_at_rest(0x1);                          // Leg 0: let go once it lands
+  lane_release(0x2);                                  // Leg 1: the later call wins, the goal is dropped
+  Trace t;
+  tick(t);
+  CHECK(lane_owned_mask() == 0x1);
+  run_until(t, 0x0, 400);
+  for (int k = 0; k < 400 && (lane_owned_mask() & 0x1); ++k) tick(t);
+  CHECK_FALSE((lane_owned_mask() & 0x1));
+  CHECK(t.wire[0].back() == 0.5f);
+  CHECK(t.wire[1].empty());
+  // A goal after a release at rest cancels it.
+  lane_goal(0x1, g, 30.0f);
+  lane_release_at_rest(0x1);
+  float g2[6] = {0.8f, 0, 0, 0, 0, 0};
+  lane_goal(0x1, g2, 30.0f);
+  Trace u;
+  run_until(u, 0x1, 400);
+  tick(u);
+  CHECK((lane_owned_mask() & 0x1) != 0);              // still owned at rest on 0.8
+  CHECK(u.wire[0].back() == 0.8f);
+}
+
+TEST_CASE("U3 lane_seed: one frame at the encoder, from the encoder (record forgotten), clipped") {
+  using namespace lane;
+  reset_interp_test();
+  float enc[6] = {0, 0.7f, 0, 0, 0, 0};
+  present(0x2, enc);
+  LegTxOutcome o = lane_seed(1);
+  CHECK(o.sent);
+  CHECK(o.pos == 0.7f);
+  Trace t; decode_into(t);
+  REQUIRE(t.wire[1].size() == 1u);
+  CHECK(t.wire[1][0] == 0.7f);
+  write_pos_vel(axes[1], -0.05f, 0.0f, fake_mono_us());   // below the clip floor (on the stop)
+  o = lane_seed(1);
+  CHECK(o.pos == 0.0f);                               // the choke clips (the Hand's seed does not)
+  CHECK(interp_leg_slew_clamps(1) == 0u);             // measured from the encoder, not the last frame
+  fake_advance(MOTOR_FB_STALENESS_US + 10000);
+  o = lane_seed(1);
+  CHECK_FALSE(o.sent);                                // stale encoder: nothing
+}

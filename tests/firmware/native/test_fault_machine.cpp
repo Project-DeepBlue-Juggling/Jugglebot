@@ -2131,12 +2131,32 @@ TEST_CASE("FW 53: a Leg that never confirms: after 10 s the stream ends, freeze,
   fake_clear_sent();
   fault_step();
   CHECK(fake_sent_count_cmd(CMD_SETSTATE) == 0);
-  CHECK(fake_sent_count_cmd(CMD_INPUT_POS) == NUM_LEGS - 1);
-  const auto hold3 = ODrive::encode_set_input_pos(3, ODrive::leg_sign(3, 0.5f), 0, 0);
-  bool saw_hold3 = false;
-  for (size_t k = 0; k < fake_sent_count(); ++k)
-    if (fake_sent_at(k).id == hold3.id && memcmp(fake_sent_at(k).buf, hold3.buf, 8) == 0) saw_hold3 = true;
-  CHECK(saw_hold3);                              // Leg 3 held where it is, not sent to 0
+  // FW 57 U3 (I-FW-24): the freeze is a Leg lane stop (no frame from the fault
+  // task; this also closes the U2 hole of a direct frame after lane frames). The five
+  // Closed-loop Legs get a stop without the stopping distance; the lane then moves
+  // Leg 3 to its MEASURED 0.5 rev in 0.005 rev frames and lets go there at rest.
+  CHECK(fake_sent_count_cmd(CMD_INPUT_POS) == 0);
+  CHECK(s_lane_stop_mask == 0x3B);
+  CHECK((s_lane_stop_sd & 0x3B) == 0);
+  CHECK(leg_held_mask() == 0x3B);
+  float last3 = NAN, max3 = 0.0f;
+  for (int k = 0; k < 400 && (k == 0 || (lane_owned_mask() & 0x08)); ++k) {
+    fake_advance(2000);
+    stage();
+    fake_clear_sent();
+    interp_isr();
+    for (size_t j = 0; j < fake_sent_count(); ++j) {
+      const SentFrame& f = fake_sent_at(j);
+      if (ODrive::axis_of(f.id) != 3 || ODrive::cmd_of(f.id) != ODriveCmd::set_input_pos) continue;
+      float raw; memcpy(&raw, f.buf, 4);
+      const float p = ODrive::leg_sign(3, raw);
+      if (!std::isnan(last3) && std::fabs(p - last3) > max3) max3 = std::fabs(p - last3);
+      last3 = p;
+    }
+  }
+  CHECK(last3 == 0.5f);                          // Leg 3 held where it is, not sent to 0
+  CHECK(max3 <= LEG_LANE_SLEW_RPS * 0.002f + LEG_TX_SLEW_EPS_REV);
+  CHECK_FALSE((lane_owned_mask() & 0x08));       // released at rest
   CHECK(leg_held_mask() == 0x3B);
   CHECK_FALSE(s_stowing);
   CHECK_FALSE(fault_stow_pending());

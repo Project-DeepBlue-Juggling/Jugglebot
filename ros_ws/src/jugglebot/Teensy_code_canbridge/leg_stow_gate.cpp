@@ -20,6 +20,7 @@
 // =============================================================================
 
 #include "leg_stow_gate.h"
+#include "leg_interp.h"       // lane_stop (FW 57 U3: the hold on the Leg lane)
 
 #include <cmath>
 
@@ -270,15 +271,14 @@ float leg_freeze_target(float pos, float vel, float seg_lo, float seg_hi) {
 bool leg_freeze_tx(uint8_t leg, float seg_lo, float seg_hi, bool stopping_distance) {
   if (leg >= NUM_LEGS) return false;
   set_held(leg);
-  float pos = 0.0f, vel = 0.0f; uint64_t ts = 0;
-  const uint64_t now = micros64();
-  snapshot_pos_vel(axes[leg], pos, vel, ts);
-  if (ts == 0 || rx_older_than(now, ts, MOTOR_FB_STALENESS_US)) return false;
-  if (!std::isfinite(pos) || !std::isfinite(vel) ||
-      !std::isfinite(seg_lo) || !std::isfinite(seg_hi)) return false;
-  const float target = leg_freeze_target(pos, stopping_distance ? vel : 0.0f, seg_lo, seg_hi);
-  return tx_reached_the_wire(can_jugglebot_tx(
-      ODrive::encode_set_input_pos(leg, ODrive::leg_sign(leg, target), 0, 0), TxCls::SAFETY));
+  // FW 57 U3 (I-FW-24): the hold is a lane stop, never a one-shot target. The lane
+  // brakes the Leg at LANE_DEC_RPS2 onto the same point leg_freeze_target computes
+  // (from the lane's own command when it owns the Leg, else from the encoder with the
+  // measured speed), clamped to the segment, and lets go there at rest. A stale
+  // encoder on a Leg the lane does not own is refused in the ISR (nothing sent: the
+  // drive holds what it has, as at FW 53).
+  if (!std::isfinite(seg_lo) || !std::isfinite(seg_hi)) return false;
+  return lane_stop(leg, seg_lo, seg_hi, stopping_distance);
 }
 
 // ── I-FW-23: the return-to-Stow current limit (FEAT-76) ──────────────────────

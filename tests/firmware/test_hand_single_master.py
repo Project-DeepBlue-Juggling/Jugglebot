@@ -42,6 +42,8 @@ _PLATFORM = os.path.join(_REPO, "ros_ws", "src", "jugglebot", "Teensy_code_platf
 _MOTION_ENCODERS = (
     "encode_leg_setpoint",
     "encode_hand_setpoint",   # FW 57: the Hand's name for the same bytes (I-FW-24 lint)
+    "encode_hand_park",       # FW 57 U3: ACTIVATE's one-shot Hand park (same bytes)
+    "encode_hand_seed",       # FW 57 U3: ACTIVATE SETUP's Hand seed (unclipped)
     "encode_set_input_pos",
     "encode_set_input_vel",
     "encode_set_input_torque",
@@ -56,12 +58,8 @@ _ALLOWED_MOTION_TUS = {
     "leg_activate.cpp": "the one-shot ACTIVATE park (behind the coldstart interlock)",
     "leg_deactivate.cpp": "the legs' profiled descent (the hand only ever IDLEs)",
     "leg_homing.cpp": "the homing drive onto the hardstop (behind the interlock)",
-    # FW 53 (I-FW-19): leg_freeze_tx, the hold that replaces an IDLE above Stow. It is
-    # not a new writer of axis 6: it refuses every axis >= NUM_LEGS before encoding
-    # (native test_leg_stow_gate case 13 pins "Hand: nothing sent"), and it only ever
-    # runs on behalf of a ladder above (or the fault machine's deferred stow after
-    # interp_end_stow), so it inherits their serialisation with the streamed lane.
-    "leg_stow_gate.cpp": "the Leg-only hold of a ladder or stow that may not IDLE (never axis 6)",
+    # FW 57 U3: leg_stow_gate.cpp left this list. Its hold (leg_freeze_tx) is now a
+    # Leg lane stop (lane_stop in leg_interp.cpp), so it encodes no motion frame.
 }
 
 
