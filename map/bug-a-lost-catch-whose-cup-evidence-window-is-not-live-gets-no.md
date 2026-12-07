@@ -4,7 +4,7 @@ kind: bug
 title: A lost Catch whose Cup evidence window is not live gets no verdict, and the next Throw from the empty Cup ends ABORTED_NO_RELEASE
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-06T05:46:06Z'
+updated: '2026-12-06T15:14:48Z'
 owners: []
 priority: medium
 effort: s
@@ -19,6 +19,9 @@ links:
 - logbook/2026-12-06-sitting-debrief.md
 - logbook/2026-12-06-sitting-debrief-2.md
 filed_by: claude
+night_skip: owner-session
+night_skip_on: '2026-12-07'
+night_skip_note: Wording fix on the held branch offline/fixes-2026-12-06-int; a new end code waits for the tracker's confirmed-launch event to reach the executor.
 ---
 
 Sitting 2026-12-06, fed Columns Attempts 8 and 12 (launch.log lines 5958 and 8311). The Catch before each lost its ball, but the Cup evidence window read NOT LIVE (49 and 43 valid samples, 0 SEATED, max gap 54 and 38 ms), so no miss was declared. The Schedule then threw from an empty Cup and the Attempt ended ABORTED_NO_RELEASE.
@@ -28,3 +31,4 @@ BUG-33 relabels such an end only when the Cup read EMPTY; an abstaining window e
 ## Progress
 
 - 2026-12-06: Sitting of 2026-12-06: in both ABORTED_NO_RELEASE ends (Throws 38 and 28) the Ball did leave the Hand, wild at 350 and 221 mm, and was refused by the tracker identity bound (200 mm); Item text needs revisiting after a bag check of the Cup read
+- 2026-12-07: Wording fix on the held branch offline/fixes-2026-12-06-int (see BUG-187). Study recommends keeping end code ABORTED_NO_RELEASE: text only; a new code waits for the tracker's confirmed-launch event to reach the executor.

@@ -131,6 +131,7 @@ from teensy_link import rpc_args
 from teensy_link.rpc import HandMoveToUnavailable, RpcTimeout
 from teensy_link.fault_logic import LinkLossLatch
 from jugglebot import stream_tuning as _tuning
+from jugglebot import can_bus_log as _can_log
 from jugglebot import timer_merge as _timer_merge
 from teensy_link.gap_monitor import (
     EMPTY_STATS, GapStats, HAND_C1_COVER_MS, RX_AGE_EDGES_MS, SCHED_COVER_LEG_MS,
@@ -1908,6 +1909,11 @@ class TeensyBridgeNode(Node):
         # a DEGRADED state (WARN/BUS_OFF → OK) fires the conservative re-read — the
         # boot UNKNOWN→OK first-connection is excluded (the boot read already ran).
         self._last_bus1_health = None
+        # Logging-only edge detectors for the core-bus health word and the firmware
+        # CAN-fault latch (jugglebot/can_bus_log.py); fed at 10 Hz from
+        # _publish_link_status, never read by any Fault decision.
+        self._bus_health_log = _can_log.BusHealthTracker()
+        self._can_fault_watch = _can_log.CanFaultWatch()
         # The CAN3-reconnect conservative re-read does bounded retries + sleeps
         # (~1.9 s worst case), so it runs on a short-lived daemon thread and never
         # stalls the 100 Hz publish (which shares _health_check's callback group;
@@ -5039,9 +5045,22 @@ class TeensyBridgeNode(Node):
             if msg.has_fatal_can_error:
                 # Distinguish the UDP-link-loss cause (safety hardening) from a CAN3
                 # bus fault, so an operator sees WHY robot_state went fatal.
-                errors.append(
-                    "Teensy link lost (UDP) — telemetry is stale."
-                    if link_lost else "Fatal CAN bus issue.")
+                # Name the condition that fired and append the CAN3 counters
+                # (logging only: the same has_fatal_can_error decided above).
+                # self._latest_can_errors is read without the lock: a reference
+                # read is atomic and the frame object is replaced, never mutated.
+                if link_lost:
+                    errors.append("Teensy link lost (UDP) — telemetry is stale.")
+                else:
+                    _axis_no = int(hb.can_fault_leg) if hb is not None else 0xFF
+                    errors.append(_can_log.fatal_can_text(
+                        bus_off=core_bus_health == int(BusHealth.BUS_OFF),
+                        can_bus_down=fault_state == int(FaultState.CAN_BUS_DOWN),
+                        axis_label=('leg unknown' if _axis_no == 0xFF
+                                    else _axis_label(_axis_no)),
+                        silent_ms=int(hb.can_fault_age_ms) if hb is not None else 0,
+                        trip_count=int(hb.can_fault_count) if hb is not None else 0,
+                        ce=self._latest_can_errors))
             msg.error = errors
 
             # Teensy-persisted cold-start state — sourced from the
@@ -5280,10 +5299,14 @@ class TeensyBridgeNode(Node):
             _degraded = (int(BusHealth.WARN), int(BusHealth.BUS_OFF))
             if (cur_bus1 == int(BusHealth.OK)
                     and self._last_bus1_health in _degraded):
+                # The episode itself (onset, duration, counters) is logged by
+                # BusHealthTracker at 10 Hz; this line only announces the re-read.
+                # An error-passive flap does not mean Jugglebot lost power.
                 self.get_logger().warning(
-                    "Jugglebot core bus health recovered to OK (was "
-                    f"{_enum_name(BusHealth, self._last_bus1_health)}) — Jugglebot "
-                    "may have power-cycled; conservative cold-start re-read.")
+                    "Jugglebot core bus health back to OK (was "
+                    f"{_enum_name(BusHealth, self._last_bus1_health)}); running the "
+                    "conservative cold-start re-read in case the Platform Teensy "
+                    "lost power (a BUS_OFF or a power loss can look the same here).")
                 # OFF the 1 Hz timer thread — the re-read can take ~1.9 s and must
                 # not stall the 100 Hz publish (shared callback group; audit MEDIUM).
                 dispatched = self._dispatch_cold_start_reread(
@@ -5531,6 +5554,28 @@ class TeensyBridgeNode(Node):
         # compares the two surfaces textually.
         return (f'{state} miss={int(hs.miss_count)} '
                 f'raw=0x{int(hs.raw_states):08x}')
+
+    def _log_can_bus_edges(self, hb) -> None:
+        """Console lines for core-bus health transitions and the firmware CAN-fault
+        latch (logging only; see ``can_bus_log``). Called at 10 Hz from the link
+        status publisher: on the quiet path the trackers return a shared empty
+        tuple after integer compares, so nothing is formatted and nothing blocks."""
+        try:
+            lines = self._bus_health_log.update(
+                time.monotonic(), int(hb.bus1_health), self._latest_can_errors)
+            axis_no = int(hb.can_fault_leg)
+            lines += self._can_fault_watch.update(
+                int(hb.can_fault_count),
+                'leg unknown' if axis_no == 0xFF else _axis_label(axis_no),
+                int(hb.can_fault_age_ms),
+                bool(int(hb.flags) & _T2J_FLAG_STOW_PENDING))
+            if lines:
+                log = self.get_logger()
+                for level, text in lines:
+                    getattr(log, level)(text)
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().error(f'CAN bus edge logging failed: {e}',
+                                    throttle_duration_sec=5.0)
 
     def _can3_errors_str(self) -> str:
         """``/link_status`` rendering of the CAN3 wire-error counters.
@@ -8368,6 +8413,7 @@ class TeensyBridgeNode(Node):
             # coming back ERR_BUS_DOWN. Edge-triggered (not per-tick) so a latched
             # fault does not spam the 5 Hz timer.
             if hb is not None:
+                self._log_can_bus_edges(hb)
                 fs = int(hb.fault_state)
                 if fs != self._last_fault_state:
                     if fs != int(FaultState.NONE):

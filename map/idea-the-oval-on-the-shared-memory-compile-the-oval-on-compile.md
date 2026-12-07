@@ -16,7 +16,7 @@ blocked_by: []
 links: []
 filed_by: claude-e7
 night_skip: too-large
-night_skip_on: '2026-12-06'
+night_skip_on: '2026-12-07'
 night_skip_note: 'Feasibility noted 2026-11-29: compile_oval on compile_beats is effort l, then a Sitting flying the oval on the shared Memory.'
 ---
 

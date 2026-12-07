@@ -1,0 +1,32 @@
+---
+id: BUG-197
+kind: bug
+title: A waiting human_catch goal survives a FAULT and is live when the operator re-arms
+status: inbox
+created: '2026-12-07'
+updated: '2026-12-07T01:16:33Z'
+owners: []
+priority: medium
+effort: xs
+hardware: none
+owner: hands
+radius: local
+diagnosis: confirmed
+area: skill-stack
+blocked_by: []
+links:
+- logbook/2026-12-07-sitting-debrief.md
+filed_by: claude
+---
+
+A human_catch goal that is WAITING survives a FAULT and is live when the operator re-arms.
+
+## Evidence (2026-12-07)
+
+- _hc_service (skill_node.py:7659 onward) runs the human_catch Attempt between executors (OPENING, RETURNING, WAITING at :7704, HOLDING). It never reads a machine fault or a Guard latch.
+- ABORTED_FAULT exists only inside SkillExecutor.tick (executor.py:5527, :5641, :5655, :5824), which runs only while an executor is live.
+- A WAITING goal survived the Fault, Stow, BOOT and Idle at 11:34:10, and was live when the operator re-activated at 11:34:34 onto a still-faulting bus. It ended only when the owner cancelled it at 11:34:53.97.
+
+## Fix (not a threshold)
+
+At the top of _hc_service, after the closing and live-executor checks, end the Attempt ABORTED_FAULT through _hc_end_in_lock when Observations.machine_fault or guard_latched is set. One predicate, shared with the executor. Pin it with a test that raises a Fault while a goal is WAITING.
