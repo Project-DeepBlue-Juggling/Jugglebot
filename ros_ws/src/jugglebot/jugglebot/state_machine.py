@@ -1354,14 +1354,27 @@ class FaultHandler(StateHandler):
             # not all Closed-loop demote to the real-fault path exactly as the
             # error promotion above does, and the real-fault exit routes to BOOT
             # (or stows a Closed-loop set) on a later tick.
+            # FW 57 audit note 9: the Closed-loop reading must also be FRESH, by the
+            # bound A6 already uses for the same Leg states (LEG_STATES_MAX_AGE_S on
+            # the /robot_state that set them); a stale or absent reading takes the
+            # real-fault path, never the resume.
             if not ctx.guard_latched:
-                if ctx.legs_closed_loop:
+                age = (None if ctx.leg_states_time is None
+                       else time.monotonic() - ctx.leg_states_time)
+                fresh = age is not None and age <= LEG_STATES_MAX_AGE_S
+                if ctx.legs_closed_loop and fresh:
                     ctx.resume_active_no_rearm = True
                     return RobotState.ACTIVE
                 self._guard_only = False
                 ctx.control_mode = 'ERROR'
                 ctx.request = 'disarm_setpoints'
-                ctx.notify('Guard cleared but the Legs are not all Closed-loop '
+                why = ('the Legs are not all Closed-loop' if ctx.legs_closed_loop is False
+                       or fresh else
+                       'the Leg states are not known ('
+                       + ('no /robot_state has set them' if age is None
+                          else f'{age:.1f} s old, stale beyond {LEG_STATES_MAX_AGE_S:.0f} s')
+                       + ')')
+                ctx.notify(f'Guard cleared but {why} '
                            '(BUG-196): not resuming Active; taking the fault '
                            'exit (re-validate from BOOT)')
                 return None

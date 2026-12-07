@@ -5,6 +5,7 @@ the orchestrator's state machine bridging, async operation tracking,
 error detection, and command dispatch.
 """
 
+import time
 import struct
 from unittest.mock import MagicMock, patch, PropertyMock
 
@@ -971,6 +972,7 @@ class TestGuardLatch:
 
         # Teensy latch released → /link_status back to NONE → FAULT exits.
         orch.ctx.legs_closed_loop = True   # BUG-196: the Legs held the pose
+        orch.ctx.leg_states_time = time.monotonic()   # ... read from a fresh /robot_state
         orch._on_link_status(_link_status('NONE'))
         orch._tick()
         assert orch.sm.state != RobotState.FAULT
@@ -995,6 +997,7 @@ class TestGuardLatch:
         assert orch.sm.state == RobotState.FAULT
 
         orch.ctx.legs_closed_loop = True   # BUG-196: the Legs held the pose
+        orch.ctx.leg_states_time = time.monotonic()   # ... read from a fresh /robot_state
         orch._on_link_status(_link_status('NONE'))
         orch._tick()                       # FAULT.execute → return ACTIVE (resume armed)
         assert orch.sm.state == RobotState.ACTIVE

@@ -1213,6 +1213,7 @@ class TestFaultHandler:
         ctx.guard_latched = True
         ctx.prev_state = RobotState.ACTIVE   # guard-only requires ACTIVE origin
         ctx.wire_armed = True                # ... AND an armed wire
+        ctx.leg_states_time = time.monotonic()   # a fresh /robot_state set them
         ctx.legs_closed_loop = True          # ... AND (BUG-196) the Legs holding
         handler.on_enter(ctx)
         assert handler.execute(ctx) is None            # held while latched
@@ -1232,6 +1233,7 @@ class TestFaultHandler:
         ctx.guard_latched = True
         ctx.prev_state = RobotState.ACTIVE
         ctx.wire_armed = True
+        ctx.leg_states_time = time.monotonic()   # a fresh /robot_state set them
         ctx.legs_closed_loop = True          # latched while holding the pose
         handler.on_enter(ctx)
         assert ctx.control_mode == 'TRAJECTORY'        # guard-only on entry
@@ -1254,12 +1256,32 @@ class TestFaultHandler:
         ctx.guard_latched = True
         ctx.prev_state = RobotState.ACTIVE
         ctx.wire_armed = True
+        ctx.leg_states_time = time.monotonic()   # a fresh /robot_state set them
         ctx.legs_closed_loop = True
         handler.on_enter(ctx)
         ctx.guard_latched = False
         assert handler.execute(ctx) == RobotState.ACTIVE
         assert ctx.resume_active_no_rearm is True
         assert 'disarm_setpoints' not in ctx.drain_requests()
+
+    def test_guard_clear_with_a_stale_closed_loop_reading_does_not_resume(self):
+        """FW 57 audit note 9: a Closed-loop reading older than LEG_STATES_MAX_AGE_S
+        (or never stamped) is not evidence the Legs still hold: the guard-only exit
+        takes the real-fault path, exactly as a not-Closed-loop reading does."""
+        for stamp in (None, time.monotonic() - 5.0):
+            handler = FaultHandler()
+            ctx = Context()
+            ctx.guard_latched = True
+            ctx.prev_state = RobotState.ACTIVE
+            ctx.wire_armed = True
+            ctx.legs_closed_loop = True
+            ctx.leg_states_time = stamp
+            handler.on_enter(ctx)
+            ctx.guard_latched = False
+            assert handler.execute(ctx) is None
+            assert ctx.resume_active_no_rearm is False
+            assert ctx.control_mode == 'ERROR'
+            assert 'disarm_setpoints' in ctx.drain_requests()
 
     def test_guard_latch_default_is_false(self):
         assert Context().guard_latched is False
@@ -1408,6 +1430,7 @@ class TestFaultExitStow:
         sm = build_default_machine(log_fn=lambda msg: None)
         ctx = Context()
         ctx.is_homed = True
+        ctx.leg_states_time = time.monotonic()   # a fresh /robot_state set them
         ctx.legs_closed_loop = True
         ctx.wire_armed = True
         for k, v in ctx_kw.items():
@@ -1480,6 +1503,7 @@ class TestFaultExitStow:
         handler = FaultHandler()
         ctx = Context()
         ctx.prev_state = RobotState.ACTIVE
+        ctx.leg_states_time = time.monotonic()   # a fresh /robot_state set them
         ctx.legs_closed_loop = True
         ctx.is_homed = False
         ctx.fatal_error = True
@@ -1512,6 +1536,7 @@ class TestFaultExitStow:
         ctx = Context()
         ctx.prev_state = origin
         ctx.is_homed = True
+        ctx.leg_states_time = time.monotonic()   # a fresh /robot_state set them
         ctx.legs_closed_loop = True
         ctx.errors = ['SOME_ERROR']
         handler.on_enter(ctx)
@@ -1584,6 +1609,7 @@ class TestFaultExitStow:
         ctx = Context()
         ctx.prev_state = RobotState.ACTIVE
         ctx.is_homed = True
+        ctx.leg_states_time = time.monotonic()   # a fresh /robot_state set them
         ctx.legs_closed_loop = True
         ctx.operation_pending = True                 # on_exit's deactivate
         handler.on_enter(ctx)
@@ -1625,6 +1651,7 @@ class TestFaultExitStowFromLevelling:
         sm = build_default_machine(log_fn=lambda msg: None)
         ctx = Context()
         ctx.is_homed = True
+        ctx.leg_states_time = time.monotonic()   # a fresh /robot_state set them
         ctx.legs_closed_loop = True
         for k, v in ctx_kw.items():
             setattr(ctx, k, v)
@@ -2417,6 +2444,7 @@ class TestBootIdleGate:
         sm.tick(ctx)
         assert sm.state == RobotState.IDLE
         _legs(ctx, [_CL] * 6)
+        ctx.leg_states_time = time.monotonic()   # a fresh /robot_state set them
         ctx.legs_closed_loop = True
         sm.force_transition(RobotState.FAULT, ctx)
         ctx.errors = []
@@ -2621,6 +2649,7 @@ class TestMixedCaseRecovery:
         assert _dispatch(ctx) == ['deactivate']
         _resolve(ctx, False)
         self._feed(ctx, (_CL,) * 6, pos2=1.0)
+        ctx.leg_states_time = time.monotonic()   # a fresh /robot_state set them
         ctx.legs_closed_loop = True
         sm.tick(ctx)
         ctx.enqueue_command('clear_errors')
