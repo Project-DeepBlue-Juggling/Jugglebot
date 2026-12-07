@@ -1570,7 +1570,11 @@ class SkillNode(Node):
         # the Feed Site (where Ball 2's first Throw rises) through the Hop's
         # target, so an accurate Hop no longer passes Ball 2's first Throw
         # with about 29 mm of clearance (5 of 25 fed Attempts lost both
-        # balls on 2026-12-07). 0 disables (the Hop aimed at its Site).
+        # balls on 2026-12-07). Default 15 mm (owner 2026-12-07); range 0 to
+        # 30; 0 disables (the Hop aimed at its Site). The Hop's Catch
+        # measures its outward re-aim authority (catch_outward_authority_mm)
+        # from the SITE, not from this biased point: it is never aimed
+        # outward of the Site by more than max(bias, authority).
         # Fed two-ball Columns and rotating Columns with EQUAL Apexes only
         # (never columns_highlow or unequal apex_m_ball2: nominate._hop_bias_m); read once per
         # goal into the Pattern (nominate.build_pattern), so the executor,
@@ -1578,7 +1582,7 @@ class SkillNode(Node):
         # all use the one biased point. Bounded by
         # schedule.HOP_OUTWARD_BIAS_MAX_M (30 mm): a larger value refuses
         # the goal at its Pattern build.
-        self.declare_parameter('hop_outward_bias_mm', 20.0)
+        self.declare_parameter('hop_outward_bias_mm', 15.0)
         # DEBUG catch-time offset (ms), added to every catch's touch-down time
         # AT DISPATCH (executor `_clamp_lateral_to_schedule`).  Default 0 =
         # bit-identical.  The Ball Butler A/B of the catch-learner decision
