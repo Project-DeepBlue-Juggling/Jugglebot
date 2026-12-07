@@ -217,6 +217,10 @@ class BallTrackerNode(Node):
         cfg = HumanThrowEventConfig()
         self.declare_parameter('human_throw_min_start_speed_mm_s',
                                float(cfg.min_start_speed_mm_s))
+        self.declare_parameter('human_throw_min_start_vz_mm_s',
+                               float(cfg.min_start_vz_mm_s))
+        self.declare_parameter('human_throw_max_start_horizontal_mm_s',
+                               float(cfg.max_start_horizontal_mm_s))
         self.declare_parameter('human_throw_event_rms_mm', float(cfg.rms_mm))
         self.declare_parameter('human_throw_event_stable_mm', float(cfg.stable_mm))
         self.declare_parameter('human_throw_event_stable_gap_ms',
@@ -468,6 +472,9 @@ class BallTrackerNode(Node):
                 return float(self.get_parameter(name).value)
             cfg = HumanThrowEventConfig(
                 min_start_speed_mm_s=_p('human_throw_min_start_speed_mm_s'),
+                min_start_vz_mm_s=_p('human_throw_min_start_vz_mm_s'),
+                max_start_horizontal_mm_s=_p(
+                    'human_throw_max_start_horizontal_mm_s'),
                 rms_mm=_p('human_throw_event_rms_mm'),
                 stable_mm=_p('human_throw_event_stable_mm'),
                 stable_gap_ms=_p('human_throw_event_stable_gap_ms'),

@@ -136,6 +136,8 @@ def test_params_default_from_the_config_dataclass():
     cfg = HumanThrowEventConfig()
     for name, attr in (
             ('human_throw_min_start_speed_mm_s', 'min_start_speed_mm_s'),
+            ('human_throw_min_start_vz_mm_s', 'min_start_vz_mm_s'),
+            ('human_throw_max_start_horizontal_mm_s', 'max_start_horizontal_mm_s'),
             ('human_throw_event_rms_mm', 'rms_mm'),
             ('human_throw_event_stable_mm', 'stable_mm'),
             ('human_throw_event_stable_gap_ms', 'stable_gap_ms'),
