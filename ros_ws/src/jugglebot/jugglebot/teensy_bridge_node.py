@@ -1211,6 +1211,18 @@ _LANE_REST_SAMPLES = 3
 # 2026-11-29): the forwarder-hold release needs two consecutive disarmed heartbeats at 10 Hz and
 # must land inside the dwell with margin (0.2 s left ~100 ms).
 _LANE_DISARM_TIMEOUT_S = 1.0
+# FW 57 (U7b): how long the host waits for a firmware ladder to end. ACTIVATE: the
+# firmware's own 10 s clock (A_TIMEOUT_US = GENTLE_MOVE_TIMEOUT_S, running since the
+# request) plus 2 s of heartbeat and relay margin, counted from the Legs' arrival, so it
+# can only be longer than the firmware needs. DEACTIVATE: its Legs are Idle at Stow when
+# the monitor is done, so only heartbeat latency remains. Pre-wait: configure and the Hand
+# jam current change expect no ladder at all; 2 s covers a HOME or HAND_MOVE_TO end edge.
+_ACTIVATE_LADDER_END_S = float(hw.JB_OP_GENTLE_MOVE_TIMEOUT_S) + 2.0
+_DEACTIVATE_LADDER_END_S = 3.0
+_LADDER_PRE_WAIT_S = 2.0
+# Heartbeats newer than the ladder request before an un-flagged one counts as its end: two,
+# so a heartbeat built before the request but received after its reply cannot pass.
+_LADDER_FRESH_HEARTBEATS = 2
 _LANE_DISARM_DWELL_S = 0.4
 # Re-arm: retried ONLY while another arm attempt holds `_arm_lock`; a precondition
 # refusal fails at once (it is the operator or a fault taking over).
@@ -1921,6 +1933,17 @@ class TeensyBridgeNode(Node):
         self._safety_watch = _can_log.SafetyCounterWatch()
         self._ladder_watch = _can_log.LadderStateWatch()
         self._ladder_ev_dedup = _ladder_event.LadderEventDeduper()
+        # FW 57 (U7b): the last LADDER_EVENTs (index, record), the index being
+        # _ladder_ev_logged at receipt; one lock serialises the forwarder take (timer and
+        # the operation threads both drain). _activate_abnormal: the failure text of the
+        # last ACTIVATE that ended abnormally (None after a clean one): arming is refused
+        # while it is set. _arm_refused_base: arm_refused_ladder while disarmed.
+        self._ladder_ev_lock = threading.Lock()
+        self._ladder_ev_recent = deque(maxlen=32)
+        self._last_ladder_event = None
+        self._last_ladder_event_mono = None
+        self._activate_abnormal = None
+        self._arm_refused_base = None
         self._ladder_ev_logged = 0
         # The CAN3-reconnect conservative re-read does bounded retries + sleeps
         # (~1.9 s worst case), so it runs on a short-lived daemon thread and never
@@ -6783,19 +6806,27 @@ class TeensyBridgeNode(Node):
     def _fwd_take_ladder_events(self, fp) -> None:
         """10 Hz: the forwarder's relayed LADDER_EVENTs -> one ERROR line per ev_seq (the
         +2 / +5 ms repeats are dropped). Diagnostic: never raises."""
-        try:
-            events = fp.take_ladder_events()
-        except AttributeError:      # a forwarder build without the relay
-            return
-        for m in events:
+        with self._ladder_ev_lock:
             try:
-                rec = _ladder_event.decode_ladder_event_frame(bytes(m.get('raw') or b''))
-            except Exception:  # noqa: BLE001 -- the forwarder already counted it
-                continue
-            if not self._ladder_ev_dedup.accept(rec):
-                continue
-            self._ladder_ev_logged += 1
-            self.get_logger().error(_ladder_event.describe_ladder_event(rec))
+                events = fp.take_ladder_events()
+            except AttributeError:      # a forwarder build without the relay
+                return
+            for m in events:
+                try:
+                    rec = _ladder_event.decode_ladder_event_frame(bytes(m.get('raw') or b''))
+                except Exception:  # noqa: BLE001 -- the forwarder already counted it
+                    continue
+                if not self._ladder_ev_dedup.accept(rec):
+                    continue
+                self._ladder_ev_logged += 1
+                self._ladder_ev_recent.append((self._ladder_ev_logged, rec))
+                self._last_ladder_event = rec
+                self._last_ladder_event_mono = time.monotonic()
+                if (rec.ladder == _ladder_event.LadderId.ACTIVATE
+                        and rec.kind in _ladder_event.ABNORMAL_END_KINDS):
+                    # Arming is refused until an ACTIVATE ends cleanly (U7b).
+                    self._activate_abnormal = _ladder_event.ladder_end_text(rec)
+                self.get_logger().error(_ladder_event.describe_ladder_event(rec))
 
     def _svc_set_setpoint_output(self, request, response):
         """SetBool: arm (true) / disarm (false) the 40 Hz setpoint downlink."""
@@ -6893,6 +6924,12 @@ class TeensyBridgeNode(Node):
         if self._hand_jam_hold or self._hand_jam_busy:
             return False, (f'hand-jam recovery holds the hand ({self._hand_jam_status}) '
                            f'— refuse to arm; /recover first')
+        # (a6) FW 57 (U7b): no arm while a firmware ladder runs or after an ACTIVATE that
+        # ended abnormally. The can-bridge refuses the arm itself while a ladder owns a
+        # drive and suppresses the stream while one runs (2026-12-07: 8.6 s of silence).
+        refusal = self._ladder_arm_refusal(hb)
+        if refusal is not None:
+            return False, refusal
 
         # (b) a fresh setpoint frame on :5557 within 0.5 s (is trajectory_node up?).
         source, created_here = self._acquire_setpoint_source()
@@ -7018,6 +7055,18 @@ class TeensyBridgeNode(Node):
             return False, ('deactivate started during the arm pre-check — '
                            'refuse to arm mid-descent; retry once the stow '
                            'completes')
+
+        # FW 57 (U7b) TOCTOU: a ladder that started during the frame-wait refuses too.
+        with self._lock:
+            hb_now = self._latest_heartbeat
+        refusal = self._ladder_arm_refusal(hb_now)
+        if refusal is not None:
+            if created_here:
+                try:
+                    source.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            return False, refusal
 
         # All preconditions met — stream-then-arm using the SAME source the check
         # observed (so the ingest thread continues from the confirmed stream).
@@ -8490,6 +8539,7 @@ class TeensyBridgeNode(Node):
             # fault does not spam the 5 Hz timer.
             if hb is not None:
                 self._log_can_bus_edges(hb)
+                self._check_arm_refused(hb)
                 fs = int(hb.fault_state)
                 if fs != self._last_fault_state:
                     if fs != int(FaultState.NONE):
@@ -9256,6 +9306,12 @@ class TeensyBridgeNode(Node):
             elif (rejected and stow_gate is not None
                     and rpc_args.requires_platform_at_stow(method, *stow_gate)):
                 msg = f'{msg} — Platform not at Stow: {rpc_args.STOW_REFUSAL_HINT}'
+            # FW 57 (U7b): a firmware ladder owns the axis. Named, logged at ERROR with the
+            # ladder, returned as a refusal; never retried here (the caller decides, and
+            # the host's own operations wait for the ladder end before configuring).
+            if int(getattr(e, 'status', -1)) == int(p.RpcStatus.ERR_LADDER_ACTIVE):
+                msg = f'{msg} — {self._ladder_refusal_text()}'
+                self.get_logger().error(f'RPC refused by a firmware ladder: {msg}')
             return False, msg, b""
 
     @staticmethod
@@ -10319,6 +10375,14 @@ class TeensyBridgeNode(Node):
         axes = [int(a) for a in axes]
         if not axes:
             return False, "no axes configured for configure"
+        # FW 57 (U7b): never configure an axis a firmware ladder still owns (it would answer
+        # ERR_LADDER_ACTIVE). After Homing and Activate the ladder is already over; this
+        # closes the end edge (a HOME's result can read OK one heartbeat before its bit).
+        w_ok, w_why = self._await_ladder_end('configure', axes=axes)
+        if not w_ok:
+            msg = f"configure REFUSED — {w_why}"
+            self.get_logger().error(msg)
+            return False, msg
         leg_axes = [a for a in axes if a < p.NUM_LEGS]
         do_hand = _HAND_AXIS in axes
         ctrl = proto.ODRIVE_CONTROL_MODES['POSITION']
@@ -10578,6 +10642,7 @@ class TeensyBridgeNode(Node):
             f'{float(hw.JB_OP_GENTLE_MOVE_VEL_LIMIT_RPS)} rev/s — a guard latch '
             f'left the hand mid-stroke, and the next schedule\'s opening REST '
             f'cannot walk it home inside the lead authority')
+        ev_mark = self._ladder_ev_seen()
         ok, msg, _ = self.teensy_activate(_HAND_AXIS)
         if not ok:
             return False, f'hand park ACTIVATE rejected: {msg}'
@@ -10594,6 +10659,19 @@ class TeensyBridgeNode(Node):
             time.sleep(poll_dt)
         if mon.failed:
             why = '; '.join(f'axis {a}: {r}' for a, r in mon.failed.items())
+            self.get_logger().error(f'hand park FAILED — {why}')
+            return False, f'hand park FAILED ({why})'
+        # FW 57 (U7b): the firmware holds the Hand until it is inside 0.03 rev; the re-arm
+        # that follows would be refused (and its Hand preamble too) while it does.
+        end_ok, end_why = self._await_ladder_end(
+            # No freshness floor here (min_gen None): the re-arm that follows needs a fresh
+            # heartbeat anyway (arm precondition a) and re-reads the ladder bits (a6).
+            'hand park', min_gen=None,
+            timeout_s=_ACTIVATE_LADDER_END_S, poll_dt=poll_dt)
+        cause = self._ladder_end_cause(ev_mark, _ladder_event.LadderId.ACTIVATE)
+        if cause or not end_ok:
+            why = cause or end_why
+            self._activate_abnormal = why
             self.get_logger().error(f'hand park FAILED — {why}')
             return False, f'hand park FAILED ({why})'
         with self._lock:
@@ -10783,6 +10861,11 @@ class TeensyBridgeNode(Node):
             self._hand_jam_hold = True
             return hj.IntentResult(True)
         if kind is hj.IntentKind.SET_CURRENT:
+            # FW 57 (U7b): the restore follows a HAND_MOVE_TO whose reply can land
+            # before the ladder's ownership is published as released.
+            w_ok, w_why = self._await_ladder_end('hand-jam current', axes=[_HAND_AXIS])
+            if not w_ok:
+                return hj.IntentResult(False, 'ERR_LADDER_ACTIVE', w_why)
             # The shipped vel limit rides along; the CACHED current limit is
             # left alone on purpose — it is what the restore puts back.
             ok, msg, _ = self.teensy_set_vel_curr_limits(
@@ -10948,6 +11031,142 @@ class TeensyBridgeNode(Node):
         res.message = msg if ok else f'{msg}; {_HAND_NOT_PARKED_HINT}'
         return res
 
+    # ── FW 57 (U7b): the host waits for the firmware ladder ─────────────────
+    # A running ladder (HeartbeatT2J flags bits 23-27, ladder_owned_mask) owns its drives:
+    # the can-bridge answers ERR_LADDER_ACTIVE to a configuration RPC on an owned axis and
+    # refuses an arm. Every host operation that starts a ladder ends only when the ladder
+    # does; configuration and arming wait for (or refuse on) it.
+
+    def _ladder_ev_seen(self) -> int:
+        with self._ladder_ev_lock:
+            return self._ladder_ev_logged
+
+    def _heartbeat_gen_now(self) -> int:
+        with self._lock:
+            return self._heartbeat_gen
+
+    @staticmethod
+    def _ladder_holds(hb, axes=None) -> bool:
+        """True iff ``hb`` shows a ladder owning any of ``axes`` (None: any ladder at all)."""
+        owned = int(getattr(hb, 'ladder_owned_mask', 0) or 0)
+        if axes is None:
+            flags = int(getattr(hb, 'flags', 0) or 0)
+            return _ladder_event.ladder_active_bits(flags) != 0 or owned != 0
+        return any(owned & (1 << int(a)) for a in axes)
+
+    @staticmethod
+    def _ladder_state_text(hb) -> str:
+        flags = int(getattr(hb, 'flags', 0) or 0)
+        names = ', '.join(l.name for l in _ladder_event.active_ladders(flags)) or 'no ladder flagged'
+        return (f'{names}; owns {_ladder_event.axes_text(int(getattr(hb, "ladder_owned_mask", 0) or 0))}, '
+                f'holding {_ladder_event.axes_text(int(getattr(hb, "ladder_holding_mask", 0) or 0))}, '
+                f'phase {int(getattr(hb, "ladder_phase", 0) or 0)}')
+
+    def _ladder_refusal_text(self) -> str:
+        with self._lock:
+            hb = self._latest_heartbeat
+        state = self._ladder_state_text(hb) if hb is not None else 'no heartbeat'
+        return f'ERR_LADDER_ACTIVE: the firmware ladder owns the axis ({state}); {rpc_args.LADDER_REFUSAL_HINT}'
+
+    def _await_ladder_end(self, what, *, axes=None, min_gen=None,
+                          timeout_s=_LADDER_PRE_WAIT_S, poll_dt=0.05):
+        """Wait until a heartbeat (at least ``min_gen`` when given) shows no ladder owning
+        ``axes`` (None: no ladder at all). Returns ``(ok, why)``. With no heartbeat ever
+        received there is nothing to wait on (the link is not up; every RPC that follows
+        fails on its own), so it returns ok."""
+        deadline = time.monotonic() + float(timeout_s)
+        told = False
+        while True:
+            with self._lock:
+                gen, hb = self._heartbeat_gen, self._latest_heartbeat
+            if hb is None:
+                return True, ''
+            fresh = min_gen is None or gen >= min_gen
+            holds = self._ladder_holds(hb, axes)
+            if fresh and not holds:
+                return True, ''
+            if time.monotonic() >= deadline:
+                state = (self._ladder_state_text(hb) if holds
+                         else 'no fresh heartbeat since the request')
+                return False, (f'{what}: the firmware ladder did not end within '
+                               f'{float(timeout_s):.1f} s ({state})')
+            if holds and not told:
+                told = True
+                self.get_logger().info(
+                    f'{what}: waiting for the firmware ladder to end ({self._ladder_state_text(hb)})')
+            time.sleep(poll_dt)
+
+    def _ladder_end_cause(self, ev_mark, ladder, elapsed_s=None, legs_text=None) -> str:
+        """The failure text of the abnormal LADDER_EVENT(s) of ``ladder`` received after
+        ``ev_mark`` ('' if none). Drains the forwarder relay first (twice, 50 ms apart: the
+        event leaves the board before the end heartbeat, but the relay is polled)."""
+        fp = self._fwd
+        if fp is not None:
+            self._fwd_take_ladder_events(fp)
+            time.sleep(0.05)
+            self._fwd_take_ladder_events(fp)
+        with self._ladder_ev_lock:
+            evs = [rec for idx, rec in self._ladder_ev_recent
+                   if idx > ev_mark and rec.ladder == ladder
+                   and rec.kind in _ladder_event.ABNORMAL_END_KINDS]
+        if not evs:
+            return ''
+        text = _ladder_event.ladder_end_text(evs[0], elapsed_s=elapsed_s, legs_text=legs_text)
+        if len(evs) > 1:
+            text += ' (then: ' + ', '.join(getattr(r.kind, 'name', str(r.kind)) for r in evs[1:]) + ')'
+        return text
+
+    def _activate_end_failure(self, end_ok, end_why, cause, hand_watch) -> str:
+        """'' for a clean ACTIVATE end; else the operator-facing failure text."""
+        if not end_ok:
+            return (f'activate FAILED — {end_why}; '
+                    + (cause or 'Legs are at the Active pose'))
+        if cause:
+            return cause
+        if hand_watch:
+            # Event-independent backstop (the forwarder off, or a lost event): an AXIS_ALL
+            # ACTIVATE that ended with the Hand not Closed-loop did not park it.
+            with self._lock:
+                d = self._latest_diag.get(_HAND_AXIS)
+            if d is not None and int(d.axis_state) != int(proto.ODRIVE_STATES['CLOSED_LOOP']):
+                return ('Activate ended: the Hand is not Closed-loop after the ACTIVATE ladder '
+                        f'(axis_state {int(d.axis_state)}; no LADDER_EVENT received); '
+                        'Legs are at the Active pose')
+        return ''
+
+    def _ladder_arm_refusal(self, hb):
+        """The arm refusal while a firmware ladder runs or after an abnormal ACTIVATE; None if clear."""
+        if hb is not None and self._ladder_holds(hb, None):
+            return (f'a firmware ladder is running ({self._ladder_state_text(hb)}) — refuse to '
+                    f'arm: the can-bridge (FW 57) refuses an arm while a ladder owns the drives '
+                    f'and sends no stream while one runs; retry when it ends')
+        if self._activate_abnormal:
+            return (f'the last Activate ended abnormally ({self._activate_abnormal}) — refuse '
+                    f'to arm; DEACTIVATE then ACTIVATE')
+        return None
+
+    def _check_arm_refused(self, hb) -> None:
+        """5 Hz: the host never believes it is Armed when the firmware refused the arm.
+        FW 57 refuses an arm while a ladder owns the drives (MPC_ACTIVE stays 0) and counts
+        it in ``arm_refused_ladder``. A rise while this node is armed disarms the node (which
+        also stops the firmware arming late, when the ladder ends, onto a stream the host
+        has believed live all along)."""
+        n = getattr(hb, 'arm_refused_ladder', None)
+        if n is None:
+            return
+        n = int(n)
+        base = self._arm_refused_base
+        if not self._mpc_active or base is None or n < base:
+            self._arm_refused_base = n          # disarmed, first sight, or a bridge reboot
+            return
+        if n > base:
+            self._arm_refused_base = n
+            self.get_logger().error(
+                f'the can-bridge REFUSED the arm (arm_refused_ladder {base} -> {n}): a firmware '
+                f'ladder owns the drives ({self._ladder_state_text(hb)}). Disarming this node so it '
+                f'never believes it is Armed while the firmware is not; re-arm after the ladder ends')
+            self._stop_setpoint_output()
+
     def _activate_axis_status(self, axes):
         """Build per-axis ``ActivateAxisStatus`` for the activate observer from the
         latest telemetry (pos/vel) + diagnostic (axis_state, active_errors) cache.
@@ -11044,6 +11263,7 @@ class TeensyBridgeNode(Node):
                 f"activate_axes={axes} is a partial subset — ACTIVATE(AXIS_ALL) "
                 f"will move ALL present legs, but only {axes} are observed. Use a "
                 f"single leg or the full leg set.")
+        ev_mark = self._ladder_ev_seen()
         if leg_targets_rev is not None:
             ok, msg, _ = self.teensy_activate_to(leg_targets_rev)
             if not ok:
@@ -11052,6 +11272,7 @@ class TeensyBridgeNode(Node):
             ok, msg, _ = self.teensy_activate(fire_axis)
             if not ok:
                 return False, f"ACTIVATE rejected: {msg}"
+        gen_fire = self._heartbeat_gen_now()
         mon = ActivateMonitor(axes, targets)
         # AXIS_ALL also parks the Hand, which `axes` (the legs) does not observe.
         # Watch its FW 36 stall bit alongside so a stalled Hand fails the activate
@@ -11076,6 +11297,15 @@ class TeensyBridgeNode(Node):
                 self.get_logger().error("activate: hard deadline exceeded")
                 break
             time.sleep(poll_dt)
+        # FW 57 (U7b): the Activate is over when the FIRMWARE ladder is, not when the Legs
+        # look arrived. 2026-12-07: the ladder waited 8.6 s more for the Hand while the host
+        # reconfigured the Legs and armed; its timeout then sent the Legs to Stow.
+        end_ok, end_why = self._await_ladder_end(
+            'activate', min_gen=gen_fire + _LADDER_FRESH_HEARTBEATS,
+            timeout_s=_ACTIVATE_LADDER_END_S, poll_dt=poll_dt)
+        ladder_cause = self._ladder_end_cause(
+            ev_mark, _ladder_event.LadderId.ACTIVATE, time.monotonic() - _t_act,
+            None if mon.failed else 'Legs are at the Active pose')
         hand_stall = (hand_mon.failed.get(_HAND_AXIS, '') if hand_mon is not None else '')
         if not hand_stall.startswith('STALL'):
             hand_stall = ''          # only the named stall fails the leg activate
@@ -11095,8 +11325,18 @@ class TeensyBridgeNode(Node):
                        "can-bridge (FW 53 LEG_HELD) — " + "; ".join(parts))
             if mon.succeeded:
                 msg += f" (succeeded: {mon.succeeded})"
+            if ladder_cause:
+                msg += f"; {ladder_cause}"
+            if not end_ok:
+                msg += f"; {end_why}"
+            self._activate_abnormal = msg
             self.get_logger().error(msg)
             return False, msg
+        end_fail = self._activate_end_failure(end_ok, end_why, ladder_cause, hand_watch)
+        if end_fail:
+            self._activate_abnormal = end_fail
+            self.get_logger().error(end_fail)
+            return False, end_fail
         # ── The hand-command ECHO follows the park (2026-09-16) ────────────
         # `pos_cmd` on /hand_telemetry is the last HAND_CMD_ECHO the bridge
         # firmware emitted, and that uplink is EVENT-DRIVEN off the streamed
@@ -11141,6 +11381,7 @@ class TeensyBridgeNode(Node):
                 self._last_hand_cmd = {
                     'pos': float(hw.JB_OP_HAND_ACTIVATE_POSITION_REV),
                     'vel': 0.0, 'tor': 0.0}
+        self._activate_abnormal = None       # a clean ACTIVATE end (U7b)
         msg = f"activate complete on axes {mon.succeeded}"
         self.get_logger().info(
             f"activate: platform at active pose, {len(mon.succeeded)} legs "
@@ -11270,7 +11511,9 @@ class TeensyBridgeNode(Node):
                 f"deactivate_axes={axes} is a partial subset — DEACTIVATE(AXIS_ALL) "
                 f"will move ALL present legs, but only {axes} are observed. Use a "
                 f"single leg or the full leg set.")
+        ev_mark = self._ladder_ev_seen()
         ok, msg, _ = self.teensy_deactivate(fire_axis)
+        gen_fire = self._heartbeat_gen_now()
         # ERR_REJECTED (and every other refusal code) = the firmware latched
         # nothing: return the refusal. ERR_TIMEOUT is different — the ack was
         # lost, and the DEACTIVATE may have latched and be lowering the legs
@@ -11340,6 +11583,18 @@ class TeensyBridgeNode(Node):
                 msg += " (DEACTIVATE ack lost; observed, not re-sent)"
             if mon.succeeded:
                 msg += f" (succeeded: {mon.succeeded})"
+            cause = self._ladder_end_cause(ev_mark, _ladder_event.LadderId.DEACTIVATE)
+            if cause:
+                msg += f"; {cause}"
+            self.get_logger().error(msg)
+            return False, msg
+        # FW 57 (U7b): success means the firmware DEACTIVATE ladder is over too, so the
+        # next operation (Homing, Activate) never meets it.
+        end_ok, end_why = self._await_ladder_end(
+            'deactivate', min_gen=gen_fire + _LADDER_FRESH_HEARTBEATS,
+            timeout_s=_DEACTIVATE_LADDER_END_S, poll_dt=poll_dt)
+        if not end_ok:
+            msg = f"deactivate FAILED — Legs at Stow but {end_why}"
             self.get_logger().error(msg)
             return False, msg
         msg = f"deactivate complete on axes {mon.succeeded}"

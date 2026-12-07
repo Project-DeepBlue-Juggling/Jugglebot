@@ -169,6 +169,46 @@ def describe_ladder_event(rec: LadderEventRecord) -> str:
                 per_axis, rec.ladder_tx_fail, rec.ev_seq))
 
 
+#: The LADDER_EVENT kinds that END a ladder abnormally (or start its RETURN). ARM_REFUSED and
+#: STREAM_SUPPRESSED are reports about the stream, HELD and SLEW_CLAMP are reserved: none of
+#: those says how the ladder ended.
+ABNORMAL_END_KINDS = frozenset((
+    LadderEventKind.ABORT, LadderEventKind.RETURN_START, LadderEventKind.TIMEOUT,
+    LadderEventKind.HAND_PARK_TIMEOUT, LadderEventKind.END_FAILED))
+
+#: Operator-facing ladder names (GLOSSARY terms).
+LADDER_TITLES = {
+    LadderId.ACTIVATE: 'Activate', LadderId.DEACTIVATE: 'Deactivate', LadderId.HOMING: 'Homing',
+    LadderId.HAND_MOVE: 'Hand move', LadderId.DEFERRED_STOW: 'Stow'}
+
+HAND_AXIS = 6
+
+
+def ladder_end_text(rec: LadderEventRecord, elapsed_s=None, legs_text=None) -> str:
+    """The operator-facing failure text of the operation an abnormal LADDER_EVENT ended.
+
+    2026-12-07 reads: "Activate ended: the Hand did not park (0.061 rev from its park
+    position after 10 s); the Hand is Idle; Legs are at the Active pose". ``elapsed_s`` is
+    the host's time since it requested the ladder; ``legs_text`` is what the host knows of
+    the Legs (None: say nothing)."""
+    title = LADDER_TITLES.get(rec.ladder, _name(rec.ladder))
+    if rec.kind == LadderEventKind.HAND_PARK_TIMEOUT:
+        off = abs(float(rec.pos[HAND_AXIS]) - float(rec.target[HAND_AXIS]))
+        after = (' after %.0f s' % elapsed_s) if elapsed_s is not None else ''
+        cause = ('the Hand did not park (%.3f rev from its park position%s); the Hand is Idle'
+                 % (off, after))
+    else:
+        cause = '%s (reason %s) in phase %d' % (_name(rec.kind), _name(rec.reason), rec.phase)
+        a = int(rec.holding_axis)
+        if 0 <= a <= HAND_AXIS:
+            cause += ', held by %s at %.4f rev (target %.4f)' % (
+                axis_name(a), float(rec.pos[a]), float(rec.target[a]))
+    text = '%s ended: %s' % (title, cause)
+    if legs_text:
+        text += '; ' + legs_text
+    return text
+
+
 class LadderEventDeduper(StopEventDeduper):
     """:class:`StopEventDeduper` for the LADDER_EVENT counter (its own ``ev_seq`` stream,
     independent of STOP_EVENT's): passes each ``ev_seq`` once, counts the ones never seen."""
