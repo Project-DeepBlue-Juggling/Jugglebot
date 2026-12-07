@@ -51,6 +51,7 @@ using namespace arduino;
 #include "version_check.h"       // Get_Version sweep + version cache
 #include "gpio_poll.h"           // hand ball-present sensor poll (hand ODrive G02)
 #include "profiling.h"           // Profiling/instrumentation
+#include "ladder_event_tx.h"     // FW 57 U5: LADDER_EVENT sender (I-FW-25)
 #include "stop_event_tx.h"       // FW 56 (the stall work, formerly called FW 54) STOP_EVENT sender (I-FW-22, proposed)
 
 using namespace CanBridge;
@@ -237,6 +238,38 @@ static void send_heartbeat_t2j() {
   p.flags      |= (fault_hb_stale_mask() << JbUdp::HEARTBEAT_HB_STALE_SHIFT)
                   & HF::HB_STALE_MASK;
 
+  // FW 57 safety block (PROTOCOL_VERSION 16). Ladder state first: flags bits 23-27, the
+  // phase / holding / owned masks and the two ownership counters (leg_stow_gate.cpp).
+  {
+    LadderSnapshot ls;
+    ladder_snapshot(ls);   // also posts the one STREAM_SUPPRESSED event per ladder run
+    p.flags |= ((uint32_t)ls.active_bits << 23) & (HF::ACTIVATE_ACTIVE | HF::DEACTIVATE_ACTIVE |
+               HF::HOMING_ACTIVE | HF::HAND_MOVE_ACTIVE | HF::DEFERRED_STOW_ACTIVE);
+    p.ladder_phase = ls.phase;
+    p.ladder_holding_mask = ls.holding_mask;
+    p.ladder_owned_mask = ls.owned_mask;
+    p.stream_suppressed_ticks = ls.stream_suppressed_ticks;
+    p.arm_refused_ladder = ls.arm_refused_ladder;
+  }
+  p.ladder_tx_fail = activate_tx_fail_count() + deactivate_hand_idle_fail_count();
+  p.ladder_tx_fail_site = activate_tx_fail_site();
+  {
+    uint32_t clamps = 0, refused = 0, lane_refused = 0; float exmax = 0.0f;
+    for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+      clamps += interp_leg_slew_clamps(i);
+      refused += interp_leg_tx_refused(i);
+      lane_refused += interp_lane_start_refused(i);
+      const float e = interp_leg_slew_excess_max(i);
+      if (e > exmax) exmax = e;
+    }
+    p.leg_slew_clamps = clamps; p.leg_slew_excess_max = exmax;
+    p.leg_tx_refused = refused; p.lane_start_refused = lane_refused;
+  }
+  p.txq_jb_overwrites = can_jugglebot_txq_overwrites();
+  // busoff_entries / busoff_episodes_sustained / busoff_episode_max_ms / busoff_episode_open_ms
+  // and flags bit 28 (BUSOFF_SUSTAINED): reserved by U5 and ZERO until the episode timing lands
+  // (p is value-initialised above); the protocol does not change when they start moving.
+
   // FW 23 CAN_BUS_DOWN trip latch. The fault self-clears as soon as one frame
   // from the silent leg arrives (on 2026-09-15 inside one 10 Hz fault tick), so
   // these are the ONLY record that the trip happened and which leg caused it.
@@ -255,6 +288,10 @@ static void send_heartbeat_t2j() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 // FW 56 (U5, I-FW-22 proposed): the STOP_EVENT sender. task_net owns it alone.
+static LadderEventTx s_ladder_ev_tx;   // FW 57 U5: same schedule, its own ring (ladder_event_pop)
+static bool ladder_event_send(JbUdp::LadderEventPayload* p) {
+  return udp_send_event(JbUdp::MsgType::LADDER_EVENT, (const uint8_t*)p, sizeof(*p));
+}
 static StopEventTx s_stop_ev_tx;
 static bool stop_event_send(JbUdp::StopEventPayload* p) {
   uint16_t ports[2];
@@ -272,6 +309,7 @@ static void task_net(void*) {
     // FW 56: edges FIRST, so an edge the ISR took since the last pass leaves
     // within one 1 ms period (and its repeats at +2 / +5 ms) ahead of any RX work.
     s_stop_ev_tx.service(micros64(), interp_stop_event_pop, stop_event_send);
+    s_ladder_ev_tx.service(micros64(), ladder_event_pop, ladder_event_send);   // FW 57 U5
     udp_link_service();
     Rpc::rpc_service();   // deferred HAND_MOVE_TO replies (FW 26) — sent on THIS task's stack
     // 1 ms cadence: well above the 40 Hz downlink + 10 Hz heartbeat rates while

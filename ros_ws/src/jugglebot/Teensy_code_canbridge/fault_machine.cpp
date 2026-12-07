@@ -155,7 +155,14 @@ static bool          s_reboot_saw_stale   = false;    // legs went stale since a
 static volatile uint64_t s_arm_edge_us = 0;
 
 void fault_set_mpc_active(bool a) {
-  if (a && !s_mpc_active) atomic_write_u64(&s_arm_edge_us, micros64());
+  if (a && !s_mpc_active) {
+    // FW 57 U5 (I-FW-25): no arm is honoured while a ladder owns the drives. The refusal
+    // is counted (HeartbeatT2J.arm_refused_ladder) and posts one ARM_REFUSED LADDER_EVENT
+    // per ladder; MPC_ACTIVE (flags bit 3) stays 0, which is what the host already reads
+    // as "the arm did not take". An already-armed state is left alone.
+    if (ladder_owned_mask() != 0) { ladder_note_arm_refused(); return; }
+    atomic_write_u64(&s_arm_edge_us, micros64());
+  }
   s_mpc_active = a;
 }
 
@@ -817,7 +824,14 @@ void fault_machine_init() {
   interp_set_output_enabled(false);
 }
 
+static void fault_step_impl();
 void fault_step() {
+  fault_step_impl();
+  // FW 57 U5 (I-FW-25): the deferred Stow owns every Leg while it descends.
+  ladder_publish(JbUdp::LadderId::DEFERRED_STOW, s_stowing, (uint8_t)((1u << NUM_LEGS) - 1u), 0,
+                 s_stowing ? (uint8_t)((1u << NUM_LEGS) - 1u) : (uint8_t)0);
+}
+static void fault_step_impl() {
   evaluate_errors();
   watchdog_and_stow();
   evaluate_guard();

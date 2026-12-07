@@ -111,3 +111,12 @@ TEST_CASE("every TxCls is distinct and inside the census array") {
   CHECK(sizeof(c.by_class) / sizeof(c.by_class[0]) == (size_t)TxCls::COUNT);
   for (uint8_t i = 0; i < TxCls::COUNT; ++i) CHECK(c.by_class[i] == 0u);
 }
+
+// FW 57 U5: the software TX queue silently overwrites at its cap; the predicate the counter uses.
+TEST_CASE("tx_push_overwrites: only a DEFERRED push into a full 64-slot queue overwrites") {
+  CHECK(CanBridge::JB_TXQ_CAP == 64);
+  CHECK_FALSE(CanBridge::tx_push_overwrites(true, 63));
+  CHECK(CanBridge::tx_push_overwrites(true, 64));
+  CHECK(CanBridge::tx_push_overwrites(true, 70));
+  CHECK_FALSE(CanBridge::tx_push_overwrites(false, 64));   // a mailbox write never pushes
+}

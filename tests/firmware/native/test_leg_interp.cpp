@@ -5412,3 +5412,7 @@ TEST_CASE("U3 lane_seed: one frame at the encoder, from the encoder (record forg
   o = lane_seed(1);
   CHECK_FALSE(o.sent);                                // stale encoder: nothing
 }
+
+// FW 57 U5: leg_stow_gate.o is linked for the ladder registry leg_interp.cpp counts through;
+// its shared descent monitor asks fault_can_bus_down(), which this driver never exercises.
+namespace CanBridge { bool fault_can_bus_down() { return false; } }

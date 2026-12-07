@@ -64,6 +64,7 @@ bool     time_base_last_jump(uint64_t*, int64_t*) { return false; }
 #include "leg_activate.cpp"   // the unit under test
 #include "leg_interp.cpp"     // FW 57 U3: the Leg lane the ladder moves the Legs with
 
+#include <vector>
 using namespace CanBridge;
 
 // FW 57 U3: the Leg lane's mailbox (leg_interp.cpp's statics, #included above). A
@@ -1568,6 +1569,37 @@ TEST_CASE("timeout mid-rise returns to Stow by a lane goal, no frame from the la
   CHECK(cs_sent_count() == 0);
 }
 
+static JbUdp::LadderEventPayload drain_events(std::vector<JbUdp::LadderEventPayload>& out) {
+  JbUdp::LadderEventPayload e{}; out.clear();
+  while (ladder_event_pop(&e)) out.push_back(e);
+  return e;
+}
+
+// FW 57 U5 (I-FW-25): a mid-rise timeout is uplinked: a TIMEOUT event (reason TIMEOUT, phase MONITOR,
+// both Legs holding, PASSTHROUGH, their targets) and the RETURN_START that follows, same ladder run.
+TEST_CASE("FW 57 U5: a mid-rise timeout posts TIMEOUT then RETURN_START, with the holding axes and targets") {
+  { std::vector<JbUdp::LadderEventPayload> junk; drain_events(junk); }
+  homed(0x03);
+  to_monitor(JbUdp::RpcArgs::AXIS_ALL);
+  CHECK((ladder_active_bits() & 0x01) == 0x01);
+  cs_set_mono(s_t_start_us + A_TIMEOUT_US + 1);
+  legs_confirmed(0x03, ST_CL, 1.6f, 0.0f);
+  activate_step();
+  REQUIRE(s_phase == APhase::RETURN);
+  std::vector<JbUdp::LadderEventPayload> evs; drain_events(evs);
+  REQUIRE(evs.size() >= 2u);
+  CHECK(evs[0].kind == JbUdp::LadderEventKind::TIMEOUT);
+  CHECK(evs[0].reason == JbUdp::LadderReason::TIMEOUT);
+  CHECK(evs[0].phase == (uint8_t)APhase::MONITOR);
+  CHECK((evs[0].holding_mask & 0x03) == 0x03);
+  CHECK(evs[0].holding_axis == 0);
+  CHECK(evs[0].input_mode[0] == (uint8_t)ODriveInputMode::PASSTHROUGH);
+  CHECK(evs[0].pos[0] == doctest::Approx(1.6f));
+  CHECK(evs[1].kind == JbUdp::LadderEventKind::RETURN_START);
+  CHECK(evs[1].ev_seq == evs[0].ev_seq + 1u);
+  CHECK((ladder_active_bits() & 0x01) == 0x01);                // the RETURN still owns the Legs
+}
+
 // Mutations caught: no return timeout (the ladder never ends); the return timeout
 // IDLEs above Stow. The freeze target is the stopping point clamped to the hull of
 // [seed, target] and Stow. The next accepted ACTIVATE clears the HELD bits.
@@ -2208,7 +2240,10 @@ TEST_CASE("FW 57 A: a seed outside the physical range is refused and counted, ne
 // a 0.0 target (12 rev/s descent). Now the Legs end OK at their arrival, nothing is
 // ever sent to them again, and the Hand alone is IDLEd and FAILED at the clock.
 TEST_CASE("FW 57 U3: 2026-12-07 replay, Hand stuck at 0.0613 rev: Legs OK at arrival, no Leg frame after, Hand IDLE") {
+  { std::vector<JbUdp::LadderEventPayload> junk; drain_events(junk); }
   lane_start((uint8_t)(0x3F | HAND_BIT));
+  CHECK((ladder_active_bits() & 0x01) == 0x01);                // FW 57 U5: ACTIVATE bit up from the first tick
+  CHECK((ladder_owned_mask() & HAND_BIT) == HAND_BIT);
   axes[HAND_AXIS].pos_rev = 0.0613f;
   axes[HAND_AXIS].vel_rps = 0.0f;
   run_ms(1600, 0x3F);
@@ -2224,6 +2259,24 @@ TEST_CASE("FW 57 U3: 2026-12-07 replay, Hand stuck at 0.0613 rev: Legs OK at arr
   CHECK(activate_result(HAND_AXIS) == ACTIVATE_FAILED);
   CHECK(g_hand_idles == 1);
   CHECK(activate_hand_park_timeouts() == 1u);
+  CHECK(g_leg_frames == legs_before);                          // no Leg frame of any kind: no Stow
+  // FW 57 U5 (I-FW-25): the end is not silent. One LADDER_EVENT HAND_PARK_TIMEOUT names the Hand
+  // (holding mask 0x40, axis 6), its target and its position, in MONITOR, reason TIMEOUT; the flag drops.
+  CHECK(ladder_active_bits() == 0);
+  CHECK(ladder_owned_mask() == 0);
+  std::vector<JbUdp::LadderEventPayload> evs; drain_events(evs);
+  REQUIRE(evs.size() == 1u);
+  CHECK(evs[0].ladder == JbUdp::LadderId::ACTIVATE);
+  CHECK(evs[0].kind == JbUdp::LadderEventKind::HAND_PARK_TIMEOUT);
+  CHECK(evs[0].reason == JbUdp::LadderReason::TIMEOUT);
+  CHECK(evs[0].phase == (uint8_t)APhase::MONITOR);
+  CHECK(evs[0].holding_mask == HAND_BIT);
+  CHECK(evs[0].holding_axis == HAND_AXIS);
+  CHECK(evs[0].target[HAND_AXIS] == doctest::Approx(JBOp::HAND_ACTIVATE_POSITION_REV));
+  CHECK(evs[0].pos[HAND_AXIS] == doctest::Approx(0.0613f));
+  CHECK(evs[0].input_mode[HAND_AXIS] == (uint8_t)ODriveInputMode::TRAP_TRAJ);
+  CHECK(evs[0].result[0] == ACTIVATE_OK);                      // the Legs finished before the Hand timed out
+  CHECK(evs[0].ev_seq >= 1u);
   CHECK(g_leg_frames == legs_before);                          // no Leg frame of any kind: no Stow
   for (uint8_t i = 0; i < NUM_LEGS; ++i) {
     CHECK(activate_result(i) == ACTIVATE_OK);

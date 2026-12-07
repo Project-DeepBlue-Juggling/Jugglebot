@@ -53,6 +53,123 @@ static volatile bool     s_rig_robot         = false;
 // SET_VEL_CURR_LIMITS RPC reads it), so it changes under a PRIMASK guard.
 static volatile uint8_t  s_stow_lim_mask     = 0;
 
+// ═══ FW 57 U5 (I-FW-25): the ladder registry, counters and the LADDER_EVENT ring ═══
+// Writers: the ladder task (activate / deactivate / homing steps), the fault task (the
+// deferred Stow), the net task (an arm refusal), the 500 Hz ISR (the suppressed-tick
+// count, one writer). One byte per field, so a plain volatile store is atomic on the
+// Cortex-M7; the ring takes a short critical section on push and pop.
+static volatile uint8_t  s_lad_active[6]  = {0};   // index = JbUdp::LadderId (1..5)
+static volatile uint8_t  s_lad_owned[6]   = {0};
+static volatile uint8_t  s_lad_phase[6]   = {0};
+static volatile uint8_t  s_lad_holding[6] = {0};
+static volatile uint32_t s_stream_suppressed = 0;
+static volatile uint32_t s_arm_refused       = 0;
+static volatile uint32_t s_rpc_refused       = 0;
+static bool              s_arm_ev_posted     = false;   // one ARM_REFUSED per ladder run
+static bool              s_stream_ev_posted  = false;   // one STREAM_SUPPRESSED per ladder run
+static constexpr uint8_t LEV_SLOTS = 8;
+static JbUdp::LadderEventPayload s_lev[LEV_SLOTS];
+static volatile uint8_t  s_lev_head = 0;   // next write
+static volatile uint8_t  s_lev_tail = 0;   // next read
+static volatile uint32_t s_lev_seq = 0;
+static volatile uint32_t s_lev_overflow = 0;
+
+void ladder_publish(uint8_t id, bool active, uint8_t owned_mask, uint8_t phase, uint8_t holding_mask) {
+  if (id < 1 || id > 5) return;
+  s_lad_owned[id]   = active ? owned_mask : 0;
+  s_lad_phase[id]   = active ? phase : 0;
+  s_lad_holding[id] = active ? holding_mask : 0;
+  s_lad_active[id]  = active ? 1 : 0;
+  if (ladder_owned_mask() == 0) { s_arm_ev_posted = false; s_stream_ev_posted = false; }
+}
+uint8_t ladder_owned_mask() {
+  uint8_t m = 0;
+  for (uint8_t k = 1; k <= 5; ++k) if (s_lad_active[k]) m |= s_lad_owned[k];
+  return m;
+}
+uint8_t ladder_active_bits() {
+  uint8_t b = 0;
+  for (uint8_t k = 1; k <= 5; ++k) if (s_lad_active[k]) b |= (uint8_t)(1u << (k - 1));
+  return b;
+}
+void ladder_note_stream_suppressed_tick() { s_stream_suppressed = s_stream_suppressed + 1; }
+void ladder_note_rpc_refused() { s_rpc_refused = s_rpc_refused + 1; }
+uint32_t ladder_rpc_refused_count() { return s_rpc_refused; }
+
+void ladder_event_info_clear(LadderEventInfo& in) {
+  in = LadderEventInfo{};
+  for (uint8_t i = 0; i < 7; ++i) in.input_mode[i] = 0xFF;
+}
+
+void ladder_event_post(const LadderEventInfo& in) {
+  JbUdp::LadderEventPayload p{};
+  p.repeat = 0;
+  p.ladder = in.ladder; p.kind = in.kind; p.reason = in.reason; p.phase = in.phase;
+  p.holding_mask = in.holding_mask;
+  p.holding_axis = 0xFF;
+  for (uint8_t i = 0; i < 7; ++i)
+    if (in.holding_mask & (uint8_t)(1u << i)) { p.holding_axis = i; break; }
+  p.owned_mask = ladder_owned_mask();
+  p.t_mono_us = micros64();
+  p.tx_mono_us = 0;
+  p.ladder_tx_fail = in.tx_fail;
+  for (uint8_t i = 0; i < 7; ++i) {
+    float pos = 0.0f, vel = 0.0f; uint64_t t = 0;
+    snapshot_pos_vel(axes[i], pos, vel, t);
+    p.target[i] = in.target[i];
+    p.pos[i] = pos; p.vel[i] = vel;
+    p.input_mode[i] = in.input_mode[i];
+    p.axis_state[i] = axes[i].axis_state;
+    p.result[i] = in.result[i];
+  }
+  const uint32_t pm = __get_PRIMASK(); __disable_irq();
+  p.ev_seq = s_lev_seq + 1; s_lev_seq = p.ev_seq;
+  const uint8_t next = (uint8_t)((s_lev_head + 1) % LEV_SLOTS);
+  if (next == s_lev_tail) { s_lev_overflow = s_lev_overflow + 1; }   // full: drop the NEW one (its seq is skipped)
+  else { s_lev[s_lev_head] = p; s_lev_head = next; }
+  __set_PRIMASK(pm);
+}
+
+bool ladder_event_pop(JbUdp::LadderEventPayload* out) {
+  const uint32_t pm = __get_PRIMASK(); __disable_irq();
+  const bool have = (s_lev_tail != s_lev_head);
+  if (have) { *out = s_lev[s_lev_tail]; s_lev_tail = (uint8_t)((s_lev_tail + 1) % LEV_SLOTS); }
+  __set_PRIMASK(pm);
+  return have;
+}
+uint32_t ladder_event_overflow() { return s_lev_overflow; }
+
+void ladder_note_arm_refused() {
+  s_arm_refused = s_arm_refused + 1;
+  if (s_arm_ev_posted) return;
+  s_arm_ev_posted = true;
+  LadderEventInfo in; ladder_event_info_clear(in);
+  for (uint8_t k = 1; k <= 5; ++k)
+    if (s_lad_active[k]) { in.ladder = k; in.phase = s_lad_phase[k]; in.holding_mask = s_lad_holding[k]; break; }
+  in.kind = JbUdp::LadderEventKind::ARM_REFUSED;
+  in.reason = JbUdp::LadderReason::LADDER_OWNS;
+  ladder_event_post(in);
+}
+
+void ladder_snapshot(LadderSnapshot& out) {
+  out.active_bits = ladder_active_bits();
+  out.owned_mask = ladder_owned_mask();
+  out.phase = 0; out.holding_mask = 0;
+  for (uint8_t k = 1; k <= 5; ++k)
+    if (s_lad_active[k]) { out.phase = s_lad_phase[k]; out.holding_mask = s_lad_holding[k]; break; }
+  out.stream_suppressed_ticks = s_stream_suppressed;
+  out.arm_refused_ladder = s_arm_refused;
+  if (out.stream_suppressed_ticks != 0 && !s_stream_ev_posted && out.owned_mask != 0) {
+    s_stream_ev_posted = true;
+    LadderEventInfo in; ladder_event_info_clear(in);
+    for (uint8_t k = 1; k <= 5; ++k) if (s_lad_active[k]) { in.ladder = k; break; }
+    in.phase = out.phase; in.holding_mask = out.holding_mask;
+    in.kind = JbUdp::LadderEventKind::STREAM_SUPPRESSED;
+    in.reason = JbUdp::LadderReason::LADDER_OWNS;
+    ladder_event_post(in);
+  }
+}
+
 void leg_stow_gate_init() {
   for (uint8_t i = 0; i < NUM_LEGS; ++i) atomic_write_u64(&s_cl_cmd_us[i], 0);
   const uint32_t pm = __get_PRIMASK(); __disable_irq();
@@ -62,6 +179,10 @@ void leg_stow_gate_init() {
   s_rig_heard_mask    = 0;
   s_rig_platform_seen = false;
   s_rig_robot         = false;
+  for (uint8_t k = 0; k < 6; ++k) { s_lad_active[k] = 0; s_lad_owned[k] = 0; s_lad_phase[k] = 0; s_lad_holding[k] = 0; }
+  s_stream_suppressed = 0; s_arm_refused = 0; s_rpc_refused = 0;
+  s_arm_ev_posted = false; s_stream_ev_posted = false;
+  s_lev_head = 0; s_lev_tail = 0; s_lev_seq = 0; s_lev_overflow = 0;
   __set_PRIMASK(pm);
   atomic_write_u64(&s_rig_first_axis_us, 0);
   atomic_write_u64(&s_rig_tx_since_us, 0);

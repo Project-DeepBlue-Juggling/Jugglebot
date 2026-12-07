@@ -1386,3 +1386,64 @@ TEST_CASE("FW 53 one-Leg bench (rig_note_* staged): a Leg IDLE, reboot and SDO w
   CHECK(set_state(0, ST_IDLE) == RpcStatus::ERR_REJECTED);
   CHECK(fake_sent_count() == 0);
 }
+
+// ── FW 57 U5 (I-FW-25): a running ladder owns its axes ────────────────────────
+// 2026-12-07: the host re-moded Legs mid-ladder, so the mode frame the ladder's safety rested on
+// was not the last word on the wire. While a ladder owns an axis, the RPCs that re-mode,
+// re-limit, re-gain or re-zero it (or ask it into CLOSED_LOOP) answer ERR_LADDER_ACTIVE with
+// NOTHING on CAN; CLEAR_ERRORS, SDO_READ and a de-energising SET_AXIS_STATE pass this gate.
+
+TEST_CASE("I-FW-25: every ownership-refused method answers ERR_LADDER_ACTIVE (0x000B), nothing on CAN, counted") {
+  reset_all();
+  CanBridge::ladder_publish(JbUdp::LadderId::ACTIVATE, true, 0x41, 3, 0x40);   // Leg 0 and the Hand
+  CHECK(RpcStatus::ERR_LADDER_ACTIVE == 0x000B);
+  {
+    const uint8_t axis = 0;
+    ArgAxisState s{}; s.axis = axis; s.state = ODriveState::CLOSED_LOOP;
+    CHECK(call(RpcMethod::SET_AXIS_STATE, s) == RpcStatus::ERR_LADDER_ACTIVE);
+    ArgControllerMode cm{}; cm.axis = axis;
+    CHECK(call(RpcMethod::SET_CONTROLLER_MODE, cm) == RpcStatus::ERR_LADDER_ACTIVE);
+    ArgVelCurr vc{}; vc.axis = axis;
+    CHECK(call(RpcMethod::SET_VEL_CURR_LIMITS, vc) == RpcStatus::ERR_LADDER_ACTIVE);
+    ArgPosGain pg{}; pg.axis = axis;
+    CHECK(call(RpcMethod::SET_POS_GAIN, pg) == RpcStatus::ERR_LADDER_ACTIVE);
+    ArgVelGains vg{}; vg.axis = axis;
+    CHECK(call(RpcMethod::SET_VEL_GAINS, vg) == RpcStatus::ERR_LADDER_ACTIVE);
+    ArgAbsPosition ap{}; ap.axis = axis; ap.position = 0.5f;
+    CHECK(call(RpcMethod::SET_ABSOLUTE_POSITION, ap) == RpcStatus::ERR_LADDER_ACTIVE);
+  }
+  {   // the Hand, owned too (the one method its allow-table lets through)
+    ArgAbsPosition ap{}; ap.axis = HAND_AXIS; ap.position = 0.5f;
+    CHECK(call(RpcMethod::SET_ABSOLUTE_POSITION, ap) == RpcStatus::ERR_LADDER_ACTIVE);
+  }
+  ArgSdoWrite sw{}; sw.axis = 0;
+  CHECK(call(RpcMethod::SDO_WRITE, sw) == RpcStatus::ERR_LADDER_ACTIVE);
+  CHECK(fake_sent_count() == 0);                              // nothing reached CAN
+  CHECK(CanBridge::ladder_rpc_refused_count() == 8);          // six on Leg 0, the Hand one, SDO_WRITE: counted every time
+}
+
+TEST_CASE("I-FW-25: an axis the ladder does not own, and the pass-through methods, are untouched") {
+  reset_all();
+  CanBridge::ladder_publish(JbUdp::LadderId::ACTIVATE, true, 0x41, 3, 0x40);   // Leg 0 and the Hand
+  ArgControllerMode cm{}; cm.axis = 2;                         // Leg 2: not owned
+  CHECK(call(RpcMethod::SET_CONTROLLER_MODE, cm) == RpcStatus::OK);
+  ArgAxisOnly c{}; c.axis = 0;                                  // CLEAR_ERRORS on an owned axis still passes
+  CHECK(call(RpcMethod::CLEAR_ERRORS, c) == RpcStatus::OK);
+  CHECK(CanBridge::ladder_rpc_refused_count() == 0);
+  // A de-energising SET_AXIS_STATE is not an ownership refusal: it reaches its own gates (I-FW-19
+  // decides it; here the Platform is not at Stow, so the Stow gate refuses it as ERR_REJECTED, not
+  // ERR_LADDER_ACTIVE).
+  ArgAxisState idle{}; idle.axis = 0; idle.state = ODriveState::IDLE;
+  CHECK(call(RpcMethod::SET_AXIS_STATE, idle) != RpcStatus::ERR_LADDER_ACTIVE);
+  CHECK(CanBridge::ladder_rpc_refused_count() == 0);
+}
+
+TEST_CASE("I-FW-25: the refusal lifts the tick the ladder ends") {
+  reset_all();
+  CanBridge::ladder_publish(JbUdp::LadderId::DEACTIVATE, true, 0x3F, 3, 0x3F);
+  ArgControllerMode cm{}; cm.axis = 3;
+  CHECK(call(RpcMethod::SET_CONTROLLER_MODE, cm) == RpcStatus::ERR_LADDER_ACTIVE);
+  CanBridge::ladder_publish(JbUdp::LadderId::DEACTIVATE, false, 0x3F, 0, 0);
+  CHECK(CanBridge::ladder_owned_mask() == 0);
+  CHECK(call(RpcMethod::SET_CONTROLLER_MODE, cm) == RpcStatus::OK);
+}

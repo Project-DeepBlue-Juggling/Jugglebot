@@ -56,9 +56,9 @@ def _hb(group=0, seq=7, ring=(), nxt=None, depth=0, head=2 ** 31 - 1,
     hb.sr_flags = two(flags)
     hb.sr_ring_n = two(len(ring))
     hb.sr_q_depth = two(depth)
-    # Through the wire: the decode must survive pack/unpack at 380 B.
+    # Through the wire: the decode must survive pack/unpack at 428 B.
     blob = hb.pack()
-    assert len(blob) == p.HEARTBEAT_T2J_SIZE == 380
+    assert len(blob) == p.HEARTBEAT_T2J_SIZE == 428
     return p.HeartbeatT2J.unpack(blob)
 
 

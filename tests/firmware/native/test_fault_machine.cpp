@@ -2466,3 +2466,49 @@ TEST_CASE("FW 54 I-FW-21: a Leg at 8 rev/s riding a 7-knot frame through a 150 m
   CHECK(interp_sched_phase(0) == 1);                                  // the successor still plays
   CHECK(worst < 0.66f);                                               // <= 8 rev/s x (2T + 30 ms) = 0.64 rev (+ a tick)
 }
+
+// ── FW 57 U5 (I-FW-25): no arm is honoured while a ladder owns the drives ─────
+TEST_CASE("I-FW-25: an arm during a ladder leaves mpc_active false, counts, and posts ONE ARM_REFUSED event") {
+  fault_set_mpc_active(false);
+  leg_stow_gate_init();
+  while (true) { JbUdp::LadderEventPayload d; if (!ladder_event_pop(&d)) break; }
+  ladder_publish(JbUdp::LadderId::ACTIVATE, true, 0x7F, 3, 0x7F);
+  fault_set_mpc_active(true);
+  fault_set_mpc_active(true);                                   // the host repeats the arm at heartbeat rate
+  CHECK_FALSE(fault_mpc_active());
+  LadderSnapshot ls; ladder_snapshot(ls);
+  CHECK(ls.arm_refused_ladder == 2u);                           // every refusal counted
+  JbUdp::LadderEventPayload e{};
+  REQUIRE(ladder_event_pop(&e));
+  CHECK(e.kind == JbUdp::LadderEventKind::ARM_REFUSED);
+  CHECK(e.reason == JbUdp::LadderReason::LADDER_OWNS);
+  CHECK(e.ladder == JbUdp::LadderId::ACTIVATE);
+  CHECK(e.owned_mask == 0x7F);
+  CHECK_FALSE(ladder_event_pop(&e));                            // once per ladder run
+  ladder_publish(JbUdp::LadderId::ACTIVATE, false, 0, 0, 0);    // the ladder ends: the arm takes
+  fault_set_mpc_active(true);
+  CHECK(fault_mpc_active());
+  fault_set_mpc_active(false);
+}
+
+TEST_CASE("I-FW-25: the ladder bits and the suppressed-tick counter reach the snapshot the heartbeat reads") {
+  leg_stow_gate_init();
+  ladder_publish(JbUdp::LadderId::DEACTIVATE, true, 0x3F, 2, 0x3F);
+  ladder_publish(JbUdp::LadderId::DEFERRED_STOW, true, 0x3F, 0, 0x3F);
+  LadderSnapshot ls; ladder_snapshot(ls);
+  CHECK(ls.active_bits == ((1u << (JbUdp::LadderId::DEACTIVATE - 1)) | (1u << (JbUdp::LadderId::DEFERRED_STOW - 1))));
+  CHECK(ls.owned_mask == 0x3F);
+  CHECK(ls.phase == 2);                                         // the lowest-id active ladder's phase
+  ladder_note_stream_suppressed_tick(); ladder_note_stream_suppressed_tick();
+  ladder_snapshot(ls);
+  CHECK(ls.stream_suppressed_ticks == 2u);
+  JbUdp::LadderEventPayload e{};
+  REQUIRE(ladder_event_pop(&e));
+  CHECK(e.kind == JbUdp::LadderEventKind::STREAM_SUPPRESSED);   // posted once, at the first sample
+  ladder_snapshot(ls);
+  CHECK_FALSE(ladder_event_pop(&e));
+  ladder_publish(JbUdp::LadderId::DEACTIVATE, false, 0, 0, 0);
+  ladder_publish(JbUdp::LadderId::DEFERRED_STOW, false, 0, 0, 0);
+  ladder_snapshot(ls);
+  CHECK(ls.active_bits == 0);
+}

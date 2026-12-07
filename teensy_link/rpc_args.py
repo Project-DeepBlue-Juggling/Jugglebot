@@ -1110,7 +1110,7 @@ def platform_fw_window_end(window_start_frame: int, total_frames: int) -> int:
 # 55 -> 56 (2026-12-03): the stall work formerly called "FW 54" above (deep frames,
 # STOP_EVENT, PROTOCOL_VERSION 14 -> 15), merged onto main's FW 55 Stow current limit.
 # The number 54 was never flashed and is skipped.
-EXPECTED_BRIDGE_FW_VERSION = 56
+EXPECTED_BRIDGE_FW_VERSION = 57
 
 # ── The Armed reconfiguration gate (can-bridge FW 52, BUG-99 D1) ─────────────
 # Twin of rpc.cpp refused_while_armed, the firmware's one enforcement point

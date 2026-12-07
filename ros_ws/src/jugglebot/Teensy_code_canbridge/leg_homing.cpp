@@ -149,6 +149,7 @@ void homing_init() {
   for (uint8_t i = 0; i < NUM_AXES; ++i) { s_result[i] = HOMING_NONE; s_epoch[i] = 0; }
 }
 
+static void publish_ladder();   // FW 57 U5 (defined with homing_step)
 uint16_t homing_request(uint8_t axis) {
   using namespace JbUdp;
   if (axis >= NUM_AXES) return RpcStatus::ERR_BAD_ARGS;   // legs 0..5 + hand 6 (rejects AXIS_ALL / out-of-range)
@@ -196,6 +197,7 @@ uint16_t homing_request(uint8_t axis) {
   // An accepted HOME clears the Leg's HELD bit (leg_stow_gate.h): on the robot it
   // was accepted with every Leg reporting IDLE, so the bit is stale.
   if (!busy && axis < NUM_LEGS) leg_held_clear(axis);
+  if (!busy) publish_ladder();   // FW 57 U5: owned from acceptance
   return busy ? RpcStatus::ERR_REJECTED : RpcStatus::OK;
 }
 
@@ -216,7 +218,16 @@ uint8_t homing_result(uint8_t axis) {
   return (axis < NUM_AXES) ? s_result[axis] : (uint8_t)HOMING_NONE;
 }
 
-void homing_step() {
+// FW 57 U5 (I-FW-25): the registry entry. HOME drives one axis, so it owns that axis.
+static void publish_ladder() {
+  const bool running = (s_phase != Phase::IDLE);
+  const uint8_t ax = running ? s_axis : (uint8_t)s_start_axis;
+  const uint8_t bit = (ax < NUM_AXES) ? (uint8_t)(1u << ax) : (uint8_t)0;
+  ladder_publish(JbUdp::LadderId::HOMING, running || s_start_req, bit, (uint8_t)s_phase, bit);
+}
+static void homing_step_impl();
+void homing_step() { homing_step_impl(); publish_ladder(); }
+static void homing_step_impl() {
   // ── Consume a pending start request (net task → homing task). ──
   if (s_phase == Phase::IDLE) {
     // Clear s_start_req AND advance s_phase out of IDLE atomically: otherwise a

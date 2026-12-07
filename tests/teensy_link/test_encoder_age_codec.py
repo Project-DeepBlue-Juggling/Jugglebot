@@ -23,7 +23,7 @@ def test_msg_type_size_and_sentinels_are_frozen():
     assert ENCODER_AGE_MAX == 0xFFFE
     # ENCODER_AGE itself is additive (no bump). The live version is 15 because
     # the FW 54 deep Setpoint (240→466 B, 2026-11-29) bumped it, not this frame.
-    assert p.PROTOCOL_VERSION == 15
+    assert p.PROTOCOL_VERSION == 16
 
 
 def test_round_trip_with_distinct_per_axis_values():

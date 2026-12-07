@@ -244,6 +244,30 @@ static bool requires_platform_at_stow(uint16_t method, uint8_t axis, uint32_t re
       return false;
   }
 }
+// FW 57 U5 (I-FW-25): while a firmware ladder owns an axis, the RPCs that re-mode, re-limit,
+// re-gain or re-zero it (or ask it into CLOSED_LOOP) are refused with ERR_LADDER_ACTIVE and
+// nothing on CAN: they would race the ladder's own frames (2026-12-07: the host re-moded
+// Legs mid-ladder, so the mode frame the ladder's safety rested on was not the last word).
+// CLEAR_ERRORS, SDO_READ and SET_AXIS_STATE to a de-energising state pass this gate
+// (the de-energising ones stay decided by I-FW-19). Python twin: teensy_link/rpc_args.py
+// refused_while_ladder (U7), pinned by tests/firmware/test_ladder_gate_xref.py (U7).
+static bool refused_while_ladder(uint16_t method, uint32_t requested_state) {
+  using namespace JbUdp;
+  switch (method) {
+    case RpcMethod::SET_CONTROLLER_MODE:
+    case RpcMethod::SET_VEL_CURR_LIMITS:
+    case RpcMethod::SET_POS_GAIN:
+    case RpcMethod::SET_VEL_GAINS:
+    case RpcMethod::SET_ABSOLUTE_POSITION:
+    case RpcMethod::SDO_WRITE:
+      return true;
+    case RpcMethod::SET_AXIS_STATE:
+      return requested_state == ODriveState::CLOSED_LOOP;
+    default:
+      return false;
+  }
+}
+
 // HOME(Leg) is refused by homing_request unless every present Leg is IDLE (the
 // firmware twin of ARMING_CONTRACT A6). HOME(Hand) is not gated. Not asked by the
 // dispatch (homing_request owns its check, leg_homing.cpp); it exists so the host
@@ -262,6 +286,10 @@ static uint16_t axis_precheck(uint16_t method, uint8_t axis, uint32_t requested_
   // every per-axis frame (the REBOOT_ODRIVES AXIS_ALL broadcast asks it itself).
   if (fault_mpc_active() && refused_while_armed(method, axis, requested_state))
     return JbUdp::RpcStatus::ERR_REJECTED;
+  if ((ladder_owned_mask() & (uint8_t)(1u << axis)) != 0 && refused_while_ladder(method, requested_state)) {
+    ladder_note_rpc_refused();
+    return JbUdp::RpcStatus::ERR_LADDER_ACTIVE;
+  }
   if (!gate_allows(method)) return JbUdp::RpcStatus::ERR_BUS_DOWN;
   return JbUdp::RpcStatus::OK;
 }

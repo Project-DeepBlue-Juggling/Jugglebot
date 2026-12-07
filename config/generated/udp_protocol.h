@@ -9,7 +9,7 @@
 namespace JbUdp {
 
 // ── Constants ──────────────────────────────────────────────────────────
-constexpr uint8_t PROTOCOL_VERSION = 15u;  // Bumped on any incompatible wire change (4→5: 2026-07-31 Profile gains the 3rd CAN slot can3_* — cone traffic; 5→6: 2026-09-01 Setpoint widens 6→7 — index 6 = hand — and gains the v1[7] exact-knot-velocity array, unified-7dof-planner Phase 2; 6→7: 2026-09-11 skill-stack R1 — HAND_TRAJ_CMD/HAND_SOURCE_SET/ERR_HAND_SOURCE removed, HeartbeatT2J bit 6 retired, BridgeTxDiag hand_ops counters removed; 7→8: 2026-09-14 hand C2 (can-bridge FW 22) — Setpoint GROWS 208→240 B: v2[7] (exact u2-knot velocity, flags bit4 HAS_V2) + hand_ff_gain (K, clamped [0,1.5] at ingest), flags bit5 HAS_SCHED plays the frame on its t_origin_us stamp instead of on UDP arrival; HeartbeatT2J GROWS by the scheduled-playback promotion-continuity diagnostics and flags bits 14 HAND_TORQUE_CLAMP / 15 SCHED_HOLD_LATCHED. Growing a struct is as incompatible as shrinking one: darkness against any FW ≤ 21 board is the INTENDED failure. Removing message types and shrinking a struct are incompatible wire changes: darkness against any FW ≤ 20 board is the INTENDED failure. TOTAL LINK DARKNESS against any FW ≤ 16 board until the lockstep Phase 3 flash — loud and fail-closed by design) 8→9: 2026-09-15 axis-silence watchdog (can-bridge FW 23) — HeartbeatT2J GROWS by can_fault_leg/can_fault_age_ms/can_fault_count (the CAN_BUS_DOWN trip latch: WHICH leg went silent, how stale it was, how many trips this boot) and gains flags bits 16-22 HB_STALE_MASK (per-axis ODrive heartbeat staleness at CAN_HEARTBEAT_STALE_US = 0.5 s, report-only); CacheDiag GROWS by hb_frames[7], the per-axis heartbeat-frame census beside enc_frames. Both structs grow, so this is an incompatible wire change: darkness against any FW ≤ 22 board is the INTENDED failure. 9→10: 2026-10-12 BB absolute release (can-bridge FW 29) — ArgBbThrow.delay_s (f32, relative, converted to absolute ON RECEIPT, so Jetson dispatch latency moved the release 1:1) is replaced by release_wall_us (u64, absolute, the bridge wall clock = Jetson CLOCK_REALTIME), the arg GROWS 16→20 B, BB_THROW gains ResultBbThrow (lead at receipt) and three named refusals ERR_RELEASE_PAST/TOO_SOON/TOO_FAR. A delay_s read as an epoch would throw at the wrong instant, so darkness against any FW ≤ 28 board is the INTENDED failure; 10→11: 2026-11-03 scheduled-lane observability (can-bridge FW 38, BUG-58) — HeartbeatT2J GROWS 126→158 B: five more cumulative scheduled-lane counters (sched_superseded, sched_stale, sched_hand_c1_stops, sched_future_drops, sched_q_overflow) and a per-heartbeat-window frame-age census measured in the net task at queue entry (rx_age_max_us + four buckets at 25/50/70 ms, age = bridge monotonic now − the frame's t_start). Two LANE_REFUSED ends on 2026-11-03 had a clean host stream, so the cover was expiring between the bridge's send and the firmware's promotion, where no uplinked number could see it. A 126 B heartbeat decoded as 158 B (or the reverse) would misread every counter, so darkness against any FW ≤ 37 board is the INTENDED failure; 11→12: 2026-11-06 downlink loss accounting (can-bridge FW 40, FEAT-41) — HeartbeatT2J GROWS 158→190 B by eight cumulative u32 counters (dn_rx_setpoints, dn_queue_dropped, dn_seq_gaps, dn_crc_errors, sched_frames, sp_seq_drops, sp_no_hand, sp_no_sched). The stream socket's one-packet receive queue was overwriting about 1.5 % of setpoints and nothing uplinked could count it. A 158 B heartbeat decoded as 190 B (or the reverse) would misread or reject the frame, so darkness against any FW ≤ 39 board is the INTENDED failure; 12→13: 2026-11-08 firmware STOP record (can-bridge FW 42, FEAT-46) — HeartbeatT2J GROWS 190→380 B by one STOP record per lane group (legs, Hand): the playing frame's t_start, the queue depth and head, the last four queued frames' stamp / mapped t_start / arrival, the next frame's, and the last wall-offset change > 1 ms, plus a count of records overwritten before uplink. 20 of 23 STOPs on 2026-11-07 had on-time frames and no counter moving, so a stamp gap, a mapping step and an unpromoted frame could not be told apart. A 190 B heartbeat decoded as 380 B (or the reverse) would reject the frame, so darkness against any FW ≤ 41 board is the INTENDED failure; 13→14: 2026-11-10 BUG-7 the 0x6E0 RobotState tilt fields are 0.1 mrad counts, not whole mrad. No frame layout changes, but a stale peer would read the offset ten times wrong, and darkness is the only enforced refusal because Platform and bridge FW skew are logged, never refused; 14→15: 2026-11-29 deep Setpoint frames (can-bridge FW 56, the stall work formerly called FW 54, BUG-89 / FEAT-40 design A) — Setpoint GROWS 240→466 B by u3..u6 and v3..v6 (f32[7] each) and two mandatory u8 depth fields, frame_knots (knots carried, [3, 7]) and committed_knots (the leading knots the planner never changes once published, [2, frame_knots]); a frame whose depth is out of range is dropped whole like a non-finite one. A 240 B frame decoded as 466 B (or the reverse) is rejected by length, so darkness against any FW ≤ 55 board is the INTENDED failure (FW 55, the Stow current limit, still speaks 14).
+constexpr uint8_t PROTOCOL_VERSION = 16u;  // Bumped on any incompatible wire change (4→5: 2026-07-31 Profile gains the 3rd CAN slot can3_* — cone traffic; 5→6: 2026-09-01 Setpoint widens 6→7 — index 6 = hand — and gains the v1[7] exact-knot-velocity array, unified-7dof-planner Phase 2; 6→7: 2026-09-11 skill-stack R1 — HAND_TRAJ_CMD/HAND_SOURCE_SET/ERR_HAND_SOURCE removed, HeartbeatT2J bit 6 retired, BridgeTxDiag hand_ops counters removed; 7→8: 2026-09-14 hand C2 (can-bridge FW 22) — Setpoint GROWS 208→240 B: v2[7] (exact u2-knot velocity, flags bit4 HAS_V2) + hand_ff_gain (K, clamped [0,1.5] at ingest), flags bit5 HAS_SCHED plays the frame on its t_origin_us stamp instead of on UDP arrival; HeartbeatT2J GROWS by the scheduled-playback promotion-continuity diagnostics and flags bits 14 HAND_TORQUE_CLAMP / 15 SCHED_HOLD_LATCHED. Growing a struct is as incompatible as shrinking one: darkness against any FW ≤ 21 board is the INTENDED failure. Removing message types and shrinking a struct are incompatible wire changes: darkness against any FW ≤ 20 board is the INTENDED failure. TOTAL LINK DARKNESS against any FW ≤ 16 board until the lockstep Phase 3 flash — loud and fail-closed by design) 8→9: 2026-09-15 axis-silence watchdog (can-bridge FW 23) — HeartbeatT2J GROWS by can_fault_leg/can_fault_age_ms/can_fault_count (the CAN_BUS_DOWN trip latch: WHICH leg went silent, how stale it was, how many trips this boot) and gains flags bits 16-22 HB_STALE_MASK (per-axis ODrive heartbeat staleness at CAN_HEARTBEAT_STALE_US = 0.5 s, report-only); CacheDiag GROWS by hb_frames[7], the per-axis heartbeat-frame census beside enc_frames. Both structs grow, so this is an incompatible wire change: darkness against any FW ≤ 22 board is the INTENDED failure. 9→10: 2026-10-12 BB absolute release (can-bridge FW 29) — ArgBbThrow.delay_s (f32, relative, converted to absolute ON RECEIPT, so Jetson dispatch latency moved the release 1:1) is replaced by release_wall_us (u64, absolute, the bridge wall clock = Jetson CLOCK_REALTIME), the arg GROWS 16→20 B, BB_THROW gains ResultBbThrow (lead at receipt) and three named refusals ERR_RELEASE_PAST/TOO_SOON/TOO_FAR. A delay_s read as an epoch would throw at the wrong instant, so darkness against any FW ≤ 28 board is the INTENDED failure; 10→11: 2026-11-03 scheduled-lane observability (can-bridge FW 38, BUG-58) — HeartbeatT2J GROWS 126→158 B: five more cumulative scheduled-lane counters (sched_superseded, sched_stale, sched_hand_c1_stops, sched_future_drops, sched_q_overflow) and a per-heartbeat-window frame-age census measured in the net task at queue entry (rx_age_max_us + four buckets at 25/50/70 ms, age = bridge monotonic now − the frame's t_start). Two LANE_REFUSED ends on 2026-11-03 had a clean host stream, so the cover was expiring between the bridge's send and the firmware's promotion, where no uplinked number could see it. A 126 B heartbeat decoded as 158 B (or the reverse) would misread every counter, so darkness against any FW ≤ 37 board is the INTENDED failure; 11→12: 2026-11-06 downlink loss accounting (can-bridge FW 40, FEAT-41) — HeartbeatT2J GROWS 158→190 B by eight cumulative u32 counters (dn_rx_setpoints, dn_queue_dropped, dn_seq_gaps, dn_crc_errors, sched_frames, sp_seq_drops, sp_no_hand, sp_no_sched). The stream socket's one-packet receive queue was overwriting about 1.5 % of setpoints and nothing uplinked could count it. A 158 B heartbeat decoded as 190 B (or the reverse) would misread or reject the frame, so darkness against any FW ≤ 39 board is the INTENDED failure; 12→13: 2026-11-08 firmware STOP record (can-bridge FW 42, FEAT-46) — HeartbeatT2J GROWS 190→380 B by one STOP record per lane group (legs, Hand): the playing frame's t_start, the queue depth and head, the last four queued frames' stamp / mapped t_start / arrival, the next frame's, and the last wall-offset change > 1 ms, plus a count of records overwritten before uplink. 20 of 23 STOPs on 2026-11-07 had on-time frames and no counter moving, so a stamp gap, a mapping step and an unpromoted frame could not be told apart. A 190 B heartbeat decoded as 380 B (or the reverse) would reject the frame, so darkness against any FW ≤ 41 board is the INTENDED failure; 13→14: 2026-11-10 BUG-7 the 0x6E0 RobotState tilt fields are 0.1 mrad counts, not whole mrad. No frame layout changes, but a stale peer would read the offset ten times wrong, and darkness is the only enforced refusal because Platform and bridge FW skew are logged, never refused; 14→15: 2026-11-29 deep Setpoint frames (can-bridge FW 56, the stall work formerly called FW 54, BUG-89 / FEAT-40 design A) — Setpoint GROWS 240→466 B by u3..u6 and v3..v6 (f32[7] each) and two mandatory u8 depth fields, frame_knots (knots carried, [3, 7]) and committed_knots (the leading knots the planner never changes once published, [2, frame_knots]); a frame whose depth is out of range is dropped whole like a non-finite one. A 240 B frame decoded as 466 B (or the reverse) is rejected by length, so darkness against any FW ≤ 55 board is the INTENDED failure (FW 55, the Stow current limit, still speaks 14); 15→16: 2026-12-07 FW 57 ladder ownership and safety counters (BUG-194/195/196) — HeartbeatT2J GROWS 380→428 B by the safety block (ladder_phase, ladder_holding_mask, ladder_owned_mask, ladder_tx_fail_site, leg_slew_clamps, leg_slew_excess_max, leg_tx_refused, lane_start_refused, stream_suppressed_ticks, ladder_tx_fail, txq_jb_overwrites, arm_refused_ladder, and the BUS_OFF episode fields busoff_entries / busoff_episodes_sustained / busoff_episode_max_ms / busoff_episode_open_ms, zero-filled until the unit that times the episode) and flags bits 23-27 ladder-active and bit 28 BUSOFF_SUSTAINED; new MsgType LADDER_EVENT 0x98 on PORT_EVENT; new RpcStatus ERR_LADDER_ACTIVE 0x000B. An FW 57 host paired with an FW 56 board would read BUSOFF_SUSTAINED as 0 forever and stop faulting on any BUS_OFF, so the skew must be dark: darkness against any FW ≤ 56 board is the INTENDED failure).
 constexpr uint32_t BB_RELEASE_MIN_LEAD_US = 700000u;  // BB_THROW: refuse a release closer than this at bridge receipt (ERR_RELEASE_TOO_SOON); BB wind-up 0.6 s + schedule margin 0.1 s
 constexpr uint32_t BB_RELEASE_MAX_LEAD_US = 30000000u;  // BB_THROW: refuse a release further than this at bridge receipt (ERR_RELEASE_TOO_FAR); BB's 16-bit epoch-ms wrap is ±32.768 s
 constexpr uint8_t PLATFORM_IMU_BATCH_MAX_FRAMES = 24u;  // IMU_DATA frames one PLATFORM_IMU_BATCH can carry (frames[] holds this many 8-byte records)
@@ -64,6 +64,7 @@ namespace MsgType {
   constexpr uint8_t LEG_CLAMP_DIAG = 148u;  // 1 Hz per-leg lead-clamp census: clamp-engaged ticks + stale-anchor ticks, cumulative since boot (STREAM, T→J)
   constexpr uint8_t PLATFORM_IMU_BATCH = 149u;  // Platform IMU_DATA frames batched off their dedicated bridge ring at the telemetry tick, plus the ring's counters (STREAM, T→J)
   constexpr uint8_t ENCODER_AGE = 150u;  // Per-axis encoder sample age at the TELEMETRY tick, paired 1:1 with TELEMETRY by t_teensy_us (STREAM, T→J)
+  constexpr uint8_t LADDER_EVENT = 152u;  // A firmware ladder (ACTIVATE, DEACTIVATE, HOMING, HAND_MOVE_TO, deferred Stow) aborted or ended abnormally, or an arm / the stream was refused because a ladder owns the drives; sent as STOP_EVENT is: at once and repeated at +2 and +5 ms with the same ev_seq (EVENT port, T→J)
   constexpr uint8_t STOP_EVENT = 151u;  // Lane-group STOP / refusal / resume edge, sent within 2 ms of the ISR edge and repeated at +2 and +5 ms (EVENT port, T→J)
 }
 namespace RpcMethod {
@@ -121,6 +122,7 @@ namespace RpcStatus {
   constexpr uint16_t ERR_RELEASE_PAST = 0x0008u;  // BB_THROW refused: release_wall_us is at or before the bridge's now
   constexpr uint16_t ERR_RELEASE_TOO_SOON = 0x0009u;  // BB_THROW refused: release lead < BB_RELEASE_MIN_LEAD_US
   constexpr uint16_t ERR_RELEASE_TOO_FAR = 0x000Au;  // BB_THROW refused: release lead > BB_RELEASE_MAX_LEAD_US
+  constexpr uint16_t ERR_LADDER_ACTIVE = 0x000Bu;  // Refused, nothing on CAN: a firmware ladder (ACTIVATE, DEACTIVATE, HOMING, HAND_MOVE_TO, the deferred Stow) owns this axis, so a mode, limit, gain, absolute-position, SDO write or CLOSED_LOOP request on it would race the ladder (I-FW-25). Retry after the ladder ends (HeartbeatT2J flags bits 23-27 clear)
 }
 namespace LinkState {
   constexpr uint8_t INIT = 0u;  // Ethernet up, no Jetson heartbeat yet
@@ -162,6 +164,38 @@ namespace StopRecordFlags {
   constexpr uint8_t NEXT_VALID = 2u;  // bit1: the sr_next_* fields hold the first frame queued for this group after the STOP; clear = none has arrived yet
   constexpr uint8_t TB_VALID = 4u;  // bit2: sr_tb_rel_us / sr_tb_delta_us hold the last wall-offset change larger than 1 ms (step or slew) since boot; clear = none yet, both read 0
 }
+namespace LadderId {
+  constexpr uint8_t NONE = 0u;  // no ladder
+  constexpr uint8_t ACTIVATE = 1u;  // ACTIVATE / ACTIVATE_TO (its mid-rise RETURN is the same ladder)
+  constexpr uint8_t DEACTIVATE = 2u;  // DEACTIVATE
+  constexpr uint8_t HOMING = 3u;  // HOME
+  constexpr uint8_t HAND_MOVE = 4u;  // HAND_MOVE_TO
+  constexpr uint8_t DEFERRED_STOW = 5u;  // the deferred Stow descent the fault machine runs at CAN3 reconnect
+}
+namespace LadderEventKind {
+  constexpr uint8_t ABORT = 1u;  // The ladder aborted before the rise / descent (nothing moved, or a freeze): see reason
+  constexpr uint8_t RETURN_START = 2u;  // A mid-rise abort began the RETURN to Stow
+  constexpr uint8_t TIMEOUT = 3u;  // The ladder's clock expired with axes still holding it
+  constexpr uint8_t HELD = 4u;  // Axes ended HELD (frozen, not de-energised)
+  constexpr uint8_t HAND_PARK_TIMEOUT = 5u;  // The Legs arrived and the Hand did not reach its park tolerance inside the clock (the 2026-12-07 end)
+  constexpr uint8_t SLEW_CLAMP = 6u;  // Reserved: a Leg frame was clamped by the position choke during a ladder
+  constexpr uint8_t ARM_REFUSED = 7u;  // An arm (mpc_active rising edge) was refused because a ladder owns the drives; once per ladder
+  constexpr uint8_t STREAM_SUPPRESSED = 8u;  // The 500 Hz stream was suppressed for a Leg a ladder owns while armed; first tick of a run
+  constexpr uint8_t END_FAILED = 9u;  // The ladder ended with a non-OK result and no earlier event described it
+}
+namespace LadderReason {
+  constexpr uint8_t NONE = 0u;  // no reason recorded
+  constexpr uint8_t TIMEOUT = 1u;  // the ladder clock expired
+  constexpr uint8_t NOT_ALLOWED = 2u;  // the bus gate or Soft E-stop refused the ladder to continue (activate_allowed / deactivate_allowed)
+  constexpr uint8_t BUS_DOWN = 3u;  // CAN_BUS_DOWN fault: nothing is sent to a dead bus
+  constexpr uint8_t DROPPED = 4u;  // a target Leg left Closed-loop mid-move
+  constexpr uint8_t ERRORED = 5u;  // a target axis reported ODrive active_errors
+  constexpr uint8_t TX_FAILED = 6u;  // a ladder frame did not reach the wire
+  constexpr uint8_t UNCONFIRMED = 7u;  // Closed-loop was not confirmed in time
+  constexpr uint8_t HAND_STALL = 8u;  // the Hand stall guard commanded the Hand IDLE
+  constexpr uint8_t LANE_REFUSED = 9u;  // the Leg lane refused a goal or seed (stale encoder, out of range)
+  constexpr uint8_t LADDER_OWNS = 10u;  // an arm or stream was refused because a ladder owns the drives
+}
 namespace StopEventKind {
   constexpr uint8_t C1_STOP = 1u;  // Hand C1 stop entered at cover end + HAND_C1_STOP_GRACE_US (cover exhausted, Hand fast up)
   constexpr uint8_t C2_STOP = 2u;  // C2 stop entered at cover end + the group's grace (cover exhausted)
@@ -198,6 +232,12 @@ namespace HeartbeatT2JFlags {
   constexpr uint32_t TORQUE_CLAMP_MASK = 16128u;  // bits 8-13: bit (8+i) set = leg i's |torque_ff| was clamped to TORQUE_FF_FIRMWARE_CLAMP_WIRE_NM at UDP ingest on the last ACCEPTED setpoint frame (mirrors lead_clamp_mask; leg_interp.cpp interp_on_setpoint)
   constexpr uint32_t HAND_TORQUE_CLAMP = 16384u;  // bit14: the hand torque-FF saturation (HAND_TORQUE_FF_CLAMP_NM) engaged on the last 500 Hz tick (FW 22 torque path; reads 0 until that path lands)
   constexpr uint32_t SCHED_HOLD_LATCHED = 32768u;  // bit15: a scheduled lane group is in a LATCHED hold — its cover exhausted, it ran the C2 stop, and a discontinuous resume was refused while armed. Clears on an accepted continuous promotion or the next disarm/arm cycle (FW 22)
+  constexpr uint32_t ACTIVATE_ACTIVE = 8388608u;  // bit23: an ACTIVATE (or ACTIVATE_TO) ladder is pending or running (includes its mid-rise RETURN)
+  constexpr uint32_t DEACTIVATE_ACTIVE = 16777216u;  // bit24: a DEACTIVATE ladder is pending or running
+  constexpr uint32_t HOMING_ACTIVE = 33554432u;  // bit25: a HOME ladder is pending or running
+  constexpr uint32_t HAND_MOVE_ACTIVE = 67108864u;  // bit26: a HAND_MOVE_TO is latched or running
+  constexpr uint32_t DEFERRED_STOW_ACTIVE = 134217728u;  // bit27: the deferred Stow descent (CAN3 reconnect) is running
+  constexpr uint32_t BUSOFF_SUSTAINED = 268435456u;  // bit28: a Jugglebot-bus BUS_OFF episode has lasted at least BUSOFF_SUSTAIN_US (50 ms) by the firmware clock (I-FW-26). ZERO in builds before the episode timing exists
   constexpr uint32_t HB_STALE_MASK = 8323072u;  // bits 16-22: bit (16+i) set = axis i's ODrive heartbeat is older than CAN_HEARTBEAT_STALE_US (0.5 s = 5 lost 10 Hz heartbeats); i in 0-5 legs, 6 = hand; see HEARTBEAT_HB_STALE_SHIFT. REPORT-ONLY — no firmware fault reads it. Added at FW 23 because the pre-FW-23 fatal CAN_BUS_DOWN predicate read the heartbeat and NOTHING on the wire carried per-axis heartbeat age, so the 2026-09-15 double trip could not be attributed to a leg. Threshold is deliberately 4x SHARPER than the 2.0 s CAN_AXIS_SILENCE_TIMEOUT_US the fatal predicate now uses: a dropout worth reporting is much smaller than one worth stowing for. An axis that has never heartbeated reads 0 here (not stale) — read the DIAGNOSTIC frame's heartbeat_seen bit for presence
 }
 
@@ -316,6 +356,29 @@ struct DiagnosticPayload {
 };
 static_assert(sizeof(DiagnosticPayload) == 40, "DiagnosticPayload size drift");
 
+// LadderEvent: One firmware-ladder abort / abnormal end / ownership refusal (can-bridge FW 57, I-FW-25). Queued by the ladder task (or the net task for ARM_REFUSED, the heartbeat-rate sampler for STREAM_SUPPRESSED), sent on PORT_EVENT by the 1 kHz net task exactly as STOP_EVENT is: at once and repeated at +2 and +5 ms with the SAME ev_seq (one counter per boot; the host deduplicates; a gap is a lost event). `phase` is the ladder's own internal phase (ACTIVATE: 0 IDLE, 1 SETUP, 2 COMMAND, 3 MONITOR, 4 ABORT_WAIT, 5 RETURN; DEACTIVATE: its DPhase; HOMING: its Phase). holding_mask = axes still holding the ladder open (axis bit i, Hand = bit 6); holding_axis = the lowest such axis, 0xFF = none. Per-axis arrays are axis-indexed (legs 0..5, Hand 6): target (rev, 0 when not a target), pos and vel (the cache at the event), input_mode (the Input_Mode the ladder commanded: 1 PASSTHROUGH, 5 TRAP_TRAJ, 0xFF = none), axis_state (the cache ODrive axis_state), result (the ladder's per-axis result). Additive: no existing frame changes.
+struct LadderEventPayload {
+  uint32_t ev_seq;  // Event sequence number, 1.. per boot; repeats carry the same value; a gap = a lost event
+  uint8_t repeat;  // Copy index: 0 = first send, 1 = +2 ms, 2 = +5 ms
+  uint8_t ladder;  // LadderId
+  uint8_t kind;  // LadderEventKind
+  uint8_t reason;  // LadderReason
+  uint8_t phase;  // The ladder's internal phase at the event (see summary)
+  uint8_t holding_mask;  // Axes still holding the ladder open (bit i = axis i)
+  uint8_t holding_axis;  // Lowest axis in holding_mask, 0xFF = none
+  uint8_t owned_mask;  // ladder_owned_mask() at the event
+  uint64_t t_mono_us;  // Bridge monotonic time of the event (micros64, us)
+  uint64_t tx_mono_us;  // Bridge monotonic time of this send (us)
+  uint32_t ladder_tx_fail;  // Cumulative ignored-send counter (HeartbeatT2J.ladder_tx_fail) at the event
+  float target[7];  // Per-axis ladder target (rev); 0 for an axis that is not a target
+  float pos[7];  // Per-axis measured position at the event (rev)
+  float vel[7];  // Per-axis measured velocity at the event (rev/s)
+  uint8_t input_mode[7];  // Per-axis Input_Mode the ladder commanded (1 PASSTHROUGH, 5 TRAP_TRAJ, 0xFF none)
+  uint8_t axis_state[7];  // Per-axis ODrive axis_state in the cache at the event
+  uint8_t result[7];  // Per-axis ladder result (ACTIVATE_* / DEACTIVATE_* value)
+};
+static_assert(sizeof(LadderEventPayload) == 137, "LadderEventPayload size drift");
+
 // HeartbeatT2J: Teensy → Jetson liveness + link/bus health, ~10 Hz.
 struct HeartbeatT2JPayload {
   uint64_t t_teensy_us;  // Teensy wall-clock (us)
@@ -323,7 +386,7 @@ struct HeartbeatT2JPayload {
   uint8_t bus1_health;  // wire slot 1 = CAN3 (Jugglebot core: legs+hand) BusHealth enum
   uint8_t bus2_health;  // wire slot 2 = CAN1 (Ball Butler) BusHealth enum (cone/CAN2 not yet on uplink)
   uint8_t fault_state;  // FaultState enum
-  uint32_t flags;  // HeartbeatT2JFlags bitset: bits 0-3 TIME_SYNCED|STOW_PENDING_ON_RECONNECT|ALL_AXIS_HEARTBEATS_OK|MPC_ACTIVE; bits 4-5 CONE_HEALTH_MASK (cone/CAN2 BusHealth, see HEARTBEAT_CONE_HEALTH_SHIFT); bits 6-7 reserved (bit 6 was the FW 17 hand-mastery latch, retired at PROTOCOL_VERSION 7); bits 8-13 TORQUE_CLAMP_MASK (per-leg torque_ff ingest clamp, see HEARTBEAT_TORQUE_CLAMP_SHIFT); bit 14 HAND_TORQUE_CLAMP; bit 15 SCHED_HOLD_LATCHED (v8); bits 16-22 HB_STALE_MASK (per-axis ODrive heartbeat stale at CAN_HEARTBEAT_STALE_US, report-only, see HEARTBEAT_HB_STALE_SHIFT — v9/FW 23); bits 23-31 reserved
+  uint32_t flags;  // HeartbeatT2JFlags bitset: bits 0-3 TIME_SYNCED|STOW_PENDING_ON_RECONNECT|ALL_AXIS_HEARTBEATS_OK|MPC_ACTIVE; bits 4-5 CONE_HEALTH_MASK (cone/CAN2 BusHealth, see HEARTBEAT_CONE_HEALTH_SHIFT); bits 6-7 reserved (bit 6 was the FW 17 hand-mastery latch, retired at PROTOCOL_VERSION 7); bits 8-13 TORQUE_CLAMP_MASK (per-leg torque_ff ingest clamp, see HEARTBEAT_TORQUE_CLAMP_SHIFT); bit 14 HAND_TORQUE_CLAMP; bit 15 SCHED_HOLD_LATCHED (v8); bits 16-22 HB_STALE_MASK (per-axis ODrive heartbeat stale at CAN_HEARTBEAT_STALE_US, report-only, see HEARTBEAT_HB_STALE_SHIFT — v9/FW 23); bits 23-27 ladder active (ACTIVATE, DEACTIVATE, HOMING, HAND_MOVE, DEFERRED_STOW; v16/FW 57); bit 28 BUSOFF_SUSTAINED (v16, zero until the episode timing); bits 29-31 reserved
   uint32_t uptime_ms;  // ms since boot
   uint8_t bb_state;  // BallButlerState enum (0..6, 127=ERROR)
   uint8_t bb_state_data;  // BB error code when bb_state == ERROR, else 0
@@ -386,8 +449,24 @@ struct HeartbeatT2JPayload {
   uint8_t sr_flags[2];  // StopRecordFlags bitset: HAND_C1 | NEXT_VALID | TB_VALID
   uint8_t sr_ring_n[2];  // Valid ring entries for the group (0..4)
   uint8_t sr_q_depth[2];  // Frames queued for the group at the STOP (after that tick's promotion)
+  uint8_t ladder_phase;  // The running ladder's internal phase (LadderEvent.phase); 0 when none
+  uint8_t ladder_holding_mask;  // Axes still holding the running ladder open (bit i = axis i)
+  uint8_t ladder_owned_mask;  // ladder_owned_mask(): the axes a firmware ladder owns now (bit i = axis i, Hand = bit 6); RPCs that re-mode or re-limit them answer ERR_LADDER_ACTIVE
+  uint8_t ladder_tx_fail_site;  // The latest ActivateTxSite that failed (0 none); with ladder_tx_fail
+  uint32_t leg_slew_clamps;  // Leg Set_Input_Pos frames the position choke clamped, plus lane clamps, all Legs, cumulative (I-FW-24; 0 is the invariant of a healthy run)
+  float leg_slew_excess_max;  // Largest clamped excess over any Leg's bound since boot (rev)
+  uint32_t leg_tx_refused;  // Leg frames the choke refused (stale encoder after a gap, out-of-range seed), all Legs, cumulative
+  uint32_t lane_start_refused;  // Leg lane goals / stops / seeds refused at lane entry (non-present Leg, stale encoder), cumulative
+  uint32_t stream_suppressed_ticks;  // 500 Hz ticks with the stream enabled while a ladder owned a Leg (the backstop of the arm refusal; 0 is the invariant)
+  uint32_t ladder_tx_fail;  // Ladder sends whose result was not SENT (Activate Hand target / Hand IDLE / Leg IDLE / limit / mode, Deactivate Hand IDLE), cumulative; site in ladder_tx_fail_site
+  uint32_t txq_jb_overwrites;  // Jugglebot-bus software TX queue pushes that overwrote an unsent frame (the 64-slot txBuffer was full), cumulative
+  uint32_t arm_refused_ladder;  // Arm requests (mpc_active rising edge) refused because a ladder owns the drives, cumulative
+  uint32_t busoff_entries;  // Jugglebot-bus BUS_OFF entries, cumulative. ZERO-FILLED until the episode timing lands (reserved, no later protocol bump)
+  uint32_t busoff_episodes_sustained;  // BUS_OFF episodes that reached BUSOFF_SUSTAIN_US, cumulative. ZERO-FILLED (reserved)
+  uint16_t busoff_episode_max_ms;  // Longest BUS_OFF episode since boot (ms, saturating). ZERO-FILLED (reserved)
+  uint16_t busoff_episode_open_ms;  // Length of the BUS_OFF episode open now (ms, saturating), 0 when none. ZERO-FILLED (reserved)
 };
-static_assert(sizeof(HeartbeatT2JPayload) == 380, "HeartbeatT2JPayload size drift");
+static_assert(sizeof(HeartbeatT2JPayload) == 428, "HeartbeatT2JPayload size drift");
 
 // Profile: 1 Hz firmware instrumentation. Per-task CPU%, CAN bus utilisation, UDP round-trip/jitter, the 500 Hz interp deadline-miss counter, and free heap. Consumed by tools/probes/teensy_link_profiling/jetson.
 struct ProfilePayload {
@@ -644,7 +723,8 @@ constexpr uint16_t TELEMETRY_SIZE = 64u;
 constexpr uint16_t ENCODER_AGE_SIZE = 22u;
 constexpr uint16_t STOP_EVENT_SIZE = 216u;
 constexpr uint16_t DIAGNOSTIC_SIZE = 40u;
-constexpr uint16_t HEARTBEAT_T2J_SIZE = 380u;
+constexpr uint16_t LADDER_EVENT_SIZE = 137u;
+constexpr uint16_t HEARTBEAT_T2J_SIZE = 428u;
 constexpr uint16_t PROFILE_SIZE = 76u;
 constexpr uint16_t CONE_FRAME_SIZE = 21u;
 constexpr uint16_t CMD_RESULT_FRAME_SIZE = 21u;

@@ -32,6 +32,7 @@
 // =============================================================================
 
 #include <cstdint>
+#include "udp_protocol.h"   // JbUdp::LadderEventPayload (FW 57 U5)
 
 namespace CanBridge {
 
@@ -292,6 +293,52 @@ void    stow_limit_restore_tx(uint8_t legs);
 bool    stow_limit_flight_tx(uint8_t leg);
 uint8_t stow_limit_mask();
 float   stow_limit_wire_curr(uint8_t leg, float requested_a);
+
+// ═══ FW 57 U5 (I-FW-25): ladder ownership, the ladder's wire records ═══════════
+// One registry, here, because this is the TU every ladder already links. Each ladder
+// publishes its state at the end of every task tick (and at request acceptance):
+//   ladder_publish(id, active, owned_mask, phase, holding_mask)
+// owned_mask = the axes the ladder drives (bit i = axis i, Hand = bit 6); holding_mask =
+// the axes still holding it open; phase = the ladder's own internal phase (reported
+// verbatim). ladder_owned_mask() is the OR over the ACTIVE ladders: rpc.cpp refuses the
+// re-moding / re-limiting RPCs on those axes (ERR_LADDER_ACTIVE) and fault_set_mpc_active
+// refuses an arm while it is non-zero. Ids are JbUdp::LadderId.
+void     ladder_publish(uint8_t id, bool active, uint8_t owned_mask, uint8_t phase, uint8_t holding_mask);
+uint8_t  ladder_owned_mask();
+uint8_t  ladder_active_bits();              // HeartbeatT2J flags bits 23-27 >> 23 (bit k = LadderId k+1)
+
+// The ownership counters. The ISR counts (one writer); the heartbeat sampler reads.
+void     ladder_note_stream_suppressed_tick();
+// An arm request (mpc_active rising edge) refused because a ladder owns the drives:
+// counted every time, one ARM_REFUSED LADDER_EVENT per ladder run.
+void     ladder_note_arm_refused();
+void     ladder_note_rpc_refused();         // an RPC answered ERR_LADDER_ACTIVE (native-test visible)
+uint32_t ladder_rpc_refused_count();
+
+struct LadderSnapshot {
+  uint8_t  active_bits, owned_mask, phase, holding_mask;
+  uint32_t stream_suppressed_ticks, arm_refused_ladder;
+};
+// The heartbeat sampler (net/heartbeat task, ~10 Hz): reads the registry and posts the
+// one STREAM_SUPPRESSED event per ladder run when the ISR counted a suppressed tick.
+void     ladder_snapshot(LadderSnapshot& out);
+
+// The LADDER_EVENT ring. A ladder fills the info (ladder, kind, reason, phase, holding
+// mask, per-axis target / commanded mode / result, and its ignored-send count); the post
+// adds seq, time, the owned mask and every axis' measured pos, vel and state from the
+// cache. Any task may post (a critical section guards the ring); the net task pops and
+// sends it exactly as STOP_EVENT is sent (stop_event_tx.h's pattern, ladder_event_tx.h).
+struct LadderEventInfo {
+  uint8_t  ladder, kind, reason, phase, holding_mask;
+  uint32_t tx_fail;
+  float    target[7];
+  uint8_t  input_mode[7];    // 3 PASSTHROUGH, 5 TRAP_TRAJ, 0xFF none
+  uint8_t  result[7];
+};
+void     ladder_event_info_clear(LadderEventInfo& in);   // zero, input_mode 0xFF
+void     ladder_event_post(const LadderEventInfo& in);
+bool     ladder_event_pop(JbUdp::LadderEventPayload* out);
+uint32_t ladder_event_overflow();           // events dropped on a full ring
 
 // Zero every file-static (boot, and each native TEST_CASE).
 void leg_stow_gate_init();

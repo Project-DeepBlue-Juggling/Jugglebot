@@ -132,7 +132,7 @@ def test_the_diagnostic_flag_bits_agree():
     assert 'leg_held_mask()' in telem and 'rig_is_bench(now)' in telem
     assert 'fw53_gate_flags(axis, now)' in telem        # in the Diagnostic's flags byte
     # The FW 53 gate adds no wire of its own (bits ride the existing flags byte); 15 is FW 54's deep Setpoint + STOP_EVENT.
-    assert re.search(r'^PROTOCOL_VERSION = 15\b',
+    assert re.search(r'^PROTOCOL_VERSION = 16\b',
                      (_REPO / 'config/generated/udp_protocol.py').read_text(encoding='utf-8'), re.M)
 
 

@@ -1204,10 +1204,15 @@ TxResult can_cone_tx(const ODrive::CanFrame& f, uint8_t cls) {
   return r;
 }
 
+static volatile uint32_t s_txq_jb_overwrites = 0;   // FW 57 U5 (written inside the TX critical section)
+uint32_t can_jugglebot_txq_overwrites() { return s_txq_jb_overwrites; }
+
 TxResult can_jugglebot_tx(const ODrive::CanFrame& f, uint8_t cls) {
   if (!partner_recent(&s_jugglebot_last_rx_us, s_jugglebot_rxh)) return TxResult::FAILED;
   const uint32_t pm = __get_PRIMASK(); __disable_irq();
+  const uint16_t q_before = (uint16_t)can_jugglebot.getTXQueueCount();
   const TxResult r = classify_tx_write(send_on(can_jugglebot, f));
+  if (tx_push_overwrites(r == TxResult::DEFERRED, q_before)) s_txq_jb_overwrites = s_txq_jb_overwrites + 1;
   if (r == TxResult::MAILBOX) s_jugglebot_tx++; else s_jugglebot_rxh.tx_deferred++;
   note_defer(r, cls);
   const uint16_t q = (uint16_t)can_jugglebot.getTXQueueCount();

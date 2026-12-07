@@ -277,6 +277,42 @@ static uint8_t resolve_targets(uint8_t axis) {
   return mask;
 }
 
+// ── FW 57 U5 (I-FW-25): the ladder's registry entry and its wire records ──────
+// s_ev_posted: an abnormal-end event already describes this run, so end_ladder does
+// not add a second END_FAILED. s_why: the reason end_ladder's END_FAILED carries when
+// no site named one first.
+static bool    s_ev_posted = false;
+static uint8_t s_why = 0;
+static void post_ladder_event(uint8_t kind, uint8_t reason) {
+  LadderEventInfo in; ladder_event_info_clear(in);
+  in.ladder = (s_mode == AMode::HAND_MOVE) ? JbUdp::LadderId::HAND_MOVE : JbUdp::LadderId::ACTIVATE;
+  in.kind = kind; in.reason = reason; in.phase = (uint8_t)s_phase;
+  in.holding_mask = s_targets; in.tx_fail = s_tx_fail;
+  const bool past_setup = (s_phase != APhase::SETUP && s_phase != APhase::IDLE);
+  for (uint8_t i = 0; i < NUM_AXES; ++i) {
+    in.result[i] = s_result[i];
+    if (!(s_targets & (uint8_t)(1u << i))) continue;
+    in.target[i] = (i < NUM_LEGS) ? s_leg_target[i] : activate_target_rev(HAND_AXIS);
+    if (past_setup) in.input_mode[i] = (uint8_t)((i < NUM_LEGS) ? ODriveInputMode::PASSTHROUGH
+                                                                : ODriveInputMode::TRAP_TRAJ);
+  }
+  ladder_event_post(in);
+  s_ev_posted = true;
+}
+// Registry: ACTIVATE and HAND_MOVE_TO share this TU's state machine; the id follows s_mode.
+static void publish_ladder() {
+  const bool running = (s_phase != APhase::IDLE);
+  const bool hm = running ? (s_mode == AMode::HAND_MOVE) : s_hm_req;
+  const bool act_pending = !running && s_start_req;
+  const bool a_on = (running && !hm) || act_pending;
+  const bool h_on = (running && hm) || (!running && s_hm_req);
+  uint8_t owned = s_targets;
+  if (act_pending) owned = resolve_targets(s_start_axis);
+  if (!running && s_hm_req) owned = (uint8_t)(1u << HAND_AXIS);
+  ladder_publish(JbUdp::LadderId::ACTIVATE, a_on, owned, (uint8_t)s_phase, s_targets);
+  ladder_publish(JbUdp::LadderId::HAND_MOVE, h_on, owned, (uint8_t)s_phase, s_targets);
+}
+
 // ── The abort paths (FW 53 U3; see the header comment) ──────────────────────
 // End the ladder, sending NOTHING: every axis still in s_targets gets `result`,
 // and a HAND_MOVE_TO in flight is answered with `hm_status` / `hm_outcome`.
@@ -287,6 +323,8 @@ static void end_ladder(uint8_t result,
                        uint16_t hm_status = JbUdp::RpcStatus::ERR_REJECTED,
                        uint8_t hm_outcome = HAND_MOVE_ABORTED,
                        bool lane_now = false) {
+  if (result != ACTIVATE_OK && s_targets != 0 && !s_ev_posted)
+    post_ladder_event(JbUdp::LadderEventKind::END_FAILED, s_why);   // FW 57 U5: no abnormal end is silent
   for (uint8_t i = 0; i < NUM_AXES; ++i)
     if (s_targets & (uint8_t)(1u << i)) s_result[i] = result;
   hm_finish(hm_status, hm_outcome);
@@ -294,6 +332,7 @@ static void end_ladder(uint8_t result,
   s_phase = APhase::IDLE;
   s_targets = 0;
   s_done = 0;
+  s_ev_posted = false; s_why = 0;
 }
 
 // The Hand is IDLEd on every abort (exempt from I-FW-19: the gate passes it
@@ -340,6 +379,7 @@ static_assert(ODriveDefaults::TRAP_ACC_LIMIT_RPS2 >= ODriveDefaults::TRAP_DEC_LI
               "RETURN apex bound: the reversal apex stays at or below the Active target "
               "only while TRAP_ACC_LIMIT_RPS2 >= TRAP_DEC_LIMIT_RPS2");
 static void start_return() {
+  post_ladder_event(JbUdp::LadderEventKind::RETURN_START, s_why);   // FW 57 U5: the mid-rise abort turned into a RETURN
   const uint8_t legs = (uint8_t)(s_targets & LEG_BITS);
   float stow[NUM_LEGS];
   for (uint8_t i = 0; i < NUM_LEGS; ++i) {
@@ -384,7 +424,11 @@ static void return_step(uint64_t now) {
 // header comment.
 static void abort_ladder(uint64_t now,
                          uint16_t hm_status = JbUdp::RpcStatus::ERR_REJECTED,
-                         uint8_t hm_outcome = HAND_MOVE_ABORTED) {
+                         uint8_t hm_outcome = HAND_MOVE_ABORTED,
+                         uint8_t reason = JbUdp::LadderReason::NONE,
+                         uint8_t kind = JbUdp::LadderEventKind::ABORT) {
+  if (!s_ev_posted) post_ladder_event(kind, reason);   // FW 57 U5, before any state change
+  s_why = reason;
   idle_hand_if_targeted();
   if ((s_targets & LEG_BITS) == 0) { end_ladder(ACTIVATE_FAILED, hm_status, hm_outcome); return; }
   if (s_phase == APhase::MONITOR) {
@@ -409,6 +453,7 @@ static void abort_ladder(uint64_t now,
 // with ABORT_WAIT's clock at the last target Leg's CLOSED_LOOP command, the start
 // of the window that just ended, so an expiry is not given a second window.
 static void abort_unconfirmed(uint64_t now) {
+  if (!s_ev_posted) post_ladder_event(JbUdp::LadderEventKind::ABORT, JbUdp::LadderReason::UNCONFIRMED);
   idle_hand_if_targeted();
   s_t_abort_us = legs_last_cl_cmd_us((uint8_t)(s_targets & LEG_BITS));
   s_phase = APhase::ABORT_WAIT;
@@ -418,6 +463,7 @@ static void abort_unconfirmed(uint64_t now) {
 // Bus down: the Hand IDLE is still asked (exempt; a confirmed-dead bus refuses it
 // anyway), the Legs get nothing.
 static void abort_bus_down(uint16_t hm_status, uint8_t hm_outcome) {
+  if (!s_ev_posted) post_ladder_event(JbUdp::LadderEventKind::ABORT, JbUdp::LadderReason::BUS_DOWN);
   idle_hand_if_targeted();
   end_ladder(ACTIVATE_FAILED, hm_status, hm_outcome, true);
 }
@@ -434,6 +480,7 @@ static uint8_t dropped_legs(uint64_t now) {
 // every other target Leg at its stopping point on its own commanded segment
 // [seed, target] (HELD); the dropped Leg is left alone.
 static void abort_dropped(uint8_t dropped) {
+  if (!s_ev_posted) post_ladder_event(JbUdp::LadderEventKind::ABORT, JbUdp::LadderReason::DROPPED);
   idle_hand_if_targeted();
   for (uint8_t i = 0; i < NUM_LEGS; ++i)
     if ((s_targets & (uint8_t)(1u << i)) && !(dropped & (uint8_t)(1u << i)))
@@ -467,6 +514,8 @@ void activate_init() {
   s_tx_fail_site = 0;
   s_hand_park_timeouts = 0;
   s_t_abort_us = 0;
+  s_ev_posted = false; s_why = 0;
+  publish_ladder();
   for (uint8_t i = 0; i < NUM_LEGS; ++i) s_seed[i] = 0.0f;
   for (uint8_t i = 0; i < NUM_AXES; ++i) s_result[i] = ACTIVATE_NONE;
   for (uint8_t i = 0; i < HAND_AXIS; ++i) {
@@ -500,6 +549,7 @@ static uint16_t activate_gate_and_latch(uint8_t axis, const float* leg_targets) 
   }
   __set_PRIMASK(pm);
   if (busy) return RpcStatus::ERR_REJECTED;
+  publish_ladder();   // FW 57 U5: owned from acceptance, not from the first task tick
   // Accepted: the targets' HELD bits restart from this request (fw53_design.md 3).
   const uint8_t targets = resolve_targets(axis);
   for (uint8_t i = 0; i < NUM_LEGS; ++i)
@@ -567,6 +617,7 @@ uint16_t hand_move_request(uint8_t axis, float target_rev, float vel_rps, uint16
     s_hm_req        = true;
   }
   __set_PRIMASK(pm);
+  if (!busy) publish_ladder();   // FW 57 U5
   return busy ? RpcStatus::ERR_REJECTED : RpcStatus::OK;
 }
 
@@ -635,7 +686,7 @@ static void hm_consume() {
   const bool configured = !(s_phase == APhase::SETUP && s_setup_idx <= HAND_AXIS);
   if (configured &&
       !can_jugglebot_send(ODrive::encode_set_traj_vel_limit(HAND_AXIS, s_hm_vel))) {
-    abort_ladder(micros64(), JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_ABORTED);   // the Hand alone
+    abort_ladder(micros64(), JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_ABORTED, JbUdp::LadderReason::TX_FAILED);   // the Hand alone
     return;
   }
   if (s_phase == APhase::MONITOR) command_targets();   // s_targets == the hand alone
@@ -671,6 +722,7 @@ static bool hand_stall_guard(uint64_t now) {
   // aborts above still bound the ladder).
   if (odrive_set_state_tx(HAND_AXIS, ODriveState::IDLE, TxCls::OTHER, Who::LADDER) != DeResult::SENT)
     return false;
+  post_ladder_event(JbUdp::LadderEventKind::ABORT, JbUdp::LadderReason::HAND_STALL);   // FW 57 U5 (holding mask still has the Hand)
   s_result[HAND_AXIS]  = ACTIVATE_FAILED;
   s_stalled[HAND_AXIS] = true;
   s_stall_timing = false;
@@ -740,7 +792,9 @@ static void hand_lane_stall_guard() {
     s_lane_idle_pending = true;
 }
 
-void activate_step() {
+static void activate_step_impl();
+void activate_step() { activate_step_impl(); publish_ladder(); }
+static void activate_step_impl() {
   // ── FW 48 (BUG-123): the Hand stall guard outside the ladder. ──
   hand_lane_stall_guard();
 
@@ -785,17 +839,19 @@ void activate_step() {
     if (dropped) { abort_dropped(dropped); return; }
   }
   if (!activate_allowed()) {
-    abort_ladder(now, JbUdp::RpcStatus::ERR_BUS_DOWN, HAND_MOVE_ABORTED); return;
+    abort_ladder(now, JbUdp::RpcStatus::ERR_BUS_DOWN, HAND_MOVE_ABORTED, JbUdp::LadderReason::NOT_ALLOWED); return;
   }
   if (now - s_t_start_us > A_TIMEOUT_US) {
     // FW 57 U3 (fix 3, Q9): a Leg still targeted RETURNs (abort_ladder). With the
     // Legs already done (OK, released, out of s_targets) only the Hand is left: it is
     // IDLEd and FAILED by the same call, and the Legs get nothing (2026-12-07: a Hand
     // held at 0.0613 rev sent six PASSTHROUGH Legs to Stow at 12 rev/s).
-    if (s_phase == APhase::MONITOR && (s_targets & LEG_BITS) == 0 &&
-        (s_targets & (uint8_t)(1u << HAND_AXIS)) && s_mode == AMode::ACTIVATE)
-      s_hand_park_timeouts = s_hand_park_timeouts + 1;
-    abort_ladder(now, JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_TIMEOUT); return;
+    const bool hand_park_to = (s_phase == APhase::MONITOR && (s_targets & LEG_BITS) == 0 &&
+                               (s_targets & (uint8_t)(1u << HAND_AXIS)) && s_mode == AMode::ACTIVATE);
+    if (hand_park_to) s_hand_park_timeouts = s_hand_park_timeouts + 1;
+    abort_ladder(now, JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_TIMEOUT, JbUdp::LadderReason::TIMEOUT,
+                 hand_park_to ? JbUdp::LadderEventKind::HAND_PARK_TIMEOUT : JbUdp::LadderEventKind::TIMEOUT);
+    return;
   }
   if (hand_stall_guard(now)) return;   // FW 36: a stalled hand is IDLEd and dropped
 
@@ -820,7 +876,7 @@ void activate_step() {
       // Synchronous per-leg error gate (legacy can_node._gentle_move_steps parity:
       // "refuse to enter CLOSED_LOOP if errors present"). ANY errored target fails
       // the whole op (a coupled platform must not activate a subset — that tilts it).
-      if (axes[i].active_errors != 0) { abort_ladder(now); return; }
+      if (axes[i].active_errors != 0) { abort_ladder(now, JbUdp::RpcStatus::ERR_REJECTED, HAND_MOVE_ABORTED, JbUdp::LadderReason::ERRORED); return; }
       const float cur = axes[i].pos_rev;  // single-word atomic read, Jugglebot conv
       bool ok = true;
       if (i < NUM_LEGS) {
@@ -853,7 +909,7 @@ void activate_step() {
         // I-FW-23 (FEAT-76): every rise starts at the flight current limit, whatever
         // the lowered bit says (a bus loss or a reboot mid-descent can leave it low).
         ok = stow_limit_flight_tx(i) && ok;
-        if (!ok) { abort_ladder(now, JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_ABORTED); return; }
+        if (!ok) { abort_ladder(now, JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_ABORTED, JbUdp::LadderReason::TX_FAILED); return; }
         axes[i].controller_mode = (uint8_t)ODriveControlMode::POSITION;   // commanded-mode record
         axes[i].input_mode      = (uint8_t)ODriveInputMode::PASSTHROUGH;  // (axis_state.h)
       } else {
@@ -875,7 +931,7 @@ void activate_step() {
                      i, ODriveControlMode::POSITION, ODriveInputMode::TRAP_TRAJ)) && ok;
         ok = (odrive_set_state_tx(i, ODriveState::CLOSED_LOOP, TxCls::OTHER, Who::LADDER)
                   == DeResult::SENT) && ok;
-        if (!ok) { abort_ladder(now, JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_ABORTED); return; }
+        if (!ok) { abort_ladder(now, JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_ABORTED, JbUdp::LadderReason::TX_FAILED); return; }
         axes[i].controller_mode = (uint8_t)ODriveControlMode::POSITION;
         axes[i].input_mode      = (uint8_t)ODriveInputMode::TRAP_TRAJ;
       }
@@ -896,7 +952,7 @@ void activate_step() {
       if (cc != ClConfirm::CONFIRMED) { abort_unconfirmed(now); return; }
       // FW 57 U3: a Leg the lane refused to take at its seed (stale encoder in the
       // ISR) has no ramp to ride: the pre-rise abort, nothing has moved.
-      if (lane_refused_mask() & s_targets & LEG_BITS) { abort_ladder(now); return; }
+      if (lane_refused_mask() & s_targets & LEG_BITS) { abort_ladder(now, JbUdp::RpcStatus::ERR_REJECTED, HAND_MOVE_ABORTED, JbUdp::LadderReason::LANE_REFUSED); return; }
       command_targets();
       s_phase = APhase::MONITOR;  // stay active through the physical move
       break;
@@ -912,7 +968,7 @@ void activate_step() {
       // rev at its park. A Leg's position check also stops a false "done" at the
       // start; a Leg the lane does not own (its start refused) has only the encoder.
       const uint8_t legs = (uint8_t)(s_targets & LEG_BITS);
-      if (lane_refused_mask() & legs) { abort_ladder(now); return; }
+      if (lane_refused_mask() & legs) { abort_ladder(now, JbUdp::RpcStatus::ERR_REJECTED, HAND_MOVE_ABORTED, JbUdp::LadderReason::LANE_REFUSED); return; }
       if (legs) {
         const uint8_t owned = lane_owned_mask(), at = lane_at_goal_mask();
         bool legs_done = true;

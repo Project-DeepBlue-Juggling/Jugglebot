@@ -63,6 +63,7 @@
 #include "leg_activate.h"     // activate_active   (in-progress-move interlock)
 #include "leg_deactivate.h"   // deactivate_active (in-progress-move interlock)
 #include "fault_machine.h"    // fault_hand_dev_prev_reset (hand7 reset re-baseline)
+#include "leg_stow_gate.h"    // FW 57 U5: ladder_owned_mask, ladder_note_stream_suppressed_tick
 
 namespace CanBridge {
 
@@ -2154,6 +2155,10 @@ static void interp_isr() {
   // match s_start_req — see leg_homing/activate/deactivate.cpp.) The target cache
   // writes below stay UNCONDITIONAL (telemetry must keep flowing during a move).
   const bool coldstart = homing_active() || activate_active() || deactivate_active();
+  // FW 57 U5 (I-FW-25 backstop): the stream is enabled while a ladder owns a Leg. With the
+  // arm refused this stays 0; a non-zero count is the 2026-12-07 shape (8.6 s of it).
+  if (out_en && coldstart && (ladder_owned_mask() & (uint8_t)((1u << NUM_LEGS) - 1u)) != 0)
+    ladder_note_stream_suppressed_tick();
 
   // ── The Leg lane, and the deferred Stow as its client (FW 57 U2) ──
   // The Stow (armed by the fault machine on a confirmed CAN3 reconnect) moves every

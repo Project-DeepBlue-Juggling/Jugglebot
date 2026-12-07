@@ -69,7 +69,7 @@ def test_protocol_version_is_unchanged_by_the_additive_method():
     # 11→12 its growth by the FW 40 downlink ledger (FEAT-41).
     # 12→13 its growth by the FW 42 STOP record (FEAT-46).
     # 13→14 the 0x6E0 tilt fields become 0.1 mrad counts (BUG-7).
-    assert int(p.PROTOCOL_VERSION) == 15  # 14→15: the FW 54 deep Setpoint (not this method, which is additive)
+    assert int(p.PROTOCOL_VERSION) == 16  # 14→15: the FW 54 deep Setpoint (not this method, which is additive)
 
 
 def test_arg_blob_exact_bytes():

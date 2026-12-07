@@ -86,6 +86,15 @@ enum class TxResult : uint8_t {
 // untestable — the same reason classify_bus_health / classify_command_gate live
 // here. 0 maps to FAILED rather than DEFERRED: on the mailbox-indexed overload it
 // means the frame reached neither hardware nor the queue, which is a real loss.
+// FW 57 U5 (design 3.4): the Jugglebot bus' software txBuffer holds JB_TXQ_CAP frames
+// (FlexCAN_T4's circular buffer); a write that is DEFERRED (pushed) while it already
+// holds the cap overwrites the oldest unsent frame, silently inside the library. The
+// predicate is header-inline so the native tests pin it; can_jugglebot_tx counts it.
+constexpr uint16_t JB_TXQ_CAP = 64;
+inline bool tx_push_overwrites(bool deferred, uint16_t queued_before) {
+  return deferred && queued_before >= JB_TXQ_CAP;
+}
+
 inline TxResult classify_tx_write(int rc) {
   if (rc > 0) return TxResult::MAILBOX;
   if (rc < 0) return TxResult::DEFERRED;
@@ -134,6 +143,7 @@ TxDeferCensus can_buses_defer_census();
 // (2026-07-05). `cls` is the caller's TxCls, for the deferral census above.
 TxResult can_bb_tx(const ODrive::CanFrame& f, uint8_t cls);         // CAN1 Ball Butler TX (time-sync + relayed BB cmds)
 TxResult can_cone_tx(const ODrive::CanFrame& f, uint8_t cls);       // CAN2 cone TX (time-sync)
+uint32_t can_jugglebot_txq_overwrites();   // FW 57 U5: unsent frames overwritten in the software TX queue (cumulative)
 TxResult can_jugglebot_tx(const ODrive::CanFrame& f, uint8_t cls);  // CAN3 Jugglebot core TX (setpoints, RPC, fault cmds)
 
 // Thin bool-compatible wrappers, kept ONLY to bound the churn of the tri-state

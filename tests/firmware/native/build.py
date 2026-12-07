@@ -104,7 +104,10 @@ _BINARIES = {
     ),
     "test_leg_interp": (
         NATIVE_DIR / "test_leg_interp.cpp",
-        ["axis_state", "ball_butler_state", "fake_hal", "fault_hand_dev_stub"],
+        # FW 57 U5: leg_interp.cpp counts suppressed-stream ticks through leg_stow_gate's
+        # ladder registry (leg_stow_gate.o supplies it; lane_stop comes from the #included leg_interp.cpp; the driver stubs
+        # fault_can_bus_down for the gate's descent monitor).
+        ["axis_state", "ball_butler_state", "fake_hal", "fault_hand_dev_stub", "leg_stow_gate"],
     ),
     # Platform-Teensy relay seam. #includes platform_relay.cpp; the
     # fake HAL supplies can_jugglebot_send + jugglebot_commands_allowed, and
