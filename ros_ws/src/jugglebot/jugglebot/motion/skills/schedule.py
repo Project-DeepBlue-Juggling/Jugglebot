@@ -794,6 +794,13 @@ class Skill:
                 - float(self.lead_s))
 
 
+#: The largest :attr:`Pattern.hop_outward_bias_m` (m) a Pattern accepts
+#: (BUG-198): the bias moves the Hop's Catch outward of its Site, the
+#: direction that lengthens the next transit and that the Catch's own outward
+#: authority is bounded in (``executor.CATCH_OUTWARD_AUTHORITY_MAX_MM``).
+HOP_OUTWARD_BIAS_MAX_M = 0.030
+
+
 @dataclasses.dataclass(frozen=True)
 class Pattern:
     """Columns-pattern parameters (columns only at R2 — plan § 1.2).
@@ -867,8 +874,22 @@ class Pattern:
     #: pair about the origin with ``sites[1]`` the Feed Site; only the hop
     #: entry starts it (:func:`columns_events`); one Apex, no phantom.
     step_deg: Optional[float] = None
+    #: BUG-198 (owner decision 2026-12-07): how far (m) the Hop's commanded
+    #: landing sits OUTWARD of its target Site, along the line from the Hop's
+    #: release Site (the Feed Site, where Ball 2's first Throw rises) through
+    #: its target Site (:func:`hop_landing_dy_m`). ``0.0`` (the default, and
+    #: every Pattern that is not a fed two-ball Columns) is today's Hop bit
+    #: for bit. Carried by the Hop's :class:`BeatEvent` as ``land_dy_m`` and
+    #: so by THROW 0's ``y_d``: the Learner's desired landing, the Catch's
+    #: schedule landing and a nomination all read the one biased point.
+    hop_outward_bias_m: float = 0.0
 
     def __post_init__(self):
+        b = float(self.hop_outward_bias_m)
+        if not (math.isfinite(b) and 0.0 <= b <= HOP_OUTWARD_BIAS_MAX_M):
+            raise ValueError('hop_outward_bias_m must be in [0, %.3f] m, got %r'
+                             % (HOP_OUTWARD_BIAS_MAX_M,
+                                self.hop_outward_bias_m))
         if self.step_deg is not None and float(self.step_deg) != 0.0:
             check_rotating_step(self.step_deg)
             if self.orbit_sites is not None:
@@ -991,8 +1012,17 @@ class BeatEvent:
     yaw_rad: float = 0.0
     ball_id: int = 0
     release_kind: str = 'free_cup'
+    #: The lateral part of this Throw's ``y_d`` (m, Robot frame): where its
+    #: commanded landing sits off its catch Site. ``(0, 0)`` for every Throw
+    #: but the Hop of a Pattern with ``hop_outward_bias_m`` (BUG-198).
+    land_dy_m: Tuple[float, float] = (0.0, 0.0)
 
     def __post_init__(self):
+        dy = tuple(float(v) for v in self.land_dy_m)
+        if len(dy) != 2 or not all(math.isfinite(v) for v in dy):
+            raise ValueError('%s: land_dy_m must be two finite numbers, got %r'
+                             % (BEAT_STREAM_INVALID, self.land_dy_m))
+        object.__setattr__(self, 'land_dy_m', dy)
         if not (isinstance(self.throw_site, Site)
                 and isinstance(self.catch_site, Site)):
             raise ValueError('%s: throw_site and catch_site must be Sites, '
@@ -1427,6 +1457,28 @@ def _is_rotating(pattern: Pattern) -> bool:
     return pattern.step_deg is not None and float(pattern.step_deg) != 0.0
 
 
+def hop_landing_dy_m(pattern: Pattern, throw_site: Site,
+                     catch_site: Site) -> Tuple[float, float]:
+    """The Hop's landing offset (m, Robot frame) off its target Site
+    (BUG-198, owner decision 2026-12-07): ``pattern.hop_outward_bias_m``
+    along the unit from the Hop's release Site (the Feed Site, where Ball
+    2's first Throw rises) to its target Site, i.e. outward, away from the
+    other column. The one place the bias becomes a vector, so it turns with
+    ``columns_angle_deg`` and with a rotating pair (whose Hop lands at
+    S(2), not at the held Site) and is right for whichever Site the Hop
+    targets. ``(0.0, 0.0)`` for a zero bias, a phantom Hop (no Ball 2 to
+    pass) or a Hop whose two Sites coincide."""
+    b = float(pattern.hop_outward_bias_m)
+    if b == 0.0 or 0 in tuple(int(x) for x in pattern.phantom_balls):
+        return (0.0, 0.0)
+    d = (np.asarray(catch_site.cup_mm, dtype=float)[:2]
+         - np.asarray(throw_site.cup_mm, dtype=float)[:2])
+    norm = float(np.hypot(d[0], d[1]))
+    if norm < 1e-9:
+        return (0.0, 0.0)
+    return (b * float(d[0]) / norm, b * float(d[1]) / norm)
+
+
 def columns_events(pattern: Pattern,
                    holding_start: bool = False) -> Tuple[BeatEvent, ...]:
     """Columns' beat stream: one :class:`BeatEvent` per Throw of
@@ -1483,7 +1535,9 @@ def columns_events(pattern: Pattern,
             throw_site=sites2[1] if is_hop_throw else site_i,
             catch_site=sites2[n % 2] if is_stop_throw else site_i,
             apex_m=pattern.apex_for(ball_i), dwell_s=timing.dwells[ball_i],
-            ball_id=ball_i))
+            ball_id=ball_i,
+            land_dy_m=(hop_landing_dy_m(pattern, sites2[1], site_i)
+                       if is_hop_throw else (0.0, 0.0))))
     return tuple(events)
 
 
@@ -1514,14 +1568,16 @@ def _cycle_events(pattern: Pattern, n: int, timing: ColumnsTiming,
         m = len(cyc)
         j = i // 2
         throw_site, catch_site = cyc[j % m], cyc[(j + 1) % m]
+        land_dy = (0.0, 0.0)
         if holding_start and i == 0:
             throw_site = pattern.sites[1]
+            land_dy = hop_landing_dy_m(pattern, throw_site, catch_site)
         if i == n - 1 and n >= 2:
             catch_site = events[n - 2].catch_site
         events.append(BeatEvent(
             throw_site=throw_site, catch_site=catch_site,
             apex_m=pattern.apex_for(ball_i), dwell_s=timing.dwells[ball_i],
-            ball_id=ball_i))
+            ball_id=ball_i, land_dy_m=land_dy))
     return tuple(events)
 
 
@@ -2165,7 +2221,8 @@ def compile_beats(events, *, launch_s: float, rest_tail_s: float,
         is_hop_throw = (holding_start and i == 0)
         skills.append(Skill(kind=THROW, ball_id=ball_i, site=throw_sites[i],
                             t_abs_s=bt.t_r[i], window_s=window,
-                            y_d=(np.zeros(2), float(ev.apex_m)),
+                            y_d=(np.array(ev.land_dy_m, dtype=float),
+                                 float(ev.apex_m)),
                             target=catch_sites[i],
                             shadow_landing=is_stop_throw,
                             entry_hop=is_hop_throw))

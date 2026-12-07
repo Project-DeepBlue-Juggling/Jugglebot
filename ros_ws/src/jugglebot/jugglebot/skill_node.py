@@ -1565,6 +1565,19 @@ class SkillNode(Node):
         # the Feed Catch after it planned at every corner of the +-70 mm box,
         # fixed and rotating Columns (logbook 2026-12-06-hop-learns-its-offset).
         self.declare_parameter('learner_hop_lateral_authority_mm', 70.0)
+        # BUG-198 (owner decision 2026-12-07): the Hop's commanded landing
+        # sits this many mm OUTWARD of its target Site, along the line from
+        # the Feed Site (where Ball 2's first Throw rises) through the Hop's
+        # target, so an accurate Hop no longer passes Ball 2's first Throw
+        # with about 29 mm of clearance (5 of 25 fed Attempts lost both
+        # balls on 2026-12-07). 0 disables (the Hop aimed at its Site).
+        # Fed two-ball Columns and rotating Columns only; read once per
+        # goal into the Pattern (nominate.build_pattern), so the executor,
+        # the Learner's desired landing, the Hop's Catch and a nomination
+        # all use the one biased point. Bounded by
+        # schedule.HOP_OUTWARD_BIAS_MAX_M (30 mm): a larger value refuses
+        # the goal at its Pattern build.
+        self.declare_parameter('hop_outward_bias_mm', 20.0)
         # DEBUG catch-time offset (ms), added to every catch's touch-down time
         # AT DISPATCH (executor `_clamp_lateral_to_schedule`).  Default 0 =
         # bit-identical.  The Ball Butler A/B of the catch-learner decision
@@ -5232,6 +5245,8 @@ class SkillNode(Node):
             landing_offset_mm=(self._landing_offset_mm()
                                if pattern in nom.LANDING_OFFSET_PATTERNS
                                else (0.0, 0.0)),
+            hop_outward_bias_mm=float(
+                self.get_parameter('hop_outward_bias_mm').value),
             feed_site=(feed_site if feed_site is not None
                        else self._columns_feed_site_name()),
             self_toss_site_xy_mm=(float(self.get_parameter('site_x_mm').value),

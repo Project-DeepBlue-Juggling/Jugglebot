@@ -248,6 +248,11 @@ class NominationConfig:
     #: BUG-80: the commanded landing offset (x, y) mm, Robot frame; ``self_toss``
     #: only (:func:`landing_offset_refusal`, :func:`build_pattern`).
     landing_offset_mm: Tuple[float, float] = (0.0, 0.0)
+    #: BUG-198: the Hop's outward landing bias (mm; skill_node param
+    #: ``hop_outward_bias_mm``), fed two-ball Columns and rotating Columns
+    #: only (:func:`build_pattern` -> ``Pattern.hop_outward_bias_m``); 0 =
+    #: the Hop aimed at its Site.
+    hop_outward_bias_mm: float = 0.0
     #: 't0': compile with a dummy t0 (the design).  'hop': what skill_node
     #: dispatches for a FED Columns (``compile_columns(feed=..., holding_start=
     #: True)``) with a VERTICAL identity feed at the fed Site.
@@ -479,7 +484,9 @@ def build_pattern(config: NominationConfig, n_throws: Optional[int] = None):
         return sc.Pattern(sites=(a_site, feed_site), apex_m=config.apex_m,
                           dwell_s=config.dwell_s, n_throws=n,
                           apex_m_ball_b=config.apex_m_ball2,
-                          step_deg=float(config.step_deg))
+                          step_deg=float(config.step_deg),
+                          hop_outward_bias_m=(
+                              float(config.hop_outward_bias_mm) / 1000.0))
     if p in COLUMNS_FED:
         sites = st.columns_sites(config.separation_mm,
                                  config.angle_deg if p == 'columns_turned' else 0.0)
@@ -489,7 +496,10 @@ def build_pattern(config: NominationConfig, n_throws: Optional[int] = None):
                           dwell_s=config.dwell_s, n_throws=n,
                           phantom_balls=((0,) if p == 'columns_1ball_fed' else ()),
                           apex_m_ball_b=(config.apex_m_ball2
-                                         if p == 'columns_highlow' else None))
+                                         if p == 'columns_highlow' else None),
+                          hop_outward_bias_m=(
+                              float(config.hop_outward_bias_mm) / 1000.0
+                              if config.entry == 'hop' else 0.0))
     if p == 'columns_1ball':
         sites = st.columns_sites(config.separation_mm)
         fi = _feed_index(sites, config.feed_site)
