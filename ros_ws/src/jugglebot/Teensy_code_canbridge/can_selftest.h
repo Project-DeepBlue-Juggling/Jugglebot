@@ -14,13 +14,25 @@
 //        excludes the transceiver and the bus.
 //    (b) NORMAL MODE: the same N frames onto the real bus, error counters by kind
 //        read before and after.
+//  LOOPBACK STATE (cantest_loop_state, pure): ERRORING = a wire error or a positive
+//  TEC step during the loopback window; PROVED = no errors AND every frame was
+//  self-received; UNPROVEN = no errors but frames missing. UNPROVEN proves NOTHING
+//  about the controller: measured 2026-12-08 on the bridge, `cantest 1` stepped the
+//  Jugglebot-bus TEC DOWN 146 -> 145 inside the loopback window (the frame completed,
+//  internally ACKed) yet rx=0, and rx=0 on all three buses (rx=2 once in 300 frames)
+//  with zero errors. Why the self-received frames are not counted is undetermined;
+//  until it is, a missing receive is not evidence against the controller.
 //  VERDICT (cantest_verdict, pure):
-//    loopback clean, normal erroring  -> TRANSCEIVER_OR_BUS
-//    loopback erroring, normal erroring -> CONTROLLER_OR_PIN
-//    loopback erroring, normal clean  -> LOOPBACK_ONLY (controller suspect, odd)
-//    both clean                       -> NOT_REPRODUCED
+//    loopback PROVED,    normal erroring -> TRANSCEIVER_OR_BUS
+//    loopback ERRORING,  normal erroring -> CONTROLLER_OR_PIN
+//    loopback ERRORING,  normal clean    -> LOOPBACK_ONLY (controller suspect, odd)
+//    loopback UNPROVEN,  normal erroring -> NORMAL_ERRORING_UNSEPARATED (nothing separated)
+//    loopback not ERRORING, normal clean -> NOT_REPRODUCED
 //  Limit: it cannot tell the transceiver from the loom, and a storm that is not
 //  running during the test is NOT_REPRODUCED; run it while the counters move.
+//  CAUTION: on a bus where every bridge transmission fails, the normal pass IS the
+//  storm (each frame retransmits until it gets through; `cantest 100` on 2026-12-08
+//  gave a 10-15 s storm, 759 bus-off entries). Use a small n (`cantest 1`).
 //
 //  TEST FRAME ID: 0x7C0, DLC 8, standard frame. ODrive CAN ids are (node << 5 | cmd):
 //  0x7C0 is node 62 cmd 0, and the nodes in use are 0..8 (legs, Hand, Ball Butler
@@ -63,19 +75,30 @@ inline bool cantest_erroring(const CantestCounts& d) {
   return (d.bit0 | d.bit1 | d.ack | d.crc | d.form | d.stuff | d.tec_inc) != 0;
 }
 
+enum class CantestLoop : uint8_t { PROVED = 0, ERRORING = 1, UNPROVEN = 2 };
+inline CantestLoop cantest_loop_state(bool wire_erroring, uint32_t sent, uint32_t rx) {
+  if (wire_erroring) return CantestLoop::ERRORING;
+  return (sent > 0 && rx >= sent) ? CantestLoop::PROVED : CantestLoop::UNPROVEN;
+}
+
 enum class CantestVerdict : uint8_t {
   NOT_REPRODUCED = 0, TRANSCEIVER_OR_BUS = 1, CONTROLLER_OR_PIN = 2, LOOPBACK_ONLY = 3,
+  NORMAL_ERRORING_UNSEPARATED = 4,
 };
-inline CantestVerdict cantest_verdict(bool loopback_erroring, bool normal_erroring) {
-  if (!loopback_erroring) return normal_erroring ? CantestVerdict::TRANSCEIVER_OR_BUS
-                                                 : CantestVerdict::NOT_REPRODUCED;
-  return normal_erroring ? CantestVerdict::CONTROLLER_OR_PIN : CantestVerdict::LOOPBACK_ONLY;
+inline CantestVerdict cantest_verdict(CantestLoop loop, bool normal_erroring) {
+  if (loop == CantestLoop::ERRORING)
+    return normal_erroring ? CantestVerdict::CONTROLLER_OR_PIN : CantestVerdict::LOOPBACK_ONLY;
+  if (!normal_erroring) return CantestVerdict::NOT_REPRODUCED;
+  return loop == CantestLoop::PROVED ? CantestVerdict::TRANSCEIVER_OR_BUS
+                                     : CantestVerdict::NORMAL_ERRORING_UNSEPARATED;
 }
 inline const char* cantest_verdict_text(CantestVerdict v) {
   switch (v) {
     case CantestVerdict::TRANSCEIVER_OR_BUS: return "loopback clean, normal mode erroring: TRANSCEIVER or BUS (loom, connector, termination, a node)";
     case CantestVerdict::CONTROLLER_OR_PIN:  return "loopback AND normal mode erroring: CONTROLLER or its Teensy pin";
     case CantestVerdict::LOOPBACK_ONLY:      return "loopback erroring, normal mode clean: controller suspect, repeat";
+    case CantestVerdict::NORMAL_ERRORING_UNSEPARATED:
+      return "normal mode erroring; loopback PROVED NOTHING (no errors, frames not self-received): controller NOT separated from transceiver/bus";
     default:                                 return "both clean: NOT REPRODUCED (run it while the counters are moving)";
   }
 }
@@ -100,6 +123,15 @@ inline bool cantest_parse_n(const char* arg, uint32_t& n) {
   return true;
 }
 
+// The no-partner line (normal pass skipped): the verdict rests on the loopback state alone.
+inline const char* cantest_skipped_text(CantestLoop loop) {
+  switch (loop) {
+    case CantestLoop::ERRORING: return "loopback erroring: CONTROLLER or its Teensy pin (normal skipped, no partner)";
+    case CantestLoop::PROVED:   return "loopback clean and self-received; normal skipped (no partner seen)";
+    default:                    return "loopback PROVED NOTHING (no errors, frames not self-received); normal skipped (no partner seen)";
+  }
+}
+
 // Holds loopback on for its lifetime and restores normal mode on EVERY exit path.
 template <class Port>
 struct CantestLoopGuard {
@@ -115,7 +147,8 @@ struct CantestResult {
   uint32_t loop_sent, loop_rx;       // frames queued / self-received in loopback
   CantestCounts loop_delta, norm_delta;
   bool norm_skipped;                 // no bus partner seen: a frame nobody can ACK would error by itself
-  bool loop_err, norm_err;
+  bool loop_err, norm_err;            // loop_err: wire errors / TEC steps in the loopback window only
+  CantestLoop loop;                  // PROVED / ERRORING / UNPROVEN (see the header)
   CantestVerdict verdict;
 };
 
@@ -136,8 +169,10 @@ CantestResult cantest_run(Port& port, uint32_t n) {
     }                                    // destructor: normal mode restored here
     r.loop_rx = port.rx_count() - rx0;
     r.loop_delta = cantest_delta(b, port.counts());
-    // Frames queued but never self-received means the controller did not complete them: erroring.
-    r.loop_err = cantest_erroring(r.loop_delta) || r.loop_rx < r.loop_sent;
+    // A missing self-receive is NOT an error (it was read as one until 2026-12-08, which made
+    // every healthy bus print "CONTROLLER or its Teensy pin"): it only leaves loopback UNPROVEN.
+    r.loop_err = cantest_erroring(r.loop_delta);
+    r.loop = cantest_loop_state(r.loop_err, r.loop_sent, r.loop_rx);
   }
   r.norm_skipped = !port.partner();
   if (!r.norm_skipped) {
@@ -148,7 +183,7 @@ CantestResult cantest_run(Port& port, uint32_t n) {
     r.norm_err = cantest_erroring(r.norm_delta);
   }
   // No partner on the bus: the normal pass is skipped and the verdict rests on loopback alone.
-  r.verdict = cantest_verdict(r.loop_err, r.norm_err);
+  r.verdict = cantest_verdict(r.loop, r.norm_err);
   return r;
 }
 

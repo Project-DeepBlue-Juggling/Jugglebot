@@ -496,7 +496,8 @@ static bool busoff_sim_console(const char* line) {
 }
 
 // FW 57 U9 (BUG-193): `cantest [n]` separates the bridge's CAN controller from the transceiver and the bus. Per bus
-// (bb CAN1, cone CAN3, jugglebot CAN2): an internal-loopback pass (excludes transceiver and bus), then a normal-mode
+// (the controller each role runs on comes from can_roles.h): an internal-loopback pass (excludes transceiver and bus;
+// frames not self-received leave it UNPROVEN, never a controller verdict, see can_selftest.h), then a normal-mode
 // pass of n frames (default 100, 1..200, id 0x7C0, no node answers it; see can_selftest.h), with the error counters by
 // kind before and after, and one verdict line. Controller mode is restored on every exit. A bus with no partner seen
 // skips its normal pass (a frame nobody can ACK errors by itself). INTERLOCK as busoff_sim, plus every Leg and the Hand
@@ -530,9 +531,7 @@ static bool cantest_console(const char* line) {
     if (r.norm_skipped) Serial.println("[cantest]   normal: SKIPPED (no partner seen on this bus)");
     else cantest_print_counts("normal  ", r.norm_delta);
     Serial.printf("[cantest] %s: VERDICT %s\n", can_selftest_bus_name(b),
-                  r.norm_skipped ? (r.loop_err ? "loopback erroring: CONTROLLER or its Teensy pin (normal skipped, no partner)"
-                                               : "loopback clean; normal skipped (no partner seen)")
-                                 : cantest_verdict_text(r.verdict));
+                  r.norm_skipped ? cantest_skipped_text(r.loop) : cantest_verdict_text(r.verdict));
   }
   return true;
 }
