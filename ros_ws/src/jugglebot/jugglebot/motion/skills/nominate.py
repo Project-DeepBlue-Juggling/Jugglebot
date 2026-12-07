@@ -807,14 +807,15 @@ class _AimShifts:
         perp = np.array([-u[1], u[0]])
         return u, (u + self.across_sign * perp) * 1.0e6
 
-    def catch_mm(self, site) -> np.ndarray:
+    def catch_mm(self, site, hop_bias_mm: float = 0.0) -> np.ndarray:
         """The Catch aim's displacement at ``site`` (the executor's clamp
-        applied to the corner ask), xyz mm."""
+        applied to the corner ask), xyz mm. ``hop_bias_mm``: the Hop's Catch
+        (see :meth:`SkillExecutor._lateral_clip_mm`)."""
         u, ask = self._corner(site)
         out = np.zeros(3)
         if u is not None:
             clipped, _a, _o, _i = SkillExecutor._lateral_clip_mm(
-                self.stub, ask, u)
+                self.stub, ask, u, hop_bias_mm)
             out[:2] = clipped
         return out
 
@@ -1088,7 +1089,13 @@ def _landing(schedule, idx, sk, shifts: Optional[_AimShifts] = None):
     ball_pos = pos + _learner_shift(shifts, target, bypass)
     lv = bal.launch_velocity(rel_mm, ball_pos, flight)
     if shifts is not None:
-        pos = pos + shifts.catch_mm(sk.site)
+        hop_bias = 0.0
+        if producer.kind == THROW and producer.entry_hop:
+            if SkillExecutor._outward_unit_at(shifts.stub,
+                                              sk.site) is not None:
+                hop_bias = float(np.hypot(
+                    *(np.asarray(y_d[0], dtype=float).reshape(2) * 1000.0)))
+        pos = pos + shifts.catch_mm(sk.site, hop_bias)
     return pos, bal.arrival_velocity(lv, flight), t_release + flight, ''
 
 

@@ -4546,7 +4546,8 @@ class SkillExecutor:
         landing_xy = np.asarray(landing.pos_mm, dtype=float)[:2]
         offset = landing_xy - sched_xy
         out_u = self._outward_unit(skill)
-        clipped, a_mm, out_mm, in_mm = self._lateral_clip_mm(offset, out_u)
+        clipped, a_mm, out_mm, in_mm = self._lateral_clip_mm(
+            offset, out_u, self._hop_bias_mm(idx, skill, out_u))
         clamped_xy = sched_xy + clipped
         bite_mm = np.abs(landing_xy - clamped_xy)
         key = (idx, 'AIM-LATERAL-CLAMPED')
@@ -4578,13 +4579,43 @@ class SkillExecutor:
                       t_land_abs_s=landing.t_land_abs_s,
                       from_fit=landing.from_fit)
 
-    def _lateral_clip_mm(self, offset, out_u):
+    def _hop_bias_mm(self, idx: int, skill: Skill, out_u) -> float:
+        """How far OUTWARD of its Site (mm, along ``out_u``) the schedule's
+        commanded landing sits for CATCH ``idx`` when it is the Hop's Catch
+        (BUG-198: the Hop's ``y_d`` carries ``hop_outward_bias_m`` as its
+        ``land_dy_m``); ``0.0`` for every other Catch, so they are untouched.
+        The Hop's bias is read from that one ``y_d``, no second copy."""
+        if out_u is None:
+            return 0.0
+        prev = _previous_release(self.schedule, idx, skill.ball_id)
+        if prev is None:
+            return 0.0
+        producer = self.schedule.skills[prev[4]]
+        if producer.kind != THROW or not getattr(producer, 'entry_hop', False):
+            return 0.0
+        # The bias scalar (|dy|), not its projection on ``out_u``: for a
+        # rotating pair the Hop's feed-to-target line and the outward unit of
+        # the target Site differ by a few degrees, and the owner's rule is
+        # stated on the bias itself.
+        dy = np.asarray(prev[2][0], dtype=float).reshape(2) * 1000.0
+        return float(np.hypot(dy[0], dy[1]))
+
+    def _lateral_clip_mm(self, offset, out_u, hop_bias_mm: float = 0.0):
         """The catch-aim clamp's arithmetic (:meth:`_clamp_lateral_inner`),
         pure: ``offset`` (mm, about the schedule landing) clipped by the
         lateral authority, split along ``out_u`` (the outward unit, ``None``
         for a one-site pattern). Returns ``(clipped, a_mm, out_mm, in_mm)``
         (the last two ``None`` for a one-site pattern). Requires
-        :attr:`lateral_authority_m` set."""
+        :attr:`lateral_authority_m` set.
+
+        ``hop_bias_mm`` (the Hop's Catch only, owner 2026-12-07): the
+        schedule landing already sits that far outward of the Site, and the
+        outward authority is measured from the SITE, so the Cup is never
+        re-aimed outward of the Site by more than ``max(bias, authority)``:
+        the allowance from the schedule landing is
+        ``max(0, outward - bias)``. The inward allowance is unchanged (the
+        distance back through the Site grows by the bias, by design); ``0``
+        is bit for bit the old clamp."""
         a_mm = abs(self.lateral_authority_m) * 1000.0
         out_mm = in_mm = None
         if out_u is None:
@@ -4598,6 +4629,8 @@ class SkillExecutor:
             # == lateral this is exactly the old per-axis box.
             out_mm = (a_mm if self.catch_outward_authority_m is None
                       else min(self.catch_outward_authority_m * 1000.0, a_mm))
+            if hop_bias_mm > 0.0:
+                out_mm = max(0.0, out_mm - float(hop_bias_mm))
             in_mm = (a_mm if self.catch_inward_authority_m is None
                      else self.catch_inward_authority_m * 1000.0)
             along = float(np.dot(offset, out_u))

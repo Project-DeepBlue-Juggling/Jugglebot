@@ -167,3 +167,81 @@ def test_high_low_is_never_biased_whatever_the_parameter():
                                   **kw)).hop_outward_bias_m == 0.0
     # equal Apexes stay biased
     assert nom.build_pattern(_cfg('columns', bias=20.0)).hop_outward_bias_m == 0.020
+
+
+# ── the Hop's Catch measures its outward re-aim authority from the SITE ────
+
+def _hop_catch_allowance(cfg, out_auth_mm, in_auth_mm=35.0, other_catch=False):
+    """``(outward, inward)`` mm the clamp lets a Catch aim move from the
+    schedule's landing, along the outward unit, probed with huge asks.
+    ``other_catch`` probes the next Catch of Ball 1 instead (not the Hop's)."""
+    sched = nom.compile_schedule(cfg)
+    hop = _hop(sched)
+    if other_catch:
+        ci = [i for i, s in enumerate(sched.skills)
+              if s.kind == CATCH and s.ball_id == 1][0]
+    else:
+        ci = [i for i, s in enumerate(sched.skills)
+              if s.kind == CATCH and s.ball_id == 0 and i > 0][0]
+    sk = sched.skills[ci]
+    x = ex.SkillExecutor(sched, _FakeInstaller(), lateral_authority_m=0.040,
+                         catch_outward_authority_m=out_auth_mm / 1000.0,
+                         catch_inward_authority_m=in_auth_mm / 1000.0)
+    u = x._outward_unit(sk)
+    base = x._predicted_landing(ci, sk)
+    res = []
+    for sgn in (1.0, -1.0):
+        ask = base.pos_mm.copy()
+        ask[:2] = ask[:2] + sgn * 1.0e3 * u
+        out = x._clamp_lateral_inner(ci, sk, ex.Landing(
+            pos_mm=ask, vel_mm_s=base.vel_mm_s,
+            t_land_abs_s=base.t_land_abs_s), note=False)
+        res.append(sgn * float(np.dot(out.pos_mm[:2] - base.pos_mm[:2], u)))
+    return res[0], res[1], hop, sk, x, u
+
+
+@pytest.mark.parametrize('kw', [
+    dict(pattern='columns', feed_site='P1'),
+    dict(pattern='columns', feed_site='P2'),
+    dict(pattern='columns_turned', angle_deg=30.0),
+    dict(pattern='columns_rotating', step_deg=15.0),
+])
+@pytest.mark.parametrize('bias,auth,want_out', [(15.0, 15.0, 0.0),
+                                                (10.0, 15.0, 5.0),
+                                                (20.0, 15.0, 0.0),
+                                                (0.0, 15.0, 15.0)])
+def test_the_hops_catch_outward_authority_is_measured_from_the_site(
+        kw, bias, auth, want_out):
+    out, inw, _h, _sk, x, u = _hop_catch_allowance(_cfg(bias=bias, **kw), auth)
+    assert out == pytest.approx(want_out, abs=1e-6)
+    # inward allowance from the scheduled point: the full inward amount
+    assert inw == pytest.approx(35.0, abs=1e-6)
+
+
+def test_the_hops_catch_never_ends_outward_of_max_bias_authority():
+    for bias, auth in [(15.0, 15.0), (10.0, 15.0), (20.0, 15.0), (0.0, 15.0)]:
+        out, _i, *_ = _hop_catch_allowance(_cfg(bias=bias), auth)
+        assert bias + out == pytest.approx(max(bias, auth), abs=1e-6)
+
+
+def test_bias_zero_hop_catch_clamp_is_unchanged():
+    out, inw, _h, _sk, x, u = _hop_catch_allowance(_cfg(bias=0.0), 15.0)
+    assert (out, inw) == pytest.approx((15.0, 35.0), abs=1e-9)
+    assert x._hop_bias_mm(0, _sk, u) == 0.0
+
+
+def test_a_non_hop_catch_keeps_its_full_outward_authority():
+    out, inw, *_ = _hop_catch_allowance(_cfg(bias=15.0), 15.0,
+                                        other_catch=True)
+    assert (out, inw) == pytest.approx((15.0, 35.0), abs=1e-9)
+
+
+def test_the_nomination_clip_takes_the_same_rule():
+    sched = nom.compile_schedule(_cfg(bias=15.0))
+    aim = nom.AimAuthority(lateral_mm=40.0, outward_mm=15.0, inward_mm=35.0) \
+        if hasattr(nom, 'AimAuthority') else None
+    shifts = nom._AimShifts(sched, aim)
+    hop = _hop(sched)
+    site = hop.target
+    assert float(np.hypot(*shifts.catch_mm(site, 15.0)[:2])) < \
+        float(np.hypot(*shifts.catch_mm(site, 0.0)[:2]))
