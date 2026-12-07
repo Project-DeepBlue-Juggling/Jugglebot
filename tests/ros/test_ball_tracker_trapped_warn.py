@@ -72,8 +72,8 @@ def test_warns_and_throttles_to_one_hertz(clock):
     assert 'Hand at 2.60 rev' in w[0][0][0] and '(16, 22, -26) mm' in w[0][0][0]
 
 
-def test_wall_clock_load_cannot_stale_the_inputs(clock):
-    # A slow feed loop (the nightly's 4 workers): the clock jumps past the stale limit between frames.
+def test_stale_inputs_silence_then_refreshed_inputs_warn_again(clock):
+    # The clock the node reads is the test's: inputs go stale only when the test moves it past the limit.
     node = _node()
     node._on_rigid_body_poses(_poses())
     node._on_hand_telemetry(SimpleNamespace(pos_meas=2.6))
