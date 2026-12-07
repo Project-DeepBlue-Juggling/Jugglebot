@@ -70,7 +70,7 @@ namespace CanBridge {
 enum ActivateResult : uint8_t {
   ACTIVATE_NONE    = 0,   // never activated this boot
   ACTIVATE_RUNNING = 1,   // the fire ladder is in progress for this axis
-  ACTIVATE_OK      = 2,   // TRAP_TRAJ move commanded (the ODrive runs it)
+  ACTIVATE_OK      = 2,   // Leg: the lane reached the Active pose and the encoder is in band; Hand: parked within 0.03 rev (FW 57)
   ACTIVATE_FAILED  = 3,   // aborted (timeout / bus down / Soft E-stop), incl. after a return to Stow
 };
 

@@ -1,18 +1,31 @@
 // =============================================================================
-//  leg_activate.cpp — firmware activate (TRAP_TRAJ move to active pose)
+//  leg_activate.cpp — firmware activate (Leg lane ramp to the active pose)
 // =============================================================================
 //  See leg_activate.h for the design rationale. The ladder, per targeted leg:
 //    SETUP   : refuse if any target leg has active_errors (legacy _gentle_move
-//              parity) → seed input_pos(actual current, NON-clipped) → traj
-//              vel/acc limits → POSITION/TRAP_TRAJ mode → CLOSED_LOOP
-//    settle  : let CLOSED_LOOP engage + mode/limits take effect
-//    COMMAND : set_input_pos(ACTIVATE_POSITION_REVS) → ODrive TRAP_TRAJ starts
-//    MONITOR : stay active until every target leg reaches the active pose +
-//              settles (|pos−target| ≤ tol AND |vel| ≤ tol) → mark OK, go idle.
-//  The ODrive owns the trajectory; the Jetson observes completion independently
-//  via telemetry. Staying active through MONITOR is what makes HOME/ACTIVATE
-//  mutually exclusive for the WHOLE physical move (not just the ~10 ms fire) —
-//  the firmware, not host serialization, is the safety boundary.
+//              parity) -> lane_seed (the lane starts at the MEASURED position,
+//              never clipped to zero) -> POSITION/PASSTHROUGH mode -> CLOSED_LOOP
+//              through the gate -> flight current limit. No traj limits and no
+//              TRAP_TRAJ for a Leg (FW 57).
+//    settle  : let CLOSED_LOOP engage + the mode take effect
+//    COMMAND : lane_goal(ACTIVATE_POSITION_REVS) for every target Leg in one
+//              critical section; the bridge's 500 Hz ISR ramps each Leg (accel
+//              and brake LANE_DEC_RPS2, cruise 2.5 rev/s) through the one
+//              slew-bounded send, leg_position_tx (I-FW-24).
+//    MONITOR : a Leg is done when the lane is at its goal and the encoder is in
+//              band (|pos-target| <= tol AND |vel| <= tol): ACTIVATE_OK at once,
+//              its lane released at rest, and nothing later in this ladder may
+//              send it a target. The Hand (still TRAP_TRAJ, one-shot park) keeps
+//              the ladder open until it is within HAND_TARGET_REACHED_POS_TOL_REV
+//              or the 10 s clock ends; then it is IDLEd, FAILED, and a
+//              HAND_PARK_TIMEOUT LADDER_EVENT is posted. A Hand that never
+//              parks can no longer return the Legs to Stow (BUG-194).
+//  The bridge owns the Leg trajectory (500 Hz ramp); the Jetson observes
+//  completion independently via telemetry. While the ladder owns an axis the
+//  RPCs that re-mode or re-limit it are refused (ERR_LADDER_ACTIVE, I-FW-25).
+//  Staying active through MONITOR is what makes HOME/ACTIVATE mutually
+//  exclusive for the WHOLE physical move (not just the ~10 ms fire) — the
+//  firmware, not host serialization, is the safety boundary.
 //
 //  HAND_MOVE_TO (FW 26) runs THIS ladder for axis 6 alone with a caller target and
 //  cruise (activate_target_rev / activate_traj_vel_rps read s_mode), answers its

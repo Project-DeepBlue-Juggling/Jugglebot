@@ -185,6 +185,55 @@ present at the FW 16 tree) rather than re-adding a parallel 7th-frame producer.
 Native tests: `tests/firmware/native/test_leg_interp.cpp` ("torque_ff ingest
 clamp"); parser tests: `tests/teensy_link/test_protocol_codec.py`.
 
+## FW 57 / protocol 16 — the Leg lane, the choke, ladder ownership, sustained BUS_OFF
+
+Design: `logbook/2026-12-07-fw57-ladder-lane.md`. Built, NOT flashed; nothing here has run on hardware.
+Items: BUG-194 (fast lowering), BUG-195 (a single BUS_OFF sample), BUG-196 (Guard-only exit).
+Invariants: `INVARIANTS.md` I-FW-24, I-FW-25, I-FW-26 (`ros_ws/src/jugglebot/jugglebot/motion/skills/INVARIANTS.md`).
+
+- **One choke for every Leg position frame (I-FW-24).** `leg_position_tx()` in
+  `leg_interp.cpp` bounds each Leg Set_Input_Pos against the last one sent to that
+  Leg: `V_b x max(dt, 2 ms)`. Two bounds: the stream's backstop 9.25 rev/s
+  (0.0185 rev per 500 Hz tick, `leg_stream_backstop_rps`; owner tightened it from 12,
+  which equals the drive limit and would not have slowed anything) and the lane's
+  2.5 rev/s (0.005 rev per tick). A frame past the bound is clamped onto it, counted
+  and reported, never dropped and never a Fault. Raise the stream bound if the Sitting
+  Leg speed limit goes above about 650 mm/s (a test fails if the planned peak exceeds it).
+- **The Leg lane.** ACTIVATE, its RETURN, DEACTIVATE, the freeze and the deferred Stow
+  ramp each Leg from the 500 Hz ISR (accel 30 rev/s^2 for ladders, 10 for the deferred
+  Stow, brake 30, cruise 2.5 rev/s) in PASSTHROUGH. No far one-shot target and no
+  TRAP_TRAJ for a Leg; the drive input mode is no longer safety-bearing.
+- **A running ladder owns its drives (I-FW-25).** While HOME, ACTIVATE, DEACTIVATE,
+  HAND_MOVE_TO or the deferred Stow owns an axis, SET_CONTROLLER_MODE, SET_VEL_CURR_LIMITS,
+  SET_POS_GAIN, SET_VEL_GAINS, SET_ABSOLUTE_POSITION, SDO_WRITE and SET_AXIS_STATE
+  CLOSED_LOOP on it answer `ERR_LADDER_ACTIVE` (0x000B) with nothing on CAN; CLEAR_ERRORS,
+  SDO_READ and IDLE pass. An arm while a ladder owns a drive is not honoured
+  (`arm_refused_ladder`). The heartbeat carries the ladder bits (flags 23-27), phase,
+  owned and holding masks.
+- **LADDER_EVENT** (MsgType 0x98, `PORT_EVENT`, sent three times under one seq like
+  STOP_EVENT): every ACTIVATE, HAND_MOVE_TO and DEACTIVATE end that is not OK (ABORT,
+  RETURN_START, TIMEOUT, HAND_PARK_TIMEOUT, END_FAILED), plus ARM_REFUSED and
+  STREAM_SUPPRESSED (HELD and SLEW_CLAMP are defined but not posted; a clamp is only
+  counted; HOME and the deferred Stow post no event), with
+  phase, reason, holding mask and per-axis target, position, velocity, mode and result.
+  The host logs each at ERROR.
+- **Safety counters** (heartbeat 428 B): `leg_slew_clamps`, `leg_slew_excess_max`,
+  `leg_tx_refused`, `lane_start_refused`, `stream_suppressed_ticks`, `ladder_tx_fail`,
+  `txq_jb_overwrites`, `arm_refused_ladder`. All should read 0 in a healthy run.
+- **The Hand never holds the Legs.** The Legs end ACTIVATE_OK at their own arrival (band
+  0.01 rev); the Hand's park tolerance is 0.03 rev (`hand_target_reached_pos_tol_rev`,
+  Hand only). An unparked Hand is IDLEd and reported at the 10 s clock. The park target
+  is NOT re-sent (owner: never blind-re-dispatch a Hand move).
+- **BUS_OFF is an episode (I-FW-26).** `busoff_episode_step()` (`can_buses.h`) opens an
+  episode at a bus-off entry, keeps it open while entries recur within 20 ms
+  (`can_busoff_episode_gap_ms`) and sets heartbeat flags bit 28 BUSOFF_SUSTAINED once it
+  has been open 50 ms (`can_busoff_sustain_ms`), held 200 ms after it closes. A single
+  1.4 ms bus-off never raises a Fault. The firmware command gate still refuses on an
+  instantaneous BUS_OFF (owner decision).
+- **Versions:** `FW_VERSION` 57, `PROTOCOL_VERSION` 16; a host on the other protocol is
+  dark by design and now logs one ERROR naming both versions
+  (`teensy_link/client.py::_note_version_mismatch`).
+
 ## Serial console reference
 
 The USB-serial debug console (`/dev/ttyACM0` @ 115200) prints one block per
@@ -280,6 +329,16 @@ ODrive states: 1 IDLE, 8 CLOSED_LOOP. `fresh=N/7` counts fully-healthy axes.
 
 `state` (BB state machine) `ball` (ball-in-hand) `yaw/pitch/hand` (encoder
 positions, deg/deg/mm) `age` (heartbeat age; `!` = stale).
+
+### `busoff_sim` — synthetic BUS_OFF entries for the bench (FW 57)
+
+`busoff_sim <count 1..1000> <spacing_ms 3..1000>` feeds `count` simulated entries,
+`spacing_ms` apart, into the episode timer (first at once); `busoff_sim stop` cancels;
+bare `busoff_sim` prints `sim_active entries sustained_eps max_ms open_ms flag`.
+`busoff_sim 1 10` is an isolated entry (flag stays 0); `busoff_sim 7 10` is 60 ms of
+entries (flag at 50 ms, held 200 ms, `sustained_eps` +1, and the host Faults on it).
+Refused while the stream is armed or any ladder runs. It does not touch the real
+controller, the instantaneous health word or the command gate. Not a wire short.
 
 ## Module layout
 

@@ -2,9 +2,9 @@
 id: BUG-194
 kind: bug
 title: The bridge Activate ladder timed out on an unparked Hand and its return to Stow stepped all six Legs down at the drives' 12 rev/s limit
-status: inbox
+status: in_progress
 created: '2026-12-07'
-updated: '2026-12-07T01:15:59Z'
+updated: '2026-12-07T11:04:52Z'
 owners: []
 priority: high
 effort: m
@@ -57,11 +57,21 @@ The Legs overshot to -0.12 rev past the -0.11 rev Stow window (STOW_WINDOW_MIN) 
 ## Sitting
 
 - setup: bridge-cycled
-- why: Firmware change to the Activate ladder: prove it on the bench before the robot is armed.
+- why: FW 57 changes how every Leg ladder moves (a bridge-generated lane, no far one-shot target); it is built and gated but never flashed, so prove it bench first, then robot unarmed, and only then armed.
 - do:
-  - Bench first: flash the build, Activate with the Hand held 0.05 rev off its park and confirm the Legs end ACTIVATE_OK and nothing steps.
-  - Repeat with a SET_CONTROLLER_MODE sent during the ladder and confirm it is refused.
-  - On the robot, inspect the Legs and stops for damage, then Activate once and watch the ladder-active edges in the log.
-- pass: No Leg moves faster than 3 rev/s in any Activate, Deactivate or Stow, and a Hand outside its band never returns the Legs.
-- record: Peak Leg velocity per ladder move, the ladder event line, the Hand park position and the inspection result.
-- minutes: 45
+  - Launch down. Drive power off. This board serves both the bench and the robot, and main's host (FW 56 / protocol 15) will refuse FW 57, so the flash and the branch checkout go together, and so does the way back (flash FW 56 from main, check out main, rebuild). In ros_ws/src/jugglebot/Teensy_code_canbridge flash with the bare command pio run -e teensy41 -t upload, power-cycle the bridge after, check out offline/fw57-ladder-lane and colcon build jugglebot_interfaces and jugglebot. Launch; the log must read BRIDGE_FW_CHECK OK can-bridge v57.
+  - Bench Leg (Hand not fitted or IDLE): home the Leg, then Activate and Deactivate three times each. Read peak abs velocity and the ladder bits from the bag; read leg_slew_clamps from the console. A Soft E-stop is not part of this step.
+  - Bench Leg, mode independence: set the Leg to PASSTHROUGH by RPC and Activate; Deactivate; set it to TRAP_TRAJ by RPC and Activate. The two profiles must match.
+  - Bench Leg, ownership: during an Activate send SET_CONTROLLER_MODE (the host must name the ladder refusal) and send an arm (set_setpoint_output true; refused, MPC_ACTIVE stays 0).
+  - Bench Leg, forced RETURN: a Soft E-stop mid-rise with the bench exemption off for this check (or let the ladder time out); watch the smooth reversal at 2.5 rev/s to Stow and the LADDER_EVENT line at ERROR.
+  - Bench Hand (get the top stop first: the bench stroke is shorter than production): Activate with the Hand held 0.05 rev off park, then 0.02 rev off park. A stuck Hand must end Legs ACTIVATE_OK and Hand Idle with the HAND_PARK_TIMEOUT event; the arm must then be refused until a clean Activate.
+  - Robot, unarmed and only if every bench check passed: inspect the Legs and their stops for damage (the 2026-12-07 overshoot reached -0.12 rev), then Homing of every axis, one Activate and one Stow from the GUI, console open.
+  - Robot, armed, last: arm after Activate; fly one short Pattern run.
+- pass: Bench Leg, each of the 3 Activates and 3 Deactivates, in the bag: peak abs Leg velocity 2.6 rev/s or less, acceleration and brake edges visible at about 30 rev/s^2, and the launch log has no line containing the words slew clamp and leg_slew_clamps reads 0 on /link_status. The PASSTHROUGH and the TRAP_TRAJ pre-set Activates have peak velocity within 0.1 rev/s of each other. The SET_CONTROLLER_MODE during the ladder is logged as RPC refused by a firmware ladder naming the ladder, the arm during the ladder leaves MPC_ACTIVE at 0 with arm_refused_ladder up by 1. Forced RETURN: no Leg frame step above 0.005 rev, Legs end at Stow within 0.01 rev, one ERROR line starting firmware ladder. Hand 0.05 rev off: one ERROR line containing HAND_PARK_TIMEOUT and axis 6 (Hand), the Legs ACTIVATE_OK with no Leg motion after their arrival, the Hand Idle, the next arm refused with the words the last Activate ended abnormally; 0.02 rev off: Activate OK and the arm allowed. Robot unarmed, per Leg from the bag: peak abs velocity 3 rev/s or less in Activate and in Stow, leg_slew_clamps 0, stream_suppressed_ticks 0, no ERROR line from the ladder, no overshoot below -0.11 rev. Armed Pattern run: leg_slew_clamps 0 and stream_suppressed_ticks 0 at the end.
+- record: Peak abs velocity per Leg per ladder move; the ladder event lines; the Hand park position and the Hand-outside-band outcome; leg_slew_clamps, stream_suppressed_ticks, ladder_tx_fail, txq_jb_overwrites, arm_refused_ladder at the end of each step; the inspection result; the Leg and Hand IDs and the rig.
+- minutes: 90
+- branch: offline/fw57-ladder-lane
+
+## Progress
+
+- 2026-12-07: FW 57 built on offline/fw57-ladder-lane (U1-U8), gated in pieces, NOT flashed, NOT flown. Lane, choke, ladder ownership, Hand 0.03 rev. Bench first; Sitting section rewritten. Logbook: 2026-12-07-fw57-ladder-lane.

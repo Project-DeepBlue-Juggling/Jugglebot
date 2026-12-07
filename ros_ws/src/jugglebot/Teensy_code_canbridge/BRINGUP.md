@@ -247,6 +247,34 @@ That puts the firmware at the end of plan Phase 2 and ready for Phase 3
 
 ---
 
+## FW 57 (protocol 16) — flash and bench-first checks
+
+Not flashed yet. The same bridge board serves the bench and the robot, and a host on
+the other protocol version is dark by design (it now logs one ERROR naming both
+versions), so the flash and the host checkout go together and so does the way back.
+
+1. Launch down. Drive power off for the flash; `cd` to this directory; bare
+   `pio run -e teensy41 -t upload` (no compound line). Power-cycle the bridge after.
+2. Check out the branch that expects protocol 16 and `colcon build --packages-select
+   jugglebot_interfaces jugglebot`. Receipt: launch log `BRIDGE_FW_CHECK: OK — can-bridge v57`.
+3. Bench Leg: Activate and Deactivate three times each. Peak |vel| at most 2.6 rev/s,
+   accel and brake visible at 30 rev/s^2, `leg_slew_clamps` 0, ladder bits edge in
+   the log. Pre-set the Leg to PASSTHROUGH and then TRAP_TRAJ by RPC before an Activate:
+   the profile is identical both times. During a ladder SET_CONTROLLER_MODE answers
+   ERR_LADDER_ACTIVE and an arm leaves MPC_ACTIVE at 0.
+4. Bench Leg BUS_OFF: console `busoff_sim 1 10` (no Fault), then `busoff_sim 7 10`
+   (Fault, flag held 200 ms, host logs it).
+5. Bench Hand (get the top stop first; the bench stroke is shorter): Activate with the
+   Hand held 0.05 rev off park (Legs OK at arrival, Hand Idle at 10 s, LADDER_EVENT
+   HAND_PARK_TIMEOUT naming axis 6) and held 0.02 rev off (OK).
+6. Only then the robot, unarmed: Homing every axis, Activate and Stow with the console
+   open; the slew-clamp and suppressed-tick counters stay at zero. Armed last.
+
+The full procedure with pass criteria is each Item's `## Sitting` section (BUG-194,
+BUG-195, BUG-196).
+
+---
+
 ## If something goes wrong
 
 | Symptom | Likely cause | First-line fix |
