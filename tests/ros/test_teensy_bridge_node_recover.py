@@ -1016,25 +1016,49 @@ def test_the_park_needs_a_heartbeat_newer_than_its_request(monkeypatch):
 def test_the_park_fails_when_the_hand_is_not_closed_loop_after_the_ladder(monkeypatch):
     """FW 57 audit finding 4: the event-independent backstop _run_activate already has.
     The ladder ends (fresh heartbeats, nothing owned) with no LADDER_EVENT, but the Hand
-    reads IDLE: the park failed, whatever the missing event says."""
-    _park_with_short_ladder_wait(monkeypatch)
+    reads IDLE: the park failed, whatever the missing event says.
+
+    The order is synchronised, not slept: the Hand arrives Closed-loop, the park's
+    ActivateMonitor sees it and the park enters its ladder-end wait, and only then does
+    the IDLE diagnostic land, followed by the post-request heartbeats. Until 2026-12-08
+    the arrival and the IDLE were sent back to back after a 0.3 s sleep (a multiple of the
+    park's 50 ms poll), so whether the monitor sampled the arrival in between was a race:
+    when it did not, it saw IDLE with its last Closed-loop sample still at +8.738 rev and
+    failed the park as DROPPED, which is what it observed, and the backstop was never
+    reached (the full gate of 2026-12-08). The ladder-end wait gets 3 s here, not the
+    short 0.6 s: this test's heartbeats do come, and a loaded box must not time them out."""
+    import jugglebot.teensy_bridge_node as tbn
+    monkeypatch.setattr(tbn, '_ACTIVATE_LADDER_END_S', 3.0)
     teensy, client, node = _node()
     try:
         _capture(teensy, RpcMethod.ACTIVATE)
         _bring_link_and_telem_up(teensy, node, leg_pos=0.1)
         _hand_diag_up(teensy, node, pos_rev=8.7382)
 
+        in_ladder_wait = threading.Event()
+        await_ladder_end = node._await_ladder_end
+
+        def _spy(*args, **kwargs):
+            in_ladder_wait.set()
+            return await_ladder_end(*args, **kwargs)
+
+        monkeypatch.setattr(node, '_await_ladder_end', _spy)
+
         def _arrives_idle():
-            time.sleep(0.3)
+            time.sleep(0.1)
             teensy.send_telemetry(pos_rev=tuple([0.1] * 6 + [0.0]), vel_rps=tuple([0.0] * 7))
+            if not in_ladder_wait.wait(timeout=5.0):
+                return          # the park never saw the arrival: the asserts below say so
             diag = Diagnostic(axis_id=6, axis_state=1, active_errors=0, disarm_reason=0)
             teensy.send_to_jetson(int(MsgType.DIAGNOSTIC), diag.pack())
+            _wait_until(lambda: int(node._latest_diag[6].axis_state) == 1, timeout=2.0)
             _post_request_heartbeats(teensy)
 
         th = threading.Thread(target=_arrives_idle)
         th.start()
         ok, msg = node._park_hand()
         th.join()
+        assert in_ladder_wait.is_set(), msg
         assert ok is False, msg
         assert 'not Closed-loop' in msg
     finally:

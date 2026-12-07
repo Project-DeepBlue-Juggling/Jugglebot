@@ -95,7 +95,15 @@ class _FakeHand:
     """Axis 6 under HAND_MOVE_TO (FW 26 semantics): a 100 Hz thread writes the
     caches and TRAP_TRAJs toward the latest target, stopping on a ball that
     falls once the hand is ``clear`` above it. A newer move RETARGETS: the
-    running call ends OK/SUPERSEDED; the latest ends ARRIVED on arrival."""
+    running call ends OK/SUPERSEDED; the latest ends ARRIVED on arrival.
+
+    The plant integrates over WALL time (each tick moves ``v`` x the time since
+    the last tick), as a real Hand moves whatever the host's scheduling does.
+    Until 2026-12-08 it moved a fixed ``v`` x 10 ms per tick, so a starved
+    thread (the full gate under xdist load) slowed the Hand itself, and the
+    recovery's wall-clock raise tracking check (``raise_track_tol_rev`` within
+    ``raise_track_window_s``) rightly read a raise that rose 0.1 rev in 0.3 s
+    as "did not track" and held at the measured position."""
 
     def __init__(self, node, pos, *, ball=None, clear=0.5):
         self.node, self.pos, self.vel = node, pos, 0.0
@@ -103,6 +111,7 @@ class _FakeHand:
         self.call, self.calls = None, []
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._t_last = time.monotonic()
         self._th = threading.Thread(target=self._loop, daemon=True)
         self._th.start()
 
@@ -116,15 +125,17 @@ class _FakeHand:
 
     def _loop(self):
         while not self._stop.is_set():
+            now = time.monotonic()
+            dt, self._t_last = max(now - self._t_last, 1e-3), now
             with self._lock:
                 c = self.call
                 if c is not None and c.final is None:
                     d = c.target - self.pos
-                    step = max(-self.v * 0.01, min(self.v * 0.01, d))
+                    step = max(-self.v * dt, min(self.v * dt, d))
                     if self.ball is not None and step < 0 and self.pos + step < self.ball:
                         step = min(0.0, self.ball - self.pos)
                     self.pos += step
-                    self.vel = step / 0.01
+                    self.vel = step / dt
                     if self.ball is not None and self.pos >= self.ball + self.clear:
                         self.ball = None
                     if abs(c.target - self.pos) < 1e-6:
