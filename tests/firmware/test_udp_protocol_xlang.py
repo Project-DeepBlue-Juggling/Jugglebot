@@ -607,7 +607,10 @@ def test_wire_layout_frozen(gen):
     # Previous pin: e5e2803131cbb1be94af13bf7b03cb8bd87cf22bc5562b93c47359f94912f343
     # Re-pinned 2026-12-07 for PROTOCOL_VERSION 15->16 (can-bridge FW 57, U5): HeartbeatT2J 380->428 B (ladder
     # state + safety block), new LadderEvent 0x98, new LadderId/LadderEventKind/LadderReason enums, ERR_LADDER_ACTIVE.
-    _EXPECTED = "da7f4a2bc6486bba72876639a56a1b3e4f9b2e7861a59d83a0ab461b3efc5f66"
+    # Previous pin: da7f4a2bc6486bba72876639a56a1b3e4f9b2e7861a59d83a0ab461b3efc5f66
+    # Re-pinned 2026-12-07 inside the same unflashed 16 (can-bridge FW 57, bus roles): BridgeIdentity 3->6 B by
+    # ctrl_jugglebot / ctrl_ball_butler / ctrl_wave_camera (the board's bus role map, BUG-193).
+    _EXPECTED = "23cc263734a6d5aff996f4b30b2abda23af6cc3c77758a05df466910f486c550"
     assert digest == _EXPECTED, (
         "The UDP wire LAYOUT changed (a message/arg field layout, a framed MsgType "
         "value, or a framing constant). If INCOMPATIBLE, bump PROTOCOL_VERSION. Either "

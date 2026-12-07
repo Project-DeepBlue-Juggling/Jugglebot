@@ -1,6 +1,7 @@
 // =============================================================================
 //  telemetry.cpp — motor-state uplink + on-change diagnostics
 // =============================================================================
+#include "protocol_config.h"   // CanBusRoles:: (FW 57 role map)
 #include "telemetry.h"
 
 #include <cstring>
@@ -416,7 +417,7 @@ void can_errors_uplink_step() {
   s_can_errors_sent_us = now;
 
   const CanRxHealth h = can_buses_rx_health();
-  const BusRxHealth& j = h.jugglebot;     // CAN3 only — see the message summary
+  const BusRxHealth& j = h.jugglebot;     // Jugglebot bus only — see the message summary
   JbUdp::CanErrorsPayload p{};
   p.ack_cnt       = j.ack_cnt;
   p.crc_cnt       = j.crc_cnt;
@@ -764,6 +765,11 @@ void bridge_identity_uplink_step() {
   JbUdp::BridgeIdentityPayload p{};
   p.fw_version       = FW_VERSION;
   p.protocol_version = JbUdp::PROTOCOL_VERSION;
+  // FW 57: the bus role map this build was generated with (can_roles.h), so the
+  // host can check the board's map against its own config before it arms.
+  p.ctrl_jugglebot   = CanBusRoles::JUGGLEBOT;
+  p.ctrl_ball_butler = CanBusRoles::BALL_BUTLER;
+  p.ctrl_wave_camera = CanBusRoles::WAVE_CAMERA;
   udp_send_stream(JbUdp::MsgType::BRIDGE_IDENTITY, (const uint8_t*)&p, sizeof(p));
 }
 

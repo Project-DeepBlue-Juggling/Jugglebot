@@ -59,7 +59,7 @@ namespace CanBridge {
 
 static bool s_fatal_error = false;        // active error / disarm-while-CLOSED_LOOP
 static bool s_undervoltage_error = false;
-static bool s_fatal_can_error = false;    // CAN3 (Jugglebot core bus) confirmed down
+static bool s_fatal_can_error = false;    // Jugglebot core bus confirmed down
 static uint8_t s_soft_reset_attempts = 0;
 static bool s_stow_pending = false;       // deferred-stow latch
 static bool s_stowing = false;            // a deferred stow is in progress

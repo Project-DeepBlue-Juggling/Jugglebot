@@ -15,6 +15,11 @@ from enum import IntEnum
 
 CAN_BAUD_RATE = 1000000  # All nodes must agree
 CAN_BITS_PER_FRAME_APPROX = 111  # Approx bits per 8-byte CAN frame
+# can-bridge bus roles (protocol_config.yaml can_bus.bridge_roles): role -> FlexCAN
+# controller number. Order = the BridgeIdentity ctrl_* field order. The host
+# compares the board's reported map with this and refuses to arm on a mismatch.
+CAN_BRIDGE_ROLES = ('jugglebot', 'ball_butler', 'wave_camera')
+CAN_BRIDGE_ROLE_CONTROLLERS = {'jugglebot': 1, 'ball_butler': 2, 'wave_camera': 3}
 
 # ============================================================================
 # ODrive CAN Protocol — Command IDs (lower 5 bits of arbitration ID)

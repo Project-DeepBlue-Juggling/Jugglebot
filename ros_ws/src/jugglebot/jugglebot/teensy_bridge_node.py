@@ -1839,6 +1839,10 @@ class TeensyBridgeNode(Node):
         # distinguishable from "first value".
         self._latest_bridge_identity: BridgeIdentity | None = None
         self._bridge_fw_version_seen: int | None = None
+        # FW 57 bus role map: last map the board reported (announce-on-change) and
+        # the latched mismatch text the arm gate refuses on (None = no mismatch).
+        self._bridge_roles_seen: dict | None = None
+        self._bridge_role_mismatch: str | None = None
         # Last fault_state seen on the T→J heartbeat, for edge-triggered logging in
         # _publish_link_status. None = nothing seen yet (so the first NONE is silent).
         self._last_fault_state: int | None = None
@@ -3827,6 +3831,29 @@ class TeensyBridgeNode(Node):
         with self._lock:
             self._latest_bridge_identity = bi
         self._record_bridge_fw_version(int(bi.fw_version))
+        self._record_bridge_roles(bi)
+
+    def _record_bridge_roles(self, bi):
+        """FW 57: log the board's bus role map once per change; latch a mismatch.
+
+        Announce-on-change like _record_bridge_fw_version (1 Hz frame). Unlike the
+        FW check this one REFUSES: a board whose Jugglebot role sits on a different
+        controller than this tree expects is a board flashed from another table,
+        so the looms and the firmware disagree about where the drives are, and the
+        arm gate refuses on self._bridge_role_mismatch.
+        """
+        reported = _can_log.role_map_from_identity(bi)
+        if reported == self._bridge_roles_seen:
+            return
+        self._bridge_roles_seen = reported
+        _can_log.set_reported_role_map(reported)
+        if reported is None:
+            return
+        self.get_logger().info(_can_log.role_map_line(reported))
+        why = _can_log.role_map_mismatch(reported, _can_log.expected_role_map())
+        self._bridge_role_mismatch = why
+        if why:
+            self.get_logger().error(why)
 
     # ── Can-bridge firmware-identity check ──
     # THE single capture + verdict point for the can-bridge's FW_VERSION, and it
@@ -5080,7 +5107,7 @@ class TeensyBridgeNode(Node):
             if msg.has_fatal_can_error:
                 # Distinguish the UDP-link-loss cause (safety hardening) from a CAN3
                 # bus fault, so an operator sees WHY robot_state went fatal.
-                # Name the condition that fired and append the CAN3 counters
+                # Name the condition that fired and append the Jugglebot bus counters
                 # (logging only: the same has_fatal_can_error decided above).
                 # self._latest_can_errors is read without the lock: a reference
                 # read is atomic and the frame object is replaced, never mutated.
@@ -6868,6 +6895,12 @@ class TeensyBridgeNode(Node):
     def _arm_setpoint_output_locked(self) -> tuple:
         if self._mpc_active:
             return True, 'setpoint output already enabled'
+
+        # (00) FW 57: the board's bus role map must match this tree's table
+        # (can_bus.bridge_roles). Checked first: nothing else matters if the
+        # firmware drives the Legs on a different controller than the looms.
+        if self._bridge_role_mismatch:
+            return False, self._bridge_role_mismatch
 
         # (0) U6b: the forwarder process must be alive. A dead one is respawned HERE,
         # from a disarmed state, never mid-Attempt; a respawn that fails refuses the arm.

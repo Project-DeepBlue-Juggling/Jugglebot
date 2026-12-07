@@ -49,26 +49,50 @@ These are copied/generated from `config/` by the codegen — regenerate, don't e
 
 ## Pin map
 
-Three subsystem-isolated CAN buses (ADR-0013). Pin directions are the FlexCAN_T4
-silicon-fixed DEF mux — the library default the firmware actually runs (the
-`CAN*_*_PIN` constants in `canbridge_config.h` are documentation only):
+Three subsystem-isolated CAN buses (ADR-0013), one per ROLE. Which controller
+each role runs on is one table, `config/protocol_config.yaml` `can_bus.bridge_roles`
+(FW 57); the pins belong to the controller (FlexCAN_T4 silicon-fixed DEF mux, the
+library default the firmware runs):
 
-| Signal | Teensy 4.1 pin (TX / RX) | Notes |
+| Controller | Teensy 4.1 pin (TX / RX) | Role today (FW 57, 2026-12-07) |
 |--------|----------------|-------|
-| CAN1 TX / RX | 22 / 23 | Ball Butler bus (BB Teensy only) → TJA1051T/3 transceiver |
-| CAN2 TX / RX | 1 / 0 | Jugglebot core bus (6 leg ODrives + Hand ODrive + Platform Teensy 4.0) → second transceiver |
-| CAN3 TX / RX | 31 / 30 | Catching cone bus (cone Teensy, often disconnected) → third transceiver; firmware tolerates cone-absent TX (no bus-off) |
+| CAN1 | 22 / 23 | `jugglebot`: 6 Leg ODrives + Hand ODrive + Platform Teensy 4.0 |
+| CAN2 | 1 / 0 | `ball_butler`: BB Teensy + its pitch and Hand ODrives |
+| CAN3 | 31 / 30 | `wave_camera`: the Wave camera adapter (ESP32), or a catching cone on the same drop; firmware tolerates a partner-absent bus (no bus-off) |
 | Ethernet | dedicated MAC pads | PJRC Ethernet kit 6-pin ribbon |
 | LED | 13 | On-board; 1 Hz blink = scheduler alive |
 
-The Jugglebot role runs on the CAN2 controller and the cone role on CAN3
-(physical plugs to match) because the bridge's CAN3 drive path has a
-load-dependent fault: it drives the 1-node cone bus cleanly but fails within
-seconds against the 8-node Jugglebot chain (error-passive/BUS_OFF;
-`logbook/2026-07-31-can3-drive-path-fault-jugglebot-to-can2.md`). The role
-assignment is the two `FlexCAN_T4` declarations in `can_buses.cpp` (whose
-header comment says what to revert once CAN3 is repaired); wire-slot names
-(`bus1_health`, `can3_errors`) are role-keyed and do not follow the swap.
+History of the Jugglebot role: CAN3 until 2026-07-31, then CAN2 (CAN3's drive
+path failed under the 8-node load,
+`logbook/2026-07-31-can3-drive-path-fault-jugglebot-to-can2.md`), then CAN1 from
+2026-12-07 (bit1 error storms and BUS_OFF on CAN2, BUG-193; the owner swapped the
+looms). Wire-slot names (`bus1_health`, `can3_errors`) are historical, keyed to
+the Jugglebot ROLE, and never follow a swap: the controller is in the boot line,
+in `BridgeIdentity` and in the host's console lines.
+
+### Swapping bus roles
+
+1. Edit the controller of the roles you move in `config/protocol_config.yaml`
+   under `can_bus.bridge_roles` (three roles, three different controllers; a role
+   listed in `bridge_roles_need_fd` must sit on CAN3, the only FD controller).
+2. `python config/generate_config.py` and `python config/generate_udp_protocol.py`
+   from the repo root; commit the regenerated headers. The generator refuses a
+   duplicate controller, and `can_roles.h` static_asserts the same rules.
+3. Rebuild and flash this firmware (`pio run -e teensy41 -t upload` from this
+   directory, launch down) and rebuild the ROS package so the host expects the
+   same map.
+4. Move the looms to match. The USB serial boot banner must then read, for
+   today's table:
+   `[boot] can-bridge bus roles: jugglebot=CAN1 ball_butler=CAN2 wave_camera=CAN3`
+   and at connect the bridge node logs the same `can-bridge bus roles: ...`
+   line. If the board's map differs from the host's table the node logs a
+   `can-bridge bus role MISMATCH` ERROR and refuses to arm.
+
+The firmware derives everything controller-specific from the table: the
+`FlexCAN_T4` instance types (`can_buses.cpp`), the ESR1 base each role's error
+counters are read from, the `[cantiming]`, `cantest` and boot-line bus names.
+What moves with a role: its decode, rings, presence gate, mailbox layout
+(`setMaxMB(24)` is the Jugglebot role's) and baud (1 Mbps classical for all).
 
 120 Ω termination on each of the three CAN bus ends. CAN3 is the FD-capable
 peripheral, run classical 1 Mbps today (the ODrive firmware is classical-CAN
@@ -76,7 +100,7 @@ only); a future CAN-FD upgrade is a config change, not a rewire.
 
 > **Pin-direction note.** ADR-0013 and the parent plan list CAN2 and CAN3 TX/RX
 > *reversed*; the FlexCAN_T4 silicon mux above (CAN2 TX 1 / RX 0, CAN3 TX 31 /
-> RX 30) is authoritative — see the firmware-three-bus HANDOFF decision D1.
+> RX 30, also `can_roles.h`) is authoritative — see the firmware-three-bus HANDOFF decision D1.
 
 ## Network
 
@@ -253,7 +277,7 @@ second from `task_diag`. Every field, line by line:
 | `synced` | `time_synced()`: 1 = wall-clock anchored by a fresh Jetson time-of-day response. **0 whenever ROS2/the UDP link is down — and the 100 Hz 0x7DD time-sync broadcast is withheld while 0.** |
 | `heap` | free FreeRTOS heap (bytes) |
 
-### `[canhealth]` — per-bus health (`jugglebot`=CAN2, `bb`=CAN1, `cone`=CAN3)
+### `[canhealth]` — per-bus health, by role (`jugglebot`, `bb`, `cone` = the third bus; controllers from the role table)
 
 `sync=1 hwm=9 capHit=0 err=N flags=0x2c rec=N tec=N flt=active fltNow=active gated=N chg=N`
 
@@ -342,8 +366,8 @@ controller, the instantaneous health word or the command gate. Not a wire short.
 
 ### `cantest` — CAN controller vs transceiver vs bus (FW 57 U9, BUG-193)
 
-`cantest [frames 1..200]` (default 100), one pass per bus (bb CAN1, cone CAN3, jugglebot
-CAN2). First an internal-loopback pass on that controller (FlexCAN `CTRL1.LPB`; excludes
+`cantest [frames 1..200]` (default 100), one pass per bus, each labelled `<role> (CANn)`
+from the role table (today `ball_butler (CAN2)`, `wave_camera (CAN3)`, `jugglebot (CAN1)`). First an internal-loopback pass on that controller (FlexCAN `CTRL1.LPB`; excludes
 the transceiver and the bus), then a normal-mode pass of the same frames (id `0x7C0`: ODrive
 node 62, which nothing uses; no ODrive, Platform Teensy, Ball Butler or cone id is near it).
 Error counters by kind (bit0 bit1 ack crc form stuff, TEC steps, TEC/REC) are printed as

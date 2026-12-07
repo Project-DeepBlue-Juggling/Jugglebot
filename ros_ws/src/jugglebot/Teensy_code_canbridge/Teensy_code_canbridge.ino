@@ -8,13 +8,13 @@
  *
  *  Topology (three subsystem-isolated CAN buses, ADR-0013):
  *    Jetson  <--UDP/Ethernet 192.168.42.0/30-->  THIS Teensy
- *    THIS Teensy  <--CAN1 (Ball Butler)-->  BB Teensy
- *    THIS Teensy  <--CAN2 (cone)-->  catching cone Teensy (often disconnected)
- *    THIS Teensy  <--CAN3 (Jugglebot core)-->  6 leg ODrives + Hand ODrive +
+ *    THIS Teensy  <--ball_butler bus-->  BB Teensy
+ *    THIS Teensy  <--wave_camera bus-->  Wave camera adapter (or a catching cone)
+ *    THIS Teensy  <--jugglebot bus-->  6 leg ODrives + Hand ODrive +
  *                                              platform Teensy 4.0
  *
  *  Roles: time-sync MASTER broadcasting 0x7DD on all three buses (replaces the
- *  Jetson); 500 Hz Hermite interpolator → leg setpoints on CAN3; telemetry/
+ *  Jetson); 500 Hz Hermite interpolator → leg setpoints on the Jugglebot bus; telemetry/
  *  diagnostics uplink; fault state machine with the can_node deferred-stow
  *  safety inversion preserved.
  *
@@ -36,14 +36,15 @@ using namespace arduino;
 #include "time_base.h"
 #include "net_ethernet.h"
 #include "udp_link.h"
-#include "can_buses.h"           // three subsystem CAN buses (CAN1/2/3)
+#include "can_roles.h"
+#include "can_buses.h"           // three subsystem CAN buses (controllers from the role table, can_roles.h)
 #include "time_sync_master.h"    // 0x7DD time-sync master
 #include "rpc.h"                 // Jetson->Teensy RPC server
 #include "axis_state.h"          // per-axis state cache (populated by CAN RX)
-#include "ball_butler_state.h"   // BB heartbeat cache (populated by CAN1 RX)
+#include "ball_butler_state.h"   // BB heartbeat cache (populated by Ball Butler bus RX)
 #include "telemetry.h"           // motor-state + diagnostics uplink
 #include "leg_interp.h"          // 500 Hz leg setpoint interpolator
-#include "fault_machine.h"       // fault state machine + CAN3 watchdog
+#include "fault_machine.h"       // fault state machine + Jugglebot bus watchdog
 #include "leg_homing.h"          // leg homing state machine
 #include "leg_activate.h"        // leg activate (move to active pose)
 #include "leg_deactivate.h"      // leg deactivate (controlled lower + IDLE)
@@ -106,8 +107,8 @@ static void send_heartbeat_t2j() {
   // (bus1_health/bus2_health) are fixed by udp_protocol.h and stay unchanged.
   // TODO(cone-health-uplink): expose cone (CAN2) health on the uplink in the next
   // protocol codegen update (a third health slot).
-  p.bus1_health = cs.jugglebot_health;   // CAN3 (Jugglebot core)
-  p.bus2_health = cs.bb_health;          // CAN1 (Ball Butler)
+  p.bus1_health = cs.jugglebot_health;   // Jugglebot core bus (wire name is historical)
+  p.bus2_health = cs.bb_health;          // Ball Butler bus
   p.fault_state = fault_state();
   namespace HF = JbUdp::HeartbeatT2JFlags;   // generated single source for these bits
   p.flags       = (time_synced() ? HF::TIME_SYNCED : 0u)
@@ -360,7 +361,7 @@ static void task_telem(void*) {
     platform_imu_uplink_step();  // FW 45 Platform IMU_DATA ring → PLATFORM_IMU_BATCH (silent when empty)
     hand_cmd_echo_uplink_step(); // hand Set_Input_Pos command-echo
     hand_sensor_uplink_step();   // hand ball-sensor state (per new reply + 1 Hz keepalive)
-    can_errors_uplink_step();    // CAN3 wire-error + confinement counters @ 1 Hz
+    can_errors_uplink_step();    // Jugglebot bus wire-error + confinement counters @ 1 Hz
     bridge_tx_diag_uplink_step();  // per-bus TX deferral/queue + hand-stage exits @ 1 Hz
     leg_clamp_diag_uplink_step();  // FW 31 per-leg lead-clamp census (engaged / stale-anchor ticks) @ 1 Hz
     cache_diag_uplink_step();      // encoder-cache age floor/peak + CAN RX ring @ 1 Hz
@@ -399,7 +400,7 @@ static void task_homing(void*) {
     activate_step();
     deactivate_step();
     version_check_step();   // bus-paced Get_Version sweep (no-op once swept)
-    bb_version_check_step();  // same, on CAN1 for the BB ODrives (no-op once swept)
+    bb_version_check_step();  // same, on the Ball Butler bus for the BB ODrives (no-op once swept)
     gpio_poll_step();       // hand ball-sensor SDO poll (rate-limited, ≤1 TX/tick)
     vTaskDelayUntil(&last, period);
   }
@@ -753,6 +754,12 @@ void setup() {
   Serial.printf("[boot] %s v%u  eth link=%d  ip=%u.%u.%u.%u\n",
                 FW_NAME, FW_VERSION, (int)link,
                 TEENSY_IP[0], TEENSY_IP[1], TEENSY_IP[2], TEENSY_IP[3]);
+  // FW 57: the bus role map (protocol_config.yaml can_bus.bridge_roles). The
+  // Sitting's swap check reads this line against the looms.
+  Serial.printf("[boot] can-bridge bus roles: jugglebot=%s ball_butler=%s wave_camera=%s\n",
+                CanBridge::can_ctrl_info(CanBridge::CTRL_JUGGLEBOT).name,
+                CanBridge::can_ctrl_info(CanBridge::CTRL_BALL_BUTLER).name,
+                CanBridge::can_ctrl_info(CanBridge::CTRL_WAVE_CAMERA).name);
   // Register downlink handlers before the scheduler starts.
   udp_on_heartbeat_j2t(on_jetson_heartbeat);
   Rpc::rpc_server_init();          // Jetson→Teensy ODrive RPCs
@@ -760,7 +767,7 @@ void setup() {
   udp_on_setpoint(interp_on_setpoint);   // 40 Hz setpoint downlink
 
   udp_link_init();
-  can_buses_init();                // CAN1 bb + CAN2 cone + CAN3 jugglebot
+  can_buses_init();                // bb + cone (wave_camera) + jugglebot, on the role table's controllers
   telemetry_init();                // motor-state + diagnostics uplink
   fault_machine_init();            // before interp so the output gate is off at boot
   leg_interp_init();               // starts the 500 Hz IntervalTimer ISR

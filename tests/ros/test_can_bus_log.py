@@ -24,7 +24,7 @@ def test_fatal_text_bus_off_names_bus_and_counters():
                            silent_ms=0, trip_count=0,
                            ce=ce(bit1_cnt=10815, stuff_cnt=3307, tec_inc_sum=134577))
     assert t.startswith('Fatal CAN bus issue.')
-    assert 'sustained BUS_OFF episode on the Jugglebot core bus (CAN3)' in t
+    assert f'sustained BUS_OFF episode on the Jugglebot core bus ({cbl.jugglebot_ctrl()})' in t
     assert 'CAN_BUS_DOWN' not in t
     assert 'bit1=10815' in t and 'stuff=3307' in t and 'tecInc=134577' in t
     assert 'bit0=0' in t and 'ack=0' in t
@@ -278,3 +278,49 @@ def test_ladder_state_transitions_at_info():
     assert 'phase 1 -> 3' in txt and 'holding [Hand]' in txt
     (lvl, txt), = w.update(4.5, 0, 0, 0, 0)
     assert lvl == 'info' and 'ACTIVATE ended after 3.50 s' in txt
+
+
+# ── FW 57: the bus role map ────────────────────────────────────────────────────
+def _ident(j, b, w):
+    return SimpleNamespace(fw_version=57, protocol_version=16,
+                           ctrl_jugglebot=j, ctrl_ball_butler=b, ctrl_wave_camera=w)
+
+
+def test_expected_role_map_is_the_owner_swap():
+    # protocol_config.yaml can_bus.bridge_roles, 2026-12-07 (BUG-193).
+    assert cbl.expected_role_map() == {'jugglebot': 1, 'ball_butler': 2, 'wave_camera': 3}
+
+
+def test_role_map_decode_and_log_line():
+    m = cbl.role_map_from_identity(_ident(1, 2, 3))
+    assert m == {'jugglebot': 1, 'ball_butler': 2, 'wave_camera': 3}
+    assert cbl.role_map_line(m) == 'can-bridge bus roles: jugglebot=CAN1 ball_butler=CAN2 wave_camera=CAN3'
+    # Not reported (zeros, or an identity without the fields) decodes to None.
+    assert cbl.role_map_from_identity(_ident(0, 0, 0)) is None
+    assert cbl.role_map_from_identity(SimpleNamespace(fw_version=56)) is None
+
+
+def test_role_map_mismatch_text():
+    exp = {'jugglebot': 1, 'ball_butler': 2, 'wave_camera': 3}
+    assert cbl.role_map_mismatch(dict(exp), exp) is None
+    assert cbl.role_map_mismatch(None, exp) is None
+    why = cbl.role_map_mismatch({'jugglebot': 2, 'ball_butler': 1, 'wave_camera': 3}, exp)
+    assert 'MISMATCH' in why and 'refuse to arm' in why
+    assert 'jugglebot=CAN2' in why and 'jugglebot=CAN1' in why
+
+
+def test_console_lines_use_the_reported_controller():
+    try:
+        cbl.set_reported_role_map({'jugglebot': 3, 'ball_butler': 1, 'wave_camera': 2})
+        t = cbl.fatal_can_text(bus_off_sustained=True, can_bus_down=False, axis_label='leg unknown',
+                               silent_ms=0, trip_count=0, ce=ce())
+        assert 'Jugglebot core bus (CAN3)' in t and 'CAN3 counters:' in t
+        tr = cbl.BusHealthTracker()
+        lines = tr.update(0.0, 2, ce())
+        assert lines and all('Jugglebot core bus (CAN3)' in str(x) for x in lines)
+        cbl.set_reported_role_map({'jugglebot': 1, 'ball_butler': 2, 'wave_camera': 3})
+        t = cbl.fatal_can_text(bus_off_sustained=True, can_bus_down=False, axis_label='leg unknown',
+                               silent_ms=0, trip_count=0, ce=ce())
+        assert 'Jugglebot core bus (CAN1)' in t and 'CAN1 counters:' in t
+    finally:
+        cbl.set_reported_role_map(None)

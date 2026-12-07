@@ -2,21 +2,22 @@
 // =============================================================================
 //  can_buses.h — three subsystem-isolated FlexCAN_T4 buses (ADR-0013)
 // =============================================================================
-//  One FlexCAN_T4 peripheral per robot subsystem (supersedes the old two-bus
-//  shared-aux / private-leg split):
-//    bb        = CAN1 (Ball Butler Teensy + BB pitch/hand ODrives). BB heartbeat/
-//                CMD_RESULT/ODrive telemetry decode into bb_state/bb_axes; we TX
-//                the 100 Hz 0x7DD time-sync broadcast + relayed BB commands.
-//    cone      = CAN2 (catching cone Teensy, often physically disconnected). RX
-//                is counted AND copied into a small SPSC ring for the cone
-//                uplink: task_telem drains the ring into CONE_FRAME
-//                UDP messages so the Jetson sees every cone frame verbatim
-//                (CATCH_EVENT 0x7E0 / CONE_HEARTBEAT 0x7E1). TX is the 0x7DD
-//                broadcast.
-//    jugglebot = CAN3 (Jugglebot core: 6 leg ODrives + Hand ODrive + platform
-//                Teensy 4.0 + can-bridge). ALL ODrive telemetry/heartbeat/error
-//                frames decode into the per-axis cache from here; leg setpoints,
-//                RPC-driven ODrive commands, and fault-machine commands TX here.
+//  One FlexCAN_T4 controller per robot subsystem role; the role -> controller
+//  map is the table in can_roles.h (protocol_config.yaml can_bus.bridge_roles):
+//    bb        = the Ball Butler role (BB Teensy + BB pitch/hand ODrives). BB
+//                heartbeat/CMD_RESULT/ODrive telemetry decode into bb_state/
+//                bb_axes; we TX the 100 Hz 0x7DD time-sync broadcast + relayed
+//                BB commands.
+//    cone      = the third bus, role wave_camera. RX is counted AND copied
+//                verbatim into a small SPSC ring that task_telem drains into
+//                CONE_FRAME UDP messages: today the Wave camera adapter's 0x7E3
+//                HEARTBEAT / 0x7E4 REC_EVENT / 0x7E5 INFO, or a catching cone's
+//                0x7E0 / 0x7E1 if one is on the drop instead. TX is the 0x7DD
+//                broadcast and the WAVE_CMD 0x7E2 frame.
+//    jugglebot = the Jugglebot core role (6 Leg ODrives + Hand ODrive + Platform
+//                Teensy 4.0). ALL ODrive telemetry/heartbeat/error frames decode
+//                into the per-axis cache from here; leg setpoints, RPC-driven
+//                ODrive commands, and fault-machine commands TX here.
 //
 //  TX presence gate (2026-07-05, generalised from the cone-absent tolerance
 //  ): EVERY can_*_send() is gated on bus_partner_present() — a frame
@@ -24,9 +25,9 @@
 //  transmits into a partner-less (unpowered/disconnected) bus. See the predicate
 //  below and the 2026-07-05 marginal-CAN3 logbook entry for the failure class.
 //
-//  Peripheral identity (CAN1/CAN2/CAN3) appears ONLY as the FlexCAN_T4 template
-//  parameter in can_buses.cpp; everywhere else the bus is named by subsystem so
-//  a future re-pin only touches the wiring file (ADR-0013).
+//  Peripheral identity (CAN1/CAN2/CAN3) comes ONLY from the role table: the
+//  FlexCAN_T4 template arguments in can_buses.cpp are derived from it, and
+//  everywhere else the bus is named by role (ADR-0013; FW 57 made it a table).
 //
 //  RX is dispatched from canX.events() (pumped by the CAN RX task) via onReceive
 //  callbacks — the proven platform-Teensy idiom (Teensy_code_platform.ino canSniff) — and
@@ -142,10 +143,10 @@ TxDeferCensus can_buses_defer_census();
 // All three sends are presence-gated (bus_partner_present(); TxResult::FAILED =
 // refused, nothing queued) — the bridge never transmits into a partner-less bus
 // (2026-07-05). `cls` is the caller's TxCls, for the deferral census above.
-TxResult can_bb_tx(const ODrive::CanFrame& f, uint8_t cls);         // CAN1 Ball Butler TX (time-sync + relayed BB cmds)
-TxResult can_cone_tx(const ODrive::CanFrame& f, uint8_t cls);       // CAN2 cone TX (time-sync)
+TxResult can_bb_tx(const ODrive::CanFrame& f, uint8_t cls);         // Ball Butler bus TX (time-sync + relayed BB cmds)
+TxResult can_cone_tx(const ODrive::CanFrame& f, uint8_t cls);       // third bus (wave_camera) TX (time-sync, WAVE_CMD)
 uint32_t can_jugglebot_txq_overwrites();   // FW 57 U5: unsent frames overwritten in the software TX queue (cumulative)
-TxResult can_jugglebot_tx(const ODrive::CanFrame& f, uint8_t cls);  // CAN3 Jugglebot core TX (setpoints, RPC, fault cmds)
+TxResult can_jugglebot_tx(const ODrive::CanFrame& f, uint8_t cls);  // Jugglebot core bus TX (setpoints, RPC, fault cmds)
 
 // Thin bool-compatible wrappers, kept ONLY to bound the churn of the tri-state
 // landing: the three cold-start move ladders have ~20 call sites between them and
@@ -208,7 +209,7 @@ CanStats can_buses_stats();
 //  a JbUdp CONE_FRAME. The cone's impact timestamp travels inside buf (latched
 //  in the cone's piezo ISR); t_bridge_us only stamps bridge-side CAN RX.
 struct ConeFrameRec {
-  uint64_t t_bridge_us;   // bridge wall-clock at CAN2 RX (us)
+  uint64_t t_bridge_us;   // bridge wall-clock at third-bus RX (us)
   uint32_t can_id;        // CAN arbitration id (0x7E0 / 0x7E1)
   uint8_t  dlc;           // CAN payload length (0..8)
   uint8_t  buf[8];        // raw CAN payload (zero-padded past dlc)
@@ -223,7 +224,7 @@ uint32_t can_cone_fwd_drops();          // frames dropped on ring overflow (cumu
 //  forwards each record as a JbUdp CMD_RESULT so the host learns the firmware
 //  outcome instead of only the bridge-side RPC ack. Layout mirrors ConeFrameRec.
 struct CmdResultFrameRec {
-  uint64_t t_bridge_us;   // bridge wall-clock at CAN1 RX (us)
+  uint64_t t_bridge_us;   // bridge wall-clock at Ball Butler bus RX (us)
   uint32_t can_id;        // CAN arbitration id (0x7D5 CMD_RESULT)
   uint8_t  dlc;           // CAN payload length (0..8)
   uint8_t  buf[8];        // raw CAN payload (zero-padded past dlc)
@@ -241,7 +242,7 @@ uint32_t can_cmd_result_fwd_drops();              // frames dropped on ring over
 //  NOTE(bench): host (id, dlc) reply-correlation is only sound with CAN3 SRX_DIS
 //  set so the bridge's own 0x6E0 STATE_WRITE is not looped back here as a reply.
 struct PlatformFrameRec {
-  uint64_t t_bridge_us;   // bridge wall-clock at CAN3 RX (us)
+  uint64_t t_bridge_us;   // bridge wall-clock at Jugglebot bus RX (us)
   uint32_t can_id;        // CAN arbitration id (0x6E0 STATE_UPDATE / 0x7DE TILT_READING)
   uint8_t  dlc;           // CAN payload length (0..8)
   uint8_t  buf[8];        // raw CAN payload (zero-padded past dlc)
@@ -259,7 +260,7 @@ uint32_t can_platform_fwd_drops();             // frames dropped on ring overflo
 // ring is not warranted. SPSC: producer decode_into_cache (task_can_rx), consumer
 // hand_cmd_echo_uplink_step (telemetry.cpp, task_telem).
 struct HandCmdEchoRec {
-  uint64_t t_bridge_us = 0;   // bridge wall-clock at CAN3 RX of the hand Set_Input_Pos (us)
+  uint64_t t_bridge_us = 0;   // bridge wall-clock at Jugglebot bus RX of the hand Set_Input_Pos (us)
   uint8_t  buf[8] = {0};      // raw ODrive Set_Input_Pos payload: <f h h> pos_rev, vel_ff, tor_ff
 };
 bool can_hand_cmd_echo_pop(HandCmdEchoRec& out);  // true + clears the dirty flag when a fresh cmd is pending
@@ -666,8 +667,8 @@ CantestResult can_selftest_run(uint8_t bus, uint32_t n, void (*delay_ms)(uint32_
 
 struct CanRxHealth {
   BusRxHealth bb, cone, jugglebot;
-  uint32_t decode_short;     // CAN3 frames dropped in decode: DLC < 8 (truncated)
-  uint32_t decode_bad_axis;  // CAN3 frames dropped in decode: node id >= NUM_AXES
+  uint32_t decode_short;     // Jugglebot bus frames dropped in decode: DLC < 8 (truncated)
+  uint32_t decode_bad_axis;  // Jugglebot bus frames dropped in decode: node id >= NUM_AXES
   // Per-axis get_encoder_estimate frames DECODED AND CACHED, cumulative since boot
   // (index 0-5 legs, 6 hand). Added 2026-08-12 for the bridge-temporal arc: the S1
   // bag forensics found the per-axis cache VALUE stalling 30-500 ms (9-18 % of

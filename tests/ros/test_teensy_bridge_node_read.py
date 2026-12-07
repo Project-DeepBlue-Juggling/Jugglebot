@@ -177,10 +177,12 @@ def test_has_fatal_can_error_from_the_sustained_busoff_flag(bridge):
                         busoff_episode_open_ms=63)
     assert msg.has_fatal_can_error is True
     # The historical prefix stays (the GUI shows error[0] verbatim); the cause and
-    # the CAN3 counters follow it (2026-12-07, can_bus_log.fatal_can_text).
+    # the Jugglebot bus counters follow it (2026-12-07, can_bus_log.fatal_can_text);
+    # the controller name comes from the role map (FW 57).
     fatal = [e for e in msg.error if e.startswith("Fatal CAN bus issue.")]
     assert len(fatal) == 1
-    assert "sustained BUS_OFF episode on the Jugglebot core bus (CAN3)" in fatal[0]
+    from jugglebot import can_bus_log as _cbl
+    assert f"sustained BUS_OFF episode on the Jugglebot core bus ({_cbl.jugglebot_ctrl()})" in fatal[0]
     assert "open 63 ms" in fatal[0] and "9 entries" in fatal[0]
     assert "CAN_BUS_DOWN" not in fatal[0]
     assert "bit1=" in fatal[0] or "counters unavailable" in fatal[0]
@@ -1704,3 +1706,39 @@ def test_link_status_surfaces_the_fw40_downlink_ledger(bridge):
             kv['sp_no_hand'], kv['sp_no_sched']) == (
                 '4001', '2', '3', '5', '3990', '7', '11', '13')
     assert kv['setpoints_lost'] == '0'
+
+
+# ── FW 57: the can-bridge bus role map ─────────────────────────────────────────
+def test_bridge_role_map_logged_and_matching_map_does_not_refuse(bridge):
+    from types import SimpleNamespace
+    from jugglebot import can_bus_log as _cbl
+    _teensy, node = bridge
+    exp = _cbl.expected_role_map()
+    try:
+        node._record_bridge_roles(SimpleNamespace(
+            ctrl_jugglebot=exp['jugglebot'], ctrl_ball_butler=exp['ball_butler'],
+            ctrl_wave_camera=exp['wave_camera']))
+        assert node._bridge_role_mismatch is None
+        ok, why = node._arm_setpoint_output_locked()
+        assert 'MISMATCH' not in why
+    finally:
+        _cbl.set_reported_role_map(None)
+
+
+def test_bridge_role_map_mismatch_refuses_to_arm(bridge):
+    from types import SimpleNamespace
+    from jugglebot import can_bus_log as _cbl
+    _teensy, node = bridge
+    exp = _cbl.expected_role_map()
+    # The July layout as a board would report it if flashed from an old table.
+    swapped = SimpleNamespace(ctrl_jugglebot=exp['ball_butler'], ctrl_ball_butler=exp['jugglebot'],
+                              ctrl_wave_camera=exp['wave_camera'])
+    try:
+        node._record_bridge_roles(swapped)
+        assert node._bridge_role_mismatch and 'MISMATCH' in node._bridge_role_mismatch
+        ok, why = node._arm_setpoint_output_locked()
+        assert ok is False and 'refuse to arm' in why
+        # The console now names the controller the BOARD reported.
+        assert _cbl.jugglebot_ctrl() == f"CAN{exp['ball_butler']}"
+    finally:
+        _cbl.set_reported_role_map(None)

@@ -106,29 +106,25 @@ constexpr uint8_t  NETMASK[4]   = { 255, 255, 255, 252 };   // /30
 // No gateway, no DHCP, no mDNS (static point-to-point link).
 
 // ── CAN bus wiring (Teensy 4.1) — three subsystem-isolated buses (ADR-0013) ───
-//  One FlexCAN_T4 peripheral per robot subsystem (supersedes the old two-bus
-//  shared-aux / private-leg split). Pin directions below are the FlexCAN_T4
-//  silicon-fixed DEF mux (FlexCAN_T4.tpp setTX/setRX, invoked by begin()) — the
-//  library default that can_buses.cpp actually runs; these constants are
-//  documentation only (nothing reads them; the peripheral picks its own pads).
+//  One FlexCAN_T4 controller per robot subsystem ROLE. Which controller each
+//  role runs on is ONE table, protocol_config.yaml can_bus.bridge_roles,
+//  generated into protocol_config.h (CanBusRoles::) and turned into instance
+//  types, pins, ESR1 bases and printed bus names by can_roles.h and
+//  can_buses.cpp. Today (FW 57, 2026-12-07):
 //
-//    CAN1 = Ball Butler bus     (BB Teensy only)                  TX 22 / RX 23
-//    CAN2 = catching cone bus   (cone Teensy, often disconnected) TX  1 / RX  0
-//    CAN3 = Jugglebot core bus  (6 leg ODrives + Hand ODrive +    TX 31 / RX 30
-//           platform Teensy 4.0 + can-bridge)
+//    jugglebot   = CAN1  (6 Leg ODrives + Hand ODrive + Platform Teensy)  TX 22 / RX 23
+//    ball_butler = CAN2  (Ball Butler Teensy + its two ODrives)           TX  1 / RX  0
+//    wave_camera = CAN3  (Wave camera adapter, or the catching cone)      TX 31 / RX 30
 //
-//  CAN3 is the FD-capable peripheral, run classical 1 Mbps today to match the
-//  classical-only ODrive firmware; a future CAN-FD upgrade is a config change,
-//  not a rewire. All three buses carry the 100 Hz 0x7DD time-sync broadcast.
-//  NB: ADR-0013 lists CAN2 and CAN3 TX/RX reversed — the
-//  FlexCAN_T4 silicon mux above is authoritative.
+//  Pins are per CONTROLLER (FlexCAN_T4 DEF mux, FlexCAN_T4.tpp setTX/setRX);
+//  only CAN3 is CAN-FD capable, and no role needs FD today (all classical 1 Mbps,
+//  matching the ODrive firmware). All three buses carry the 100 Hz 0x7DD
+//  time-sync broadcast. The board prints the map at boot and reports it in
+//  BridgeIdentity. History: pre-July jugglebot=CAN3 BB=CAN1 cone=CAN2;
+//  2026-07-31 jugglebot=CAN2 (CAN3 drive-path fault); 2026-12-07 jugglebot=CAN1,
+//  BB=CAN2 (BUG-193, looms swapped). ADR-0013 lists CAN2 and CAN3 TX/RX
+//  reversed; the FlexCAN_T4 mux is authoritative.
 constexpr uint32_t CAN_BITRATE  = CanBus::BAUD_RATE;   // 1 Mbps, all nodes agree
-constexpr uint8_t  CAN1_TX_PIN  = 22;   // Ball Butler
-constexpr uint8_t  CAN1_RX_PIN  = 23;
-constexpr uint8_t  CAN2_TX_PIN  = 1;    // catching cone (FlexCAN_T4 DEF: TX=1, RX=0)
-constexpr uint8_t  CAN2_RX_PIN  = 0;
-constexpr uint8_t  CAN3_TX_PIN  = 31;   // Jugglebot core (FlexCAN_T4 DEF: TX=31, RX=30)
-constexpr uint8_t  CAN3_RX_PIN  = 30;
 
 // ── Status LED ────────────────────────────────────────────────────────────────
 constexpr uint8_t  LED_PIN      = 13;          // Teensy on-board LED

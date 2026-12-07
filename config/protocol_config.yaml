@@ -89,6 +89,27 @@ platform_tilt:
 can_bus:
   baud_rate: 1000000           # 1 Mbps — all nodes must agree
   bits_per_frame_approx: 111   # Approx bits per 8-byte CAN frame (before bit-stuffing)
+  # can-bridge bus roles (FW 57): which FlexCAN controller each role runs on. The
+  # ONE place a bus swap is made: edit the controller here, run
+  # config/generate_config.py, rebuild and flash the can-bridge. The firmware
+  # derives the FlexCAN_T4 instance types, the pins (fixed per controller: CAN1
+  # TX 22/RX 23, CAN2 TX 1/RX 0, CAN3 TX 31/RX 30), the ESR1 base, the error
+  # counter attribution and every printed bus name from it, prints it at boot and
+  # reports it in BridgeIdentity; the host refuses to arm if the board's map
+  # differs from this one. Three roles, three different controllers (the
+  # generator and a firmware static_assert both refuse a duplicate).
+  # History: pre-July jugglebot=CAN3 ball_butler=CAN1 cone=CAN2; 2026-07-31
+  # jugglebot=CAN2 third bus=CAN3 (CAN3 drive-path fault); 2026-12-07 jugglebot=CAN1
+  # ball_butler=CAN2 (bit1 storms and BUS_OFF on CAN2, BUG-193; looms swapped).
+  # wave_camera = the third bus: the Freefly Wave camera adapter today; a catching
+  # cone on the same drop is still relayed verbatim (CONE_FRAME), never both.
+  bridge_roles:
+    jugglebot:   CAN1   # 6 Leg ODrives + Hand ODrive + Platform Teensy
+    ball_butler: CAN2   # Ball Butler Teensy + its pitch/Hand ODrives
+    wave_camera: CAN3   # Wave camera adapter (ESP32), or the catching cone
+  # Roles that need CAN-FD (only CAN3 is FD-capable). None today: every node is
+  # classical 1 Mbps.
+  bridge_roles_need_fd: []
 
 # =============================================================================
 # CAN Node IDs

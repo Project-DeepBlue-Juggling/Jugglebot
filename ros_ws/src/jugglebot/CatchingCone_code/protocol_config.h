@@ -17,6 +17,18 @@ namespace CanBus {
   constexpr uint32_t BITS_PER_FRAME_APPROX = 111u;  // Approx bits per 8-byte CAN frame
 }
 
+// can-bridge bus roles: role -> FlexCAN controller number (1 = CAN1, 2 = CAN2, 3 = CAN3).
+// Source: protocol_config.yaml can_bus.bridge_roles. The firmware derives every
+// controller type, pin, ESR1 base and printed bus name from these (can_roles.h).
+namespace CanBusRoles {
+  constexpr uint8_t JUGGLEBOT = 1u;  // CAN1
+  constexpr uint8_t BALL_BUTLER = 2u;  // CAN2
+  constexpr uint8_t WAVE_CAMERA = 3u;  // CAN3
+  constexpr bool JUGGLEBOT_NEEDS_FD = false;
+  constexpr bool BALL_BUTLER_NEEDS_FD = false;
+  constexpr bool WAVE_CAMERA_NEEDS_FD = false;
+}
+
 // ==========================================================================
 // ODrive CAN Protocol — Command IDs (lower 5 bits of arbitration ID)
 // ==========================================================================

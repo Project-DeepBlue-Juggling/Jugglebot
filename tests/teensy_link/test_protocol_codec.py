@@ -511,7 +511,7 @@ def test_clock_diag_is_additive_protocol_version_unchanged():
                                      # the CAN_BUS_DOWN trip latch can_fault_leg/age_ms/count
     assert p.LEG_CMD_SIZE == 56
     assert p.BRIDGE_TX_DIAG_SIZE == 18   # 42 → 18 at R1: the hand_ops per-stage counters left the struct
-    assert p.BRIDGE_IDENTITY_SIZE == 3
+    assert p.BRIDGE_IDENTITY_SIZE == 6   # 3 until v16 (FW 57) appended the bus role map ctrl_*
 
 
 def test_clock_diag_roundtrip():
@@ -696,7 +696,7 @@ def test_cache_diag_is_additive_protocol_version_unchanged():
                                      # the CAN_BUS_DOWN trip latch can_fault_leg/age_ms/count
     assert p.LEG_CMD_SIZE == 56
     assert p.BRIDGE_TX_DIAG_SIZE == 18   # 42 → 18 at R1: the hand_ops per-stage counters left the struct
-    assert p.BRIDGE_IDENTITY_SIZE == 3
+    assert p.BRIDGE_IDENTITY_SIZE == 6   # 3 until v16 (FW 57) appended the bus role map ctrl_*
 
 
 def test_cache_diag_roundtrip():
@@ -924,7 +924,7 @@ def test_ring_diag_is_additive_protocol_version_unchanged():
                                      # the CAN_BUS_DOWN trip latch can_fault_leg/age_ms/count
     assert p.LEG_CMD_SIZE == 56
     assert p.BRIDGE_TX_DIAG_SIZE == 18   # 42 → 18 at R1: the hand_ops per-stage counters left the struct
-    assert p.BRIDGE_IDENTITY_SIZE == 3
+    assert p.BRIDGE_IDENTITY_SIZE == 6   # 3 until v16 (FW 57) appended the bus role map ctrl_*
 
 
 def test_ring_diag_roundtrip():

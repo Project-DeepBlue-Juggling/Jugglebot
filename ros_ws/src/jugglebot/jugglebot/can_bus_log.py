@@ -6,7 +6,7 @@ node. Logging only: nothing here decides when a Fault is raised, and no threshol
 reads it. ``teensy_bridge_node`` owns the call sites.
 
 Why it exists (``logbook/2026-12-07-can-bus-fault-console-lines.md``): on
-2026-12-07 the core bus (CAN3: the Legs, the Hand, the Platform Teensy) had bit
+2026-12-07 the core bus (then on CAN2: the Legs, the Hand, the Platform Teensy) had bit
 error storms and the bridge controller went BUS_OFF for milliseconds. The
 orchestrator Faulted on "Fatal CAN bus issue." and the console never said which
 condition fired, when the bus began to degrade, or what the counters read.
@@ -37,6 +37,63 @@ COUNTER_KINDS = (
 
 FATAL_PREFIX = 'Fatal CAN bus issue.'
 SUMMARY_PERIOD_S = 10.0
+
+# ── Bus role map (FW 57) ─────────────────────────────────────────────────────
+# Which FlexCAN controller each can-bridge bus role runs on. The board reports
+# its map in BridgeIdentity (ctrl_jugglebot, ctrl_ball_butler, ctrl_wave_camera,
+# controller numbers 1..3; 0 = not reported); the host's own expectation is the
+# generated CAN_BRIDGE_ROLE_CONTROLLERS (protocol_config.yaml
+# can_bus.bridge_roles). Every console line that names the Jugglebot bus takes
+# its controller from the REPORTED map, so the console tells the truth after a
+# swap; before the first identity frame it falls back to the expected map.
+ROLE_FIELDS = (('jugglebot', 'ctrl_jugglebot'), ('ball_butler', 'ctrl_ball_butler'),
+               ('wave_camera', 'ctrl_wave_camera'))
+_reported_role_map: dict | None = None
+
+
+def expected_role_map() -> dict:
+    """{role: controller number} from this host tree's generated config."""
+    from jugglebot import protocol_config as proto
+    return dict(proto.CAN_BRIDGE_ROLE_CONTROLLERS)
+
+
+def role_map_from_identity(bi) -> dict | None:
+    """{role: controller number} from a BridgeIdentity, or None if not reported."""
+    m = {role: int(getattr(bi, field, 0) or 0) for role, field in ROLE_FIELDS}
+    return None if not any(m.values()) else m
+
+
+def role_map_line(m: dict) -> str:
+    """'can-bridge bus roles: jugglebot=CAN1 ball_butler=CAN2 wave_camera=CAN3'."""
+    return 'can-bridge bus roles: ' + ' '.join(
+        f'{role}=CAN{int(m.get(role, 0))}' for role, _ in ROLE_FIELDS)
+
+
+def role_map_mismatch(reported: dict | None, expected: dict) -> str | None:
+    """The refusal text when the board's map differs from the host's, else None."""
+    if reported is None or reported == expected:
+        return None
+    return (f'can-bridge bus role MISMATCH: the board reports '
+            f'{role_map_line(reported)[len("can-bridge bus roles: "):]}, this host '
+            f'expects {role_map_line(expected)[len("can-bridge bus roles: "):]} '
+            f'(protocol_config.yaml can_bus.bridge_roles) - refuse to arm. Flash the '
+            f'can-bridge built from this tree, or fix the table to match the looms.')
+
+
+def set_reported_role_map(m: dict | None) -> None:
+    global _reported_role_map
+    _reported_role_map = dict(m) if m else None
+
+
+def jugglebot_ctrl() -> str:
+    """'CAN1' etc: the Jugglebot bus controller, reported if known, else expected."""
+    m = _reported_role_map
+    if m is None:
+        try:
+            m = expected_role_map()
+        except Exception:  # noqa: BLE001  (no generated config: name it unknown)
+            return 'CAN?'
+    return f'CAN{int(m.get("jugglebot", 0))}'
 
 # BusHealth wire values (config/generated/udp_protocol.py BusHealth).
 HEALTH_OK = 1
@@ -105,7 +162,7 @@ def fatal_can_text(*, bus_off_sustained: bool, can_bus_down: bool, axis_label: s
     causes = []
     if bus_off_sustained:
         causes.append(
-            f'sustained BUS_OFF episode on the Jugglebot core bus (CAN3): open '
+            f'sustained BUS_OFF episode on the Jugglebot core bus ({jugglebot_ctrl()}): open '
             f'{int(episode_open_ms)} ms, longest {int(episode_max_ms)} ms, '
             f'{int(entries)} entries and {int(episodes_sustained)} sustained '
             f'episodes since boot (the firmware rule: an episode open 50 ms)')
@@ -114,7 +171,7 @@ def fatal_can_text(*, bus_off_sustained: bool, can_bus_down: bool, axis_label: s
                       f'{int(silent_ms)} ms (trip #{int(trip_count)} since boot)')
     if not causes:
         causes.append('cause not identified')
-    return f'{FATAL_PREFIX} {"; ".join(causes)}. CAN3 counters: {absolute_str(ce)}'
+    return f'{FATAL_PREFIX} {"; ".join(causes)}. {jugglebot_ctrl()} counters: {absolute_str(ce)}'
 
 
 SUSTAINED_HOLD_S = 2.0   # a counter rise (one-sample edge) stays fatal this long
@@ -210,7 +267,7 @@ class BusHealthTracker:
             self._last_summary_t = now
             self._episode_edges = 0
             base = snapshot(self._ok_snap)
-            text = (f'Jugglebot core bus (CAN3) degraded: OK -> {health_name(health)}; '
+            text = (f'Jugglebot core bus ({jugglebot_ctrl()}) degraded: OK -> {health_name(health)}; '
                     f'counters since the last OK: {deltas_str(base, snapshot(ce))}')
             level = LEVEL_ERROR if health == HEALTH_BUS_OFF else LEVEL_WARN
             return ((level, text + _off_note(health, sustained)),)
@@ -219,7 +276,7 @@ class BusHealthTracker:
         if health > self._peak:
             self._peak = health
         level = LEVEL_ERROR if health == HEALTH_BUS_OFF else LEVEL_WARN
-        text = (f'Jugglebot core bus (CAN3) {health_name(last)} -> {health_name(health)} '
+        text = (f'Jugglebot core bus ({jugglebot_ctrl()}) {health_name(last)} -> {health_name(health)} '
                 f'after {now - self._onset_t:.1f} s degraded; counters since the last OK: '
                 f'{deltas_str(snapshot(self._onset_snap), snapshot(ce))}')
         return ((level, text + _off_note(health, sustained)),)
@@ -229,7 +286,7 @@ class BusHealthTracker:
             return _NO_LINES
         self._last_summary_t = now
         level = LEVEL_ERROR if health == HEALTH_BUS_OFF else LEVEL_WARN
-        text = (f'Jugglebot core bus (CAN3) still {health_name(health)} after '
+        text = (f'Jugglebot core bus ({jugglebot_ctrl()}) still {health_name(health)} after '
                 f'{now - self._onset_t:.0f} s (worst {health_name(self._peak)}); '
                 f'counters since the last OK: '
                 f'{deltas_str(snapshot(self._onset_snap), snapshot(ce))}')
@@ -238,7 +295,7 @@ class BusHealthTracker:
     def _recovery(self, now: float, ce):
         if self._onset_t is None:
             return _NO_LINES        # boot UNKNOWN -> OK: not a recovery
-        text = (f'Jugglebot core bus (CAN3) recovered to OK after '
+        text = (f'Jugglebot core bus ({jugglebot_ctrl()}) recovered to OK after '
                 f'{now - self._onset_t:.1f} s degraded (worst {health_name(self._peak)}); '
                 f'counters during the episode: '
                 f'{deltas_str(snapshot(self._onset_snap), snapshot(ce))}')

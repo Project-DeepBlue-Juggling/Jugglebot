@@ -100,6 +100,42 @@ def cpp_section(title: str) -> list[str]:
     return ["", bar, f"// {title}", bar, ""]
 
 
+# can-bridge bus roles (FW 57, 2026-12-07): the ONE table that says which FlexCAN
+# controller each role runs on. The order here is the BridgeIdentity ctrl_* field
+# order and the order of the boot line; never reorder it.
+BRIDGE_ROLES = ("jugglebot", "ball_butler", "wave_camera")
+BRIDGE_CONTROLLERS = {"CAN1": 1, "CAN2": 2, "CAN3": 3}
+BRIDGE_FD_CAPABLE = {"CAN3"}   # Teensy 4.1: only FLEXCAN3 is CAN-FD capable
+
+
+def bridge_roles(can_bus: dict) -> dict:
+    """Validate can_bus.bridge_roles and return {role: controller number}.
+
+    Raises ValueError on a missing or unknown role, an unknown controller, two
+    roles on one controller, or an FD role on a controller that cannot do FD.
+    The firmware static_asserts the same three rules (can_roles.h).
+    """
+    table = can_bus.get("bridge_roles")
+    if not isinstance(table, dict):
+        raise ValueError("protocol_config.yaml can_bus.bridge_roles is missing")
+    if set(table) != set(BRIDGE_ROLES):
+        raise ValueError(f"can_bus.bridge_roles must name exactly {BRIDGE_ROLES}, got {sorted(table)}")
+    out = {}
+    for role in BRIDGE_ROLES:
+        ctrl = str(table[role])
+        if ctrl not in BRIDGE_CONTROLLERS:
+            raise ValueError(f"can_bus.bridge_roles.{role} = {ctrl!r}: not one of {sorted(BRIDGE_CONTROLLERS)}")
+        out[role] = BRIDGE_CONTROLLERS[ctrl]
+    if len(set(out.values())) != len(out):
+        raise ValueError(f"can_bus.bridge_roles maps two roles to one controller: {table}")
+    for role in can_bus.get("bridge_roles_need_fd", []) or []:
+        if role not in out:
+            raise ValueError(f"can_bus.bridge_roles_need_fd names unknown role {role!r}")
+        if f"CAN{out[role]}" not in BRIDGE_FD_CAPABLE:
+            raise ValueError(f"role {role} needs CAN-FD but is mapped to CAN{out[role]}, which is not FD-capable")
+    return out
+
+
 def generate_cpp(cfg: dict) -> str:
     lines = [
         "#pragma once",
@@ -119,6 +155,18 @@ def generate_cpp(cfg: dict) -> str:
     can_bus = cfg['can_bus']
     lines.append(f"  constexpr uint32_t BAUD_RATE = {can_bus['baud_rate']}u;  // All nodes must agree")
     lines.append(f"  constexpr uint32_t BITS_PER_FRAME_APPROX = {can_bus['bits_per_frame_approx']}u;  // Approx bits per 8-byte CAN frame")
+    lines.append("}")
+    roles = bridge_roles(can_bus)
+    need_fd = set(can_bus.get("bridge_roles_need_fd", []) or [])
+    lines.append("")
+    lines.append("// can-bridge bus roles: role -> FlexCAN controller number (1 = CAN1, 2 = CAN2, 3 = CAN3).")
+    lines.append("// Source: protocol_config.yaml can_bus.bridge_roles. The firmware derives every")
+    lines.append("// controller type, pin, ESR1 base and printed bus name from these (can_roles.h).")
+    lines.append("namespace CanBusRoles {")
+    for role in BRIDGE_ROLES:
+        lines.append(f"  constexpr uint8_t {role.upper()} = {roles[role]}u;  // CAN{roles[role]}")
+    for role in BRIDGE_ROLES:
+        lines.append(f"  constexpr bool {role.upper()}_NEEDS_FD = {'true' if role in need_fd else 'false'};")
     lines.append("}")
 
     # ODrive commands
@@ -401,6 +449,12 @@ def generate_python(cfg: dict) -> str:
     can_bus = cfg['can_bus']
     lines.append(f"CAN_BAUD_RATE = {can_bus['baud_rate']}  # All nodes must agree")
     lines.append(f"CAN_BITS_PER_FRAME_APPROX = {can_bus['bits_per_frame_approx']}  # Approx bits per 8-byte CAN frame")
+    roles = bridge_roles(can_bus)
+    lines.append("# can-bridge bus roles (protocol_config.yaml can_bus.bridge_roles): role -> FlexCAN")
+    lines.append("# controller number. Order = the BridgeIdentity ctrl_* field order. The host")
+    lines.append("# compares the board's reported map with this and refuses to arm on a mismatch.")
+    lines.append(f"CAN_BRIDGE_ROLES = {BRIDGE_ROLES!r}")
+    lines.append("CAN_BRIDGE_ROLE_CONTROLLERS = {" + ", ".join(f"{r!r}: {roles[r]}" for r in BRIDGE_ROLES) + "}")
 
     # ODrive commands
     lines += py_section("ODrive CAN Protocol — Command IDs (lower 5 bits of arbitration ID)")

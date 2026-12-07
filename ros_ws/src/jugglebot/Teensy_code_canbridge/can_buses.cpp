@@ -14,33 +14,41 @@
 #include "gpio_poll.h"       // hand ball-sensor TxSdo replies (gpio_poll_record)
 #include "rpc.h"             // hand torque-scale TxSdo replies (Rpc::hand_torque_scale_record)
 #include "leg_stow_gate.h"   // rig_note_* : the bench/robot witnesses for rig_is_bench (FW 53)
+#include "can_roles.h"       // FW 57: the bus role table (role -> controller)
 
 namespace CanBridge {
 
-// Peripheral identity is confined to these three lines (ADR-0013):
-//   bb = CAN1 (pins 22/23), cone = CAN2 (pins 1/0), jugglebot = CAN3 (pins 31/30).
+// Peripheral identity comes ONLY from the role table (FW 57, can_roles.h;
+// protocol_config.yaml can_bus.bridge_roles): each instance below is typed by its
+// role's controller, and nothing else in this file names a controller. The
+// instance names are role names: can_cone is the third bus (wave_camera role).
 // TX_SIZE_64 (was 16): the software TX ring the TX-complete ISR drains. A 16-deep
 // ring silently dropped frames on dense bursts — a multi-leg config burst lost most
 // set_state(CLOSED_LOOP) frames so the legs never armed (2026-06-26). 64 absorbs any
 // realistic burst (worst case ~30 frames for a six-leg activate) with headroom; the
 // callers also avoid bursting (one leg/tick), so this is defence-in-depth. ~1 KB
 // RAM/bus, trivial against the ~900 KB headroom.
-static FlexCAN_T4<CAN1, RX_SIZE_256, TX_SIZE_64> can_bb;
-// OPERATING CONFIG since 2026-07-31: the jugglebot role runs on the CAN2
-// controller and the cone role on CAN3 (physical plugs swapped to match). The
-// bridge's CAN3 analog drive path developed a LOAD-DEPENDENT fault — it drives
-// the 1-node cone bus cleanly at 100 Hz but fails within seconds against the
-// 8-node Jugglebot chain (bit1-dominant TX corruption → error-passive/BUS_OFF;
-// logbook 2026-07-31-can3-drive-path-fault-jugglebot-to-can2). Jugglebot
-// therefore lives on CAN2 until the CAN3 transceiver/stub is repaired; the
-// cone's light load tolerates the weak path. All bus config is per-instance
-// (same CAN_BITRATE, same init), so each role carries its full behaviour to
-// its controller; the ESR1 base addresses in service_bus() are swapped to
-// match. Wire-slot names (bus1_health, can1_* profile slot, can3_errors row)
-// are ROLE-keyed and unchanged. Revert both declarations + the ESR1 addresses
-// when the CAN3 path is fixed and re-validated.
-static FlexCAN_T4<CAN3, RX_SIZE_256, TX_SIZE_64> can_cone;
-static FlexCAN_T4<CAN2, RX_SIZE_256, TX_SIZE_64> can_jugglebot;
+// FlexCAN_T4's controllers are distinct template types; dev_of() turns a role's
+// controller number into the template argument, and the static_asserts pin the
+// table's register bases to the library's own CAN_DEV_TABLE values.
+static constexpr CAN_DEV_TABLE dev_of(uint8_t n) { return n == 1 ? CAN1 : n == 2 ? CAN2 : CAN3; }
+static_assert((uint32_t)CAN1 == can_ctrl_info(1).base && (uint32_t)CAN2 == can_ctrl_info(2).base &&
+              (uint32_t)CAN3 == can_ctrl_info(3).base, "can_roles.h register bases drifted from FlexCAN_T4");
+static_assert(IMXRT_FLEXCAN1_ADDRESS == can_ctrl_info(1).base && IMXRT_FLEXCAN2_ADDRESS == can_ctrl_info(2).base &&
+              IMXRT_FLEXCAN3_ADDRESS == can_ctrl_info(3).base, "can_roles.h register bases drifted from imxrt.h");
+using BbBus        = FlexCAN_T4<dev_of(CTRL_BALL_BUTLER), RX_SIZE_256, TX_SIZE_64>;
+using ThirdBus     = FlexCAN_T4<dev_of(CTRL_WAVE_CAMERA), RX_SIZE_256, TX_SIZE_64>;
+using JugglebotBus = FlexCAN_T4<dev_of(CTRL_JUGGLEBOT),   RX_SIZE_256, TX_SIZE_64>;
+static constexpr uint32_t BB_BASE        = can_ctrl_info(CTRL_BALL_BUTLER).base;
+static constexpr uint32_t THIRD_BASE     = can_ctrl_info(CTRL_WAVE_CAMERA).base;
+static constexpr uint32_t JUGGLEBOT_BASE = can_ctrl_info(CTRL_JUGGLEBOT).base;
+static BbBus        can_bb;
+static ThirdBus     can_cone;        // the third bus: wave_camera role (Wave adapter, or a cone)
+// The Jugglebot core bus. Its controller has moved twice for the same symptom, a
+// load-dependent transmit-path fault (bit1 storms, BUS_OFF): CAN3 -> CAN2 on
+// 2026-07-31 (logbook/2026-07-31-can3-drive-path-fault-jugglebot-to-can2.md) and
+// CAN2 -> CAN1 on 2026-12-07 (BUG-193, logbook/2026-12-07-fw57-ladder-lane.md).
+static JugglebotBus can_jugglebot;
 
 static volatile uint32_t s_bb_rx = 0, s_bb_tx = 0, s_cone_rx = 0, s_cone_tx = 0,
                          s_jugglebot_rx = 0, s_jugglebot_tx = 0;
@@ -482,7 +490,7 @@ static void on_bb_rx(const CAN_message_t& msg) {
   // uplinked as a PLATFORM_FRAME. Second producer on that ring — safe, the push
   // is IRQ-masked and all three buses are serviced from the one CAN RX task.
   if (is_bb_relay_reply_id(msg.id))          { platform_ring_push(msg, now); return; }
-  decode_bb_odrive(msg);   // BB pitch/hand ODrive telemetry (CAN1 nodes 7/8)
+  decode_bb_odrive(msg);   // BB pitch/hand ODrive telemetry (Ball Butler bus nodes 7/8)
 }
 
 // ── Cone uplink ring (CAN2 → CONE_FRAME UDP relay) ─────────────────
@@ -1020,11 +1028,11 @@ static void busoff_service(uint32_t now_ms) {
 }
 
 void can_buses_service() {
-  service_bus(can_bb,        s_bb_rxh,        IMXRT_FLEXCAN1_ADDRESS, s_bb_esr1,        s_bb_ringprobe);
-  // Operating config (see instance declarations): cone rides FLEXCAN3,
-  // jugglebot FLEXCAN2 — the ESR1 base must follow the role's controller.
-  service_bus(can_cone,      s_cone_rxh,      IMXRT_FLEXCAN3_ADDRESS, s_cone_esr1,      s_cone_ringprobe);
-  service_bus(can_jugglebot, s_jugglebot_rxh, IMXRT_FLEXCAN2_ADDRESS, s_jugglebot_esr1, s_jugglebot_ringprobe);
+  // The ESR1 base follows each role's controller (can_roles.h), so the error
+  // counters are attributed to the role whatever controller it is on.
+  service_bus(can_bb,        s_bb_rxh,        BB_BASE,        s_bb_esr1,        s_bb_ringprobe);
+  service_bus(can_cone,      s_cone_rxh,      THIRD_BASE,     s_cone_esr1,      s_cone_ringprobe);
+  service_bus(can_jugglebot, s_jugglebot_rxh, JUGGLEBOT_BASE, s_jugglebot_esr1, s_jugglebot_ringprobe);
   // FW 53: the bench settle clock runs only while the Jugglebot bus is transmittable
   // (the same live ESR1.SYNCH as jugglebot_bus_transmittable), sampled at 1 kHz.
   rig_note_bus(s_jugglebot_rxh.synced != 0, micros64());
@@ -1099,8 +1107,8 @@ void can_buses_print_esr1() {
   print_esr1_ring("cone",      s_cone_esr1,      cone_n);
 }
 
-// Each FlexCAN template instance is a distinct type, so a small overload per bus
-// rather than a template (mirrors the original two-bus pattern).
+// Each FlexCAN instance is a distinct type (its controller is a template
+// argument chosen by the role table), so send_on is a template over the bus.
 //
 // Returns the LIBRARY'S RAW int, not a bool: +1 = written into a hardware TX
 // mailbox, -1 = no mailbox free so the frame was queued into the 64-slot software
@@ -1108,26 +1116,8 @@ void can_buses_print_esr1() {
 // `> 0` collapsed those two into "failed", which is the defect the TxResult
 // tri-state in can_buses.h exists to close — the classification now happens ONCE,
 // in classify_tx_write(), where a native test can reach it.
-static int send_on(FlexCAN_T4<CAN1, RX_SIZE_256, TX_SIZE_64>& bus,
-                   const ODrive::CanFrame& f) {
-  CAN_message_t m;
-  m.id = f.id;
-  m.len = f.len;
-  m.flags.extended = 0;
-  memcpy(m.buf, f.buf, 8);
-  return bus.write(m);
-}
-static int send_on(FlexCAN_T4<CAN2, RX_SIZE_256, TX_SIZE_64>& bus,
-                   const ODrive::CanFrame& f) {
-  CAN_message_t m;
-  m.id = f.id;
-  m.len = f.len;
-  m.flags.extended = 0;
-  memcpy(m.buf, f.buf, 8);
-  return bus.write(m);
-}
-static int send_on(FlexCAN_T4<CAN3, RX_SIZE_256, TX_SIZE_64>& bus,
-                   const ODrive::CanFrame& f) {
+template <class Bus>
+static int send_on(Bus& bus, const ODrive::CanFrame& f) {
   CAN_message_t m;
   m.id = f.id;
   m.len = f.len;
@@ -1433,17 +1423,22 @@ void can_buses_dump_timing() {
                 (unsigned long)cscmr2, (unsigned long)sel, (unsigned long)podf,
                 (unsigned long)can_clk);
   if (!can_clk) { Serial.println("[cantiming] CAN clock disabled?!"); return; }
-  dump_one_timing("bb",        IMXRT_FLEXCAN1_ADDRESS, can_clk);
-  dump_one_timing("cone",      IMXRT_FLEXCAN2_ADDRESS, can_clk);
-  dump_one_timing("jugglebot", IMXRT_FLEXCAN3_ADDRESS, can_clk);
+  // Bases from the role table (before FW 57 these were hard-coded to the
+  // pre-July layout and printed the wrong controller for cone and jugglebot).
+  for (uint8_t b = 0; b < 3; ++b) dump_one_timing(can_selftest_bus_name(b), can_ctrl_info(role_ctrl(b)).base, can_clk);
 }
 
 }  // namespace CanBridge
 
 // ── FW 57 U9: cantest (see can_selftest.h for the method, the test ID and why it is safe) ──
 namespace CanBridge {
+// "<role> (CANn)", from the role table; built once, then constant.
+static char s_bus_label[3][24];
 const char* can_selftest_bus_name(uint8_t bus) {
-  return bus == 0 ? "bb (CAN1)" : bus == 1 ? "cone (CAN3)" : "jugglebot (CAN2)";
+  if (bus > 2) bus = 2;
+  if (s_bus_label[bus][0] == '\0')
+    snprintf(s_bus_label[bus], sizeof(s_bus_label[bus]), "%s (%s)", role_name(bus), can_ctrl_info(role_ctrl(bus)).name);
+  return s_bus_label[bus];
 }
 
 template <class Bus>
@@ -1480,9 +1475,9 @@ struct FcSelftestPort {
 };
 
 CantestResult can_selftest_run(uint8_t bus, uint32_t n, void (*delay_ms)(uint32_t)) {
-  if (bus == 0) { FcSelftestPort<decltype(can_bb)> p{can_bb, s_bb_rxh, IMXRT_FLEXCAN1_ADDRESS, s_cantest_rx[0], s_bb_last_rx_us, delay_ms}; return cantest_run(p, n); }
-  if (bus == 1) { FcSelftestPort<decltype(can_cone)> p{can_cone, s_cone_rxh, IMXRT_FLEXCAN3_ADDRESS, s_cantest_rx[1], s_cone_last_rx_us, delay_ms}; return cantest_run(p, n); }
-  FcSelftestPort<decltype(can_jugglebot)> p{can_jugglebot, s_jugglebot_rxh, IMXRT_FLEXCAN2_ADDRESS, s_cantest_rx[2], s_jugglebot_last_rx_us, delay_ms};
+  if (bus == 0) { FcSelftestPort<decltype(can_bb)> p{can_bb, s_bb_rxh, BB_BASE, s_cantest_rx[0], s_bb_last_rx_us, delay_ms}; return cantest_run(p, n); }
+  if (bus == 1) { FcSelftestPort<decltype(can_cone)> p{can_cone, s_cone_rxh, THIRD_BASE, s_cantest_rx[1], s_cone_last_rx_us, delay_ms}; return cantest_run(p, n); }
+  FcSelftestPort<decltype(can_jugglebot)> p{can_jugglebot, s_jugglebot_rxh, JUGGLEBOT_BASE, s_cantest_rx[2], s_jugglebot_last_rx_us, delay_ms};
   return cantest_run(p, n);
 }
 }  // namespace CanBridge
