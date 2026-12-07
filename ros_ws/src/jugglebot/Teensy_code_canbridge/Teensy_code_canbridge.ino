@@ -266,9 +266,16 @@ static void send_heartbeat_t2j() {
     p.leg_tx_refused = refused; p.lane_start_refused = lane_refused;
   }
   p.txq_jb_overwrites = can_jugglebot_txq_overwrites();
-  // busoff_entries / busoff_episodes_sustained / busoff_episode_max_ms / busoff_episode_open_ms
-  // and flags bit 28 (BUSOFF_SUSTAINED): reserved by U5 and ZERO until the episode timing lands
-  // (p is value-initialised above); the protocol does not change when they start moving.
+  {
+    // FW 57 U6 (I-FW-26): the BUS_OFF episode timer's report. busoff_sustained is the ONLY BUS_OFF
+    // condition the host may Fault on; bus1_health stays the instantaneous word.
+    const CanBridge::BusoffReport br = CanBridge::can_jugglebot_busoff_report();
+    p.busoff_entries = br.entries;
+    p.busoff_episodes_sustained = br.sustained_episodes;
+    p.busoff_episode_max_ms = br.max_ms;
+    p.busoff_episode_open_ms = br.open_ms;
+    if (br.sustained) p.flags |= HF::BUSOFF_SUSTAINED;
+  }
 
   // FW 23 CAN_BUS_DOWN trip latch. The fault self-clears as soon as one frame
   // from the silent leg arrives (on 2026-09-15 inside one 10 Hz fault tick), so
@@ -454,6 +461,39 @@ static void print_bus_health(const char* name, const BusRxHealth& b) {
   }
 }
 
+// FW 57 U6: `busoff_sim <count> <spacing_ms>` injects <count> simulated Jugglebot-bus bus-off entries,
+// <spacing_ms> apart (3..1000, count 1..1000), into the episode timer (I-FW-26); `busoff_sim stop` cancels;
+// bare `busoff_sim` prints the status. No hardware fault is made and the instantaneous bus health word and the
+// command gate do not see it. Bench demos: `busoff_sim 1 10` = one isolated entry (no sustained flag);
+// `busoff_sim 7 10` = entries every 10 ms for 60 ms (sustained at 50 ms, flag held >= 200 ms);
+// `busoff_sim 20 25` = every 25 ms (each closes, never sustained). INTERLOCK: refused while a stream is armed
+// (the guard's MPC_ACTIVE) or any ladder (Activate, Deactivate, Homing, Hand move, deferred Stow) runs, because
+// the sustained flag it raises would make the host Fault a live robot.
+static bool busoff_sim_console(const char* line) {
+  if (strncmp(line, "busoff_sim", 10) != 0 || (line[10] != '\0' && line[10] != ' ')) return false;
+  const char* arg = line + 10;
+  while (*arg == ' ') ++arg;
+  if (*arg == '\0') {
+    const BusoffReport r = can_jugglebot_busoff_report();
+    Serial.printf("[busoff_sim] sim_active=%u entries=%lu sustained_eps=%lu max_ms=%u open_ms=%u flag=%u\n",
+                  busoff_sim_active() ? 1u : 0u, (unsigned long)r.entries, (unsigned long)r.sustained_episodes,
+                  (unsigned)r.max_ms, (unsigned)r.open_ms, r.sustained ? 1u : 0u);
+    return true;
+  }
+  if (strcmp(arg, "stop") == 0) { busoff_sim_stop(); Serial.println("[busoff_sim] stopped"); return true; }
+  if (fault_mpc_active() || ladder_owned_mask() != 0 || ladder_active_bits() != 0) {
+    Serial.println("[busoff_sim] REFUSED: a stream is armed or a ladder is running");
+    return true;
+  }
+  unsigned long count = 0, spacing = 0;
+  if (sscanf(arg, "%lu %lu", &count, &spacing) != 2 || !busoff_sim_start((uint32_t)count, (uint32_t)spacing)) {
+    Serial.println("[busoff_sim] usage: busoff_sim <count 1..1000> <spacing_ms 3..1000> | stop");
+    return true;
+  }
+  Serial.printf("[busoff_sim] injecting %lu entries every %lu ms\n", count, spacing);
+  return true;
+}
+
 // USB Serial console — line-oriented bench commands, the only INPUT the console
 // has ever had (it was print-only until the hand ball sensor needed a live
 // on/off). Polled from task_diag, so a typed command lands within one diag tick;
@@ -471,7 +511,7 @@ static void console_step() {
         // anything else, so the chain short-circuits on the first owner and the
         // final `else` is a genuine unknown. `hand7` (FW 17) is the hand-lane
         // status + the observe→arm switch for the hand deviation guard.
-        if (!gpio_poll_console(line) && !interp_hand7_console(line))
+        if (!gpio_poll_console(line) && !interp_hand7_console(line) && !busoff_sim_console(line))
           Serial.printf("[console] unknown command: %s\n", line);
       }
       len = 0;

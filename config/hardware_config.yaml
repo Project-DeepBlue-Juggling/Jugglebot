@@ -707,6 +707,12 @@ jugglebot_odrive_defaults:
                                          # past 7.5 only widens the UN-clamped envelope;
                                          # the VELFF cap raise is a firmware-flash item.
                                          # See logbook 2026-07-16-max-deviation-guard-tracking-lag.md.
+  can_busoff_sustain_ms: 50              # I-FW-26 (FW 57, owner 2026-12-07): a Jugglebot-bus BUS_OFF EPISODE that has
+                                         # been open this long {ms} is SUSTAINED (heartbeat flags bit 28), the only
+                                         # BUS_OFF condition the host may Fault on. The controller recovers by itself
+                                         # in about 1.4 ms, so a literal continuous 50 ms would never fire.
+  can_busoff_episode_gap_ms: 20          # An episode opens at a bus-off entry and stays open while another entry
+                                         # recurs within this long {ms} of the previous one's recovery.
   leg_stream_backstop_rps: 9.25          # I-FW-24 stream backstop {rev/s} (FW 57, owner 2026-12-07):
                                          # the can-bridge's leg_position_tx() bounds every streamed
                                          # Leg Set_Input_Pos to this speed times the MEASURED interval

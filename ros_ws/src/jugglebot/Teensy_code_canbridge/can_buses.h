@@ -553,7 +553,109 @@ struct BusRxHealth {
   // classify_command_gate() — see the normative split above that classifier.
   uint64_t flt_passive_since_us;  // micros64() when flt_live last went 0→≥1; 0 ⇒ currently active
   uint8_t  flt_sustained;         // 1 ⇒ flt_live ≥ 1 held continuously ≥ CAN_PASSIVE_SUSTAIN_US
+  uint32_t busoff_snap_count;     // FW 57 U6: bus-off entries seen in an ESR1 error snapshot (FLTCONF 2), cumulative
 };
+
+// ── I-FW-26: the BUS_OFF EPISODE timer (FW 57 U6, owner 2026-12-07) ──────────
+// WHY an episode and not a continuous timer: FlexCAN recovers from bus-off by itself
+// in about 1.4 ms (128 x 11 recessive bits at 1 Mbit/s) and TEC restarts at 0, so a
+// storm re-enters bus-off every ~9 to 56 ms with error-active spells between and
+// FLTCONF never sits at 2 for 50 ms: a literal 50 ms timer would never fire. An
+// EPISODE opens at a bus-off ENTRY and stays open while another entry recurs within
+// CAN_BUSOFF_EPISODE_GAP_MS of the previous one's recovery (the last ms FLTCONF read
+// bus-off); it closes when none does. SUSTAINED = open for CAN_BUSOFF_SUSTAIN_MS. The
+// sustained flag (heartbeat flags bit 28) is held BUSOFF_FLAG_HOLD_MS past the close
+// so a 10 Hz heartbeat cannot miss it. This is the ONLY BUS_OFF signal the host may
+// Fault on; classify_command_gate's instant BUS_OFF refusal is DELIBERATELY unchanged
+// (owner decision Q5). Pure: all time is a caller-supplied uint32 ms count; every
+// comparison is a modular difference, so a 49.7-day wrap changes nothing.
+constexpr uint32_t BUSOFF_FLAG_HOLD_MS = 200u;   // >= two 10 Hz heartbeats
+constexpr uint32_t BUSOFF_SNAP_DEDUP_MS = 2u;    // a snapshot entry this close to a counted one is the same entry
+
+struct BusoffEpisode {
+  bool     open;
+  bool     prev_live;          // flt_live was bus-off on the previous step
+  bool     counted;            // this episode already added to episodes_sustained
+  bool     hold_valid;         // hold_until_ms is meaningful
+  uint32_t start_ms;           // episode opened
+  uint32_t last_busoff_ms;     // last ms the controller was (or entered) bus-off: "the previous recovery"
+  uint32_t last_entry_ms;
+  uint32_t hold_until_ms;      // sustained flag stays set until this (modular)
+  uint32_t prev_snap;          // last seen snapshot-entry counter
+  uint32_t entries_in_episode;
+  uint32_t total_entries;      // since boot
+  uint32_t episodes_sustained; // since boot
+  uint32_t longest_ms;         // longest episode (closed or open) since boot
+};
+
+struct BusoffReport {          // what the heartbeat carries
+  uint32_t entries;
+  uint32_t sustained_episodes;
+  uint16_t max_ms;             // saturating
+  uint16_t open_ms;            // 0 when no episode is open; saturating
+  bool     sustained;          // the flag (bit 28)
+};
+
+static inline uint16_t busoff_sat16(uint32_t v) { return (v > 0xFFFFu) ? 0xFFFFu : (uint16_t)v; }
+
+// One 1 kHz service step. flt_live: the live ESR1 FLTCONF (>= 2 = bus-off). snap_count:
+// cumulative count of bus-off entries SEEN IN AN ERROR SNAPSHOT (poll_bus_errors), so an
+// entry shorter than one tick (live FLTCONF already back to 0) is not missed; the bench
+// busoff_sim adds its synthetic entries here too. A live edge and a snapshot of the same
+// entry count once (a snapshot is ignored while the live state is bus-off, one tick after
+// a live edge, or within BUSOFF_SNAP_DEDUP_MS of a counted entry).
+static inline BusoffReport busoff_episode_step(BusoffEpisode& s, uint32_t now_ms,
+                                               uint8_t flt_live, uint32_t snap_count) {
+  const bool live = flt_live >= 2;
+  const uint32_t snaps = snap_count - s.prev_snap;   // modular
+  s.prev_snap = snap_count;
+  // 1. close an episode whose quiet time (since the last recovery) exceeded the gap (also on the tick a late entry arrives).
+  if (s.open && (uint32_t)(now_ms - s.last_busoff_ms) > ODriveDefaults::CAN_BUSOFF_EPISODE_GAP_MS) {
+    const uint32_t len = (uint32_t)(s.last_busoff_ms - s.start_ms);
+    if (len > s.longest_ms) s.longest_ms = len;
+    s.open = false;
+  }
+  // 2. count entries this step.
+  uint32_t entries = 0;
+  if (live && !s.prev_live) entries = 1;
+  else if (snaps != 0 && !live && !s.prev_live &&
+           !(s.total_entries != 0 && (uint32_t)(now_ms - s.last_entry_ms) <= BUSOFF_SNAP_DEDUP_MS))
+    entries = snaps;
+  if (entries != 0) {
+    s.total_entries += entries;
+    s.last_entry_ms = now_ms;
+    if (!s.open) { s.open = true; s.counted = false; s.start_ms = now_ms; s.entries_in_episode = 0; }
+    s.entries_in_episode += entries;
+    s.last_busoff_ms = now_ms;
+  }
+  if (live) s.last_busoff_ms = now_ms;
+  s.prev_live = live;
+  // 3. sustained: open for the sustain time; the flag holds while open and BUSOFF_FLAG_HOLD_MS after.
+  if (s.open) {
+    const uint32_t age = (uint32_t)(now_ms - s.start_ms);
+    if (age >= ODriveDefaults::CAN_BUSOFF_SUSTAIN_MS) {
+      if (!s.counted) { s.counted = true; ++s.episodes_sustained; }
+      s.hold_until_ms = now_ms + BUSOFF_FLAG_HOLD_MS;
+      s.hold_valid = true;
+    }
+  }
+  BusoffReport r{};
+  r.entries = s.total_entries;
+  r.sustained_episodes = s.episodes_sustained;
+  const uint32_t open_len = s.open ? (uint32_t)(now_ms - s.start_ms) : 0u;
+  r.open_ms = busoff_sat16(open_len);
+  r.max_ms = busoff_sat16(open_len > s.longest_ms ? open_len : s.longest_ms);
+  r.sustained = s.hold_valid && (int32_t)(s.hold_until_ms - now_ms) > 0;
+  return r;
+}
+
+// FW 57 U6: the Jugglebot-bus episode report (heartbeat fields + flag bit 28) and the bench injector behind
+// the console command busoff_sim (count entries, spacing_ms apart, into the episode timer's snapshot input;
+// no hardware fault). busoff_sim_start returns false when count/spacing are out of range.
+BusoffReport can_jugglebot_busoff_report();
+bool busoff_sim_start(uint32_t count, uint32_t spacing_ms);
+void busoff_sim_stop();
+bool busoff_sim_active();
 
 struct CanRxHealth {
   BusRxHealth bb, cone, jugglebot;

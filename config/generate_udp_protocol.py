@@ -590,7 +590,7 @@ ENUMS = {
         ("HAND_MOVE_ACTIVE",     0x4000000, "bit26: a HAND_MOVE_TO is latched or running"),
         ("DEFERRED_STOW_ACTIVE", 0x8000000, "bit27: the deferred Stow descent (CAN3 reconnect) is running"),
         # bit 28 (v16): reserved for, and zero until, the BUS_OFF episode timing lands.
-        ("BUSOFF_SUSTAINED",     0x10000000, "bit28: a Jugglebot-bus BUS_OFF episode has lasted at least BUSOFF_SUSTAIN_US (50 ms) by the firmware clock (I-FW-26). ZERO in builds before the episode timing exists"),
+        ("BUSOFF_SUSTAINED",     0x10000000, "bit28: a Jugglebot-bus BUS_OFF episode has lasted at least BUSOFF_SUSTAIN_US (50 ms) by the firmware clock (I-FW-26). ZERO in a build before the I-FW-26 episode timer"),
         # bits 16-22 (v9, can-bridge FW 23). The per-axis ODrive heartbeat-stale
         # mask, promoted from "computed and thrown away" to a live wire field.
         ("HB_STALE_MASK",       0x7F0000, "bits 16-22: bit (16+i) set = axis i's ODrive heartbeat is older than "
@@ -951,10 +951,10 @@ MESSAGES = [
             Field("ladder_tx_fail",        "u32", 1, "Ladder sends whose result was not SENT (Activate Hand target / Hand IDLE / Leg IDLE / limit / mode, Deactivate Hand IDLE), cumulative; site in ladder_tx_fail_site"),
             Field("txq_jb_overwrites",     "u32", 1, "Jugglebot-bus software TX queue pushes that overwrote an unsent frame (the 64-slot txBuffer was full), cumulative"),
             Field("arm_refused_ladder",    "u32", 1, "Arm requests (mpc_active rising edge) refused because a ladder owns the drives, cumulative"),
-            Field("busoff_entries",        "u32", 1, "Jugglebot-bus BUS_OFF entries, cumulative. ZERO-FILLED until the episode timing lands (reserved, no later protocol bump)"),
-            Field("busoff_episodes_sustained", "u32", 1, "BUS_OFF episodes that reached BUSOFF_SUSTAIN_US, cumulative. ZERO-FILLED (reserved)"),
-            Field("busoff_episode_max_ms", "u16", 1, "Longest BUS_OFF episode since boot (ms, saturating). ZERO-FILLED (reserved)"),
-            Field("busoff_episode_open_ms", "u16", 1, "Length of the BUS_OFF episode open now (ms, saturating), 0 when none. ZERO-FILLED (reserved)"),
+            Field("busoff_entries",        "u32", 1, "Jugglebot-bus BUS_OFF entries, cumulative. filled by the I-FW-26 episode timer (FW 57 U6)"),
+            Field("busoff_episodes_sustained", "u32", 1, "BUS_OFF episodes that reached BUSOFF_SUSTAIN_US, cumulative. filled by the I-FW-26 episode timer"),
+            Field("busoff_episode_max_ms", "u16", 1, "Longest BUS_OFF episode since boot (ms, saturating). filled by the I-FW-26 episode timer"),
+            Field("busoff_episode_open_ms", "u16", 1, "Length of the BUS_OFF episode open now (ms, saturating), 0 when none. filled by the I-FW-26 episode timer"),
         ],
     ),
     Message(

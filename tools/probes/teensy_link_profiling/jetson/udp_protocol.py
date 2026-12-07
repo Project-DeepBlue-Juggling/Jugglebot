@@ -237,7 +237,7 @@ class HeartbeatT2JFlags(IntEnum):
     HOMING_ACTIVE = 33554432  # bit25: a HOME ladder is pending or running
     HAND_MOVE_ACTIVE = 67108864  # bit26: a HAND_MOVE_TO is latched or running
     DEFERRED_STOW_ACTIVE = 134217728  # bit27: the deferred Stow descent (CAN3 reconnect) is running
-    BUSOFF_SUSTAINED = 268435456  # bit28: a Jugglebot-bus BUS_OFF episode has lasted at least BUSOFF_SUSTAIN_US (50 ms) by the firmware clock (I-FW-26). ZERO in builds before the episode timing exists
+    BUSOFF_SUSTAINED = 268435456  # bit28: a Jugglebot-bus BUS_OFF episode has lasted at least BUSOFF_SUSTAIN_US (50 ms) by the firmware clock (I-FW-26). ZERO in a build before the I-FW-26 episode timer
     HB_STALE_MASK = 8323072  # bits 16-22: bit (16+i) set = axis i's ODrive heartbeat is older than CAN_HEARTBEAT_STALE_US (0.5 s = 5 lost 10 Hz heartbeats); i in 0-5 legs, 6 = hand; see HEARTBEAT_HB_STALE_SHIFT. REPORT-ONLY — no firmware fault reads it. Added at FW 23 because the pre-FW-23 fatal CAN_BUS_DOWN predicate read the heartbeat and NOTHING on the wire carried per-axis heartbeat age, so the 2026-09-15 double trip could not be attributed to a leg. Threshold is deliberately 4x SHARPER than the 2.0 s CAN_AXIS_SILENCE_TIMEOUT_US the fatal predicate now uses: a dropout worth reporting is much smaller than one worth stowing for. An axis that has never heartbeated reads 0 here (not stale) — read the DIAGNOSTIC frame's heartbeat_seen bit for presence
 
 # ── Decode errors ──────────────────────────────────────────────────────

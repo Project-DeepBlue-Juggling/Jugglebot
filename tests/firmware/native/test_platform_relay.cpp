@@ -795,3 +795,132 @@ TEST_CASE("IMU ring: one producer thread and one consumer thread keep order and 
   CHECK_FALSE(ring.pop(out));
   CHECK(ring.hwm() <= IMU_RING_CAP);
 }
+
+// ── I-FW-26 (FW 57 U6): busoff_episode_step, the BUS_OFF episode timer ────────────────────────────────
+// Driven at 1 kHz like the CAN service. A bus-off is modelled as FLTCONF 2 for `dur` ticks (the real
+// controller recovers in ~1.4 ms, so 1 or 2 ticks), entries `spacing` ms apart.
+namespace {
+struct BoRun {
+  CanBridge::BusoffEpisode s{};
+  CanBridge::BusoffReport r{};
+  uint32_t t;
+  bool ever_sustained = false;
+  uint32_t first_sustained_ms = 0, flag_last_ms = 0;
+  explicit BoRun(uint32_t t0 = 1000) : t(t0) {}
+  uint32_t t0() const { return t0_; }
+  uint32_t t0_ = 0;
+  // Run `total` ms from now; an entry (FLTCONF 2 for `dur` ticks) every `spacing` ms from offset 0, `n_entries` of them.
+  void run(uint32_t total, uint32_t spacing, uint32_t n_entries, uint32_t dur = 2) {
+    const uint32_t base = t; t0_ = base;
+    for (uint32_t k = 0; k < total; ++k, ++t) {
+      const uint32_t off = k;
+      bool live = false;
+      if (spacing != 0) {
+        const uint32_t idx = off / spacing, ph = off % spacing;
+        live = idx < n_entries && ph < dur;
+      }
+      r = CanBridge::busoff_episode_step(s, t, live ? 2 : 0, 0);
+      if (r.sustained) { if (!ever_sustained) first_sustained_ms = t - base; ever_sustained = true; flag_last_ms = t - base; }
+    }
+  }
+};
+}  // namespace
+
+TEST_CASE("busoff episode: one isolated 1.4 ms bus-off is never sustained and counts once") {
+  BoRun b;
+  b.run(500, 1000, 1);                       // one entry at 0, nothing after
+  CHECK_FALSE(b.ever_sustained);
+  CHECK(b.r.entries == 1);
+  CHECK(b.r.sustained_episodes == 0);
+  CHECK_FALSE(b.s.open);                     // closed 20 ms after the recovery
+  CHECK(b.r.open_ms == 0);
+  CHECK(b.r.max_ms == 1);                    // entry tick 0, last bus-off tick 1
+}
+
+TEST_CASE("busoff episode: entries every 10 ms are sustained at 50 ms, flag held >= 200 ms after the close") {
+  BoRun b;
+  b.run(1000, 10, 7);                        // entries at 0,10,...,60 ms, then quiet
+  CHECK(b.ever_sustained);
+  CHECK(b.first_sustained_ms == 50);         // the episode was open exactly the sustain time
+  CHECK(b.r.sustained_episodes == 1);
+  CHECK(b.r.entries == 7);
+  CHECK_FALSE(b.s.open);                     // closed after the last recovery (61) + gap
+  // The flag is held BUSOFF_FLAG_HOLD_MS past the last tick the episode was open (the close is detected
+  // at 61+21 = 82; the flag was last refreshed at 81): it must cover two 10 Hz heartbeats (>= 200 ms).
+  CHECK(b.flag_last_ms - 82 + 1 >= 200 - 1);
+  CHECK(b.flag_last_ms >= 61 + 200 - 2);
+  CHECK_FALSE(b.r.sustained);                // and it did clear by the end of the run
+}
+
+TEST_CASE("busoff episode: entries every 25 ms for 500 ms never sustain (each episode closes)") {
+  BoRun b;
+  b.run(700, 25, 20);                        // 20 entries over 500 ms
+  CHECK_FALSE(b.ever_sustained);
+  CHECK(b.r.entries == 20);
+  CHECK(b.r.sustained_episodes == 0);
+  CHECK(b.r.max_ms == 1);
+}
+
+TEST_CASE("busoff episode: the 20 ms re-entry gap boundary, both sides") {
+  // Recovery (last bus-off tick) at 1; gap 20 ms: an entry at 1+20 = 21 recurs inside the gap, at 22 it does not.
+  using namespace CanBridge;
+  for (uint32_t second : {21u, 22u}) {
+    BusoffEpisode s{};
+    uint32_t t = 5000;
+    BusoffReport r{};
+    for (uint32_t k = 0; k <= 60; ++k, ++t) {
+      const bool live = (k == 0 || k == 1 || k == second || k == second + 1);
+      r = busoff_episode_step(s, t, live ? 2 : 0, 0);
+      if (k == second + 1) {
+        if (second == 21) { CHECK(s.open); CHECK(s.entries_in_episode == 2); CHECK(s.start_ms == 5000); }
+        else              { CHECK(s.open); CHECK(s.entries_in_episode == 1); CHECK(s.start_ms == 5000 + 22); }
+      }
+    }
+    CHECK(r.entries == 2);
+    if (second == 22) CHECK(s.longest_ms == 1);   // the first episode closed, as an isolated 1 ms one
+  }
+}
+
+TEST_CASE("busoff episode: a snapshot-only entry (live FLTCONF already 0) counts; live+snapshot of one entry counts once") {
+  using namespace CanBridge;
+  BusoffEpisode s{};
+  BusoffReport r = busoff_episode_step(s, 100, 0, 0);
+  r = busoff_episode_step(s, 101, 0, 1);          // snapshot saw an entry the 1 kHz read missed
+  CHECK(r.entries == 1);
+  CHECK(s.open);
+  // the same entry seen live AND in a snapshot (snapshot lands the tick after the live edge)
+  BusoffEpisode q{};
+  busoff_episode_step(q, 200, 2, 0);              // live edge: entry 1
+  r = busoff_episode_step(q, 201, 0, 1);          // snapshot of the same entry, live already back at 0
+  CHECK(r.entries == 1);                          // deduped (within BUSOFF_SNAP_DEDUP_MS and prev_live)
+}
+
+TEST_CASE("busoff episode: counters, longest episode and a stuck bus-off") {
+  using namespace CanBridge;
+  BusoffEpisode s{};
+  uint32_t t = 0;
+  BusoffReport r{};
+  for (; t < 300; ++t) r = busoff_episode_step(s, t, 2, 0);   // held dominant: one entry, never recovers
+  CHECK(r.entries == 1);
+  CHECK(r.sustained_episodes == 1);               // sustained once, counted once however long it lasts
+  CHECK(r.sustained);
+  CHECK(r.open_ms == 299);
+  CHECK(r.max_ms == 299);
+  for (; t < 700; ++t) r = busoff_episode_step(s, t, 0, 0);   // recovers: the episode closes, max is kept
+  CHECK_FALSE(s.open);
+  CHECK(r.open_ms == 0);
+  CHECK(r.max_ms == 299);
+  CHECK_FALSE(r.sustained);
+  CHECK(r.sustained_episodes == 1);
+}
+
+TEST_CASE("busoff episode: the millisecond clock wraps without effect") {
+  using namespace CanBridge;
+  BoRun b(0xFFFFFFFFu - 30u);                     // the run crosses 2^32 ms inside the first episode
+  b.run(300, 10, 7);
+  CHECK(b.ever_sustained);
+  CHECK(b.first_sustained_ms == 50);
+  CHECK(b.r.entries == 7);
+  CHECK(b.r.sustained_episodes == 1);
+  CHECK_FALSE(b.r.sustained);                     // the hold also expires across the wrap
+}

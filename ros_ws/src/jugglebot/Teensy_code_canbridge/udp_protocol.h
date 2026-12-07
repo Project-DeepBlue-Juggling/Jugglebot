@@ -237,7 +237,7 @@ namespace HeartbeatT2JFlags {
   constexpr uint32_t HOMING_ACTIVE = 33554432u;  // bit25: a HOME ladder is pending or running
   constexpr uint32_t HAND_MOVE_ACTIVE = 67108864u;  // bit26: a HAND_MOVE_TO is latched or running
   constexpr uint32_t DEFERRED_STOW_ACTIVE = 134217728u;  // bit27: the deferred Stow descent (CAN3 reconnect) is running
-  constexpr uint32_t BUSOFF_SUSTAINED = 268435456u;  // bit28: a Jugglebot-bus BUS_OFF episode has lasted at least BUSOFF_SUSTAIN_US (50 ms) by the firmware clock (I-FW-26). ZERO in builds before the episode timing exists
+  constexpr uint32_t BUSOFF_SUSTAINED = 268435456u;  // bit28: a Jugglebot-bus BUS_OFF episode has lasted at least BUSOFF_SUSTAIN_US (50 ms) by the firmware clock (I-FW-26). ZERO in a build before the I-FW-26 episode timer
   constexpr uint32_t HB_STALE_MASK = 8323072u;  // bits 16-22: bit (16+i) set = axis i's ODrive heartbeat is older than CAN_HEARTBEAT_STALE_US (0.5 s = 5 lost 10 Hz heartbeats); i in 0-5 legs, 6 = hand; see HEARTBEAT_HB_STALE_SHIFT. REPORT-ONLY — no firmware fault reads it. Added at FW 23 because the pre-FW-23 fatal CAN_BUS_DOWN predicate read the heartbeat and NOTHING on the wire carried per-axis heartbeat age, so the 2026-09-15 double trip could not be attributed to a leg. Threshold is deliberately 4x SHARPER than the 2.0 s CAN_AXIS_SILENCE_TIMEOUT_US the fatal predicate now uses: a dropout worth reporting is much smaller than one worth stowing for. An axis that has never heartbeated reads 0 here (not stale) — read the DIAGNOSTIC frame's heartbeat_seen bit for presence
 }
 
@@ -461,10 +461,10 @@ struct HeartbeatT2JPayload {
   uint32_t ladder_tx_fail;  // Ladder sends whose result was not SENT (Activate Hand target / Hand IDLE / Leg IDLE / limit / mode, Deactivate Hand IDLE), cumulative; site in ladder_tx_fail_site
   uint32_t txq_jb_overwrites;  // Jugglebot-bus software TX queue pushes that overwrote an unsent frame (the 64-slot txBuffer was full), cumulative
   uint32_t arm_refused_ladder;  // Arm requests (mpc_active rising edge) refused because a ladder owns the drives, cumulative
-  uint32_t busoff_entries;  // Jugglebot-bus BUS_OFF entries, cumulative. ZERO-FILLED until the episode timing lands (reserved, no later protocol bump)
-  uint32_t busoff_episodes_sustained;  // BUS_OFF episodes that reached BUSOFF_SUSTAIN_US, cumulative. ZERO-FILLED (reserved)
-  uint16_t busoff_episode_max_ms;  // Longest BUS_OFF episode since boot (ms, saturating). ZERO-FILLED (reserved)
-  uint16_t busoff_episode_open_ms;  // Length of the BUS_OFF episode open now (ms, saturating), 0 when none. ZERO-FILLED (reserved)
+  uint32_t busoff_entries;  // Jugglebot-bus BUS_OFF entries, cumulative. filled by the I-FW-26 episode timer (FW 57 U6)
+  uint32_t busoff_episodes_sustained;  // BUS_OFF episodes that reached BUSOFF_SUSTAIN_US, cumulative. filled by the I-FW-26 episode timer
+  uint16_t busoff_episode_max_ms;  // Longest BUS_OFF episode since boot (ms, saturating). filled by the I-FW-26 episode timer
+  uint16_t busoff_episode_open_ms;  // Length of the BUS_OFF episode open now (ms, saturating), 0 when none. filled by the I-FW-26 episode timer
 };
 static_assert(sizeof(HeartbeatT2JPayload) == 428, "HeartbeatT2JPayload size drift");
 

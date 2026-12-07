@@ -49,12 +49,12 @@ def test_flags_ids_and_status_are_the_documented_values():
     assert p.RpcStatus.ERR_LADDER_ACTIVE == 0x000B
 
 
-def test_the_producer_fills_every_safety_block_field_except_the_reserved_busoff_ones():
+def test_the_producer_fills_every_safety_block_field_including_the_busoff_episode_ones():
     ino = (FW / "Teensy_code_canbridge.ino").read_text()
     for field in ("ladder_phase", "ladder_holding_mask", "ladder_owned_mask", "ladder_tx_fail_site", "leg_slew_clamps",
                   "leg_slew_excess_max", "leg_tx_refused", "lane_start_refused", "stream_suppressed_ticks",
-                  "ladder_tx_fail", "txq_jb_overwrites", "arm_refused_ladder"):
+                  "ladder_tx_fail", "txq_jb_overwrites", "arm_refused_ladder",
+                  "busoff_entries", "busoff_episodes_sustained", "busoff_episode_max_ms", "busoff_episode_open_ms"):
         assert re.search(r"\bp\.%s\s*=" % field, ino), field
-    for reserved in ("busoff_entries", "busoff_episodes_sustained", "busoff_episode_max_ms", "busoff_episode_open_ms"):
-        assert not re.search(r"\bp\.%s\s*=" % reserved, ino), reserved + " is U6's"
+    assert "HF::BUSOFF_SUSTAINED" in ino   # bit 28, from the episode timer's flag (U6), never the instantaneous health
     assert "ladder_event_send" in ino and "s_ladder_ev_tx.service" in ino

@@ -879,6 +879,7 @@ static inline void poll_bus_errors(BusT& bus, volatile BusRxHealth& h, Esr1Ring&
     const uint8_t fc = (uint8_t)((e.ESR1 >> 4) & 0x3);
     const uint8_t fc2 = (fc >= 2) ? 2 : fc;
     if (fc2 > h.fault_conf) h.fault_conf = fc2;
+    if (fc2 >= 2) h.busoff_snap_count++;   // FW 57 U6: a bus-off ENTRY seen in a snapshot (the episode timer's sub-tick input)
   }
 }
 
@@ -963,6 +964,56 @@ static inline void service_bus(BusT& bus, volatile BusRxHealth& h, uint32_t can_
   h.rec_live = rec;
 }
 
+// ── FW 57 U6 (I-FW-26): the Jugglebot-bus BUS_OFF episode timer, one writer (this task) ──
+// The state is task-private; only the published words below cross to the heartbeat task, each a
+// single aligned 32-bit word (the u16 pair is packed into one), so a read is never torn.
+static BusoffEpisode s_jb_busoff{};
+static volatile uint32_t s_jb_busoff_entries = 0, s_jb_busoff_sustained_eps = 0;
+static volatile uint32_t s_jb_busoff_max_open = 0;     // (max_ms << 16) | open_ms
+static volatile uint8_t  s_jb_busoff_flag = 0;
+// busoff_sim: synthetic snapshot entries (bench only; see can_buses.h). Written by the console
+// (task_diag) and read here, so each field is a single word and the arm is the LAST store.
+static volatile uint32_t s_sim_left = 0, s_sim_spacing = 0, s_sim_count = 0;
+static uint32_t s_sim_next_ms = 0;
+static volatile uint8_t s_sim_arm = 0;   // 1 = just started: schedule the first entry at the next step
+
+bool busoff_sim_start(uint32_t count, uint32_t spacing_ms) {
+  // spacing >= 3 ms keeps entries distinct from the 2 ms snapshot dedupe; <= 1000 and count <= 1000 bound the run.
+  if (count == 0 || count > 1000u || spacing_ms < 3u || spacing_ms > 1000u) return false;
+  s_sim_spacing = spacing_ms;
+  s_sim_left = count;
+  s_sim_arm = 1;
+  return true;
+}
+void busoff_sim_stop() { s_sim_left = 0; s_sim_arm = 0; }
+bool busoff_sim_active() { return s_sim_left != 0; }
+
+BusoffReport can_jugglebot_busoff_report() {
+  BusoffReport r{};
+  r.entries = s_jb_busoff_entries;
+  r.sustained_episodes = s_jb_busoff_sustained_eps;
+  const uint32_t mo = s_jb_busoff_max_open;
+  r.max_ms = (uint16_t)(mo >> 16);
+  r.open_ms = (uint16_t)(mo & 0xFFFFu);
+  r.sustained = s_jb_busoff_flag != 0;
+  return r;
+}
+
+static void busoff_service(uint32_t now_ms) {
+  if (s_sim_arm) { s_sim_next_ms = now_ms; s_sim_arm = 0; }
+  if (s_sim_left != 0 && (int32_t)(now_ms - s_sim_next_ms) >= 0) {
+    s_sim_count = s_sim_count + 1u;
+    s_sim_left = s_sim_left - 1u;
+    s_sim_next_ms = now_ms + s_sim_spacing;
+  }
+  const BusoffReport r = busoff_episode_step(s_jb_busoff, now_ms, s_jugglebot_rxh.flt_live,
+                                             s_jugglebot_rxh.busoff_snap_count + s_sim_count);
+  s_jb_busoff_entries = r.entries;
+  s_jb_busoff_sustained_eps = r.sustained_episodes;
+  s_jb_busoff_max_open = ((uint32_t)r.max_ms << 16) | r.open_ms;
+  s_jb_busoff_flag = r.sustained ? 1u : 0u;
+}
+
 void can_buses_service() {
   service_bus(can_bb,        s_bb_rxh,        IMXRT_FLEXCAN1_ADDRESS, s_bb_esr1,        s_bb_ringprobe);
   // Operating config (see instance declarations): cone rides FLEXCAN3,
@@ -972,6 +1023,7 @@ void can_buses_service() {
   // FW 53: the bench settle clock runs only while the Jugglebot bus is transmittable
   // (the same live ESR1.SYNCH as jugglebot_bus_transmittable), sampled at 1 kHz.
   rig_note_bus(s_jugglebot_rxh.synced != 0, micros64());
+  busoff_service((uint32_t)(micros64() / 1000u));   // I-FW-26: 1 kHz, same tick as the ESR1 read above
   // One increment per TICK, not per bus: it is the denominator for the extrema
   // above, and all three buses are probed exactly once each per tick.
   ++s_ring_probe_ticks;
