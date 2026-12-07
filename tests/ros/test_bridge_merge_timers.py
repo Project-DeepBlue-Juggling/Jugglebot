@@ -312,6 +312,12 @@ def _drive(monkeypatch, on, n_ticks):
         teensy, client, node, calls = _build(mp, bridge_merge_timers=on)
         client.stop()
         teensy.stop()
+        # The camera auto-record worker is a real daemon thread that reads the frozen clock
+        # below and publishes camera/auto_record when its 1 Hz gate trips, which depends on
+        # the box's uptime (real monotonic at its last publish vs the 1.0e6 s frozen clock).
+        # Stop it so the run is deterministic whatever the monotonic origin.
+        node._cam_auto_stop.set()
+        node._cam_auto_thread.join(timeout=5.0)
         # Construction-time state that real time sets differently per build, made equal so
         # every remaining difference comes from the mode: the client's TX census (its
         # heartbeats before stop) and the Wave session id (start time in whole seconds).

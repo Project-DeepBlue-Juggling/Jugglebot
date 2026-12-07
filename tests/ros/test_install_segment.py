@@ -1124,6 +1124,10 @@ def test_the_emitter_stamps_each_frame_emit_lead_knots_ahead_of_its_tick():
     real = time.perf_counter
     time.perf_counter = lambda: at
     try:
+        # Re-stamp the robot_state freshness at the frozen clock: the node stamped it at
+        # construction with the REAL perf_counter, and a literal 5000.0 is only "fresh"
+        # against that stamp when the box has been up for more than 5000 s.
+        _refresh(node)
         resp = node._svc_install_segment(_rest_req(at + 3.0, rest_z=800.0),
                                          InstallSegment.Response())
     finally:
