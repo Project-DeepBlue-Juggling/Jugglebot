@@ -873,6 +873,12 @@ jugglebot_operational:
   target_reached_pos_tol_rev: 0.01       # Position tolerance for target-reached check {rev}
   target_reached_vel_tol_rps: 0.1        # Velocity tolerance for target-reached check {rev/s}
   gentle_move_vel_limit_rps: 2.5         # Velocity limit during gentle moves {rev/s}
+  ladder_dec_limit_rps2: 30.0            # Leg lane braking rate {rev/s^2} (FW 57, owner 2026-12-07 Q2): every
+                                         # bridge-generated Leg ramp (the deferred Stow now, ACTIVATE/DEACTIVATE/
+                                         # freeze from FW 57 U3/U4) brakes at this rate so the Leg arrives at rest:
+                                         # 2.5 rev/s to 0 in 0.104 rev (7.3 mm) and 83 ms. The flown TRAP_TRAJ
+                                         # deceleration (trap_dec_limit_rps2); the canbridge static_asserts the two
+                                         # equal because the freeze's stopping-distance formula uses the latter.
   stow_leg_curr_limit_a: 8.0             # Per-Leg ODrive current limit during every return-to-Stow descent {A}
                                          # (FEAT-76, I-FW-23; OWNER DECISION, 8 A confirmed 2026-12-03). The can-bridge
                                          # puts it on the wire (Set_Limits, as Homing does) just before a Leg's Stow

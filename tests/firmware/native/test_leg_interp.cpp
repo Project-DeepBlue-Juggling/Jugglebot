@@ -4818,7 +4818,11 @@ TEST_CASE("I-FW-24: the first frame after arming, an invalidation or a ladder is
     leg_position_tx_invalidate(0);
     CHECK_FALSE(leg_position_tx(0, 1.51f, 0, 0, LegTxWho::LANE, 1.5f, fake_mono_us()).clamped);
   }
-  SUBCASE("a cold-start tick in the ISR invalidates every Leg (U1: the ladder's frames bypass the choke)") {
+  SUBCASE("after a ladder (U2: no per-tick invalidation) the gap rule measures from the encoder") {
+    // U1 invalidated every Leg on each cold-start tick; U2 removed that (it would make
+    // every lane frame measure from the encoder). A ladder that still sends directly
+    // runs far longer than LEG_TX_GAP_US with the stream suppressed, so the stream's
+    // first frame after it is measured from the encoder by the gap alone.
     prime(1.0f, 1.0f);
     float zeros[6] = {0, 0, 0, 0, 0, 0};
     float u0[6] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
@@ -4826,8 +4830,11 @@ TEST_CASE("I-FW-24: the first frame after arming, an invalidation or a ladder is
     REQUIRE(s_ltx_valid[0]);
     fake_set_activate(true);
     interp_isr();
-    for (uint8_t i = 0; i < NUM_LEGS; ++i) CHECK_FALSE(s_ltx_valid[i]);
+    CHECK(s_ltx_valid[0]);                                        // the record is not touched
     fake_set_activate(false);
+    fake_advance(LEG_TX_GAP_US + INTERP_PERIOD_US);               // the ladder took longer than the gap
+    write_pos_vel(axes[0], 2.0f, 0.0f, fake_mono_us());           // it moved the Leg to 2.0
+    CHECK_FALSE(leg_position_tx(0, 2.01f, 0, 0, LegTxWho::STREAM, 2.0f, fake_mono_us()).clamped);
   }
   SUBCASE("a stale encoder when the reference must be the encoder: nothing sent, counted") {
     prime(1.0f, 1.0f);
@@ -4945,4 +4952,331 @@ TEST_CASE("I-FW-24: through the ISR, a stream discontinuity is ramped at the bac
   CHECK(axes[0].target_pos_rev == doctest::Approx(1.08f));       // the stream's command, as FW 56
   CHECK(s_leg_tx_pos[0] == doctest::Approx(1.0f + B_STREAM_TICK).epsilon(1e-6));
   CHECK(interp_leg_slew_clamps(0) == 1u);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  FW 57 U2: THE LEG LANE (lane_goal / lane_tick / the deferred Stow as a client)
+//    Bridge-generated Leg ramps: accelerate at the goal's rate, cruise at
+//    2.5 rev/s (0.005 rev per 500 Hz tick, the choke's lane bound), brake at
+//    LANE_DEC_RPS2 = 30 rev/s^2 onto the goal at rest. Every frame through the
+//    choke as LegTxWho::LANE; ownership excludes the stream.
+// ═══════════════════════════════════════════════════════════════════════════
+namespace lane {
+static constexpr float DT    = INTERP_PERIOD_US * 1e-6f;
+static constexpr float A_DEC = LANE_DEC_RPS2;
+static constexpr float B     = LEG_LANE_SLEW_RPS * INTERP_PERIOD_US * 1e-6f + LEG_TX_SLEW_EPS_REV;
+struct Trace {
+  std::vector<float> wire[NUM_LEGS];      // every Set_Input_Pos per Leg, in order (decoded)
+  std::vector<float> pos[NUM_LEGS], vel[NUM_LEGS];   // the lane state after each tick
+  std::vector<uint8_t> at;                // lane_at_goal_mask() after each tick
+  int ticks = 0;
+};
+static void decode_into(Trace& t) {
+  for (size_t k = 0; k < fake_sent_count(); ++k) {
+    const SentFrame& f = fake_sent_at(k);
+    if ((f.id & ODrive::CMD_ID_MASK) != CMD_SETPOS) continue;
+    const uint8_t ax = ODrive::axis_of(f.id);
+    if (ax >= NUM_LEGS) continue;
+    float p; memcpy(&p, &f.buf[0], 4);
+    t.wire[ax].push_back(ODrive::leg_sign(ax, p));
+  }
+  fake_clear_sent();
+}
+// One 500 Hz tick (`dt_us` late or early as asked). The encoder follows the lane
+// (a perfectly tracking drive), stamped fresh, unless `track` is false.
+static void tick(Trace& t, uint64_t dt_us = INTERP_PERIOD_US, bool track = true) {
+  fake_advance(dt_us);
+  interp_isr();
+  decode_into(t);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    t.pos[i].push_back(lane_pos(i)); t.vel[i].push_back(lane_vel(i));
+    if (track && (lane_owned_mask() & (1u << i))) write_pos_vel(axes[i], lane_pos(i), lane_vel(i), fake_mono_us());
+  }
+  t.at.push_back(lane_at_goal_mask());
+  ++t.ticks;
+}
+static int run_until(Trace& t, uint8_t mask, int max_ticks) {
+  for (int k = 0; k < max_ticks; ++k) { tick(t); if ((lane_at_goal_mask() & mask) == mask) return k + 1; }
+  return -1;
+}
+static void present(uint8_t mask, const float enc[NUM_LEGS]) {
+  for (uint8_t i = 0; i < NUM_LEGS; ++i)
+    if (mask & (1u << i)) { axes[i].heartbeat_seen = true; write_pos_vel(axes[i], enc[i], 0.0f, fake_mono_us()); }
+}
+static float max_wire_step(const std::vector<float>& w, float from) {
+  float m = 0.0f, prev = from;
+  for (float p : w) { m = std::max(m, std::fabs(p - prev)); prev = p; }
+  return m;
+}
+}  // namespace lane
+
+TEST_CASE("lane: the owner's numbers, 0.005 rev per tick at cruise and a 30 rev/s^2 brake, equal to the freeze's") {
+  CHECK(LEG_LANE_SLEW_RPS * INTERP_PERIOD_US * 1e-6f == doctest::Approx(0.005f));
+  CHECK(LANE_DEC_RPS2 == 30.0f);
+  CHECK(LANE_DEC_RPS2 == ODriveDefaults::TRAP_DEC_LIMIT_RPS2);
+  CHECK(STOW_ACCEL_RPS2 == 10.0f);                 // owner Q3: the deferred Stow keeps 10
+}
+
+TEST_CASE("lane: rest to a goal and back to rest, no frame step above 0.005 rev, landing exactly at rest") {
+  using namespace lane;
+  reset_interp_test();
+  float enc[6] = {0.0f, 0, 0, 0, 0, 0};
+  present(0x1, enc);
+  float g[6] = {2.2f, 0, 0, 0, 0, 0};
+  lane_goal(0x1, g, 30.0f);
+  Trace t;
+  const int n = run_until(t, 0x1, 2000);
+  // 2.2 rev: 83 ms to 2.5 rev/s (0.104 rev), 0.80 s cruise, 82 ms brake: 0.96 s.
+  REQUIRE(n > 0);
+  CHECK(n >= 470); CHECK(n <= 495);
+  CHECK(t.wire[0].size() == (size_t)n);            // one frame per tick, from the first tick
+  CHECK(max_wire_step(t.wire[0], 0.0f) <= B);
+  CHECK(t.wire[0].back() == 2.2f);                 // exact, at rest
+  CHECK(lane_vel(0) == 0.0f);
+  CHECK(*std::max_element(t.vel[0].begin(), t.vel[0].end()) == doctest::Approx(2.5f));
+  CHECK(interp_leg_slew_clamps(0) == 0u);
+  CHECK(interp_leg_lane_slew_clamps() == 0u);
+  // The goal behind, from rest: back to 0.0 the same way.
+  float z[6] = {0, 0, 0, 0, 0, 0};
+  lane_goal(0x1, z, 30.0f);
+  Trace r;
+  const int m = run_until(r, 0x1, 2000);
+  REQUIRE(m > 0);
+  CHECK(max_wire_step(r.wire[0], 2.2f) <= B);
+  CHECK(r.wire[0].back() == 0.0f);
+  CHECK(interp_leg_slew_clamps(0) == 0u);
+  // Arrived and still owned: the lane keeps holding the goal frame at rest.
+  Trace h; tick(h);
+  REQUIRE(h.wire[0].size() == 1u);
+  CHECK(h.wire[0][0] == 0.0f);
+}
+
+TEST_CASE("lane: acceleration and brake at their rates; the brake from cruise takes 0.104 rev in 83 ms") {
+  using namespace lane;
+  reset_interp_test();
+  float enc[6] = {0.0f, 0, 0, 0, 0, 0};
+  present(0x1, enc);
+  float g[6] = {2.2f, 0, 0, 0, 0, 0};
+  lane_goal(0x1, g, 30.0f);
+  Trace t;
+  const int n = run_until(t, 0x1, 2000);
+  REQUIRE(n > 0);
+  const std::vector<float>& v = t.vel[0];
+  CHECK(v[0] == doctest::Approx(30.0f * DT));     // first tick: one acceleration increment
+  CHECK(v[1] == doctest::Approx(2.0f * 30.0f * DT));
+  // Every per-tick change is at most one increment at 30 rev/s^2, except the landing
+  // tick (at most LANE_ARRIVE_DV_TICKS decrements, a 0.12 rev/s step at most).
+  for (size_t k = 1; k + 1 < v.size(); ++k)
+    CHECK(std::fabs(v[k] - v[k - 1]) <= 30.0f * DT * 1.001f);
+  CHECK(std::fabs(v.back() - v[v.size() - 2]) <= LANE_ARRIVE_DV_TICKS * A_DEC * DT * 1.001f);
+  // The brake: from the last cruise tick to rest.
+  size_t last_cruise = 0;
+  for (size_t k = 0; k < v.size(); ++k) if (v[k] >= 2.5f - 1e-4f) last_cruise = k;
+  const float brake_dist = 2.2f - t.pos[0][last_cruise];
+  const float brake_ms   = (float)(v.size() - 1 - last_cruise) * 2.0f;
+  CHECK(brake_dist == doctest::Approx(2.5f * 2.5f / (2.0f * 30.0f)).epsilon(0.05));   // 0.104 rev
+  CHECK(brake_ms   == doctest::Approx(2.5f / 30.0f * 1000.0f).epsilon(0.05));         // 83 ms
+}
+
+TEST_CASE("lane: a goal changed mid-move, nearer than the stopping distance, overshoots at the brake rate and lands") {
+  using namespace lane;
+  reset_interp_test();
+  float enc[6] = {0.5f, 0, 0, 0, 0, 0};
+  present(0x1, enc);
+  float g[6] = {2.2f, 0, 0, 0, 0, 0};
+  lane_goal(0x1, g, 30.0f);
+  Trace t;
+  for (int k = 0; k < 200; ++k) tick(t);          // cruising at 2.5 rev/s by now
+  REQUIRE(lane_vel(0) == doctest::Approx(2.5f));
+  const float p_change = lane_pos(0);
+  float g2[6] = {p_change + 0.05f, 0, 0, 0, 0, 0}; // inside the 0.104 rev stopping distance
+  lane_goal(0x1, g2, 30.0f);
+  const int n = run_until(t, 0x1, 2000);
+  REQUIRE(n > 0);
+  CHECK(max_wire_step(t.wire[0], 0.5f) <= B);
+  float peak = 0.0f;
+  for (float p : t.pos[0]) peak = std::max(peak, p);
+  CHECK(peak <= p_change + 0.104f + 0.006f);       // the apex: the stopping distance, no more
+  CHECK(peak > g2[0]);                             // it did overshoot (nothing stepped)
+  CHECK(lane_pos(0) == g2[0]);
+  CHECK(lane_vel(0) == 0.0f);
+  const std::vector<float>& v = t.vel[0];
+  for (size_t k = 1; k + 1 < v.size(); ++k) CHECK(std::fabs(v[k] - v[k - 1]) <= 30.0f * DT * 1.001f);
+  CHECK(interp_leg_slew_clamps(0) == 0u);
+}
+
+TEST_CASE("lane: a goal behind a moving Leg (the RETURN shape) reverses through the brake, apex within 0.104 rev") {
+  using namespace lane;
+  reset_interp_test();
+  float enc[6] = {0.0f, 0, 0, 0, 0, 0};
+  present(0x1, enc);
+  float g[6] = {2.2f, 0, 0, 0, 0, 0};
+  lane_goal(0x1, g, 30.0f);
+  Trace t;
+  for (int k = 0; k < 250; ++k) tick(t);
+  REQUIRE(lane_vel(0) == doctest::Approx(2.5f));
+  const float p_change = lane_pos(0);
+  float z[6] = {0, 0, 0, 0, 0, 0};
+  lane_goal(0x1, z, 30.0f);                        // Stow, behind the rising Leg
+  const int n = run_until(t, 0x1, 2000);
+  REQUIRE(n > 0);
+  float peak = 0.0f;
+  for (float p : t.pos[0]) peak = std::max(peak, p);
+  CHECK(peak <= p_change + 0.104f + 0.006f);
+  CHECK(peak <= 2.2f);                             // never past the Active target
+  CHECK(max_wire_step(t.wire[0], 0.0f) <= B);
+  CHECK(*std::min_element(t.vel[0].begin(), t.vel[0].end()) == doctest::Approx(-2.5f));
+  const std::vector<float>& v = t.vel[0];
+  for (size_t k = 1; k + 1 < v.size(); ++k) CHECK(std::fabs(v[k] - v[k - 1]) <= 30.0f * DT * 1.001f);
+  CHECK(lane_pos(0) == 0.0f);
+  CHECK(lane_vel(0) == 0.0f);
+}
+
+TEST_CASE("lane: six Legs with different distances start on one tick and arrive without any step above the bound") {
+  using namespace lane;
+  reset_interp_test();
+  float enc[6] = {0.0f, 0.02f, 0.0f, 0.5f, 1.0f, 2.3f};
+  present(0x3F, enc);
+  float g[6] = {2.2f, 2.1f, 2.3f, 0.4f, 1.0f, 2.25f};   // up, up, up, a short way down, nowhere, a short way down
+  lane_goal(0x3F, g, 30.0f);
+  Trace t;
+  tick(t);
+  CHECK(lane_owned_mask() == 0x3F);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) CHECK(t.wire[i].size() == 1u);   // all on the first tick
+  const int n = run_until(t, 0x3F, 2000);
+  REQUIRE(n > 0);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    CAPTURE(i);
+    CHECK(max_wire_step(t.wire[i], enc[i]) <= B);
+    CHECK(t.wire[i].back() == ODrive::clip_position(i, g[i]));
+    CHECK(interp_leg_slew_clamps(i) == 0u);
+  }
+  CHECK(interp_leg_lane_slew_clamps() == 0u);
+}
+
+TEST_CASE("lane: late and early ticks step by the measured interval and stay inside the choke's bound") {
+  using namespace lane;
+  reset_interp_test();
+  float enc[6] = {0.0f, 0, 0, 0, 0, 0};
+  present(0x1, enc);
+  float g[6] = {2.0f, 0, 0, 0, 0, 0};
+  lane_goal(0x1, g, 30.0f);
+  Trace t;
+  const uint64_t jitter[4] = {2000, 2600, 1400, 2000};
+  for (int k = 0; k < 1200 && (lane_at_goal_mask() & 1u) == 0u; ++k) tick(t, jitter[k % 4]);
+  CHECK((lane_at_goal_mask() & 1u) != 0u);
+  CHECK(interp_leg_slew_clamps(0) == 0u);          // never past V x max(dt, T)
+  CHECK(max_wire_step(t.wire[0], 0.0f) <= LEG_LANE_SLEW_RPS * 2600e-6f + LEG_TX_SLEW_EPS_REV);
+}
+
+TEST_CASE("lane: refuses to start on a stale encoder, reports it, and starts once the encoder is fresh") {
+  using namespace lane;
+  reset_interp_test();
+  float enc[6] = {1.0f, 0, 0, 0, 0, 0};
+  present(0x1, enc);
+  fake_advance(MOTOR_FB_STALENESS_US + 10'000);    // the encoder is 160 ms old
+  float g[6] = {0.0f, 0, 0, 0, 0, 0};
+  lane_goal(0x1, g, 30.0f);
+  Trace t;
+  tick(t, INTERP_PERIOD_US, /*track=*/false);
+  CHECK(lane_owned_mask() == 0u);
+  CHECK(lane_refused_mask() == 0x1u);
+  CHECK(interp_lane_start_refused(0) == 1u);
+  CHECK(t.wire[0].empty());                        // nothing on the wire
+  SUBCASE("an absent Leg is refused too") {
+    lane_goal(0x2, g, 30.0f);
+    tick(t, INTERP_PERIOD_US, false);
+    CHECK((lane_owned_mask() & 0x2u) == 0u);
+    CHECK(interp_lane_start_refused(1) == 1u);
+  }
+  SUBCASE("a fresh encoder and a new goal: taken, the refusal cleared") {
+    write_pos_vel(axes[0], 1.0f, 0.0f, fake_mono_us());
+    lane_goal(0x1, g, 30.0f);
+    tick(t);
+    CHECK(lane_owned_mask() == 0x1u);
+    CHECK(lane_refused_mask() == 0u);
+    REQUIRE(t.wire[0].size() == 1u);
+    CHECK(std::fabs(t.wire[0][0] - 1.0f) <= B);    // starts at the encoder, at rest
+  }
+}
+
+TEST_CASE("lane: ownership excludes the stream (and its hold flush) and is released at the end") {
+  using namespace lane;
+  reset_interp_test();
+  axes[0].heartbeat_seen = axes[1].heartbeat_seen = true;
+  axes[0].pos_rev = axes[1].pos_rev = 1.0f;
+  float zeros[6] = {0, 0, 0, 0, 0, 0};
+  float u0[6] = {1.0f, 1.0f, 0, 0, 0, 0};
+  interp_set_output_enabled(true);
+  for (int k = 0; k < 40; ++k) {                   // a converged stream on Legs 0 and 1
+    stage(u0, nullptr, zeros, zeros, (uint16_t)(k + 1));
+    interp_isr(); fake_advance(INTERP_PERIOD_US);
+  }
+  REQUIRE_FALSE(s_recover_slewing);
+  fake_clear_sent();
+  float g[6] = {1.2f, 0, 0, 0, 0, 0};
+  lane_goal(0x1, g, 30.0f);                        // the lane takes Leg 0 from the stream's last frame
+  Trace t;
+  uint16_t seq = 100;
+  for (int k = 0; k < 400 && (lane_at_goal_mask() & 1u) == 0u; ++k) {
+    stage(u0, nullptr, zeros, zeros, seq++);       // the stream keeps commanding 1.0 for both
+    const size_t before0 = t.wire[0].size(), before1 = t.wire[1].size();
+    tick(t);
+    CHECK(t.wire[0].size() == before0 + 1);        // exactly one frame to Leg 0: the lane's
+    CHECK(t.wire[0].back() == lane_pos(0));
+    CHECK(t.wire[1].size() == before1 + 1);        // Leg 1 still streams
+    CHECK(axes[0].target_pos_rev == lane_pos(0));  // the cache shows the lane's command
+  }
+  REQUIRE((lane_at_goal_mask() & 1u) != 0u);
+  CHECK(t.wire[0].back() == 1.2f);
+  CHECK(max_wire_step(t.wire[0], 1.0f) <= B);
+  // A suppress edge with the hold flush allowed: Leg 1 is flushed, Leg 0 (lane) is not.
+  interp_set_output_enabled(false, /*hold_flush=*/true);
+  const size_t w0 = t.wire[0].size();
+  Trace f; tick(f);
+  CHECK(f.wire[1].size() == 1u);
+  CHECK(f.wire[0].size() == 1u);                   // the lane's own holding frame only
+  CHECK(f.wire[0][0] == 1.2f);
+  (void)w0;
+  // Release: no more lane frames; the stream takes Leg 0 back when output returns.
+  lane_release(0x1);
+  Trace r; tick(r);
+  CHECK(lane_owned_mask() == 0u);
+  CHECK(r.wire[0].empty());
+  interp_set_output_enabled(true);
+  stage(u0, nullptr, zeros, zeros, seq++);
+  Trace s; tick(s);
+  CHECK_FALSE(s.wire[0].empty());                  // the stream again
+}
+
+TEST_CASE("lane: the deferred Stow keeps its 10 rev/s^2 rise and 2.5 rev/s descent and now brakes onto Stow") {
+  using namespace lane;
+  reset_interp_test();
+  float enc[6] = {1.0f, 0, 0, 0, 0, 0};
+  present(0x1, enc);
+  interp_set_output_enabled(true);
+  interp_begin_stow();
+  Trace t;
+  int n = 0;
+  while (!interp_stow_complete() && n < 2000) { tick(t); ++n; }
+  REQUIRE(interp_stow_complete());
+  const std::vector<float>& v = t.vel[0];
+  CHECK(v[0] == doctest::Approx(-10.0f * DT));    // the old ramp: 10 rev/s^2 from rest
+  CHECK(v[1] == doctest::Approx(-20.0f * DT));
+  CHECK(*std::min_element(v.begin(), v.end()) == doctest::Approx(-2.5f));   // the old cruise speed
+  // New: the last 0.104 rev is a brake at 30 rev/s^2 to rest, not a 2.5 rev/s snap.
+  for (size_t k = 1; k + 1 < v.size(); ++k) CHECK(std::fabs(v[k] - v[k - 1]) <= 30.0f * DT * 1.001f);
+  CHECK(std::fabs(v[v.size() - 2]) <= LANE_ARRIVE_DV_TICKS * A_DEC * DT * 1.001f);
+  int braking = 0;
+  for (size_t k = 1; k < v.size(); ++k) if (std::fabs(v[k]) < std::fabs(v[k - 1]) - 1e-6f) ++braking;
+  CHECK(braking >= 38);                            // about 83 ms of braking ticks
+  CHECK(t.wire[0].back() == 0.0f);
+  CHECK(max_wire_step(t.wire[0], 1.0f) <= B);
+  // 1.0 rev: 0.25 s rise (0.3125 rev), 0.23 s cruise, 0.08 s brake: about 0.57 s.
+  CHECK(n >= 275); CHECK(n <= 295);
+  // Ends: the lane lets go of the Legs at the next tick and sends nothing more.
+  interp_end_stow();
+  Trace e; tick(e);
+  CHECK(lane_owned_mask() == 0u);
+  CHECK(e.wire[0].empty());
 }

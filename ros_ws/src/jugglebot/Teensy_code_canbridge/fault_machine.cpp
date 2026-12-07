@@ -418,7 +418,8 @@ static void stow_confirm_step(uint64_t now) {
     // stroke; leg_freeze_tx sets HELD (and sends nothing on a stale encoder: the Leg
     // then holds the last streamed Stow setpoint).
     // Input mode (FW 53 audit follow-up): the stow stream (leg_interp.cpp
-    // interp_begin_stow / the s_stow_active branch of interp_isr) sends 500 Hz
+    // interp_begin_stow / the s_stow_active branch of interp_isr, the Leg lane since
+    // FW 57 U2) sends 500 Hz
     // set_input_pos(pos, vel_ff) and never sets an input mode, so the Legs are in
     // whatever mode they last had: PASSTHROUGH after the host's lane configure (the
     // Armed case the stream is built for), TRAP_TRAJ after a bare ACTIVATE or

@@ -161,7 +161,8 @@ static volatile bool     s_output_enabled = false;   // the fault machine owns t
 // transmitted on those edges, so the flush adds at most one frame (tau == 0).
 // A dead bus is still refused by can_jugglebot_tx's presence gate.
 // Never during a cold-start move (those own the ODrives in TRAP_TRAJ), never for
-// the deferred Stow (it forces output ON, and its branch clears the leg record below).
+// the deferred Stow (it forces output ON, and its branch clears the leg record below),
+// never to a Leg the lane owns (FW 57 U2: its last frame is the lane's).
 // ONE EDGE, ONE FRAME per lane: the flush keys off "this lane was on the wire
 // LAST tick" (per leg — a leg that turned present mid-session has no record and
 // is never flushed from a zero), which is true on exactly one suppressed tick; a re-suppress after
@@ -178,8 +179,6 @@ static volatile uint32_t s_hold_flush_edges = 0;      // census: suppress edges 
 // Deferred-stow descent state (set by the fault machine).
 static volatile bool s_stow_active = false;
 static volatile bool s_stow_complete = false;
-static float s_stow_pos[NUM_LEGS];
-static float s_stow_speed = 0.0f;        // accel-ramped descent speed (rev/s)
 static volatile uint32_t s_deadline_misses = 0;
 static volatile uint32_t s_max_jitter_us = 0;
 // ── 500 Hz ladder occupancy (FW 11, uplinked on CLOCK_DIAG 0x8F) ─────────────
@@ -308,10 +307,14 @@ static inline float leg_clamp_anchor(uint8_t i, float raw_cmd, uint64_t now_mono
 // clamp keeps the command continuous at the bound; the counters make it loud.
 // STATE: per Leg, ISR-owned (the ISR is the only caller in U1; a task-context
 // caller holds PRIMASK). The census counters are the counter idiom above.
-// U1 TRANSITION: the ladders and the deferred Stow still send Leg frames directly
-// (allowlisted in the lint), so the ISR invalidates the record on every tick one of
-// them owns the Legs (coldstart or s_stow_active): the choke never measures from a
-// frame that is not the drive's current target. FW 57 U2 (the lane) replaces that.
+// TRANSITION (FW 57 U2): the deferred Stow sends through the choke (the Leg lane,
+// below). The ACTIVATE and DEACTIVATE ladders still send their Legs directly until
+// U3/U4 (allowlisted in the lint); no per-tick invalidation covers them any more
+// (it would make every lane frame measure from the encoder): a ladder runs far
+// longer than LEG_TX_GAP_US with the stream suppressed, so the next stream frame is
+// measured from the encoder by the gap rule. Known hole until U3: leg_freeze_tx
+// (leg_stow_gate.cpp, direct) right after a lane frame leaves a record that is not
+// the drive's target for up to LEG_TX_GAP_US.
 static float    s_ltx_pos[NUM_LEGS]   = {0, 0, 0, 0, 0, 0};   // last sent, Jugglebot convention, post-clip
 static uint64_t s_ltx_us[NUM_LEGS]    = {0, 0, 0, 0, 0, 0};   // its now_us
 static bool     s_ltx_valid[NUM_LEGS] = {false, false, false, false, false, false};
@@ -400,6 +403,165 @@ uint32_t interp_leg_slew_clamps(uint8_t i)     { return (i < NUM_LEGS) ? s_leg_s
 float    interp_leg_slew_excess_max(uint8_t i) { return (i < NUM_LEGS) ? s_leg_slew_excess_max[i] : 0.0f; }
 uint32_t interp_leg_tx_refused(uint8_t i)      { return (i < NUM_LEGS) ? s_leg_tx_refused[i] : 0u; }
 uint32_t interp_leg_lane_slew_clamps()         { return s_leg_lane_slew_clamps; }
+
+// ── THE LEG LANE (FW 57 U2): bridge-generated Leg ramps ──────────────────────
+// Root cause it serves: the choke (above) makes a far one-shot Leg target
+// impossible, so every Leg move the bridge owns (the deferred Stow now; ACTIVATE,
+// its RETURN, DEACTIVATE and the freeze from U3/U4) is a 500 Hz ramp generated
+// here, sent through the choke as LegTxWho::LANE. The input mode stops being
+// safety-bearing: in PASSTHROUGH the drive follows the ramp; nothing is delegated.
+// PROFILE, per Leg, per tick (dt = the measured ISR interval, capped at
+// LEG_TX_GAP_US): with d the distance to the goal and vd the speed TOWARD it,
+//   v_brake = the largest speed from which the discrete brake (decrements of
+//             LANE_DEC_RPS2 x dt per tick) still stops within d
+//           = A (-dt/2 + sqrt(dt^2/4 + 2 d / A)),  A = LANE_DEC_RPS2
+//   vd'     = max(vd - A dt, min(vd + a dt, LEG_LANE_SLEW_RPS, v_brake))
+//             (a = the goal's acceleration, or A while still moving AWAY from
+//             the goal: a reversal brakes first, it never steps)
+//   pos'    = pos + dir x vd' x dt;  |vd'| <= LEG_LANE_SLEW_RPS, so the frame step
+//             is at most 2.5 rev/s x dt, which is the choke's lane bound exactly.
+// Arrival: when this tick's step would reach the goal from a speed of at most
+// LANE_ARRIVE_DV_TICKS braking decrements, the lane lands ON the goal at rest; a
+// faster arrival (a goal moved inside the stopping distance) overshoots at the
+// brake rate and comes back. From 2.5 rev/s the brake takes 0.102 rev in 82 ms
+// (continuous 0.104 rev / 83 ms; the discrete profile reaches the goal one tick
+// of braking earlier).
+// STATE: the per-Leg profile arrays are ISR-only (plain); the three masks are
+// single bytes the ISR writes and task context reads; the mailbox is written by
+// task context under PRIMASK (lane_goal / lane_release) and consumed by the ISR
+// at the top of its tick (the s_start_req idiom: an ISR cannot be preempted by a
+// task, and a PRIMASK writer cannot be preempted by the ISR).
+static float    s_lane_pos[NUM_LEGS]  = {0, 0, 0, 0, 0, 0};   // commanded position (Jugglebot conv)
+static float    s_lane_vel[NUM_LEGS]  = {0, 0, 0, 0, 0, 0};   // signed speed (rev/s)
+static float    s_lane_goal[NUM_LEGS] = {0, 0, 0, 0, 0, 0};
+static float    s_lane_acc[NUM_LEGS]  = {0, 0, 0, 0, 0, 0};   // the goal's acceleration (rev/s^2)
+static uint64_t s_lane_last_us = 0;                            // previous ISR tick (the lane's dt)
+static volatile uint8_t s_lane_owned   = 0;                    // bit i: the lane owns Leg i
+static volatile uint8_t s_lane_at_goal = 0;                    // bit i: owned, on its goal, at rest
+static volatile uint8_t s_lane_refused = 0;                    // bit i: the latest start was refused
+static volatile uint32_t s_lane_start_refused[NUM_LEGS] = {0, 0, 0, 0, 0, 0};
+static float    s_lane_req_goal[NUM_LEGS] = {0, 0, 0, 0, 0, 0};   // mailbox (PRIMASK writer)
+static float    s_lane_req_acc[NUM_LEGS]  = {0, 0, 0, 0, 0, 0};
+static volatile uint8_t s_lane_req_mask = 0;
+static volatile uint8_t s_lane_rel_mask = 0;
+
+// One profile step, pure (no state, no I/O) so the native test can pin it.
+struct LaneStep { float pos, vel; bool at_goal; };
+static inline LaneStep lane_profile_step(float pos, float vel, float goal, float acc, float dt) {
+  const float d = goal - pos;
+  if (d == 0.0f && vel == 0.0f) return {goal, 0.0f, true};
+  // Direction toward the goal; ON the goal but moving counts as moving away.
+  const float dir = (d > 0.0f) ? 1.0f : ((d < 0.0f) ? -1.0f : ((vel > 0.0f) ? -1.0f : 1.0f));
+  const float ad  = std::fabs(d);
+  const float vd  = vel * dir;
+  const float A   = LANE_DEC_RPS2;
+  const float v_brake = A * (-0.5f * dt + std::sqrt(0.25f * dt * dt + 2.0f * ad / A));
+  float up = vd + ((vd < 0.0f) ? A : acc) * dt;
+  if (up > LEG_LANE_SLEW_RPS) up = LEG_LANE_SLEW_RPS;
+  if (up > v_brake) up = v_brake;
+  const float down = vd - A * dt;
+  const float vn = (up > down) ? up : down;
+  if (vn >= 0.0f && vn * dt >= ad && vn <= LANE_ARRIVE_DV_TICKS * A * dt) return {goal, 0.0f, true};
+  return {pos + dir * vn * dt, dir * vn, false};
+}
+
+// Take (or re-goal) Leg i. ISR context. A Leg not yet owned starts AT REST from the
+// drive's current target: the last frame the choke sent it if within the gap (so
+// the first lane frame is inside the bound by rule 1), else its encoder. Refused
+// (nothing owned, counted, refused bit) on a non-present Leg, a stale or
+// non-finite encoder, a non-finite goal or a non-positive acceleration.
+static bool lane_take_goal(uint8_t i, float goal, float acc, uint64_t now) {
+  const uint8_t bit = (uint8_t)(1u << i);
+  const uint64_t ts = atomic_read_u64(&axes[i].pos_timestamp_us);
+  const float enc = axes[i].pos_rev;
+  // ts == 0 (no encoder frame since boot) follows the choke's convention (fresh).
+  const bool fresh = (ts == 0u) || !rx_older_than(now, ts, MOTOR_FB_STALENESS_US);
+  if (!leg_present(i) || !std::isfinite(goal) || !(acc > 0.0f) || !std::isfinite(acc)
+      || (!(s_lane_owned & bit) && (!fresh || !std::isfinite(enc)))) {
+    s_lane_refused = (uint8_t)(s_lane_refused | bit);
+    ++s_lane_start_refused[i];
+    return false;
+  }
+  if (!(s_lane_owned & bit)) {
+    const bool rec = s_ltx_valid[i] && now >= s_ltx_us[i] && (now - s_ltx_us[i]) <= LEG_TX_GAP_US;
+    s_lane_pos[i] = rec ? s_ltx_pos[i] : ODrive::clip_position(i, enc);
+    s_lane_vel[i] = 0.0f;
+    s_lane_owned = (uint8_t)(s_lane_owned | bit);
+  }
+  s_lane_refused = (uint8_t)(s_lane_refused & ~bit);
+  s_lane_goal[i] = ODrive::clip_position(i, goal);   // the wire's own range: never chase a clipped goal
+  s_lane_acc[i]  = acc;
+  s_lane_at_goal = (uint8_t)(s_lane_at_goal & ~bit);
+  return true;
+}
+
+// The lane's tick. ISR context, every tick (cheap when nothing is owned). Consumes
+// the mailbox (releases first, then goals), steps every owned Leg and sends its
+// frame through the choke. `tx_ok` false (the deferred Stow while output is off)
+// freezes the lane instead of integrating a descent nobody receives.
+static void lane_tick(uint64_t now, bool tx_ok) {
+  uint64_t dt_us = (s_lane_last_us != 0u && now > s_lane_last_us) ? (now - s_lane_last_us)
+                                                                    : (uint64_t)INTERP_PERIOD_US;
+  if (dt_us > LEG_TX_GAP_US) dt_us = LEG_TX_GAP_US;
+  s_lane_last_us = now;
+  const uint8_t rel = s_lane_rel_mask, req = s_lane_req_mask;
+  if (rel | req) {
+    s_lane_rel_mask = 0; s_lane_req_mask = 0;
+    s_lane_owned   = (uint8_t)(s_lane_owned & ~rel);
+    s_lane_at_goal = (uint8_t)(s_lane_at_goal & ~rel);
+    for (uint8_t i = 0; i < NUM_LEGS; ++i)
+      if (req & (1u << i)) (void)lane_take_goal(i, s_lane_req_goal[i], s_lane_req_acc[i], now);
+  }
+  const uint8_t owned = s_lane_owned;
+  if (owned == 0u) return;
+  const float dt = (float)dt_us * 1e-6f;   // the choke's own expression: cruise lands ON its bound
+  uint8_t at = 0;
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    const uint8_t bit = (uint8_t)(1u << i);
+    if (!(owned & bit)) continue;
+    if (tx_ok) {
+      const LaneStep s = lane_profile_step(s_lane_pos[i], s_lane_vel[i], s_lane_goal[i], s_lane_acc[i], dt);
+      // The anchor is the encoder: a lane frame never uses rule 3, and the anchor is
+      // the reference only after a gap. NOT leg_clamp_anchor (it steps the stream's
+      // dead-reckoning state, once per tick, in the stream path).
+      const LegTxOutcome o = leg_position_tx(i, s.pos, s.vel, 0.0f, LegTxWho::LANE, axes[i].pos_rev, now);
+      if (o.sent) {
+        s_lane_pos[i] = o.clamped ? o.pos : s.pos;   // a clamp (a bug by construction) is followed, counted
+        s_lane_vel[i] = s.vel;
+      } else {
+        s_lane_vel[i] = 0.0f;                         // refused (stale encoder after a gap): hold
+      }
+    }
+    if (s_lane_pos[i] == s_lane_goal[i] && s_lane_vel[i] == 0.0f) at = (uint8_t)(at | bit);
+    axes[i].target_pos_rev   = s_lane_pos[i];        // telemetry: the lane's command
+    axes[i].target_vel_rps   = s_lane_vel[i];
+    axes[i].target_torque_Nm = 0.0f;
+  }
+  s_lane_at_goal = at;
+}
+
+void lane_goal(uint8_t mask, const float goal[NUM_LEGS], float acc_rps2) {
+  const uint32_t pm = __get_PRIMASK(); __disable_irq();
+  for (uint8_t i = 0; i < NUM_LEGS; ++i)
+    if (mask & (1u << i)) { s_lane_req_goal[i] = goal[i]; s_lane_req_acc[i] = acc_rps2; }
+  mask &= (uint8_t)((1u << NUM_LEGS) - 1u);
+  s_lane_rel_mask = (uint8_t)(s_lane_rel_mask & ~mask);   // the later call wins
+  s_lane_req_mask = (uint8_t)(s_lane_req_mask | mask);
+  __set_PRIMASK(pm);
+}
+void lane_release(uint8_t mask) {
+  const uint32_t pm = __get_PRIMASK(); __disable_irq();
+  mask &= (uint8_t)((1u << NUM_LEGS) - 1u);
+  s_lane_req_mask = (uint8_t)(s_lane_req_mask & ~mask);
+  s_lane_rel_mask = (uint8_t)(s_lane_rel_mask | mask);
+  __set_PRIMASK(pm);
+}
+uint8_t  lane_owned_mask()   { return s_lane_owned; }
+uint8_t  lane_at_goal_mask() { return s_lane_at_goal; }
+uint8_t  lane_refused_mask() { return s_lane_refused; }
+float    lane_pos(uint8_t i) { return (i < NUM_LEGS) ? s_lane_pos[i] : 0.0f; }
+float    lane_vel(uint8_t i) { return (i < NUM_LEGS) ? s_lane_vel[i] : 0.0f; }
+uint32_t interp_lane_start_refused(uint8_t i) { return (i < NUM_LEGS) ? s_lane_start_refused[i] : 0u; }
 
 // ── Hand-lane counters + deviation-guard state (FW 17) ────────────────────────
 // CONCURRENCY, matching this file's existing discipline. The counters are
@@ -1863,57 +2025,37 @@ static void interp_isr() {
   // writes below stay UNCONDITIONAL (telemetry must keep flowing during a move).
   const bool coldstart = homing_active() || activate_active() || deactivate_active();
 
-  // ── Deferred-stow descent (overrides the MPC ladder) ──
-  // Velocity-limited per-leg descent to the off pose (0.0 rev = fully retracted),
-  // emitted on CAN3 (the Jugglebot core bus). Runs only when output is enabled
-  // (the fault machine enables it on a confirmed CAN3 reconnect). Mirrors
-  // _gently_move_to_setpoint(0.0).
+  // ── The Leg lane, and the deferred Stow as its client (FW 57 U2) ──
+  // The Stow (armed by the fault machine on a confirmed CAN3 reconnect) moves every
+  // present Leg to the off pose (0.0 rev = fully retracted) on the lane: it (re)takes
+  // each present Leg every tick until the lane owns it (a start refused on a stale
+  // encoder is retried; the Stow cannot complete without that Leg), accelerating at
+  // STOW_ACCEL_RPS2 (10 rev/s^2, unchanged, owner Q3), cruising at 2.5 rev/s and,
+  // new at FW 57, braking at LANE_DEC_RPS2 (30) onto the off pose instead of stepping
+  // from 2.5 rev/s to rest. It mirrors _gently_move_to_setpoint(0.0).
+  // NOT `!coldstart`-gated (adversarial-review fix): a cold-start move can never
+  // co-occur with a stow (the stow-BEGIN is guarded against active moves in
+  // fault_machine.cpp, and a HOME/ACTIVATE/DEACTIVATE request is rejected while
+  // fault_stow_pending()). Gating the descent TX on `!coldstart` while still marking
+  // s_stow_complete would let the watchdog IDLE the legs on a virtual
+  // (never-transmitted) descent → an unarmed gravity drop. The Stow's frames need
+  // output enabled (the fault machine forces it on while stowing); while it is off
+  // the lane holds still rather than integrating a descent nobody receives.
+  // TxCls::LEGS inside the choke (2026-08-24): latest-wins, a deferral is counted
+  // and never retried.
   if (s_stow_active) {
-    const float dt_tick = INTERP_PERIOD_US * 1e-6f;
-    // Accel-limit the descent speed (ramps 0 → limit) so there is no startup
-    // velocity step — a trapezoidal-ish profile rather than a constant-velocity
-    // jump. (The deceleration near the target is handled by the within-step band.)
-    s_stow_speed += STOW_ACCEL_RPS2 * dt_tick;
-    if (s_stow_speed > GENTLE_MOVE_VEL_LIMIT_RPS) s_stow_speed = GENTLE_MOVE_VEL_LIMIT_RPS;
-    const float step = s_stow_speed * dt_tick;
-    bool all_done = true;
     for (uint8_t i = 0; i < NUM_LEGS; ++i) {
-      const float target = STOW_OFF_POSE_REV;     // 0.0 — matches can_node _gently_move_to_setpoint(0.0)
-      float p = s_stow_pos[i];
-      float v = 0.0f;
-      const float d = target - p;
-      const float ad = (d < 0.0f) ? -d : d;
-      if (ad > STOW_DONE_EPS_REV) {
-        all_done = false;
-        if (ad <= step) { p = target; }
-        else            { p += (d > 0.0f ? step : -step); v = (d > 0.0f ? s_stow_speed : -s_stow_speed); }
-      } else {
-        p = target;
-      }
-      s_stow_pos[i] = p;
-      axes[i].target_pos_rev = p;
-      axes[i].target_vel_rps = v;
-      axes[i].target_torque_Nm = 0.0f;
-      // Present-axis gate. NOTE: the deferred-stow descent is NOT
-      // `!coldstart`-gated (adversarial-review fix): a cold-start move can never
-      // co-occur with a stow — the stow-BEGIN is guarded against active moves
-      // (fault_machine.cpp evaluate/watchdog), and a HOME/ACTIVATE/DEACTIVATE
-      // request is rejected while fault_stow_pending() (the symmetric guard). Gating
-      // the descent TX on `!coldstart` while still marking s_stow_complete below
-      // would let the watchdog IDLE the legs on a virtual (never-transmitted) descent
-      // → an unarmed gravity drop. The mutual exclusion belongs on the MPC ladder TX
-      // (below), not the self-contained safety stow. The target cache above still
-      // updates for all legs (telemetry) regardless.
-      // TxCls::LEGS (2026-08-24): a DEFERRED setpoint is SENT. The result is
-      // deliberately discarded and NEVER retried — these are latest-wins
-      // setpoints at 500 Hz, so re-sending a frame the queue already holds would
-      // put a STALE setpoint on the wire behind a fresher one. The census counts
-      // the deferral; the fault machine is not involved.
-      if (s_output_enabled && leg_present(i)) can_jugglebot_tx(ODrive::encode_leg_setpoint(i, p, v, 0.0f), TxCls::LEGS);
+      const uint8_t bit = (uint8_t)(1u << i);
+      if (leg_present(i) && (!(s_lane_owned & bit) || s_lane_goal[i] != STOW_OFF_POSE_REV))
+        (void)lane_take_goal(i, STOW_OFF_POSE_REV, STOW_ACCEL_RPS2, now_mono);
     }
-    s_stow_complete = all_done;
-    s_leg_tx_mask_prev = 0;   // BUG-19: the Stow owns the legs; the ladder record is dead
-    for (uint8_t i = 0; i < NUM_LEGS; ++i) leg_position_tx_invalidate(i);   // I-FW-24 U1: not the choke's frames
+  }
+  lane_tick(now_mono, !s_stow_active || s_output_enabled);
+  if (s_stow_active) {
+    uint8_t present = 0;
+    for (uint8_t i = 0; i < NUM_LEGS; ++i) if (leg_present(i)) present = (uint8_t)(present | (1u << i));
+    s_stow_complete = (s_lane_at_goal & present) == present;
+    s_leg_tx_mask_prev = 0;   // BUG-19: the Stow owns the legs; the stream's hold-flush record is dead
     return;
   }
 
@@ -2320,10 +2462,11 @@ static void interp_isr() {
     for (uint8_t i = 0; i < NUM_AXES; ++i) s_recover_pos[i] = axes[i].pos_rev;
     s_recover_speed = 0.0f;
     s_hand_recover_speed = 0.0f;
-    // FW 57 I-FW-24 (U1 transition): a ladder sends these Legs their frames directly,
-    // so the choke's record is not the drive's target; the stream's first frame after
-    // the ladder is measured from the encoder.
-    for (uint8_t i = 0; i < NUM_LEGS; ++i) leg_position_tx_invalidate(i);
+    // FW 57 U2: the U1 per-tick record invalidation is gone (it would make every lane
+    // frame measure from the encoder). A ladder that still sends its Legs directly
+    // (until U3/U4) runs for far longer than LEG_TX_GAP_US with the stream TX
+    // suppressed, so the stream's first frame after it is measured from the encoder
+    // by the gap rule alone.
   } else {
    if (s_recover_slewing) {
     // Occupancy counted HERE, at the override, not at the flag. During a
@@ -2466,10 +2609,11 @@ static void interp_isr() {
 
   // Publish targets into the cache (for telemetry) and transmit to CAN3.
   for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    s_leg_a_cmd[i] = cmd_acc[i];
+    if (s_lane_owned & (1u << i)) continue;   // FW 57 U2: lane_tick published the lane's command
     axes[i].target_pos_rev   = cmd_pos[i];
     axes[i].target_vel_rps   = cmd_vel[i];
     axes[i].target_torque_Nm = cmd_tor[i];
-    s_leg_a_cmd[i] = cmd_acc[i];
   }
   s_hand_a_cmd = hand_tx ? h_acc : 0.0f;   // FW 22: U2b's a_cmd (0 while the lane is idle/unseen)
   if (hand_tx) {
@@ -2496,6 +2640,9 @@ static void interp_isr() {
       // that isn't on the bus. No-op on the full robot (all six present); on the
       // single-leg bench rig this drops the 5 phantom frames/tick to absent
       // nodes 1-5. The target cache above is written for all legs regardless.
+      // FW 57 U2: a lane-owned Leg is the lane's (lane_tick sent its frame this
+      // tick and wrote its target cache); the stream never co-drives it.
+      if ((s_lane_owned & (1u << i)) != 0u) continue;
       if (leg_present(i)) {
         // FW 57 I-FW-24: through the choke (TxCls::LEGS inside: latest-wins, deferral
         // counted, never retried). In-bound frames go out bit for bit; a frame past the
@@ -2568,7 +2715,7 @@ static void interp_isr() {
   bool flushed = false;
   if (hold_flush && s_leg_tx_mask_prev != 0u) {
     for (uint8_t i = 0; i < NUM_LEGS; ++i)
-      if ((s_leg_tx_mask_prev & (1u << i)) && leg_present(i))
+      if ((s_leg_tx_mask_prev & (1u << i)) && !(s_lane_owned & (1u << i)) && leg_present(i))
         // FW 57: through the choke; the last frame sent, so inside the bound by rule 1.
         leg_position_tx(i, s_leg_tx_pos[i], 0.0f, s_leg_tx_tor[i], LegTxWho::STREAM, anchor[i], now_mono);
     flushed = true;
@@ -2618,7 +2765,8 @@ void interp_reset() {
     s_recover_pos[i] = 0.0f;
     if (i < NUM_LEGS) {
       s_prev_accel[i] = 0.0f;   // leg-only arrays (the hand keeps scalar history below)
-      s_stow_pos[i] = 0.0f;
+      s_lane_pos[i] = s_lane_vel[i] = s_lane_goal[i] = s_lane_acc[i] = 0.0f;   // FW 57 U2 lane
+      s_lane_req_goal[i] = s_lane_req_acc[i] = 0.0f; s_lane_start_refused[i] = 0;
     }
   }
   s_has_next = s_has_next2 = s_has_v1 = false;
@@ -2660,7 +2808,8 @@ void interp_reset() {
   s_hold_flush_edges = 0;
   s_stow_active = false;
   s_stow_complete = false;
-  s_stow_speed = 0.0f;
+  s_lane_last_us = 0; s_lane_owned = 0; s_lane_at_goal = 0; s_lane_refused = 0;
+  s_lane_req_mask = 0; s_lane_rel_mask = 0;
   s_recover_slewing = false;
   s_output_enabled_prev = false;
   s_recover_speed = 0.0f;
@@ -2779,24 +2928,27 @@ uint32_t interp_leg_stale_anchor_ticks(uint8_t i) { return (i < NUM_LEGS) ? s_le
 void interp_begin_stow() {
   // PRIMASK-publish (mirror interp_on_setpoint's exemplar above). The 500 Hz
   // interp_isr runs ABOVE the FreeRTOS syscall ceiling (raised it to
-  // priority(16)) and can preempt this fault-task write at ANY instruction. A plain
-  // volatile store of s_stow_active does NOT order the preceding NON-volatile
-  // s_stow_pos[]/s_stow_speed/s_stow_complete stores on ARMv7-M, so the ISR could
-  // observe s_stow_active==true with a stale/half-written s_stow_pos[] and descend
-  // from a garbage base → a jerk on the physical legs at a CAN-reconnect. Disabling
-  // IRQs around the payload fill + the flag makes the publish a single atomic,
-  // fully-ordered step (also the compiler/memory barrier the seqlock would provide).
-  // Save/restore PRIMASK (not a bare __enable_irq) so it nests safely if ever called
-  // from an already-masked region. The axes[i].pos_rev reads are fast single-word
-  // volatile loads — cheap inside the IRQ-off window.
+  // priority(16)) and can preempt this fault-task write at ANY instruction, so the
+  // flag pair is published as one step. FW 57 U2: nothing else is captured here;
+  // the ISR's Stow client hands every present Leg to the lane on its next tick, and
+  // the lane starts each from the drive's current target (the choke's last frame if
+  // within LEG_TX_GAP_US, else the live encoder) at rest, as the old descent started
+  // from the encoder with its speed ramped from zero.
   const uint32_t pm = __get_PRIMASK(); __disable_irq();
-  for (uint8_t i = 0; i < NUM_LEGS; ++i) s_stow_pos[i] = axes[i].pos_rev;  // start from actual
-  s_stow_speed = 0.0f;          // ramp the descent speed up from rest
   s_stow_complete = false;
   s_stow_active = true;
   __set_PRIMASK(pm);
 }
-void interp_end_stow() { s_stow_active = false; }
+// Ends the descent: the lane releases every Leg it owns at the next tick (nothing
+// more is sent; the drives hold the last Stow frame). The deferred Stow is the
+// lane's only client until FW 57 U3, and it cannot co-run with a ladder.
+void interp_end_stow() {
+  const uint32_t pm = __get_PRIMASK(); __disable_irq();
+  s_stow_active = false;
+  s_lane_req_mask = 0;
+  s_lane_rel_mask = (uint8_t)((1u << NUM_LEGS) - 1u);
+  __set_PRIMASK(pm);
+}
 bool interp_stow_active() { return s_stow_active; }
 bool interp_stow_complete() { return s_stow_complete; }
 

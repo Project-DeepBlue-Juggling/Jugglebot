@@ -161,15 +161,49 @@ uint32_t interp_leg_lane_slew_clamps();
 // (surfaced on HeartbeatT2J flags bits 8-13, mirroring interp_lead_clamp_mask).
 uint8_t  interp_torque_clamp_mask();
 
+// ── The Leg lane (FW 57 U2): bridge-generated Leg ramps ──────────────────────
+// Per Leg, the 500 Hz ISR moves a commanded position toward a goal: speed toward
+// the goal rises at the goal's acceleration to LEG_LANE_SLEW_RPS (2.5 rev/s) and
+// falls at LANE_DEC_RPS2 (30 rev/s^2) so the Leg arrives at rest; a goal behind
+// the Leg, or a goal changed mid-move, is reached by braking at LANE_DEC_RPS2
+// first (no step, no reversal faster than the brake). Every frame leaves through
+// the choke as LegTxWho::LANE (bound 0.005 rev per tick), velocity feedforward =
+// the lane's speed, torque feedforward 0, TxCls::LEGS. A lane-owned Leg is never
+// sent a stream frame (nor a hold flush); at release the drive holds the last lane
+// frame, as it holds the last stream frame today.
+// Task context (the ladders, from FW 57 U3): every call below takes PRIMASK
+// itself; goals land in a mailbox the ISR reads at the top of its next tick.
+//   lane_goal(mask, goal, acc): each Leg in `mask` gets goal[i] (rev, Jugglebot
+//     convention) reached with acceleration acc_rps2. A Leg not yet owned is taken
+//     at the next tick, starting AT REST from the last frame the choke sent it (if
+//     within LEG_TX_GAP_US) or else from its encoder; if that encoder is stale
+//     (older than MOTOR_FB_STALENESS_US) or non-finite the Leg is NOT taken: its
+//     bit is set in lane_refused_mask() and interp_lane_start_refused(i) counts. A
+//     Leg already owned keeps its position and speed and turns toward the new goal.
+//     All Legs of one call start on the same tick.
+//   lane_release(mask): ownership ends at the next tick; nothing more is sent.
+//   lane_at_goal_mask(): owned Legs whose lane sits on its goal at rest.
+void lane_goal(uint8_t mask, const float goal[NUM_LEGS], float acc_rps2);
+void lane_release(uint8_t mask);
+uint8_t lane_owned_mask();
+uint8_t lane_at_goal_mask();
+uint8_t lane_refused_mask();            // Legs whose latest start was refused (cleared by a new goal)
+float   lane_pos(uint8_t i);            // the lane's commanded position / speed (telemetry, tests)
+float   lane_vel(uint8_t i);
+uint32_t interp_lane_start_refused(uint8_t i);   // census: refused starts (stale encoder)
+
 // ── Deferred-stow profiled descent (driven by the fault machine) ──────────────
-// When stow is active the 500 Hz ISR ignores the MPC ladder and runs a
-// velocity-limited descent of every leg to the off pose (stroke min), emitting
-// the setpoints on CAN3 (the Jugglebot core bus). This is the Teensy analog of
-// can_node's _gently_move_to_setpoint(0.0, deactivating=True).
-void interp_begin_stow();    // capture current encoder positions, start the descent
+// When stow is active the 500 Hz ISR ignores the MPC ladder and moves every
+// present Leg to the off pose (0.0 rev) on the Leg lane (FW 57 U2): accelerate at
+// STOW_ACCEL_RPS2 (10), cruise at 2.5 rev/s, brake at LANE_DEC_RPS2 (30), so the
+// descent now ends at rest instead of stepping from 2.5 rev/s to 0. A Leg whose
+// encoder is stale at the start is retried every tick (the Stow cannot complete
+// without it). This is the Teensy analog of can_node's
+// _gently_move_to_setpoint(0.0, deactivating=True).
+void interp_begin_stow();    // start the descent (the lane takes each present Leg from where it is)
 void interp_end_stow();      // stop the descent (back to MPC ladder / hold)
 bool interp_stow_active();
-bool interp_stow_complete();  // true once all legs reached the off pose
+bool interp_stow_complete();  // true once every present Leg's lane sits on the off pose at rest
 
 // ── Hand lane (axis 6) — unified-7dof FW 17 ──────────────────────────────────
 // The 7th interpolated channel, and the ONLY hand master since FW 21. Active

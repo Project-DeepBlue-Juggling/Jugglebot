@@ -421,6 +421,22 @@ constexpr bool leg_stream_backstop_above_catch_up() {
 }
 static_assert(leg_stream_backstop_above_catch_up(),
               "Kp x MAX_LEAD_REV + LEAD_CLAMP_VELFF_LIMIT_RPS must stay below LEG_STREAM_SLEW_RPS on every leg");
+// THE LEG LANE (FW 57 U2, leg_interp.cpp lane_tick): bridge-generated Leg ramps.
+// Cruise LEG_LANE_SLEW_RPS (2.5 rev/s = 0.005 rev per 500 Hz tick, exactly the
+// choke's lane bound), brake LANE_DEC_RPS2 (30 rev/s^2: 2.5 rev/s to rest in
+// 0.104 rev and 83 ms), acceleration chosen per goal (the deferred Stow keeps its
+// STOW_ACCEL_RPS2 = 10, owner Q3; the ladders take 30 from FW 57 U3).
+// LANE_ARRIVE_DV_TICKS: the lane lands on its goal at rest only from a speed of at
+// most this many braking decrements (2 x 30 x 2 ms = 0.12 rev/s); a faster arrival
+// (a goal moved inside the stopping distance) overshoots and comes back instead.
+constexpr float LANE_DEC_RPS2         = JBOp::LADDER_DEC_LIMIT_RPS2;   // 30 rev/s^2
+constexpr float LANE_ARRIVE_DV_TICKS  = 2.0f;
+static_assert(LANE_DEC_RPS2 > 0.0f, "the lane must brake");
+// One braking constant for the lane and the freeze: leg_stow_gate.cpp's stopping
+// point (pos + v|v| / (2 x TRAP_DEC_LIMIT_RPS2)) and the RETURN apex bound assume the
+// Leg brakes at TRAP_DEC_LIMIT_RPS2 (FW 57 design section 4).
+static_assert(LANE_DEC_RPS2 == ODriveDefaults::TRAP_DEC_LIMIT_RPS2,
+              "the lane's brake must equal the freeze formula's TRAP_DEC_LIMIT_RPS2");
 // AXIS SILENCE (FW 23) — the FATAL predicate. A PRESENT leg that has sent NO
 // frame OF ANY KIND on the Jugglebot bus for this long is silent → CAN_BUS_DOWN
 // (output suppressed, deferred stow armed). Renamed from CAN_HEARTBEAT_TIMEOUT_US

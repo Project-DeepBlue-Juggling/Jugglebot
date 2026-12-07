@@ -47,7 +47,8 @@ _FORBIDDEN = re.compile(
     r"|\barb_id\s*\([^;]*\bODriveCmd::set_input_pos\b"
 )
 
-# The Leg sites still sending directly after FW 57 U1 (file, collapsed code line),
+# The Leg sites still sending directly after FW 57 U2 (file, collapsed code line),
+# U2 moved the deferred Stow onto the Leg lane (through the choke as LegTxWho::LANE),
 # exact multiset. Each later unit deletes the entries it migrates.
 _ALLOWLIST: list[tuple[str, str]] = [
     # U3: ACTIVATE's one far TRAP_TRAJ target (Legs and the Hand share this line
@@ -63,8 +64,6 @@ _ALLOWLIST: list[tuple[str, str]] = [
     ("leg_deactivate.cpp", "ODrive::encode_leg_setpoint(i, STOW_OFF_POSE_REV, 0.0f, 0.0f));"),
     # U3: leg_freeze_tx, the stopping-point target.
     ("leg_stow_gate.cpp", "ODrive::encode_set_input_pos(leg, ODrive::leg_sign(leg, target), 0, 0), TxCls::SAFETY));"),
-    # U2: the deferred Stow's 500 Hz descent.
-    ("leg_interp.cpp", "if (s_output_enabled && leg_present(i)) can_jugglebot_tx(ODrive::encode_leg_setpoint(i, p, v, 0.0f), TxCls::LEGS);"),
 ]
 
 
