@@ -2,9 +2,9 @@
 id: BUG-197
 kind: bug
 title: A waiting human_catch goal survives a FAULT and is live when the operator re-arms
-status: inbox
+status: in_progress
 created: '2026-12-07'
-updated: '2026-12-07T01:16:33Z'
+updated: '2026-12-07T04:39:33Z'
 owners: []
 priority: medium
 effort: xs
@@ -30,3 +30,20 @@ A human_catch goal that is WAITING survives a FAULT and is live when the operato
 ## Fix (not a threshold)
 
 At the top of _hc_service, after the closing and live-executor checks, end the Attempt ABORTED_FAULT through _hc_end_in_lock when Observations.machine_fault or guard_latched is set. One predicate, shared with the executor. Pin it with a test that raises a Fault while a goal is WAITING.
+
+## Sitting
+
+- setup: level, armed
+- why: Check that a human_catch goal waiting between lobs ends ABORTED_FAULT at a Fault and is not live after the Stow and a re-arm.
+- do:
+  - Start a human_catch goal, let it reach HUMAN-CATCH-WAITING, throw nothing.
+  - Press the Soft E-stop (a Fault) while it waits.
+  - After the Stow, re-arm and Activate.
+- pass: the goal ends at the Fault with an END ABORTED_FAULT line naming the cause, nothing is planned or installed after it, and no goal is live at the re-arm.
+- record: the END line and its time against the Fault's time.
+- minutes: 10
+- branch: offline/fixes-2026-12-07-hop
+
+## Progress
+
+- 2026-12-07: Fixed on offline/fixes-2026-12-07-hop: _hc_service ends a goal between executors ABORTED_FAULT on a Fault or Guard latch (ABORTED_MODE_CHANGED out of TRAJECTORY), before any plan; unflown

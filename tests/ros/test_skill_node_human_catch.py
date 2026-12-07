@@ -1125,3 +1125,78 @@ def test_drag_k_with_the_learned_law_warns_once_at_goal_start(
              if 'landing_drag_k' in str(c.args[0])]
     assert len(warns) == 1
     assert 'REPLACES the drag term' in warns[0] and '(now active)' in warns[0]
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# BUG-197: a goal WAITING between executors ends on a Fault, before any plan
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _waiting_goal():
+    node, client, clock, _cup = _hc_node()
+    _start(node, clock)
+    assert node._executor is None and _phase(node) == hcp.WAITING
+    return node, client, clock
+
+
+def _assert_ended_and_inert(node, client, clock, code, words):
+    assert node._reload_ctx is None
+    assert node._goal_end_code == code
+    assert any(code in t and words in t for t in _texts(node.get_logger()))
+    # nothing is planned or installed after the end: a lob in reach now
+    # installs no Catch, and later ticks install nothing either
+    n0 = len(client.calls)
+    _event(node, clock, lead=0.60)
+    _tick_until(node, clock, clock.t + 0.5)
+    assert len(client.calls) == n0 and node._executor is None
+
+
+def test_a_waiting_goal_ends_aborted_fault_on_a_machine_fault():
+    node, client, clock = _waiting_goal()
+    _lines(node)
+    from tests.ros.test_skill_node import _status
+    node._on_traj_status(_status(gravity_correction_loaded=True, mode='ERROR'))
+    _tick(node, clock, clock.t + 0.025)
+    _assert_ended_and_inert(node, client, clock, ex.ABORTED_FAULT,
+                            'control mode ERROR')
+
+
+def test_a_waiting_goal_ends_aborted_fault_on_a_guard_latch_in_its_words():
+    from diagnostic_msgs.msg import DiagnosticStatus, KeyValue
+    node, client, clock = _waiting_goal()
+    _lines(node)
+    node._on_link_status(DiagnosticStatus(
+        values=[KeyValue(key='fault_state', value='ODRIVE_FATAL')]))
+    _tick(node, clock, clock.t + 0.025)
+    _assert_ended_and_inert(node, client, clock, ex.ABORTED_FAULT,
+                            'the Teensy guard latched')
+
+
+def test_a_waiting_goal_names_a_host_recovery_never_a_guard_latch():
+    from diagnostic_msgs.msg import DiagnosticStatus, KeyValue
+    node, client, clock = _waiting_goal()
+    _lines(node)
+    node._on_link_status(DiagnosticStatus(
+        values=[KeyValue(key='fault_state', value='RECOVERING')]))
+    _tick(node, clock, clock.t + 0.025)
+    _assert_ended_and_inert(node, client, clock, ex.ABORTED_FAULT,
+                            'a host recovery is in progress')
+    assert not any('Teensy guard latched' in t
+                   for t in _texts(node.get_logger()))
+
+
+def test_a_waiting_goal_ends_when_the_machine_leaves_trajectory_mode():
+    node, client, clock = _waiting_goal()
+    _lines(node)
+    from tests.ros.test_skill_node import _status
+    node._on_traj_status(_status(gravity_correction_loaded=True,
+                                 mode='STANDBY'))
+    _tick(node, clock, clock.t + 0.025)
+    _assert_ended_and_inert(node, client, clock, ex.ABORTED_MODE_CHANGED,
+                            'left the streaming mode')
+
+
+def test_a_healthy_waiting_goal_keeps_waiting():
+    node, client, clock = _waiting_goal()
+    _tick_until(node, clock, clock.t + 0.5)
+    assert node._reload_ctx is not None and _phase(node) == hcp.WAITING
+    assert node._goal_end_code == ''

@@ -7682,6 +7682,18 @@ class SkillNode(Node):
                 return self._hc_install_closing(ctx, now)
             if self._executor is not None or self._ended_code_for_swap():
                 return None
+            # BUG-197: between executors nothing else watches the machine
+            # (SkillExecutor.tick does only while an executor is live), so
+            # a goal WAITING between lobs survived a FAULT, the Stow and a
+            # re-arm on 2026-12-07. Read the executor's own Observations
+            # and end exactly as its tick would, before anything is planned
+            # or installed: a Fault or a Guard latch ABORTED_FAULT (its
+            # wording, `ex.fault_cause`), a machine out of TRAJECTORY mode
+            # ABORTED_MODE_CHANGED. Both are CLOSING_EXCLUDED_END_CODES, so
+            # no level REST is swapped in after them.
+            end = self._hc_machine_end(ctx, now)
+            if end is not None:
+                return end
             pol = ctx.policy
             # An event the subscription already claimed (the policy moved to
             # CATCHING on its PLAN): compile and swap it in now.
@@ -7798,6 +7810,33 @@ class SkillNode(Node):
         for line in lines:
             self.get_logger().info(line)
         return end
+
+    def _hc_machine_end(self, ctx, now: float):
+        """BUG-197: the between-executor half of `SkillExecutor.tick`'s
+        machine checks (caller holds `_reload_lock`, no executor is live):
+        ``None`` while the machine is armed and streaming, else the
+        `_hc_end_in_lock` end. Same predicates, same order and the same
+        words as the executor's tick: ``machine_fault`` first, the Guard
+        latch with it (`ex.fault_cause` names which), then a mode change."""
+        obs = self._observations(now)
+        if obs.machine_fault or obs.guard_latched:
+            cause = ex.fault_cause(obs)
+            message = ('human_catch: %s between Throws -- nothing more is '
+                       'planned or sent' % (cause,))
+            return self._hc_end_in_lock(
+                ctx, ['%.3f END %s: %s while the goal waited between '
+                      'executors' % (now, ex.ABORTED_FAULT, cause)],
+                ex.ABORTED_FAULT, message, now=now)
+        if not obs.in_trajectory_mode:
+            message = ('human_catch: left the streaming mode that owns the '
+                       'platform between Throws -- nothing more is planned '
+                       'or sent')
+            return self._hc_end_in_lock(
+                ctx, ['%.3f END %s: left the streaming mode that owns the '
+                      'platform while the goal waited between executors'
+                      % (now, ex.ABORTED_MODE_CHANGED)],
+                ex.ABORTED_MODE_CHANGED, message, now=now)
+        return None
 
     def _hc_end_in_lock(self, ctx, lines, code: str, message: str = '',
                         now: Optional[float] = None):
