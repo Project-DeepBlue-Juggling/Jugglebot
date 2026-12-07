@@ -293,6 +293,28 @@ Native binaries (direct g++ builds with `build.py`'s flags): `test_leg_interp` 1
 
 Documentation unit (tier 3 plus the host fix): named tests only, see the commit message.
 
+## Audit
+
+A read-only audit of the branch (2026-12-07, HEAD 93fe14d9) found nothing BLOCKING and five SHOULD FIX behaviour findings; all five are fixed on this branch, each with a test that fails without it.
+
+1. **Choke rule 3 let a stream frame cross the encoder** (up to 0.20 rev in one tick). Rule 3 now also needs `(p - anchor) * (ref - anchor) >= 0`: the frame lies between the last frame and the anchor, or on it; a crossing frame is clamped onto the bound and counted. The FW 31/32 anchor snap (the clamped command follows a backward anchor snap) and the re-enable slew's first frame (onto the encoder) both stay between and pass unchanged. `leg_interp.cpp::leg_tx_decide`; `test_leg_interp.cpp` "rule 3 never admits a frame that crosses the encoder".
+2. **Lane ownership outlived the registry.** `ladder_owned_mask()` is now the registry OR `lane_owned_mask()`, so the RPC gate, the arm refusal, the heartbeat mask and the suppressed-stream count all see the Leg the lane still drives after its ladder ended; the stream skipping a lane-owned Leg is counted in `stream_suppressed_ticks` (the deferred Stow excepted). A DEACTIVATE that ends DROPPED releases the dropped Leg at once, as ACTIVATE's return does. Tests in `test_rpc_dispatch.cpp`, `test_fault_machine.cpp`, `test_leg_interp.cpp`, `test_leg_deactivate.cpp` (the lane stub gained a settable `lane_owned_mask`).
+3. **A refused arm armed by itself when the ladder ended** (the J2T flag is a level). The refusal now latches until the host's flag drops, and `arm_refused_ladder` counts once per attempt. The host's `_check_arm_refused` disarms on any rise while armed, so one count still disarms it, and its disarm drops the flag, which clears the latch. `fault_machine.cpp::fault_set_mpc_active`; `test_fault_machine.cpp`.
+4. **The recovery Hand park lost its post-request heartbeat requirement in U7b.** Restored (`min_gen = gen_req + _LADDER_FRESH_HEARTBEATS`, as `_run_activate`), and the park fails if the Hand is not Closed-loop after the ladder ends. The six recover tests had a fake bridge that stopped heartbeating; their fixture now keeps heartbeating. Two new tests in `tests/ros/test_teensy_bridge_node_recover.py`.
+5. **The event deduper dropped the first events after a bridge reboot as duplicates.** `StopEventDeduper.accept` now detects a reboot first, by the record's `tx_mono_us` going back more than 1 s, and resets. This fixes STOP_EVENT as well as LADDER_EVENT (the STOP_EVENT bug predates FW 57).
+
+Notes:
+- 6 (the registry overwritten for up to 10 ms on acceptance): each module's `publish_ladder()` now computes and stores under PRIMASK, so the ladder task can no longer write a stale "no ladder" over an acceptance. The suggested re-check of the arm when the start is consumed was not added: the arm and the request are both handled on the net task, so they are serialized, and the request already refuses an armed wire; with the registry correct from acceptance, no arm can land between. Pinned by a source lint in `tests/firmware/test_ladder_gate_xref.py`.
+- 7 (a lane frame after a gap over 6 ms counted as a lane slew clamp): such a frame is still clamped, and the lane follows it, but it is counted only in a new firmware-internal counter `interp_leg_lane_reanchors()` and not in `leg_slew_clamps` or the lane slew-clamp count, so the bench's "zero lane clamps" criterion reads true. Nothing is added to the wire.
+- 8 (I-FW-24 bounds the frame queued, not delivered): accepted by design (section 9); no change here.
+- 9 (BUG-196 read Closed-loop from telemetry that could be stale): the resume now also needs the Leg states to be fresh by the existing `LEG_STATES_MAX_AGE_S` (1.0 s, A6's bound on the same reading), else the real-fault path. The 100 ms window inside a live stream is unchanged; ActiveHandler sees a drop on its next tick.
+- 10 (REBOOT_ODRIVES not refused): left as is; the design excluded it deliberately.
+- 11 (stale TRAP_TRAJ comments): reworded in `leg_deactivate.cpp` and `leg_deactivate.h`; the others the audit lists are left.
+- 12 (protocol skew reported only indirectly): fixed before this audit pass (0dd4e749).
+- The `leg_position_tx_invalidate()` hooks (SET_ABSOLUTE_POSITION, Homing end, gate state change) stay unwired. The audit's check of the re-zero and Homing cases found the 6 ms gap rule covers them (SET_ABSOLUTE_POSITION is refused while Armed or owned, Homing needs every Leg IDLE, and every Closed-loop entry goes through `lane_seed`, which invalidates), except the lane tail, which finding 2 now closes by ownership.
+
+INVARIANTS: I-FW-25 now says ownership includes the lane's tail and that a refused arm latches until the flag drops; I-FW-24's rule 3 now says the frame never crosses the anchor.
+
 ## Not verified on hardware
 
 Nothing has been flashed, so every item below is unverified. Bench first (the Items' `## Sitting` sections).
