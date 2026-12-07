@@ -163,7 +163,13 @@ def test_has_fatal_can_error_from_bus_off(bridge):
     node._publish_robot_state()
     msg = node.robot_state_pub.published[-1]
     assert msg.has_fatal_can_error is True
-    assert "Fatal CAN bus issue." in msg.error
+    # The historical prefix stays (the GUI shows error[0] verbatim); the cause and
+    # the CAN3 counters follow it (2026-12-07, can_bus_log.fatal_can_text).
+    fatal = [e for e in msg.error if e.startswith("Fatal CAN bus issue.")]
+    assert len(fatal) == 1
+    assert "BUS_OFF on the Jugglebot core bus (CAN3)" in fatal[0]
+    assert "CAN_BUS_DOWN" not in fatal[0]
+    assert "bit1=" in fatal[0] or "counters unavailable" in fatal[0]
 
 
 def test_bb_bus_off_alone_is_not_leg_fatal(bridge):
@@ -193,7 +199,11 @@ def test_has_fatal_can_error_from_fault_state(bridge):
     assert _wait_until(lambda: node._latest_heartbeat is not None
                        and node._latest_telemetry is not None)
     node._publish_robot_state()
-    assert node.robot_state_pub.published[-1].has_fatal_can_error is True
+    msg = node.robot_state_pub.published[-1]
+    assert msg.has_fatal_can_error is True
+    fatal = [e for e in msg.error if e.startswith("Fatal CAN bus issue.")]
+    assert len(fatal) == 1 and "firmware CAN_BUS_DOWN" in fatal[0]
+    assert "BUS_OFF" not in fatal[0]
 
 
 def test_has_fatal_can_error_from_link_loss(bridge):
