@@ -87,23 +87,78 @@ def deltas_str(base: tuple | None, cur: tuple | None) -> str:
     return ' '.join(parts) if parts else 'no counter change'
 
 
-def fatal_can_text(*, bus_off: bool, can_bus_down: bool, axis_label: str,
-                   silent_ms: int, trip_count: int, ce) -> str:
+def fatal_can_text(*, bus_off_sustained: bool, can_bus_down: bool, axis_label: str,
+                   silent_ms: int, trip_count: int, ce,
+                   episode_open_ms: int = 0, episode_max_ms: int = 0,
+                   entries: int = 0, episodes_sustained: int = 0) -> str:
     """The ``robot_state.error[]`` string for a fatal CAN condition.
 
     Keeps the historical prefix ``"Fatal CAN bus issue."`` (the GUI shows
     ``error[0]`` verbatim and tests match the prefix), then names the
     condition(s) that fired and appends that bus's counters.
+
+    A bus-off is fatal only as a SUSTAINED episode (FW 57, owner decision
+    2026-12-07): the argument is ``bus_off_sustained``, and there is no way to ask
+    for the text of an instantaneous BUS_OFF sample, because that sample is no
+    longer a Fault.
     """
     causes = []
-    if bus_off:
-        causes.append('BUS_OFF on the Jugglebot core bus (CAN3)')
+    if bus_off_sustained:
+        causes.append(
+            f'sustained BUS_OFF episode on the Jugglebot core bus (CAN3): open '
+            f'{int(episode_open_ms)} ms, longest {int(episode_max_ms)} ms, '
+            f'{int(entries)} entries and {int(episodes_sustained)} sustained '
+            f'episodes since boot (the firmware rule: an episode open 50 ms)')
     if can_bus_down:
         causes.append(f'firmware CAN_BUS_DOWN: {axis_label} silent '
                       f'{int(silent_ms)} ms (trip #{int(trip_count)} since boot)')
     if not causes:
         causes.append('cause not identified')
     return f'{FATAL_PREFIX} {"; ".join(causes)}. CAN3 counters: {absolute_str(ce)}'
+
+
+SUSTAINED_HOLD_S = 2.0   # a counter rise (one-sample edge) stays fatal this long
+
+
+class BusOffSustain:
+    """The ONLY source of a bus-off Fault: the firmware's sustained-episode verdict.
+
+    ``update(now, flags_sustained, episodes_sustained)`` returns True when the
+    heartbeat flag (bit 28) is set, or when the sustained-episode counter ROSE
+    since the last sample (held for ``SUSTAINED_HOLD_S`` so a one-heartbeat edge
+    is not missed by a slower publisher). An instantaneous BUS_OFF health sample
+    (``bus1_health == BUS_OFF``) is deliberately not an input: a 1.4 ms bus-off is
+    sampled with about 1.4 % probability and would Fault on an isolated entry
+    (owner decision 2026-12-07, ``logbook/2026-12-07-fw57-ladder-lane.md``).
+    The first sample sets the baseline (a history of episodes before the host
+    connected is not a rise); a counter that went down means a bridge reboot.
+    """
+
+    def __init__(self, hold_s: float = SUSTAINED_HOLD_S):
+        self._hold = float(hold_s)
+        self._count = None
+        self._until = 0.0
+
+    def update(self, now: float, flags_sustained: bool, episodes_sustained: int) -> bool:
+        n = int(episodes_sustained)
+        prev = self._count
+        if prev is None or n < prev:
+            self._count = n
+        elif n > prev:
+            self._count = n
+            self._until = now + self._hold
+        return bool(flags_sustained) or now < self._until
+
+
+BUSOFF_NOT_FATAL_NOTE = (' [instantaneous sample: it did not reach the 50 ms sustained-episode '
+                         'rule, so this is not a Fault]')
+BUSOFF_FATAL_NOTE = ' [sustained episode (flag bit 28 / counter): Fault]'
+
+
+def _off_note(health: int, sustained: bool) -> str:
+    if health != HEALTH_BUS_OFF:
+        return ''
+    return BUSOFF_FATAL_NOTE if sustained else BUSOFF_NOT_FATAL_NOTE
 
 
 class BusHealthTracker:
@@ -129,7 +184,7 @@ class BusHealthTracker:
     def degraded(self) -> bool:
         return self._onset_t is not None
 
-    def update(self, now: float, health: int, ce):
+    def update(self, now: float, health: int, ce, sustained: bool = False):
         health = int(health)
         last = self._last
         if health == last and health == HEALTH_OK:
@@ -138,7 +193,7 @@ class BusHealthTracker:
             self._ok_snap = ce
             return _NO_LINES
         if health == last:
-            return self._summary(now, health, ce)
+            return self._summary(now, health, ce, sustained)
         self._last = health
         degraded_now = health in (HEALTH_WARN, HEALTH_BUS_OFF)
         if health == HEALTH_OK:
@@ -158,7 +213,7 @@ class BusHealthTracker:
             text = (f'Jugglebot core bus (CAN3) degraded: OK -> {health_name(health)}; '
                     f'counters since the last OK: {deltas_str(base, snapshot(ce))}')
             level = LEVEL_ERROR if health == HEALTH_BUS_OFF else LEVEL_WARN
-            return ((level, text),)
+            return ((level, text + _off_note(health, sustained)),)
         # WARN <-> BUS_OFF while already degraded.
         self._episode_edges += 1
         if health > self._peak:
@@ -167,9 +222,9 @@ class BusHealthTracker:
         text = (f'Jugglebot core bus (CAN3) {health_name(last)} -> {health_name(health)} '
                 f'after {now - self._onset_t:.1f} s degraded; counters since the last OK: '
                 f'{deltas_str(snapshot(self._onset_snap), snapshot(ce))}')
-        return ((level, text),)
+        return ((level, text + _off_note(health, sustained)),)
 
-    def _summary(self, now: float, health: int, ce):
+    def _summary(self, now: float, health: int, ce, sustained: bool = False):
         if self._onset_t is None or now - self._last_summary_t < self._period:
             return _NO_LINES
         self._last_summary_t = now
@@ -178,7 +233,7 @@ class BusHealthTracker:
                 f'{now - self._onset_t:.0f} s (worst {health_name(self._peak)}); '
                 f'counters since the last OK: '
                 f'{deltas_str(snapshot(self._onset_snap), snapshot(ce))}')
-        return ((level, text),)
+        return ((level, text + _off_note(health, sustained)),)
 
     def _recovery(self, now: float, ce):
         if self._onset_t is None:
@@ -221,4 +276,116 @@ class CanFaultWatch:
                           f'#{count} since boot); it runs when every Leg is alive again'))
         self._count = count
         self._stow_pending = stow_pending
+        return tuple(lines)
+
+
+# (HeartbeatT2J attribute, console label, level). The FW 57 safety counters: each
+# is cumulative since boot, so a RISE is the event. The two ERROR ones are the
+# conditions that mean a command did not reach the wire or a Leg stream was
+# silenced while the robot is Armed; the rest are WARN.
+SAFETY_COUNTERS = (
+    ('leg_slew_clamps', 'Leg stream slew clamps (position choke)', LEVEL_WARN),
+    ('leg_tx_refused', 'Leg frames refused by the lane or the choke', LEVEL_WARN),
+    ('lane_start_refused', 'Leg lane starts refused', LEVEL_WARN),
+    ('ladder_tx_fail', 'ladder sends whose result was ignored (not on the wire)', LEVEL_ERROR),
+    ('arm_refused_ladder', 'arm requests refused because a ladder owns the drives', LEVEL_WARN),
+    ('stream_suppressed_ticks', 'stream ticks suppressed while Armed (a ladder owns a Leg)', LEVEL_ERROR),
+    ('txq_jb_overwrites', 'Jugglebot-bus TX queue overwrites (frames lost in the 64-slot queue)', LEVEL_WARN),
+)
+SAFETY_THROTTLE_S = 2.0
+
+
+class SafetyCounterWatch:
+    """One console line per rise of a FW 57 safety counter, throttled.
+
+    Quiet path: one integer compare per counter, no allocation, no formatting. A
+    rise inside the throttle window is NOT consumed (the baseline stays), so the
+    next line carries the whole accumulated delta. A counter that went down means
+    the bridge rebooted; its current value is then the increment.
+    """
+
+    def __init__(self, throttle_s: float = SAFETY_THROTTLE_S):
+        self._throttle = float(throttle_s)
+        self._base = None               # list of ints, set by the first sample
+        self._last_emit = None
+
+    def update(self, now: float, hb):
+        base = self._base
+        if base is None:
+            self._base = [int(getattr(hb, a)) for a, _, _ in SAFETY_COUNTERS]
+            return _NO_LINES
+        changed = False
+        for i, (attr, _, _) in enumerate(SAFETY_COUNTERS):
+            if int(getattr(hb, attr)) != base[i]:
+                changed = True
+                break
+        if not changed:
+            return _NO_LINES
+        if self._last_emit is not None and now - self._last_emit < self._throttle:
+            # A decrease (reboot) is absorbed immediately so it cannot wedge the baseline high.
+            for i, (attr, _, _) in enumerate(SAFETY_COUNTERS):
+                if int(getattr(hb, attr)) < base[i]:
+                    base[i] = 0
+            return _NO_LINES
+        lines = []
+        for i, (attr, label, level) in enumerate(SAFETY_COUNTERS):
+            cur = int(getattr(hb, attr))
+            d = cur - base[i] if cur >= base[i] else cur
+            base[i] = cur
+            if d:
+                extra = ''
+                if attr == 'leg_slew_clamps':
+                    extra = f'; worst excess so far {float(hb.leg_slew_excess_max):.4f} rev'
+                lines.append((level, f'firmware counter: {label} +{d} (total {cur} since boot){extra}'))
+        self._last_emit = now
+        return tuple(lines)
+
+
+_LADDER_BIT_NAMES = ('ACTIVATE', 'DEACTIVATE', 'HOMING', 'HAND_MOVE_TO', 'DEFERRED_STOW')
+_LADDER_SHIFT = 23
+_LADDER_BITS = 0x1F << _LADDER_SHIFT
+
+
+def _owned_text(mask: int) -> str:
+    axes = [('Hand' if i == 6 else f'Leg {i}') for i in range(7) if mask & (1 << i)]
+    return ', '.join(axes) if axes else 'none'
+
+
+class LadderStateWatch:
+    """INFO lines for firmware ladder state transitions (heartbeat flags bits 23-27).
+
+    One line when a ladder starts, one when it ends, and one per change of the
+    running ladder's phase while it runs. Quiet path: three integer compares.
+    """
+
+    def __init__(self):
+        self._bits = 0
+        self._phase = 0
+        self._started = {}
+
+    def update(self, now: float, flags: int, phase: int, owned_mask: int, holding_mask: int):
+        bits = int(flags) & _LADDER_BITS
+        phase = int(phase)
+        if bits == self._bits and (phase == self._phase or not bits):
+            if not bits:
+                self._phase = phase
+            return _NO_LINES
+        lines = []
+        old, self._bits = self._bits, bits
+        for i, name in enumerate(_LADDER_BIT_NAMES):
+            b = 1 << (_LADDER_SHIFT + i)
+            if bits & b and not old & b:
+                self._started[i] = now
+                lines.append((LEVEL_INFO,
+                              f'firmware ladder {name} started: owns [{_owned_text(int(owned_mask))}], '
+                              f'phase {phase}'))
+            elif old & b and not bits & b:
+                t0 = self._started.pop(i, None)
+                took = '' if t0 is None else f' after {now - t0:.2f} s'
+                lines.append((LEVEL_INFO, f'firmware ladder {name} ended{took}'))
+        if bits and bits == old and phase != self._phase:
+            lines.append((LEVEL_INFO,
+                          f'firmware ladder phase {self._phase} -> {phase}; owns '
+                          f'[{_owned_text(int(owned_mask))}], holding [{_owned_text(int(holding_mask))}]'))
+        self._phase = phase
         return tuple(lines)

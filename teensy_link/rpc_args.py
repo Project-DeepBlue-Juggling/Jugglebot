@@ -1149,6 +1149,29 @@ def refused_while_armed(method, axis, requested_state=None):
 NUM_LEGS_FOR_ARMED_GATE = 6
 
 
+# ── The ladder ownership gate (can-bridge FW 57, I-FW-25) ────────────────────
+# Twin of rpc.cpp refused_while_ladder (pinned by tests/firmware/test_ladder_gate_xref.py). While a
+# firmware ladder (ACTIVATE, DEACTIVATE, HOMING, HAND_MOVE_TO, the deferred Stow) owns an axis
+# (HeartbeatT2J ladder_owned_mask bit), the bridge answers ERR_LADDER_ACTIVE with nothing on CAN
+# for these requests on that axis. CLEAR_ERRORS, SDO_READ and SET_AXIS_STATE to anything but
+# CLOSED_LOOP pass (IDLE stays decided by I-FW-19). REBOOT_ODRIVES is not in the set.
+LADDER_REFUSAL_HINT = ('refused while a firmware ladder owns the axis (can-bridge FW 57, I-FW-25): '
+                       'retry when HeartbeatT2J flags bits 23-27 are clear')
+
+
+def refused_while_ladder(method, requested_state=None):
+    """True iff the can-bridge answers ERR_LADDER_ACTIVE for ``method`` on an axis a running
+    ladder owns (``requested_state`` is SET_AXIS_STATE's target, ignored otherwise)."""
+    m = int(method)
+    if m in (int(RpcMethod.SET_CONTROLLER_MODE), int(RpcMethod.SET_VEL_CURR_LIMITS),
+             int(RpcMethod.SET_POS_GAIN), int(RpcMethod.SET_VEL_GAINS),
+             int(RpcMethod.SET_ABSOLUTE_POSITION), int(RpcMethod.SDO_WRITE)):
+        return True
+    if m == int(RpcMethod.SET_AXIS_STATE):
+        return requested_state is not None and int(requested_state) == _ODRIVE_STATE_CLOSED_LOOP
+    return False
+
+
 # ── The Stow gate (can-bridge FW 53, I-FW-19) ────────────────────────────────
 # Twins of rpc.cpp requires_platform_at_stow / home_requires_all_legs_idle (pinned
 # by tests/firmware/test_stow_gate_xref.py). The firmware enforcement is

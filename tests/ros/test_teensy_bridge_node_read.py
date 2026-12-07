@@ -147,29 +147,51 @@ def test_robot_state_from_telemetry_and_diagnostic(bridge):
     assert msg.motor_states[2].bus_current == pytest.approx(2.5)
 
 
-def test_has_fatal_can_error_from_bus_off(bridge):
-    teensy, node = bridge
+def _publish_with(teensy, node, **hbkw):
     teensy.send_telemetry()
-    # bus1_health = Jugglebot core bus (CAN3: legs + hand) after the three-bus
-    # remap (ADR-0013 / firmware HANDOFF D4); its BUS_OFF is the fatal condition.
-    # (Pre-remap this test set bus2_health, which is now Ball Butler, not legs.)
-    hb = HeartbeatT2J(t_teensy_us=1, link_state=int(LinkState.UP),
-                      bus1_health=int(BusHealth.BUS_OFF),
-                      bus2_health=int(BusHealth.OK),
-                      fault_state=int(FaultState.NONE), flags=0, uptime_ms=10)
-    teensy.send_to_jetson(int(MsgType.HEARTBEAT_T2J), hb.pack())
-    assert _wait_until(lambda: node._latest_heartbeat is not None
+    kw = dict(t_teensy_us=1, link_state=int(LinkState.UP), bus1_health=int(BusHealth.OK),
+              bus2_health=int(BusHealth.OK), fault_state=int(FaultState.NONE), flags=0, uptime_ms=10)
+    kw.update(hbkw)
+    n0 = node._latest_heartbeat
+    teensy.send_to_jetson(int(MsgType.HEARTBEAT_T2J), HeartbeatT2J(**kw).pack())
+    assert _wait_until(lambda: node._latest_heartbeat is not None and node._latest_heartbeat is not n0
                        and node._latest_telemetry is not None)
     node._publish_robot_state()
-    msg = node.robot_state_pub.published[-1]
+    return node.robot_state_pub.published[-1]
+
+
+def test_an_isolated_bus_off_sample_is_not_fatal(bridge):
+    # FW 57, owner 2026-12-07: bus1_health == BUS_OFF is an instantaneous sample (a 1.4 ms
+    # bus-off is seen with ~1.4 % probability); it must NEVER raise has_fatal_can_error.
+    teensy, node = bridge
+    msg = _publish_with(teensy, node, bus1_health=int(BusHealth.BUS_OFF))
+    assert msg.has_fatal_can_error is False
+    assert not [e for e in msg.error if e.startswith("Fatal CAN bus issue.")]
+
+
+def test_has_fatal_can_error_from_the_sustained_busoff_flag(bridge):
+    teensy, node = bridge
+    sustained = int(p.HeartbeatT2JFlags.BUSOFF_SUSTAINED)
+    msg = _publish_with(teensy, node, bus1_health=int(BusHealth.BUS_OFF), flags=sustained,
+                        busoff_entries=9, busoff_episodes_sustained=1, busoff_episode_max_ms=71,
+                        busoff_episode_open_ms=63)
     assert msg.has_fatal_can_error is True
     # The historical prefix stays (the GUI shows error[0] verbatim); the cause and
     # the CAN3 counters follow it (2026-12-07, can_bus_log.fatal_can_text).
     fatal = [e for e in msg.error if e.startswith("Fatal CAN bus issue.")]
     assert len(fatal) == 1
-    assert "BUS_OFF on the Jugglebot core bus (CAN3)" in fatal[0]
+    assert "sustained BUS_OFF episode on the Jugglebot core bus (CAN3)" in fatal[0]
+    assert "open 63 ms" in fatal[0] and "9 entries" in fatal[0]
     assert "CAN_BUS_DOWN" not in fatal[0]
     assert "bit1=" in fatal[0] or "counters unavailable" in fatal[0]
+
+
+def test_has_fatal_can_error_from_a_sustained_episode_counter_rise(bridge):
+    teensy, node = bridge
+    msg = _publish_with(teensy, node, busoff_episodes_sustained=0)
+    assert msg.has_fatal_can_error is False
+    msg = _publish_with(teensy, node, busoff_episodes_sustained=1)      # flag already clear again
+    assert msg.has_fatal_can_error is True
 
 
 def test_bb_bus_off_alone_is_not_leg_fatal(bridge):

@@ -138,6 +138,7 @@ from teensy_link.gap_monitor import (
     SCHED_COVER_MS, SCHED_COVER_SPAN_MS,
     DownlinkLossTracker, EpisodeLatch, GapTracker, StallRing)
 from teensy_link.hand_feedback_watch import HandFeedbackWatch
+from teensy_link import ladder_event as _ladder_event   # FW 57 LADDER_EVENT decode + ladder state readers
 from teensy_link import stop_event as _stop_event   # FW 56 (the stall work, formerly called FW 54) STOP_EVENT decode (forwarder relay)
 from jugglebot import platform_imu_gate as _imu_gate
 from jugglebot.reference_loss import ReferenceLossWatch
@@ -1914,6 +1915,13 @@ class TeensyBridgeNode(Node):
         # _publish_link_status, never read by any Fault decision.
         self._bus_health_log = _can_log.BusHealthTracker()
         self._can_fault_watch = _can_log.CanFaultWatch()
+        # FW 57: the sustained-BUS_OFF verdict (the only bus-off Fault source), the safety
+        # counter rises and the ladder state transitions (console only).
+        self._busoff_sustain = _can_log.BusOffSustain()
+        self._safety_watch = _can_log.SafetyCounterWatch()
+        self._ladder_watch = _can_log.LadderStateWatch()
+        self._ladder_ev_dedup = _ladder_event.LadderEventDeduper()
+        self._ladder_ev_logged = 0
         # The CAN3-reconnect conservative re-read does bounded retries + sleeps
         # (~1.9 s worst case), so it runs on a short-lived daemon thread and never
         # stalls the 100 Hz publish (which shares _health_check's callback group;
@@ -4977,9 +4985,13 @@ class TeensyBridgeNode(Node):
             # link_lost was read at the honesty gate above — reused rather than
             # re-sampled, so the flag published here cannot disagree with the
             # flag that decided this message would be published at all.
+            # A bus-off is fatal ONLY as the firmware's SUSTAINED episode (flags bit 28 or
+            # a rise of busoff_episodes_sustained, FW 57, owner 2026-12-07): never from the
+            # instantaneous bus1_health == BUS_OFF sample, which a 1.4 ms entry can set.
+            busoff_sustained = self._busoff_sustained(hb, now_mono)
             msg.has_fatal_can_error = (
                 fault_state == int(FaultState.CAN_BUS_DOWN)
-                or core_bus_health == int(BusHealth.BUS_OFF)
+                or busoff_sustained
                 or link_lost)
             # Undervoltage: matches can_node, which sets undervoltage_error ONLY
             # from a BITWISE test on active_errors (can_node._handle_error:436);
@@ -5054,13 +5066,18 @@ class TeensyBridgeNode(Node):
                 else:
                     _axis_no = int(hb.can_fault_leg) if hb is not None else 0xFF
                     errors.append(_can_log.fatal_can_text(
-                        bus_off=core_bus_health == int(BusHealth.BUS_OFF),
+                        bus_off_sustained=busoff_sustained,
                         can_bus_down=fault_state == int(FaultState.CAN_BUS_DOWN),
                         axis_label=('leg unknown' if _axis_no == 0xFF
                                     else _axis_label(_axis_no)),
                         silent_ms=int(hb.can_fault_age_ms) if hb is not None else 0,
                         trip_count=int(hb.can_fault_count) if hb is not None else 0,
-                        ce=self._latest_can_errors))
+                        ce=self._latest_can_errors,
+                        episode_open_ms=int(hb.busoff_episode_open_ms) if hb is not None else 0,
+                        episode_max_ms=int(hb.busoff_episode_max_ms) if hb is not None else 0,
+                        entries=int(hb.busoff_entries) if hb is not None else 0,
+                        episodes_sustained=(int(hb.busoff_episodes_sustained)
+                                            if hb is not None else 0)))
             msg.error = errors
 
             # Teensy-persisted cold-start state — sourced from the
@@ -5555,14 +5572,55 @@ class TeensyBridgeNode(Node):
         return (f'{state} miss={int(hs.miss_count)} '
                 f'raw=0x{int(hs.raw_states):08x}')
 
+    @staticmethod
+    def _busoff_row(hb) -> str:
+        if hb is None:
+            return 'absent'
+        return ('sustained=%d entries=%d episodes_sustained=%d max_ms=%d open_ms=%d' % (
+            int(_ladder_event.busoff_sustained(hb)), int(hb.busoff_entries),
+            int(hb.busoff_episodes_sustained), int(hb.busoff_episode_max_ms),
+            int(hb.busoff_episode_open_ms)))
+
+    @staticmethod
+    def _ladder_row(hb) -> str:
+        if hb is None:
+            return 'absent'
+        names = [l.name for l in _ladder_event.active_ladders(int(hb.flags))]
+        return ('active=%s phase=%d owned=%s holding=%s' % (
+            '+'.join(names) if names else 'none', int(hb.ladder_phase),
+            _ladder_event.axes_text(int(hb.ladder_owned_mask)),
+            _ladder_event.axes_text(int(hb.ladder_holding_mask))))
+
+    @staticmethod
+    def _safety_row(hb) -> str:
+        if hb is None:
+            return 'absent'
+        return ' '.join('%s=%d' % (a, int(getattr(hb, a))) for a, _, _ in _can_log.SAFETY_COUNTERS) + (
+            ' slew_excess_max=%.4f' % float(hb.leg_slew_excess_max))
+
+    def _busoff_sustained(self, hb, now: float) -> bool:
+        """The firmware's sustained BUS_OFF verdict for this heartbeat (the one bus-off
+        Fault input). Idempotent for a repeated heartbeat; False with no heartbeat."""
+        if hb is None:
+            return False
+        return self._busoff_sustain.update(
+            now, int(hb.flags) & _ladder_event.BUSOFF_SUSTAINED_FLAG,
+            int(hb.busoff_episodes_sustained))
+
     def _log_can_bus_edges(self, hb) -> None:
         """Console lines for core-bus health transitions and the firmware CAN-fault
         latch (logging only; see ``can_bus_log``). Called at 10 Hz from the link
         status publisher: on the quiet path the trackers return a shared empty
         tuple after integer compares, so nothing is formatted and nothing blocks."""
         try:
+            now = time.monotonic()
             lines = self._bus_health_log.update(
-                time.monotonic(), int(hb.bus1_health), self._latest_can_errors)
+                now, int(hb.bus1_health), self._latest_can_errors,
+                self._busoff_sustained(hb, now))
+            lines += self._safety_watch.update(now, hb)
+            lines += self._ladder_watch.update(
+                now, int(hb.flags), int(hb.ladder_phase), int(hb.ladder_owned_mask),
+                int(hb.ladder_holding_mask))
             axis_no = int(hb.can_fault_leg)
             lines += self._can_fault_watch.update(
                 int(hb.can_fault_count),
@@ -6320,6 +6378,7 @@ class TeensyBridgeNode(Node):
                 self._fwd_apply_stats(s, now)
             self._fwd_retry_safety_edges(fp, now)
             self._fwd_take_stop_events(fp)
+            self._fwd_take_ladder_events(fp)
             self._fwd_retry_hold_clear(fp)
             if (fp.eof or not fp.alive()) and not self._fwd_dead_logged:
                 self._fwd_dead_logged = True
@@ -6720,6 +6779,23 @@ class TeensyBridgeNode(Node):
                 'event->forwarder %.1f ms' % (
                     rec.ev_seq, _FWD_EV_GROUP_NAME[g], rec.kind.name, rec.entry_wall_us / 1e6,
                     final, int(rec.latched), (rx_us - edge_us) / 1e3))
+
+    def _fwd_take_ladder_events(self, fp) -> None:
+        """10 Hz: the forwarder's relayed LADDER_EVENTs -> one ERROR line per ev_seq (the
+        +2 / +5 ms repeats are dropped). Diagnostic: never raises."""
+        try:
+            events = fp.take_ladder_events()
+        except AttributeError:      # a forwarder build without the relay
+            return
+        for m in events:
+            try:
+                rec = _ladder_event.decode_ladder_event_frame(bytes(m.get('raw') or b''))
+            except Exception:  # noqa: BLE001 -- the forwarder already counted it
+                continue
+            if not self._ladder_ev_dedup.accept(rec):
+                continue
+            self._ladder_ev_logged += 1
+            self.get_logger().error(_ladder_event.describe_ladder_event(rec))
 
     def _svc_set_setpoint_output(self, request, response):
         """SetBool: arm (true) / disarm (false) the 40 Hz setpoint downlink."""
@@ -8595,6 +8671,16 @@ class TeensyBridgeNode(Node):
                 # vanishing, so a missing row never reads as a clean bus.
                 KeyValue(key='can3_errors',
                          value=self._can3_errors_str()),
+                # FW 57 (protocol 16): the sustained BUS_OFF verdict, the firmware
+                # ladder state and the safety counters, one compact instrument row
+                # each ('absent' before the first heartbeat). The same numbers the
+                # console lines announce; read by differencing two captures.
+                KeyValue(key='busoff_episodes',
+                         value=self._busoff_row(hb)),
+                KeyValue(key='fw_ladder',
+                         value=self._ladder_row(hb)),
+                KeyValue(key='fw_safety_counters',
+                         value=self._safety_row(hb)),
                 # Bridge TX-path pressure (bridge FW 9+; its hand_ops ack
                 # tally was removed at PROTOCOL_VERSION 7 with the hand_ops
                 # conduit — see teensy_link/rpc_args.py history). Renders

@@ -76,6 +76,7 @@ import msgpack
 
 from . import protocol as p
 from .setpoint_pump import SetpointPump
+from .ladder_event import is_ladder_event_frame
 from .stop_event import _gen as _udp, decode_stop_event_frame   # _udp: the generated codec (PORT_EVENT)
 from .stream_hold import HoldLogic, committed_ok, finite_frame
 
@@ -109,6 +110,7 @@ MSG_STATS = 'stats'            # forwarder -> parent
 MSG_HOLD_CLEAR = 'hold_clear'  # {'arm_wall_us': int}  the arm edge (output enable false->true), wall us
 MSG_GROUP_STATE = 'group_state'  # heartbeat-derived lane-group state; see HoldLogic.on_group_state
 MSG_FAULT_DELAY = 'fault_delay'  # {'ms': float}  BENCH ONLY: stall the loop once at the next frame
+MSG_LADDER_EVENT = 'ladder_event'  # forwarder -> parent: {'raw': bytes, 'rx_wall_us': int} one LADDER_EVENT datagram (FW 57; HoldLogic never sees it)
 MSG_STOP_EVENT = 'stop_event'  # forwarder -> parent: {'raw': bytes, 'rx_wall_us': int} one STOP_EVENT datagram
 STOP_EVENT_RELAY_MAX = 256     # parent side: relayed events kept between two takes (the oldest are dropped)
 FAULT_DELAY_MAX_MS = 300.0     # the bench validation injects 30-240 ms
@@ -405,6 +407,15 @@ class StreamForwarder:
                 return
             except OSError:
                 return
+            if is_ladder_event_frame(data):
+                # A firmware ladder abort record shares PORT_EVENT: relay it to the parent for the
+                # console, never to HoldLogic (it is not a stop edge). Best-effort.
+                try:
+                    self._ctl.send(msgpack.packb({'t': MSG_LADDER_EVENT, 'raw': data,
+                                                  'rx_wall_us': self._wall_us()}, use_bin_type=True))
+                except (BlockingIOError, OSError):
+                    pass
+                continue
             try:
                 rec = decode_stop_event_frame(data)
             except Exception:  # noqa: BLE001 -- a bad datagram is counted, never fatal
@@ -708,6 +719,8 @@ class ForwarderProcess:
         self.eof = False
         self.stop_events: List[dict] = []   # relayed STOP_EVENT messages not yet taken (bounded)
         self.stop_events_lost = 0
+        self.ladder_events: List[dict] = []  # relayed LADDER_EVENT messages not yet taken (bounded)
+        self.ladder_events_lost = 0
 
     @classmethod
     def _for_socket(cls, sock: socket.socket, pid: int = 0) -> 'ForwarderProcess':
@@ -753,6 +766,11 @@ class ForwarderProcess:
                 if m.get('t') == MSG_STATS:
                     self.last_stats = m
                     out.append(m)
+                elif m.get('t') == MSG_LADDER_EVENT:
+                    if len(self.ladder_events) >= STOP_EVENT_RELAY_MAX:
+                        self.ladder_events.pop(0)
+                        self.ladder_events_lost += 1
+                    self.ladder_events.append(m)
                 elif m.get('t') == MSG_STOP_EVENT:
                     if len(self.stop_events) >= STOP_EVENT_RELAY_MAX:
                         self.stop_events.pop(0)
@@ -764,6 +782,13 @@ class ForwarderProcess:
         first (``{'raw': bytes, 'rx_wall_us': int}``). Never blocks."""
         with self._recv_lock:
             out, self.stop_events = self.stop_events, []
+        return out
+
+    def take_ladder_events(self) -> List[dict]:
+        """The relayed LADDER_EVENT messages ``drain_stats`` collected since the last call, oldest
+        first (``{'raw': bytes, 'rx_wall_us': int}``). Never blocks."""
+        with self._recv_lock:
+            out, self.ladder_events = self.ladder_events, []
         return out
 
     def read_stats(self) -> Optional[dict]:
