@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-06T15:14:23Z'
+updated: '2026-12-07T01:18:05Z'
 owners: []
 priority: medium
 effort: xl
@@ -172,6 +172,11 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - verdict: fail
 - notes: (sheet 2026-12-06-robot-2, step 13) [derived: launch.log line 22940: human_catch result 8 of 15 human Throws caught, 4 missed, 3 not confirmed (the 3 were refused at SETTLE_SITE, nothing moved); the gate needs at least 10. Bag replay for phantoms not run.]
 
+## Sitting result (2026-12-07 12:05)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-07-robot, step 14) [derived: no C of 15 result line: launch 1 line 20740 reads 4 of 8 caught (goal cut short by Faults), launch 2 line 1234 reads 1 of 9 after ABORTED_FAULT; core CAN bus BUS_OFF episodes ended both goals]
+
 ## Progress
 
 - 2026-11-03: Human-throw bench landed: two human-only Sittings scored, owner decisions recorded, data Sitting section written (detail below)
@@ -208,3 +213,4 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-04: Owner 2026-12-04: the later re-aim trial (human_catch_reaim_min_lead_s 0.43) and a spin trial (no spin, heavy backspin, a Ball without sand) are added to the Sitting section. The gravity vector needs no check: the Tracker ran on the plumb line's (12.5, 20.1) mm/s^2 on 2026-12-02.
 - 2026-12-06: Failed at the Sitting of 2026-12-06: level goal caught 8 of 15 (gate 10), 3 of the 15 refused SETTLE_SITE. Open owner questions: SETTLE_SITE box refused 13 of 83 lobs, 10 at x <= -180 mm (thrower side); re-aims arrive at 0.31 to 0.46 s against human_catch_reaim_min_lead_s 0.49 and are declined (detail in the logbook)
 - 2026-12-07: Its 2026-12-06 human_catch failure was the TILT_PIN refusals of BUG-176, fixed on the held branch offline/fixes-2026-12-06-int; fly this with BUG-176 after the Sitting build.
+- 2026-12-07: Flown at the Sitting of 2026-12-07, verdict inconclusive: launch 1 goal 4 of 8 (3 refused SETTLE_SITE, stopped by the operator), launch 2 goal 1 of 9 (ABORTED_FAULT on the CAN bus fault). Re-aim declined again at 0.42 to 0.46 s against 0.49 s. Phantom replay not run. (detail in logbook/2026-12-07-sitting-debrief.md)

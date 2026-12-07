@@ -4,7 +4,7 @@ kind: bug
 title: 'The Robot frame moved 146 mm and 10.6 deg through two Columns launches: the base may be creeping on the floor'
 status: in_progress
 created: '2026-12-03'
-updated: '2026-12-03T02:46:57Z'
+updated: '2026-12-07T01:17:56Z'
 owners: []
 priority: medium
 effort: s
@@ -41,3 +41,4 @@ Either the robot's base is walking on the floor while it juggles Columns, or the
 ## Progress
 
 - 2026-12-03: Owner, 2026-12-03: confirmed, the base does move on the floor during hard Columns juggling; the owner is working on a fix. The Sitting section now checks the fix by counting the launch log's Robot frame MOVED lines.
+- 2026-12-07: 2026-12-07: the fix to Ball Butler's Base is not in. Lost Feeds rose from 1 (before the owner moved the Base after Attempt 10) to 5 after (Attempts 13, 14, 17, 20, 23); owner saw strut hits on 10, 13, 17, 20. (detail in logbook/2026-12-07-sitting-debrief.md)

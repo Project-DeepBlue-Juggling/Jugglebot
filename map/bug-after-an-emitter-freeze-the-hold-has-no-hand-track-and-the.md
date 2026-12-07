@@ -2,9 +2,9 @@
 id: BUG-185
 kind: bug
 title: After an emitter freeze the hold has no Hand track and the forwarder holds before the stop curve ends, so any freeze on FW 56 ends the Attempt in a refusal
-status: inbox
+status: in_progress
 created: '2026-12-06'
-updated: '2026-12-06T15:52:27Z'
+updated: '2026-12-07T01:19:24Z'
 owners: []
 priority: medium
 effort: m
@@ -39,3 +39,4 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related plan: stream-delive
 ## Progress
 
 - 2026-12-07: Still open; the held branch offline/fixes-2026-12-06-int does not change it.
+- 2026-12-07: Flown 2026-12-07 on the held branch: rotating Attempt 2 LANE_REFUSED at 11:13:04. Emitter stalled about 50 ms, next frame stamped 75 ms after the playing one, Hand cover (about 70 ms) lapsed, resume refused. Bridge loop gap 6.2 ms. Lead: GIL contention. (detail in logbook/2026-12-07-sitting-debrief.md)

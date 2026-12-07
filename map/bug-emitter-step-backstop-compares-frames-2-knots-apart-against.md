@@ -4,7 +4,7 @@ kind: bug
 title: Emitter step backstop compares frames 2 Knots apart against a one-Knot bound after a skipped tick, freezing the Hand mid-Throw
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-06T15:15:21Z'
+updated: '2026-12-07T01:17:28Z'
 owners: []
 priority: high
 effort: s
@@ -50,7 +50,15 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`.
 - record: both result lines word for word, every `emitter ... froze to hold` line with its `(N knot)` text, the number of wake gaps over 45 ms, the end code per Attempt.
 - minutes: 25
 
+## Sitting result (2026-12-07 12:05)
+
+- verdict: pass
+- notes (split into bullets):
+  - (sheet 2026-12-07-robot, step 10) [derived: launch 1: 0 emitter freeze lines in both goals; 1 LANE_REFUSED in rotating Attempt 2 (lines 14389-14454: emitter stalled about 50 ms, 75 ms between frames, Hand cover lapsed mid-motion, Hand refused the resume); wake gaps of 45 ms or more: 3 in step 8, 2 in step 10.
+  - Derived fail by the letter (one LANE_REFUSED); the owner flipped it to pass at the debrief (the backstop never false-tripped; the LANE_REFUSED is the BUG-185 mechanism)]
+
 ## Progress
 
 - 2026-12-07: Fix built and gated on the held branch offline/fixes-2026-12-06-int (entry logbook/2026-12-06-emitter-backstop-time-base.md); awaits a robot Sitting. Cap is frame depth minus 1 (owner).
 - 2026-12-07: Open owner question: at 7-Knot frames the cap of frame depth minus 1 tolerates a 150 ms gap. Owner wants to discuss before frames go to 7.
+- 2026-12-07: Passed at the Sitting of 2026-12-07 (owner flip from a derived fail): 0 emitter freeze lines, 5 wake gaps of 45 ms or more ridden (47, 47, 54, 50, 46 ms). The code is on the held branch offline/fixes-2026-12-06-int and lands with it. The one LANE_REFUSED is BUG-185. (detail in logbook/2026-12-07-sitting-debrief.md)

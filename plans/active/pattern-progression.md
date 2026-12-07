@@ -144,6 +144,8 @@ The release-step exception to `HAND_LIMIT_C2` is on the Hand thread (IDEA-17), n
 - Built and merged 2026-11-28 (compile, wiring, the command-time check, and the fix for BUG-152 that its sim gate exposed). Sim, full turn per trial at the live limits: 40 of 40 trials with every Catch at 5, 10 and 20 deg per Beat. The sim has no Learner and no command-time check, so those first run on the robot. Apex 0.95 chosen: lower Catch peaks than 0.975 (331 against 358 mm/s at 10 deg). The Sitting section is on IDEA-12.
 - The Learner follows only part of the pull that turns with the pair (about 40 % by estimate); the rest, 5 to 9 mm inward, is left to the Catch. Accepted by the owner 2026-11-27.
 
+- Note 2026-12-07 (Sitting debrief, `logbook/2026-12-07-sitting-debrief.md`): rotating Columns at 10 deg completed 0 of 10 Attempts (99 Catches; 8 MISSED_CATCH, 1 LANE_REFUSED, 1 NO_ADMISSIBLE_COMMAND), about 10 ends per 109 Throws against about 7 per 155 on 2026-12-06. The Hop was caught 10 of 10. The owner saw balls hit the top of the Platform in Attempts 1, 7 and 8. Cause not determined; the bag `/balls` closest approach is the instrument (BUG-74). The gate stays MET from 2026-12-06 (37 of 37).
+
 ### P9: Centre and orbit compile
 
 - Adds: a Site list for Ball 2, aimed Ball 2 Throws across a 77 mm chord, a fixed centre Site for Ball 1.

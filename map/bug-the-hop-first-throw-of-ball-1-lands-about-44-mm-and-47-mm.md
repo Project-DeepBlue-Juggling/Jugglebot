@@ -4,7 +4,7 @@ kind: bug
 title: The hop (first Throw of Ball 1) lands about 44 mm and 47 mm off every Attempt and writes no Memory row, so it never learns
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-06T15:15:13Z'
+updated: '2026-12-07T01:17:37Z'
 owners: []
 priority: high
 effort: m
@@ -53,7 +53,15 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related: BUG-178.
 - record: the HOP-COMMAND line per Attempt (rows used, correction dx and dy), the first-Throw error per Attempt, the end code per Attempt, any REJECTED or LIMIT_ refusal on skill 0 or the feed Catch.
 - minutes: 25
 
+## Sitting result (2026-12-07 12:05)
+
+- verdict: pass
+- notes (split into bullets):
+  - (sheet 2026-12-07-robot, step 8) [derived: launch 1 log (~/.ros/log/2026-12-07-10-51-02-285943-jetson-2112622/launch.log) HOP-COMMAND lines 1333..12518: median first-Throw error 21.5 mm over Attempts 4 to 25 (first clause met); 5 Attempts (6, 8, 9, 11, 12) lost at Throw 1 with first-Throw error 19 to 42 mm, ends at lines 4600, 5409, 5706, 6378, 6690 (second clause violated).
+  - Derived fail by the letter of the second clause; the owner flipped it to pass at the debrief (the Hop learned its offset; the Hop meeting Ball 2 is filed as its own Item)]
+
 ## Progress
 
 - 2026-12-07: Fix built and gated on the held branch offline/fixes-2026-12-06-int; awaits a robot Sitting (entry logbook/2026-12-06-hop-learns-its-offset.md). Hop-only lateral authority 70 mm (owner); the first one or two Hops stay uncorrected, accepted.
 - 2026-12-07: Open owner question: setting learner_lateral_authority_mm to 0 also turns the Hop's 70 mm off (it is the setting that skips the Mocap frame check). Owner wants to discuss.
+- 2026-12-07: Passed at the Sitting of 2026-12-07 (owner flip from a derived fail): median first-Throw error 21.5 mm over Attempts 4 to 25 (baseline 64). The code is on the held branch offline/fixes-2026-12-06-int and lands with it. The 5 Hop plus Ball 2 double losses are BUG-198. (detail in logbook/2026-12-07-sitting-debrief.md)

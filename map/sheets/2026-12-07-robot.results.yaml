@@ -1,3 +1,113 @@
+closed:
+  at: 2026-12-07 12:05
+  items:
+  - BUG-176
+  - BUG-178
+  - BUG-184
+  - BUG-186
+  - BUG-187
+  - BUG-188
+  - FEAT-74
+  - IDEA-16
+  - IDEA-32
+confirmed:
+  at: 2026-12-07 12:05
+  changed:
+  - BUG-184
+  - BUG-186
+derived:
+  8:
+    BUG-178:
+      by: sitting-debrief 2026-12-07
+      criterion: a data row. The debrief compares completed Attempts and ends at skill
+        6 or earlier between Empty starts and Holding starts that followed a failure.
+      evidence: 'launch 1 start lines 1229..12484: after a failure, Empty starts 7
+        (1 completed, 4 ended at skill 6 or earlier, mean 7.0 Catches); Holding starts
+        8 (2 completed, 4 early, mean 9.6). Fewer than 8 of each kind, as the sheet
+        expected'
+      verdict: data
+    BUG-186:
+      by: sitting-debrief 2026-12-07
+      criterion: the median first-Throw Landing error over Attempts 4 onward is under
+        35 mm (baseline 64 mm), and no Attempt is lost at Throw 1 with a first-Throw
+        error under 70 mm.
+      evidence: 'launch 1 log (~/.ros/log/2026-12-07-10-51-02-285943-jetson-2112622/launch.log)
+        HOP-COMMAND lines 1333..12518: median first-Throw error 21.5 mm over Attempts
+        4 to 25 (first clause met); 5 Attempts (6, 8, 9, 11, 12) lost at Throw 1 with
+        first-Throw error 19 to 42 mm, ends at lines 4600, 5409, 5706, 6378, 6690
+        (second clause violated). Derived fail by the letter of the second clause;
+        the owner flipped it to pass at the debrief (the Hop learned its offset; the
+        Hop meeting Ball 2 is filed as its own Item)'
+      verdict: pass
+  10:
+    BUG-184:
+      by: sitting-debrief 2026-12-07
+      criterion: no `emitter hand step` or `emitter step` freeze line and no LANE_REFUSED
+        in either goal, with the count of wake gaps over 45 ms ridden written down.
+      evidence: 'launch 1: 0 emitter freeze lines in both goals; 1 LANE_REFUSED in
+        rotating Attempt 2 (lines 14389-14454: emitter stalled about 50 ms, 75 ms
+        between frames, Hand cover lapsed mid-motion, Hand refused the resume); wake
+        gaps of 45 ms or more: 3 in step 8, 2 in step 10. Derived fail by the letter
+        (one LANE_REFUSED); the owner flipped it to pass at the debrief (the backstop
+        never false-tripped; the LANE_REFUSED is the BUG-185 mechanism)'
+      verdict: pass
+  14:
+    IDEA-16:
+      by: sitting-debrief 2026-12-07
+      criterion: 'the goal''s result line reads "human_catch result: C of 15 human
+        Throws caught" with C at least 10, and the debrief''s replay of the bag finds
+        no Catch planned on a phantom.'
+      evidence: 'no C of 15 result line: launch 1 line 20740 reads 4 of 8 caught (goal
+        cut short by Faults), launch 2 line 1234 reads 1 of 9 after ABORTED_FAULT;
+        core CAN bus BUS_OFF episodes ended both goals'
+      verdict: inconclusive
+  15:
+    IDEA-32:
+      by: sitting-debrief 2026-12-07
+      criterion: 'both goals end by themselves and both result lines are recorded.
+        A data row: the debrief compares Catches, bounce-outs and peak Leg jerk between
+        the two arms.'
+      evidence: 'step 15 not flown: the Sitting stopped at step 14 on core CAN bus
+        Faults'
+      verdict: inconclusive
+  19:
+    BUG-176:
+      by: sitting-debrief 2026-12-07
+      criterion: no `TILT_PIN` refusal in either goal, or if one appears a HUMAN-CATCH-RESEAT
+        sequence follows and the next lob plans; every lob within reach is planned
+        and flown. The result line now ends `, R refused by the planner (nothing moved)`.
+      evidence: 'step 19 not flown: the Sitting stopped at step 14 on core CAN bus
+        Faults'
+      verdict: inconclusive
+    FEAT-74:
+      by: sitting-debrief 2026-12-07
+      criterion: every tilted goal ends with the Platform Level (Mocap Platform tilt
+        under 0.5 deg within 2 s of the end line, and the level REST's install in
+        the log), no TILT_NOT_HONOURED line, and the 4 deg goal's Catches are at least
+        the level goal's.
+      evidence: 'step 19 not flown: the Sitting stopped at step 14 on core CAN bus
+        Faults'
+      verdict: inconclusive
+  23:
+    BUG-188:
+      by: sitting-debrief 2026-12-07
+      criterion: the median HUMAN-CATCH-TRUTH aim error with learning on is below
+        the record-only goal's, and Catches are at least the record-only goal's; no
+        rise in SETTLE_SITE refusals; one TRUTH line per Throw, no `HUMAN-CATCH-ROWS-NOT-WRITTEN`,
+        no `human Throw truth disabled`.
+      evidence: 'step 23 not flown: the Sitting stopped at step 14 on core CAN bus
+        Faults'
+      verdict: inconclusive
+  25:
+    BUG-187:
+      by: sitting-debrief 2026-12-07
+      criterion: 'a Hand jam recovery reads "a host recovery is in progress" and never
+        "Teensy guard latched"; a refused-by-identity-bound release reads "left the
+        hand wild: landed N mm from the Site"; if neither happened, the check is not
+        flown and no verdict is drawn.'
+      evidence: 'step 25 not flown: the Sitting stopped at step 14 on core CAN bus
+        Faults'
+      verdict: inconclusive
 schema: 2
 steps:
   1:

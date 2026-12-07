@@ -4,7 +4,7 @@ kind: bug
 title: 'REFUSED_TILT_PIN refuses most human Throws at a held Tilt: the seed attitude is 0.06 to 0.09 deg off the receive attitude against a 0.057 deg tolerance'
 status: in_progress
 created: '2026-12-03'
-updated: '2026-12-06T15:16:13Z'
+updated: '2026-12-07T01:18:33Z'
 owners: []
 priority: high
 effort: m
@@ -47,6 +47,11 @@ Sitting of 2026-12-02, launch 3: in three tilted human_catch goals the Catch was
 - verdict: fail
 - notes: (sheet 2026-12-06-robot-2, step 18) [derived: launch.log HUMAN-CATCH-REFUSED TILT_PIN: 4 deg goals 7 of 15 and 9 of 15, 8 deg goals 10 of 13 and 3 of 8 (29 refusals, nothing moved); seed gaps 0.126 to 0.239 deg against 0.0573 deg, each constant within a goal, all above the fix's 2e-3 rad frame-inherit bound.]
 
+## Sitting result (2026-12-07 12:05)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-07-robot, step 19) [derived: step 19 not flown: the Sitting stopped at step 14 on core CAN bus Faults]
+
 ## Progress
 
 - 2026-12-03: Fixed offline 2026-12-03: a Catch dispatched after its REST ended was re-keyed through the tilt map at the seed position, while the REST had commanded the attitude in its own frame (replay 0.0774 deg, live 0.077). A fixed-Tilt Catch now takes the record's frame (I-LEVEL-3). Waits on its Sitting check.
@@ -54,3 +59,4 @@ Sitting of 2026-12-02, launch 3: in three tilted human_catch goals the Catch was
 - 2026-12-06: Owner approved the identity-test fix 2026-12-06: inherit the record frame unless a re-level or trim change happened, I-LEVEL-3 rewritten first; refused lobs stop counting toward the Throw cap (detail in the logbook)
 - 2026-12-07: Frame-identity fix built and gated on the held branch offline/fixes-2026-12-06-int; awaits a robot Sitting (entry logbook/2026-12-06-tilt-pin-frame-identity.md), with a re-seat REST if a TILT_PIN still appears. Fly with FEAT-74 and IDEA-16, which failed on the same refusals.
 - 2026-12-07: Sitting section updated 2026-12-07: far-Catch lobs required, re-seat lines named, flown with FEAT-74 and IDEA-16 (detail above).
+- 2026-12-07: Not flown at the Sitting of 2026-12-07 (stopped at step 14 of 28 on the core CAN bus fault, BUG-193); verdict inconclusive. No TILT_PIN refusal in the 17 human lobs of the level goals.

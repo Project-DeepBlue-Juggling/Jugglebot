@@ -4,7 +4,7 @@ kind: bug
 title: Human lob aim is a mean 22 mm lower in y than the latest Fit landing
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-06T15:13:58Z'
+updated: '2026-12-07T01:18:42Z'
 owners: []
 priority: medium
 effort: m
@@ -51,6 +51,12 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`.
 - record: both result lines word for word, lobs per goal, where you stood, the median and mean `|e|` per block, the LAW lines, start and end clock times, the bag directory.
 - minutes: 25
 
+## Sitting result (2026-12-07 12:05)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-07-robot, step 23) [derived: step 23 not flown: the Sitting stopped at step 14 on core CAN bus Faults]
+
 ## Progress
 
 - 2026-12-07: Learned human Catch built and gated on the held branch offline/fixes-2026-12-06-int; awaits a robot Sitting (entry logbook/2026-12-06-learned-human-catch.md). Six limits accepted as launch parameters; default is record-only (human_catch_learned_landing false).
+- 2026-12-07: Not flown at the Sitting of 2026-12-07 (stopped at step 14); verdict inconclusive. Record-only rows written: 240 data rows, all live, none before the goal started.

@@ -4,7 +4,7 @@ kind: bug
 title: Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-06T15:13:49Z'
+updated: '2026-12-07T01:18:51Z'
 owners: []
 priority: medium
 effort: m
@@ -47,6 +47,12 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related: BUG-183.
 - record: the end line word for word, or that neither event happened.
 - minutes: 2
 
+## Sitting result (2026-12-07 12:05)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-07-robot, step 25) [derived: step 25 not flown: the Sitting stopped at step 14 on core CAN bus Faults]
+
 ## Progress
 
 - 2026-12-07: Wording fix built and gated on the held branch offline/fixes-2026-12-06-int; awaits a robot Sitting (entry logbook/2026-12-06-fault-wording.md): RECOVERING is a host word, a wild release says so. Text only; needs no flight, read the text if a Hand jam or wild release happens.
+- 2026-12-07: Not flown at the Sitting of 2026-12-07 (neither a Hand jam recovery nor a wild release happened); verdict inconclusive.

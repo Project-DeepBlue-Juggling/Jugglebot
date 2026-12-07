@@ -4,7 +4,7 @@ kind: idea
 title: 'Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate'
 status: in_progress
 created: '2026-12-01'
-updated: '2026-12-06T05:45:57Z'
+updated: '2026-12-07T01:18:15Z'
 owners: []
 priority: low
 effort: s
@@ -67,6 +67,11 @@ What it would take: a launch argument (or `receive_tilt` default) that turns ban
   - The results speak for themselves: this was generally less successful than Step 13, though many 'missed' or 'not confirmed' catch attempts were extremely close, with the ball just bouncing off the Cup or Platform.
   - (sheet 2026-12-06-robot-2, step 14) [derived: launch.log: Banking-off goal (line 23642) done 4/15 (4 caught, 2 missed, 3 not confirmed, 6 refused at SETTLE_SITE) against the full-Banking level goal (line 21909) done 8/15 (8, 4, 3 refused); both ended by themselves; the start at 23565 was a false start (detection off, cancelled after 2.6 s). Bounce-outs and Leg jerk not read from the bag.]
 
+## Sitting result (2026-12-07 12:05)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-07-robot, step 15) [derived: step 15 not flown: the Sitting stopped at step 14 on core CAN bus Faults]
+
 ## Progress
 
 - 2026-12-01: Cause found: Banking may spend half the Leg jerk limit, and lob 541 is refused at 264k of 200k mm/s^3 when Banking's peak lands on the move's own. Built, sim only: a Banking scale and a default-off ladder (1.0, 0.5, 0.0); the ladder plans 16 of 17. Not on the wire (BANKING_SCALE_NOT_ON_WIRE).
@@ -76,3 +81,4 @@ What it would take: a launch argument (or `receive_tilt` default) that turns ban
 - 2026-12-03: Data from the Sitting of 2026-12-02: Banking full 5 of 11 flown Catches, Banking off 3 of 10. Two of the three Banking-off goals ended on Hand jams, so the arms are not comparable yet.
 - 2026-12-03: Bag analysis 2026-12-03: the Platform's tilt changed by less than 1 deg in both arms on 2026-12-02, so the Banking-full and Banking-off goals compared two flat Cups. The comparison has to be flown again once Banking is seen to move the Platform.
 - 2026-12-06: Data at the Sitting of 2026-12-06: Banking off caught 4 of 15 against 8 of 15 with Banking, confounded by 6 SETTLE_SITE refusals against 3 (lob placement); bounce-outs and Leg jerk not read
+- 2026-12-07: Not flown at the Sitting of 2026-12-07 (stopped at step 14 of 28 on the core CAN bus fault, BUG-193); verdict inconclusive.
