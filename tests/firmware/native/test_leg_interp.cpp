@@ -2350,6 +2350,11 @@ TEST_CASE("FW 22 hand torque FF: cover exhaustion → C2 stop → hold keeps tau
 //  wire like the hand lane's), the recovery slew disarmed on a converged edge tick,
 //  then a constant-velocity Hermite stream (u0 -> u1 per 25 ms, v0 = chord) at
 //  LEG_V rev/s whose encoder frames the test either refreshes or withholds.
+//  FW 57 (I-FW-24): these cases pin the LEAD CLAMP through the target cache, which
+//  holds the stream's command before the Leg position choke. Where a case steps the
+//  command (the 1 rev jumps below), the WIRE now ramps that step at the 9.25 rev/s
+//  backstop (0.0185 rev per tick) and counts it; the "I-FW-24:" cases at the end
+//  of this file pin the wire.
 // ═══════════════════════════════════════════════════════════════════════════
 
 static constexpr float LEG_V = 3.0f;   // rev/s (212 mm/s — the oval return stroke's order)
@@ -4613,4 +4618,331 @@ TEST_CASE("FW 54 audit fix 6: I-FW-20 through real ingest, a stepped 7/4 success
     }
     u2b_disarm();
   }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  I-FW-24 (FW 57 U1): the Leg position choke, leg_position_tx()
+//    Every Leg Set_Input_Pos lies within V_b x max(dt, T) (+1e-6) of the last
+//    frame sent to that Leg (V_b 9.25 rev/s stream, 2.5 rev/s lane; dt measured,
+//    capped at LEG_TX_GAP_US), or (stream) moves toward the clamp anchor inside
+//    the lead band, or after a gap/invalidation is measured from the encoder;
+//    past the bound it is clamped onto it and counted, never dropped.
+// ═══════════════════════════════════════════════════════════════════════════
+namespace ifw24 {
+struct Wire { bool seen = false; float pos = 0.0f; float vel = 0.0f; float tor = 0.0f; uint8_t buf[8] = {0}; };
+// The last Set_Input_Pos recorded for `axis`, decoded back to the Jugglebot convention.
+static Wire last_to(uint8_t axis) {
+  Wire w;
+  for (size_t k = 0; k < fake_sent_count(); ++k) {
+    const SentFrame& f = fake_sent_at(k);
+    if ((f.id & ODrive::CMD_ID_MASK) != CMD_SETPOS || ODrive::axis_of(f.id) != axis) continue;
+    float p; int16_t vi, ti;
+    memcpy(&p, &f.buf[0], 4); memcpy(&vi, &f.buf[4], 2); memcpy(&ti, &f.buf[6], 2);
+    w.seen = true; memcpy(w.buf, f.buf, 8);
+    w.pos = ODrive::leg_sign(axis, p);
+    w.vel = ODrive::leg_sign(axis, (float)vi / LEG_VEL_SCALE);
+    w.tor = ODrive::leg_sign(axis, (float)ti / LEG_TOR_SCALE);
+  }
+  return w;
+}
+// Leg 0 present with a FRESH encoder at `enc`, and one frame already sent at `p0`
+// (from the encoder, so inside the bound): the record every case starts from.
+static void prime(float p0, float enc) {
+  reset_interp_test();
+  axes[0].heartbeat_seen = true;
+  write_pos_vel(axes[0], enc, 0.0f, fake_mono_us());
+  const LegTxOutcome o = leg_position_tx(0, p0, 0.0f, 0.0f, LegTxWho::STREAM, enc, fake_mono_us());
+  REQUIRE(o.sent);
+  REQUIRE_FALSE(o.clamped);
+  fake_clear_sent();
+}
+static constexpr float B_STREAM_TICK = LEG_STREAM_SLEW_RPS * INTERP_PERIOD_US * 1e-6f;   // 0.0185
+static constexpr float B_LANE_TICK   = LEG_LANE_SLEW_RPS   * INTERP_PERIOD_US * 1e-6f;   // 0.005
+}  // namespace ifw24
+
+TEST_CASE("I-FW-24: the owner's numbers: 0.0185 rev per 500 Hz tick for the stream, 0.005 for the lane, 6 ms gap") {
+  using namespace ifw24;
+  CHECK(B_STREAM_TICK == doctest::Approx(0.0185f).epsilon(1e-6));
+  CHECK(B_LANE_TICK == doctest::Approx(0.005f).epsilon(1e-6));
+  CHECK(LEG_TX_GAP_US == 6000u);
+  CHECK(LEG_STREAM_SLEW_RPS < ODriveDefaults::LEG_VEL_LIMIT_RPS);
+}
+
+TEST_CASE("I-FW-24: the planned peak Leg speed at the configured Sitting limit stays under the stream backstop") {
+  // trajectory_op.leg_vel_limit_mmps (600) at the largest mm_to_rev is 8.50 rev/s;
+  // the backstop is 9.25. Raising the Sitting limit past about 653 mm/s fails HERE:
+  // raise jugglebot_odrive_defaults.leg_stream_backstop_rps with it (YAML comment).
+  float worst = 0.0f;
+  for (int i = 0; i < 6; ++i) worst = std::max(worst, Geometry::MM_TO_REV[i]);
+  const float peak_rps = TrajOp::LEG_VEL_LIMIT_MMPS * worst;
+  CHECK(peak_rps == doctest::Approx(8.4956f).epsilon(1e-3));
+  CHECK(peak_rps < LEG_STREAM_SLEW_RPS);
+
+  // And through the REAL ISR: a Leg streamed at that peak speed, with late and
+  // early ticks (1.5 to 2.5 ms), is never clamped and every step is inside its bound.
+  using namespace ifw24;
+  reset_interp_test();
+  axes[0].heartbeat_seen = true;
+  axes[0].pos_rev = 1.0f;
+  float zeros[6] = {0, 0, 0, 0, 0, 0};
+  interp_set_output_enabled(true);
+  float p_cmd = 1.0f; float v_cmd = 0.0f;
+  bool have_prev = false; float prev = 0.0f; uint64_t prev_us = 0;
+  int fast_frames = 0;
+  for (int k = 0; k < 900; ++k) {
+    // Hold still until the arm-edge recovery slew hands back, then run at the peak.
+    if (!s_recover_slewing && k > 10) v_cmd = peak_rps;
+    float u0[6] = {p_cmd, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+    float v0[6] = {v_cmd, 0, 0, 0, 0, 0};
+    stage(u0, nullptr, v0, zeros, (uint16_t)(k + 1));
+    fake_clear_sent();
+    interp_isr();
+    const Wire w = last_to(0);
+    REQUIRE(w.seen);
+    const uint64_t now = fake_mono_us();
+    if (have_prev) {
+      const uint64_t dt = std::max<uint64_t>(now - prev_us, INTERP_PERIOD_US);
+      CHECK(std::fabs(w.pos - prev) <= LEG_STREAM_SLEW_RPS * dt * 1e-6f + LEG_TX_SLEW_EPS_REV);
+      if (std::fabs(w.pos - prev) > 0.8f * peak_rps * INTERP_PERIOD_US * 1e-6f) ++fast_frames;
+    }
+    have_prev = true; prev = w.pos; prev_us = now;
+    axes[0].pos_rev = axes[0].target_pos_rev;         // the Leg tracks: no lead clamp
+    const uint64_t step = (k % 3 == 0) ? 2500u : ((k % 3 == 1) ? 1500u : 2000u);
+    fake_advance(step);
+    p_cmd += v_cmd * step * 1e-6f;
+    if (p_cmd > 3.5f) break;                          // stay inside the stroke
+  }
+  CHECK(fast_frames > 50);                            // the peak really was flown
+  CHECK(interp_leg_slew_clamps(0) == 0u);
+}
+
+TEST_CASE("I-FW-24: a frame inside the bound goes out bit for bit") {
+  using namespace ifw24;
+  prime(1.0f, 1.0f);
+  fake_advance(INTERP_PERIOD_US);
+  const LegTxOutcome o = leg_position_tx(0, 1.0f + 0.018f, 7.5f, 0.12f, LegTxWho::STREAM, 1.0f, fake_mono_us());
+  CHECK(o.sent); CHECK_FALSE(o.clamped); CHECK(o.r != TxResult::FAILED);
+  const ODrive::CanFrame want = ODrive::encode_leg_setpoint(0, 1.0f + 0.018f, 7.5f, 0.12f);
+  REQUIRE(fake_sent_count() == 1);
+  CHECK(fake_sent_at(0).id == want.id);
+  CHECK(memcmp(fake_sent_at(0).buf, want.buf, 8) == 0);
+  CHECK(fake_last_tx_class() == (int)TxCls::LEGS);
+  CHECK(interp_leg_slew_clamps(0) == 0u);
+}
+
+TEST_CASE("I-FW-24: a far frame is clamped onto the bound and counted (stream 9.25 rev/s, lane 2.5 rev/s)") {
+  using namespace ifw24;
+  SUBCASE("stream: 0.0 from 2.194 goes out at 2.194 - 0.0185, vel_ff -9.25") {
+    prime(2.194f, 2.194f);
+    fake_advance(INTERP_PERIOD_US);
+    const LegTxOutcome o = leg_position_tx(0, 0.0f, -1.0f, 0.3f, LegTxWho::STREAM, 2.194f, fake_mono_us());
+    CHECK(o.sent); CHECK(o.clamped);
+    const Wire w = last_to(0);
+    CHECK(w.pos == doctest::Approx(2.194f - B_STREAM_TICK).epsilon(1e-6));
+    CHECK(w.vel == doctest::Approx(-LEG_STREAM_SLEW_RPS).epsilon(1e-3));
+    CHECK(w.tor == doctest::Approx(0.3f).epsilon(1e-3));               // torque_ff unchanged
+    CHECK(interp_leg_slew_clamps(0) == 1u);
+    CHECK(interp_leg_slew_excess_max(0) == doctest::Approx(2.194f - B_STREAM_TICK).epsilon(1e-4));
+    CHECK(interp_leg_lane_slew_clamps() == 0u);
+    // Clamp and continue: the next tick ramps on from the clamped frame.
+    fake_advance(INTERP_PERIOD_US);
+    leg_position_tx(0, 0.0f, 0.0f, 0.0f, LegTxWho::STREAM, 2.194f, fake_mono_us());
+    CHECK(last_to(0).pos == doctest::Approx(2.194f - 2.0f * B_STREAM_TICK).epsilon(1e-6));
+    CHECK(interp_leg_slew_clamps(0) == 2u);
+  }
+  SUBCASE("lane: 0.0 from 2.194 goes out at 2.189, and rule 3 never applies to the lane") {
+    prime(2.194f, 2.194f);
+    fake_advance(INTERP_PERIOD_US);
+    leg_position_tx(0, 0.0f, 0.0f, 0.0f, LegTxWho::LANE, 2.194f, fake_mono_us());
+    CHECK(last_to(0).pos == doctest::Approx(2.194f - B_LANE_TICK).epsilon(1e-6));
+    CHECK(last_to(0).vel == doctest::Approx(-LEG_LANE_SLEW_RPS).epsilon(1e-3));
+    CHECK(interp_leg_lane_slew_clamps() == 1u);
+    // A lane frame at cruise (exactly 0.005 per tick) is on the bound and passes.
+    fake_clear_sent();
+    fake_advance(INTERP_PERIOD_US);
+    const LegTxOutcome o = leg_position_tx(0, 2.194f - 2.0f * B_LANE_TICK, -2.5f, 0.0f, LegTxWho::LANE, 2.194f, fake_mono_us());
+    CHECK_FALSE(o.clamped);
+  }
+}
+
+TEST_CASE("I-FW-24: the bound scales with the measured interval, floored at one tick and capped at the gap") {
+  using namespace ifw24;
+  SUBCASE("a late tick (3 ms) admits 9.25 x 3 ms") {
+    prime(1.0f, 1.0f);
+    fake_advance(3000);
+    CHECK_FALSE(leg_position_tx(0, 1.0f + 0.0277f, 0, 0, LegTxWho::STREAM, 1.0f, fake_mono_us()).clamped);
+    prime(1.0f, 1.0f);
+    fake_advance(3000);
+    CHECK(leg_position_tx(0, 1.0f + 0.03f, 0, 0, LegTxWho::STREAM, 1.0f, fake_mono_us()).clamped);
+    CHECK(last_to(0).pos == doctest::Approx(1.0f + LEG_STREAM_SLEW_RPS * 0.003f).epsilon(1e-6));
+  }
+  SUBCASE("an early tick (1 ms) still gets one full tick of travel") {
+    prime(1.0f, 1.0f);
+    fake_advance(1000);
+    CHECK_FALSE(leg_position_tx(0, 1.0f + 0.0184f, 0, 0, LegTxWho::STREAM, 1.0f, fake_mono_us()).clamped);
+  }
+  SUBCASE("at the gap (6 ms) the record still holds; past it the encoder is the reference") {
+    prime(1.0f, 1.0f);
+    fake_advance(LEG_TX_GAP_US);
+    CHECK_FALSE(leg_position_tx(0, 1.0f + 0.055f, 0, 0, LegTxWho::STREAM, 1.0f, fake_mono_us()).clamped);
+    prime(1.0f, 1.0f);
+    fake_advance(7000);
+    write_pos_vel(axes[0], 1.2f, 0.0f, fake_mono_us());          // the Leg moved meanwhile
+    // 1.25 is 0.25 from the old frame but 0.05 from the encoder: measured from the encoder.
+    CHECK_FALSE(leg_position_tx(0, 1.25f, 0, 0, LegTxWho::STREAM, 1.2f, fake_mono_us()).clamped);
+    prime(1.0f, 1.0f);
+    fake_advance(7000);
+    write_pos_vel(axes[0], 1.2f, 0.0f, fake_mono_us());
+    CHECK(leg_position_tx(0, 1.0f, 0, 0, LegTxWho::LANE, 1.2f, fake_mono_us()).clamped);
+    CHECK(last_to(0).pos == doctest::Approx(1.2f - LEG_LANE_SLEW_RPS * LEG_TX_GAP_US * 1e-6f).epsilon(1e-6));
+  }
+}
+
+TEST_CASE("I-FW-24: the first frame after arming, an invalidation or a ladder is measured from the encoder") {
+  using namespace ifw24;
+  SUBCASE("never sent (boot, arming): reference = anchor") {
+    reset_interp_test();
+    axes[0].heartbeat_seen = true;
+    write_pos_vel(axes[0], 2.0f, 0.0f, fake_mono_us());
+    CHECK_FALSE(leg_position_tx(0, 2.05f, 0, 0, LegTxWho::STREAM, 2.0f, fake_mono_us()).clamped);
+    reset_interp_test();
+    axes[0].heartbeat_seen = true;
+    write_pos_vel(axes[0], 2.0f, 0.0f, fake_mono_us());
+    CHECK(leg_position_tx(0, 0.5f, 0, 0, LegTxWho::STREAM, 2.0f, fake_mono_us()).clamped);
+    CHECK(last_to(0).pos == doctest::Approx(2.0f - LEG_STREAM_SLEW_RPS * LEG_TX_GAP_US * 1e-6f).epsilon(1e-6));
+  }
+  SUBCASE("leg_position_tx_invalidate forgets the record inside the gap") {
+    prime(1.0f, 1.0f);
+    fake_advance(INTERP_PERIOD_US);
+    write_pos_vel(axes[0], 1.5f, 0.0f, fake_mono_us());
+    leg_position_tx_invalidate(0);
+    CHECK_FALSE(leg_position_tx(0, 1.51f, 0, 0, LegTxWho::LANE, 1.5f, fake_mono_us()).clamped);
+  }
+  SUBCASE("a cold-start tick in the ISR invalidates every Leg (U1: the ladder's frames bypass the choke)") {
+    prime(1.0f, 1.0f);
+    float zeros[6] = {0, 0, 0, 0, 0, 0};
+    float u0[6] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    stage(u0, nullptr, zeros, zeros, 1);
+    REQUIRE(s_ltx_valid[0]);
+    fake_set_activate(true);
+    interp_isr();
+    for (uint8_t i = 0; i < NUM_LEGS; ++i) CHECK_FALSE(s_ltx_valid[i]);
+    fake_set_activate(false);
+  }
+  SUBCASE("a stale encoder when the reference must be the encoder: nothing sent, counted") {
+    prime(1.0f, 1.0f);
+    fake_advance(MOTOR_FB_STALENESS_US + 1000);
+    const LegTxOutcome o = leg_position_tx(0, 1.0f, 0, 0, LegTxWho::STREAM, 1.0f, fake_mono_us());
+    CHECK_FALSE(o.sent); CHECK(o.r == TxResult::FAILED);
+    CHECK(fake_sent_count() == 0);
+    CHECK(interp_leg_tx_refused(0) == 1u);
+  }
+  SUBCASE("a stale encoder inside the gap does not matter (the BUG-19 hold flush re-sends the record)") {
+    prime(1.0f, 1.0f);
+    axes[0].pos_timestamp_us = 1;                                 // ancient
+    fake_advance(INTERP_PERIOD_US);
+    CHECK(leg_position_tx(0, 1.0f, 0, 0, LegTxWho::STREAM, 1.0f, fake_mono_us()).sent);
+    CHECK(interp_leg_tx_refused(0) == 0u);
+  }
+}
+
+TEST_CASE("I-FW-24: rule 3, a stream frame moving toward the encoder inside the lead band passes unclamped") {
+  using namespace ifw24;
+  // The re-enable slew's first frame and the FW 31/32 anchor snap: the last frame
+  // was a full lead band ahead, the new one sits on the encoder.
+  prime(1.0f, 1.0f);
+  fake_advance(INTERP_PERIOD_US);
+  REQUIRE_FALSE(leg_position_tx(0, 1.0f + 0.0185f, 0, 0, LegTxWho::STREAM, 0.92f, fake_mono_us()).clamped);
+  fake_advance(INTERP_PERIOD_US);
+  CHECK_FALSE(leg_position_tx(0, 0.92f, 0, 0, LegTxWho::STREAM, 0.92f, fake_mono_us()).clamped);
+  CHECK(last_to(0).pos == doctest::Approx(0.92f));
+  // Moving AWAY from the encoder by the same amount is clamped.
+  prime(1.0f, 1.0f);
+  fake_advance(INTERP_PERIOD_US);
+  CHECK(leg_position_tx(0, 1.0f + 0.09f, 0, 0, LegTxWho::STREAM, 1.0f, fake_mono_us()).clamped);
+}
+
+TEST_CASE("I-FW-24: NaN, Inf and out-of-range input never reach the wire as such") {
+  using namespace ifw24;
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  SUBCASE("a NaN position holds the last frame, vel_ff 0, counted") {
+    prime(1.0f, 1.0f);
+    fake_advance(INTERP_PERIOD_US);
+    const LegTxOutcome o = leg_position_tx(0, nan, 3.0f, 0.1f, LegTxWho::STREAM, 1.0f, fake_mono_us());
+    CHECK(o.sent); CHECK(o.clamped);
+    CHECK(last_to(0).pos == doctest::Approx(1.0f));
+    CHECK(last_to(0).vel == 0.0f);
+    CHECK(interp_leg_slew_clamps(0) == 1u);
+  }
+  SUBCASE("+Inf and a huge value are clipped to the stroke, then ramped") {
+    prime(1.0f, 1.0f);
+    fake_advance(INTERP_PERIOD_US);
+    leg_position_tx(0, inf, 0, 0, LegTxWho::STREAM, 1.0f, fake_mono_us());
+    CHECK(last_to(0).pos == doctest::Approx(1.0f + B_STREAM_TICK).epsilon(1e-6));
+    fake_advance(INTERP_PERIOD_US);
+    leg_position_tx(0, 1e9f, 0, 0, LegTxWho::STREAM, 1.0f, fake_mono_us());
+    CHECK(last_to(0).pos == doctest::Approx(1.0f + 2.0f * B_STREAM_TICK).epsilon(1e-6));
+  }
+  SUBCASE("a negative value is clipped to 0 then ramped") {
+    prime(0.05f, 0.05f);
+    fake_advance(INTERP_PERIOD_US);
+    leg_position_tx(0, -5.0f, 0, 0, LegTxWho::STREAM, 0.05f, fake_mono_us());
+    CHECK(last_to(0).pos == doctest::Approx(0.05f - B_STREAM_TICK).epsilon(1e-5));
+  }
+  SUBCASE("NaN vel_ff / torque_ff go out as 0; a NaN anchor after a gap refuses") {
+    prime(1.0f, 1.0f);
+    fake_advance(INTERP_PERIOD_US);
+    leg_position_tx(0, 1.01f, nan, inf, LegTxWho::STREAM, 1.0f, fake_mono_us());
+    CHECK(last_to(0).vel == 0.0f); CHECK(last_to(0).tor == 0.0f);
+    fake_clear_sent();
+    fake_advance(7000);
+    write_pos_vel(axes[0], 1.0f, 0.0f, fake_mono_us());
+    CHECK_FALSE(leg_position_tx(0, 1.0f, 0, 0, LegTxWho::STREAM, nan, fake_mono_us()).sent);
+    CHECK(fake_sent_count() == 0);
+  }
+  SUBCASE("the Hand is not a Leg: nothing sent") {
+    reset_interp_test();
+    CHECK_FALSE(leg_position_tx(HAND_AXIS, 1.0f, 0, 0, LegTxWho::STREAM, 1.0f, fake_mono_us()).sent);
+    CHECK(fake_sent_count() == 0);
+  }
+}
+
+TEST_CASE("I-FW-24: a FAILED send leaves the record on the last frame that reached the wire") {
+  using namespace ifw24;
+  // Design section 4's walk-through: tick k+1 FAILS, tick k+2 steps two ticks of
+  // travel from tick k's frame over the 4 ms since it.
+  prime(1.0f, 1.0f);
+  fake_advance(INTERP_PERIOD_US);
+  fake_set_send_fail_index(0);
+  CHECK(leg_position_tx(0, 1.0f + B_STREAM_TICK, 0, 0, LegTxWho::STREAM, 1.0f, fake_mono_us()).r == TxResult::FAILED);
+  fake_advance(INTERP_PERIOD_US);
+  CHECK_FALSE(leg_position_tx(0, 1.0f + 2.0f * B_STREAM_TICK, 0, 0, LegTxWho::STREAM, 1.0f, fake_mono_us()).clamped);
+}
+
+TEST_CASE("I-FW-24: through the ISR, a stream discontinuity is ramped at the backstop; the cache keeps the stream's command") {
+  using namespace ifw24;
+  // A stream running at 1.0 jumps to a target 0.08 away, inside the lead band of the
+  // encoder (still at 1.0) so the lead clamp lets it through: the choke ramps it at
+  // 9.25 rev/s and counts.
+  reset_interp_test();
+  axes[0].heartbeat_seen = true;
+  axes[0].pos_rev = 1.0f;
+  float zeros[6] = {0, 0, 0, 0, 0, 0};
+  interp_set_output_enabled(true);
+  for (int k = 0; k < 40; ++k) {                       // settle; the arm-edge slew converges
+    float u0[6] = {1.0f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+    stage(u0, nullptr, zeros, zeros, (uint16_t)(k + 1));
+    interp_isr(); fake_advance(INTERP_PERIOD_US);
+  }
+  REQUIRE_FALSE(s_recover_slewing);
+  REQUIRE(interp_leg_slew_clamps(0) == 0u);
+  float u1[6] = {1.08f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+  stage(u1, nullptr, zeros, zeros, 100);
+  fake_clear_sent();
+  interp_isr();
+  CHECK(last_to(0).pos == doctest::Approx(1.0f + B_STREAM_TICK).epsilon(1e-6));
+  CHECK(axes[0].target_pos_rev == doctest::Approx(1.08f));       // the stream's command, as FW 56
+  CHECK(s_leg_tx_pos[0] == doctest::Approx(1.0f + B_STREAM_TICK).epsilon(1e-6));
+  CHECK(interp_leg_slew_clamps(0) == 1u);
 }

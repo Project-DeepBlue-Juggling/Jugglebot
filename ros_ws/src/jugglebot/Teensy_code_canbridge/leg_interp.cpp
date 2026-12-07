@@ -293,6 +293,114 @@ static inline float leg_clamp_anchor(uint8_t i, float raw_cmd, uint64_t now_mono
   return fb + s_leg_dr[i];
 }
 
+// ── I-FW-24: the Leg position choke (FW 57 U1) ────────────────────────────────
+// The one place a Leg Set_Input_Pos is encoded (the lint in
+// tests/firmware/test_leg_position_choke_lint.py allows encode_leg_setpoint /
+// encode_set_input_pos only inside leg_position_tx, plus the ladder sites FW 57
+// U2-U4 migrate). Root cause it closes: a far one-shot Leg target, delegated to a
+// drive whose input mode nobody reads back, moved the Platform at the drive's
+// 12 rev/s on 2026-12-07; a position step is also a P-term kick. The bound is
+// against the LAST FRAME SENT to that drive (what the drive is actually holding),
+// so a far target becomes a ramp at V_b instead of a step.
+// CLAMP AND CONTINUE, never refuse-and-hold: in PASSTHROUGH a refused frame leaves
+// the drive on its last target, i.e. a stop at the flight current limit at speed,
+// and every later frame would be refused too (the reference does not move). A
+// clamp keeps the command continuous at the bound; the counters make it loud.
+// STATE: per Leg, ISR-owned (the ISR is the only caller in U1; a task-context
+// caller holds PRIMASK). The census counters are the counter idiom above.
+// U1 TRANSITION: the ladders and the deferred Stow still send Leg frames directly
+// (allowlisted in the lint), so the ISR invalidates the record on every tick one of
+// them owns the Legs (coldstart or s_stow_active): the choke never measures from a
+// frame that is not the drive's current target. FW 57 U2 (the lane) replaces that.
+static float    s_ltx_pos[NUM_LEGS]   = {0, 0, 0, 0, 0, 0};   // last sent, Jugglebot convention, post-clip
+static uint64_t s_ltx_us[NUM_LEGS]    = {0, 0, 0, 0, 0, 0};   // its now_us
+static bool     s_ltx_valid[NUM_LEGS] = {false, false, false, false, false, false};
+static volatile uint32_t s_leg_slew_clamps[NUM_LEGS]     = {0, 0, 0, 0, 0, 0};
+static volatile float    s_leg_slew_excess_max[NUM_LEGS] = {0, 0, 0, 0, 0, 0};
+static volatile uint32_t s_leg_tx_refused[NUM_LEGS]      = {0, 0, 0, 0, 0, 0};
+static volatile uint32_t s_leg_lane_slew_clamps          = 0;
+
+// The decision, pure (no state, no I/O) so the native test can pin it directly.
+// `have_ref`: a frame was sent to this Leg within LEG_TX_GAP_US and not invalidated;
+// `ref_pos`/`dt_us` are then that frame and the time since it. Otherwise the
+// reference is `anchor` (the encoder) and dt is the gap cap, and `enc_fresh` must
+// hold or nothing is sent. `p` arrives clipped to [0, LEG_MOTOR_MAX_POSITION].
+struct LegTxDecision {
+  bool  send;      // false: refused (stale or non-finite reference), nothing goes out
+  bool  clamped;   // the frame was moved onto the bound
+  float pos, vel, tor;
+  float excess;    // |p - ref| past the bound (rev), 0 unless clamped
+};
+static inline LegTxDecision leg_tx_decide(float p, float v, float tor, LegTxWho who, float anchor,
+                                          bool enc_fresh, bool have_ref, float ref_pos, uint64_t dt_us) {
+  LegTxDecision d{false, false, p, v, tor, 0.0f};
+  const float vb = (who == LegTxWho::LANE) ? LEG_LANE_SLEW_RPS : LEG_STREAM_SLEW_RPS;
+  if (!have_ref && !enc_fresh) return d;                       // measure from a stale encoder: no
+  const float ref = have_ref ? ref_pos : anchor;
+  if (!std::isfinite(ref)) return d;                           // nothing sane to measure from
+  if (!have_ref || dt_us > LEG_TX_GAP_US) dt_us = LEG_TX_GAP_US;
+  if (dt_us < INTERP_PERIOD_US) dt_us = INTERP_PERIOD_US;      // max(dt, T)
+  const float dts   = (float)dt_us * 1e-6f;
+  const float bound = vb * dts;
+  d.send = true;
+  if (!std::isfinite(d.vel)) d.vel = 0.0f;                     // defence in depth: the stream
+  if (!std::isfinite(d.tor)) d.tor = 0.0f;                     // sanitises upstream already
+  if (!std::isfinite(p)) {                                     // hold the reference, count it
+    d.pos = ref; d.vel = 0.0f; d.clamped = true;
+    return d;
+  }
+  const float dev = p - ref;
+  const float adev = std::fabs(dev);
+  if (adev <= bound + LEG_TX_SLEW_EPS_REV) return d;           // rule 1: inside the bound, bit for bit
+  if (who == LegTxWho::STREAM) {                               // rule 3: toward the encoder, in the band
+    const float pa = std::fabs(p - anchor);
+    if (pa <= MAX_LEAD_REV && pa <= std::fabs(ref - anchor)) return d;
+  }
+  const float step = (dev > 0.0f) ? bound : -bound;            // rule 4: onto the bound
+  d.pos = ref + step;
+  d.vel = step / dts;                                          // == +-vb
+  d.clamped = true;
+  d.excess = adev - bound;
+  return d;
+}
+
+void leg_position_tx_invalidate(uint8_t i) {
+  if (i < NUM_LEGS) s_ltx_valid[i] = false;
+}
+
+LegTxOutcome leg_position_tx(uint8_t i, float p, float v, float tor, LegTxWho who,
+                             float anchor, uint64_t now_us) {
+  LegTxOutcome o{TxResult::FAILED, false, false, p, v};
+  if (i >= NUM_LEGS) return o;                                 // the Hand: encode_hand_setpoint
+  p = ODrive::clip_position(i, p);                             // the encoder's own clip, first
+  const bool have_ref = s_ltx_valid[i] && now_us >= s_ltx_us[i]
+                        && (now_us - s_ltx_us[i]) <= LEG_TX_GAP_US;
+  const uint64_t dt_us = have_ref ? (now_us - s_ltx_us[i]) : (uint64_t)LEG_TX_GAP_US;
+  // ts == 0 (no encoder frame since boot) follows leg_clamp_anchor's convention: the
+  // anchor is pos_rev and nothing is aged. On the robot such a Leg streams at most
+  // until the next 10 Hz fault-task pass, whose MOTOR_FB_STALE check reads ts == 0 as
+  // stale and suppresses output (as at FW 56); the native harness streams with ts == 0.
+  const uint64_t ts = atomic_read_u64(&axes[i].pos_timestamp_us);
+  const bool enc_fresh = (ts == 0u) || !rx_older_than(now_us, ts, MOTOR_FB_STALENESS_US);
+  LegTxDecision d = leg_tx_decide(p, v, tor, who, anchor, enc_fresh, have_ref, s_ltx_pos[i], dt_us);
+  if (!d.send) { ++s_leg_tx_refused[i]; return o; }
+  if (d.clamped) {
+    d.pos = ODrive::clip_position(i, d.pos);                   // an out-of-range encoder reference
+    ++s_leg_slew_clamps[i];
+    if (d.excess > s_leg_slew_excess_max[i]) s_leg_slew_excess_max[i] = d.excess;
+    if (who == LegTxWho::LANE) ++s_leg_lane_slew_clamps;
+  }
+  o.r = can_jugglebot_tx(ODrive::encode_leg_setpoint(i, d.pos, d.vel, d.tor), TxCls::LEGS);
+  if (o.r != TxResult::FAILED) { s_ltx_pos[i] = d.pos; s_ltx_us[i] = now_us; s_ltx_valid[i] = true; }
+  o.sent = true; o.clamped = d.clamped; o.pos = d.pos; o.vel = d.vel;
+  return o;
+}
+
+uint32_t interp_leg_slew_clamps(uint8_t i)     { return (i < NUM_LEGS) ? s_leg_slew_clamps[i] : 0u; }
+float    interp_leg_slew_excess_max(uint8_t i) { return (i < NUM_LEGS) ? s_leg_slew_excess_max[i] : 0.0f; }
+uint32_t interp_leg_tx_refused(uint8_t i)      { return (i < NUM_LEGS) ? s_leg_tx_refused[i] : 0u; }
+uint32_t interp_leg_lane_slew_clamps()         { return s_leg_lane_slew_clamps; }
+
 // ── Hand-lane counters + deviation-guard state (FW 17) ────────────────────────
 // CONCURRENCY, matching this file's existing discipline. The counters are
 // written ONLY by their single writer (the ISR for tick counters; the net task
@@ -1805,6 +1913,7 @@ static void interp_isr() {
     }
     s_stow_complete = all_done;
     s_leg_tx_mask_prev = 0;   // BUG-19: the Stow owns the legs; the ladder record is dead
+    for (uint8_t i = 0; i < NUM_LEGS; ++i) leg_position_tx_invalidate(i);   // I-FW-24 U1: not the choke's frames
     return;
   }
 
@@ -2211,6 +2320,10 @@ static void interp_isr() {
     for (uint8_t i = 0; i < NUM_AXES; ++i) s_recover_pos[i] = axes[i].pos_rev;
     s_recover_speed = 0.0f;
     s_hand_recover_speed = 0.0f;
+    // FW 57 I-FW-24 (U1 transition): a ladder sends these Legs their frames directly,
+    // so the choke's record is not the drive's target; the stream's first frame after
+    // the ladder is measured from the encoder.
+    for (uint8_t i = 0; i < NUM_LEGS; ++i) leg_position_tx_invalidate(i);
   } else {
    if (s_recover_slewing) {
     // Occupancy counted HERE, at the override, not at the flag. During a
@@ -2384,9 +2497,18 @@ static void interp_isr() {
       // single-leg bench rig this drops the 5 phantom frames/tick to absent
       // nodes 1-5. The target cache above is written for all legs regardless.
       if (leg_present(i)) {
-        can_jugglebot_tx(ODrive::encode_leg_setpoint(i, cmd_pos[i], cmd_vel[i], cmd_tor[i]), TxCls::LEGS);   // TxCls::LEGS — latest-wins, deferral counted, never retried
-        s_leg_tx_pos[i] = cmd_pos[i]; s_leg_tx_tor[i] = cmd_tor[i];   // BUG-19: the record the hold flush re-sends
-        leg_tx_mask |= (uint8_t)(1u << i);
+        // FW 57 I-FW-24: through the choke (TxCls::LEGS inside: latest-wins, deferral
+        // counted, never retried). In-bound frames go out bit for bit; a frame past the
+        // 9.25 rev/s backstop is clamped onto it and counted. The target cache above
+        // keeps the stream's own (lead- and stroke-clamped) command, as at FW 56; the
+        // hold-flush record carries what was actually SENT. A refusal (the reference
+        // had to be a stale encoder) sends nothing and leaves no record.
+        const LegTxOutcome o =
+            leg_position_tx(i, cmd_pos[i], cmd_vel[i], cmd_tor[i], LegTxWho::STREAM, anchor[i], now_mono);
+        if (o.sent) {
+          s_leg_tx_pos[i] = o.pos; s_leg_tx_tor[i] = cmd_tor[i];   // BUG-19: the record the hold flush re-sends
+          leg_tx_mask |= (uint8_t)(1u << i);
+        }
       }
     }
     // ── The 7th frame — the hand lane's set_input_pos (FW 17) ─────────────────
@@ -2398,7 +2520,7 @@ static void interp_isr() {
     // burst integrity (the 7-frame burst the bus was qualified on 2026-08-30 is
     // one co-resident burst per tick, one gate).
     //
-    // encode_leg_setpoint(HAND_AXIS, …) is the verified axis-6 path: wire
+    // encode_hand_setpoint (== encode_leg_setpoint(HAND_AXIS, …)) is the verified axis-6 path: wire
     // scales 100/100, NO sign flip (leg_sign is identity for axis 6), and
     // clip_position() bounds the value to [0, HAND_MOTOR_MAX_POSITION] as the
     // final backstop behind the clip already applied above. torque = h_tau at
@@ -2447,7 +2569,8 @@ static void interp_isr() {
   if (hold_flush && s_leg_tx_mask_prev != 0u) {
     for (uint8_t i = 0; i < NUM_LEGS; ++i)
       if ((s_leg_tx_mask_prev & (1u << i)) && leg_present(i))
-        can_jugglebot_tx(ODrive::encode_leg_setpoint(i, s_leg_tx_pos[i], 0.0f, s_leg_tx_tor[i]), TxCls::LEGS);
+        // FW 57: through the choke; the last frame sent, so inside the bound by rule 1.
+        leg_position_tx(i, s_leg_tx_pos[i], 0.0f, s_leg_tx_tor[i], LegTxWho::STREAM, anchor[i], now_mono);
     flushed = true;
   }
   s_leg_tx_mask_prev = leg_tx_mask;
@@ -2477,7 +2600,7 @@ static void interp_isr() {
   }
   s_hand_tx_prev = hand_wire;
   if (hand_emit)   // TxCls::LEGS — the 7th interpolated axis of the burst (stream) or its tau=0 drain
-    can_jugglebot_tx(ODrive::encode_leg_setpoint(HAND_AXIS, hand_emit_pos, hand_emit_vel, hand_emit_tau), TxCls::LEGS);
+    can_jugglebot_tx(ODrive::encode_hand_setpoint(hand_emit_pos, hand_emit_vel, hand_emit_tau), TxCls::LEGS);
 }
 
 // Reset every interpolator file-static to its power-on value. Two callers:
@@ -2554,7 +2677,10 @@ void interp_reset() {
   for (uint8_t i = 0; i < NUM_LEGS; ++i) {   // FW 31 frame-age-aware anchor + census
     s_leg_anchor_ts[i] = 0; s_leg_cmd_ref[i] = 0.0f; s_leg_dr[i] = 0.0f;
     s_leg_lead_clamp_ticks[i] = 0; s_leg_stale_anchor_ticks[i] = 0;
+    s_ltx_pos[i] = 0.0f; s_ltx_us[i] = 0; s_ltx_valid[i] = false;   // FW 57 I-FW-24 choke
+    s_leg_slew_clamps[i] = 0; s_leg_slew_excess_max[i] = 0.0f; s_leg_tx_refused[i] = 0;
   }
+  s_leg_lane_slew_clamps = 0;
   // FW 22 scheduled playback
   s_sq_n = 0;
   for (uint8_t gi = 0; gi < 2; ++gi) s_sg[gi] = SchedGroup{};

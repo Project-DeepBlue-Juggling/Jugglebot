@@ -21,6 +21,7 @@
 #include "canbridge_config.h"   // NUM_LEGS/NUM_AXES + the hand-lane guard constants
 #include "udp_protocol.h"      // JbUdp::StopEventPayload (FW 56 (the stall work, formerly called FW 54) STOP_EVENT ring)
                                 // (can_buses.h pulls the same header for BUS_PARTNER_STALENESS_US)
+#include "can_buses.h"          // TxResult (leg_position_tx, FW 57)
 
 namespace CanBridge {
 
@@ -115,6 +116,44 @@ uint8_t  interp_lead_clamp_mask();
 // coasting through a gap (the design working); both advancing is the residue.
 uint32_t interp_leg_lead_clamp_ticks(uint8_t i);
 uint32_t interp_leg_stale_anchor_ticks(uint8_t i);
+
+// ── I-FW-24: the Leg position choke (FW 57 U1) ───────────────────────────────
+// leg_position_tx() is the ONE place a Leg Set_Input_Pos is encoded (lint:
+// tests/firmware/test_leg_position_choke_lint.py). It bounds the frame against
+// the last one sent to that Leg (canbridge_config.h LEG_STREAM_SLEW_RPS /
+// LEG_LANE_SLEW_RPS, LEG_TX_GAP_US), clamps a frame past the bound onto it and
+// counts it, and refuses (sends nothing, counts) only when it must measure from
+// the encoder and the encoder is stale. `anchor` is the caller's clamp anchor for
+// this Leg (the ISR's leg_clamp_anchor() value for the tick; a task-context caller
+// passes the encoder estimate); `now_us` is micros64(). The outcome carries the
+// values actually encoded. Per-Leg state is ISR-owned: a task-context
+// caller (FW 57 U3's lane seed) must call it with PRIMASK held.
+enum class LegTxWho : uint8_t { STREAM = 0, LANE = 1 };
+struct LegTxOutcome {
+  TxResult r;      // the send's result; FAILED when refused (sent == false) or not a Leg
+  bool     sent;   // a frame was handed to can_jugglebot_tx
+  bool     clamped;// it was moved onto the bound (counted)
+  float    pos;    // what was encoded (Jugglebot convention, clipped), when sent
+  float    vel;
+};
+LegTxOutcome leg_position_tx(uint8_t i, float p, float v, float tor, LegTxWho who,
+                             float anchor, uint64_t now_us);
+// Forget leg i's last-sent record: its next frame is measured from the encoder.
+// For a reference change the choke cannot see (a state change, SET_ABSOLUTE_POSITION,
+// Homing end). Same PRIMASK rule as leg_position_tx from task context.
+void leg_position_tx_invalidate(uint8_t i);
+// Census (cumulative since boot, ISR-written, task-read; the counter idiom above):
+//   interp_leg_slew_clamps(i)      : frames clamped onto the bound (any writer)
+//   interp_leg_slew_excess_max(i)  : the largest |overshoot past the bound| (rev)
+//   interp_leg_tx_refused(i)       : frames not sent: encoder stale or non-finite
+//                                    while the reference had to be the encoder
+//   interp_leg_lane_slew_clamps()  : clamps of LegTxWho::LANE frames, all Legs (a
+//                                    lane clamp is a firmware bug by construction;
+//                                    FW 57 U5 posts it as LADDER_EVENT SLEW_CLAMP)
+uint32_t interp_leg_slew_clamps(uint8_t i);
+float    interp_leg_slew_excess_max(uint8_t i);
+uint32_t interp_leg_tx_refused(uint8_t i);
+uint32_t interp_leg_lane_slew_clamps();
 
 // Per-leg torque_ff-ingest-clamp bitmask from the most recent ACCEPTED setpoint
 // frame (bit i = leg i; set when |torque_ff[i]| was clamped to

@@ -137,6 +137,7 @@ namespace ODriveDefaults {
   constexpr float TRAP_ACC_LIMIT_RPS2 = 30.0f;
   constexpr float TRAP_DEC_LIMIT_RPS2 = 30.0f;
   constexpr float LEG_VEL_LIMIT_RPS = 12.0f;
+  constexpr float LEG_STREAM_BACKSTOP_RPS = 9.25f;
   constexpr float LEG_CURR_LIMIT_A = 20.0f;
   constexpr float HAND_VEL_LIMIT_RPS = 1000.0f;
   constexpr float HAND_CURR_LIMIT_A = 70.0f;

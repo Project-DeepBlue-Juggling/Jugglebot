@@ -391,6 +391,36 @@ constexpr float LEG_ANCHOR_SHIFT_SLEW_REV =
     ODriveDefaults::LEG_VEL_LIMIT_RPS * (float)INTERP_PERIOD_US * 1e-6f;   // 0.024 rev/tick
 static_assert(LEG_ANCHOR_SHIFT_SLEW_REV > 0.0f && LEG_ANCHOR_SHIFT_SLEW_REV < MAX_LEAD_REV,
               "the shift slew must be positive and below one lead band per tick");
+// I-FW-24 (FW 57 U1): THE LEG POSITION CHOKE, leg_position_tx() in leg_interp.cpp.
+// Every Leg Set_Input_Pos it sends lies within V_b x max(dt, INTERP_PERIOD_US) +
+// LEG_TX_SLEW_EPS_REV of the last frame sent to that Leg (dt measured, capped at
+// LEG_TX_GAP_US), or moves a STREAM frame toward the Leg's clamp anchor inside the
+// lead band, or (no frame sent to the Leg within LEG_TX_GAP_US, or the record was
+// invalidated) is measured from the clamp anchor, refused outright while the encoder
+// is older than MOTOR_FB_STALENESS_US. A frame past the bound is clamped onto it and
+// counted (interp_leg_slew_clamps), never dropped and never a Fault.
+//   V_b = LEG_STREAM_SLEW_RPS for the stream (owner 2026-12-07: 0.0185 rev per
+//   500 Hz tick = 9.25 rev/s, hardware_config leg_stream_backstop_rps), and
+//   LEG_LANE_SLEW_RPS for the Leg lane (FW 57 U2; 0.005 rev per tick = 2.5 rev/s).
+constexpr uint32_t LEG_TX_GAP_US       = 3u * INTERP_PERIOD_US;                      // 6 ms
+constexpr float    LEG_STREAM_SLEW_RPS = ODriveDefaults::LEG_STREAM_BACKSTOP_RPS;    // 9.25 rev/s
+constexpr float    LEG_LANE_SLEW_RPS   = JBOp::GENTLE_MOVE_VEL_LIMIT_RPS;            // 2.5 rev/s
+constexpr float    LEG_TX_SLEW_EPS_REV = 1e-6f;   // float rounding: the lane cruises exactly on its bound
+static_assert(LEG_STREAM_SLEW_RPS > 0.0f && LEG_STREAM_SLEW_RPS <= ODriveDefaults::LEG_VEL_LIMIT_RPS,
+              "the stream backstop must be positive and no faster than the drive's own vel_limit");
+static_assert(LEG_LANE_SLEW_RPS > 0.0f && LEG_LANE_SLEW_RPS < LEG_STREAM_SLEW_RPS,
+              "the lane bound must be positive and tighter than the stream's");
+// The lead-clamped catch-up (Kp x MAX_LEAD_REV + LEAD_CLAMP_VELFF_LIMIT_RPS, 7.5 rev/s
+// today) must stay under the backstop, or every clamp-engaged catch-up is clamped twice.
+constexpr bool leg_stream_backstop_above_catch_up() {
+  for (int i = 0; i < 6; ++i)
+    if (ODriveDefaults::LEG_POS_GAINS[i] * MAX_LEAD_REV + LEAD_CLAMP_VELFF_LIMIT_RPS
+        >= LEG_STREAM_SLEW_RPS)
+      return false;
+  return true;
+}
+static_assert(leg_stream_backstop_above_catch_up(),
+              "Kp x MAX_LEAD_REV + LEAD_CLAMP_VELFF_LIMIT_RPS must stay below LEG_STREAM_SLEW_RPS on every leg");
 // AXIS SILENCE (FW 23) — the FATAL predicate. A PRESENT leg that has sent NO
 // frame OF ANY KIND on the Jugglebot bus for this long is silent → CAN_BUS_DOWN
 // (output suppressed, deferred stow armed). Renamed from CAN_HEARTBEAT_TIMEOUT_US

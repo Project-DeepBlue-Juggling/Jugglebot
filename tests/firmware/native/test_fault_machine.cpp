@@ -1814,7 +1814,12 @@ TEST_CASE("BUG-19: MOTOR_FB_STALE suppression flushes one vel_ff = 0 hold frame;
     arm_streaming_leg0();
     uint8_t last[8]; memcpy(last, fake_sent_at(0).buf, 8);
     REQUIRE(sent_vel(0) != 0);
-    fake_advance(200'000);                           // ONLY the encoder ages (> 150 ms)
+    // ONLY the encoder ages (> 150 ms). FW 57 (I-FW-24): the clock moves one tick, not
+    // 200 ms, because on the robot the 500 Hz stream keeps sending while the encoder
+    // ages; a 200 ms hole in the stream would put the hold flush past the choke's 6 ms
+    // gap, where it must be measured from the (stale) encoder and is refused.
+    fake_advance(INTERP_PERIOD_US);
+    axes[0].pos_timestamp_us = fake_mono_us() - 200'000;
     stamp_hb(0);
     fake_set_udp_last_rx_us(fake_mono_us());
     JbUdp::SetpointPayload sp; memset(&sp, 0, sizeof(sp)); sp.frame_knots = 3; sp.committed_knots = 3; sp.v0[0] = 1.0f;

@@ -179,6 +179,17 @@ inline CanFrame encode_leg_setpoint(uint8_t axis, float setpoint_rev,
   return encode_set_input_pos(axis, pos, (int16_t)vi, (int16_t)ti);
 }
 
+// ── The Hand's setpoint (FW 57, I-FW-24) ──────────────────────────────────────
+// Byte-identical to encode_leg_setpoint(HAND_AXIS, ...): it IS that call, so the
+// Hand keeps its verified axis-6 path (scales 100/1000, no sign flip, clip to
+// [0, HAND_MOTOR_MAX_POSITION]). It exists so the Leg position choke's lint
+// (tests/firmware/test_leg_position_choke_lint.py) is lexical: outside this
+// header, encode_leg_setpoint and encode_set_input_pos may appear only inside
+// leg_position_tx() in leg_interp.cpp, and a Hand frame never needs either.
+inline CanFrame encode_hand_setpoint(float setpoint_rev, float vel_ff_rps, float torque_ff_Nm) {
+  return encode_leg_setpoint(HAND_AXIS, setpoint_rev, vel_ff_rps, torque_ff_Nm);
+}
+
 // ── Decoders (data = 8-byte CAN payload) ──────────────────────────────────────
 struct Heartbeat { uint8_t state; uint8_t procedure_result; bool trajectory_done; };
 inline Heartbeat decode_heartbeat(const uint8_t* d) {

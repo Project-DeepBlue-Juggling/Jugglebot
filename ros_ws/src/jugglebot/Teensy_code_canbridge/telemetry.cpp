@@ -17,7 +17,7 @@
 #include "leg_homing.h"   // homing_result() — uplinked in the Diagnostic (see logbook 2026-07-05-canhub-hardening-18a-homing-result-uplink)
 #include "gpio_poll.h"    // gpio_poll_snapshot() — the hand ball-sensor cache uplinked as HAND_SENSOR
 #include "leg_interp.h"   // interp_hand_sent() (streamed-echo freshness key) + interp_last_tick_us() (echo stamp age-correction) — FW 17
-#include "odrive_protocol.h"  // encode_leg_setpoint — re-encode the streamed hand echo bytes (FW 17)
+#include "odrive_protocol.h"  // encode_hand_setpoint: re-encode the streamed hand echo bytes (FW 17; FW 57 split)
 
 namespace CanBridge {
 
@@ -338,8 +338,8 @@ void hand_cmd_echo_uplink_step() {
   static uint32_t s_hand_echo_sent_prev = 0;
   const uint32_t sent = interp_hand_sent();
   if (sent != s_hand_echo_sent_prev) {
-    const ODrive::CanFrame f = ODrive::encode_leg_setpoint(
-        HAND_AXIS, hand_axis().target_pos_rev, hand_axis().target_vel_rps,
+    const ODrive::CanFrame f = ODrive::encode_hand_setpoint(
+        hand_axis().target_pos_rev, hand_axis().target_vel_rps,
         hand_axis().target_torque_Nm);
     JbUdp::HandCmdEchoPayload p{};
     // Age-corrected wall stamp (2026-09-03 audit fix): the stamp must date the

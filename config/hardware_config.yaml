@@ -707,7 +707,20 @@ jugglebot_odrive_defaults:
                                          # past 7.5 only widens the UN-clamped envelope;
                                          # the VELFF cap raise is a firmware-flash item.
                                          # See logbook 2026-07-16-max-deviation-guard-tracking-lag.md.
-  leg_curr_limit_a: 20.0                 # Leg current limit {A}, pushed to each leg's current_soft_max
+  leg_stream_backstop_rps: 9.25          # I-FW-24 stream backstop {rev/s} (FW 57, owner 2026-12-07):
+                                         # the can-bridge's leg_position_tx() bounds every streamed
+                                         # Leg Set_Input_Pos to this speed times the MEASURED interval
+                                         # since the last frame sent to that Leg (0.0185 rev per
+                                         # 500 Hz tick); a frame past it is clamped onto the bound and
+                                         # counted, never dropped. 1.09 x the planned peak at the
+                                         # 600 mm/s Sitting limit (8.50 rev/s at the largest
+                                         # mm_to_rev, 0.014159) and below leg_vel_limit_rps.
+                                         # RAISE THIS if the Sitting Leg speed limit goes above
+                                         # about 650 mm/s (9.25 / 0.014159 = 653 mm/s): above that
+                                         # every fast frame is clamped. The native test
+                                         # test_leg_interp.cpp "I-FW-24: the planned peak ..." fails
+                                         # when trajectory_op.leg_vel_limit_mmps crosses it.
+  leg_curr_limit_a: 20.0                # Leg current limit {A}, pushed to each leg's current_soft_max
                                          # by configure at every launch. 15.0 -> 20.0 (owner decision
                                          # 2026-11-03, with ODrive current_hard_max 20 -> 30, the
                                          # fault trip, NVM only): a 10 A margin to the trip, as the

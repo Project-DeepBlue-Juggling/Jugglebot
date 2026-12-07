@@ -41,6 +41,7 @@ _PLATFORM = os.path.join(_REPO, "ros_ws", "src", "jugglebot", "Teensy_code_platf
 #: modes), a state change, or a reference set — none of them move an axis.
 _MOTION_ENCODERS = (
     "encode_leg_setpoint",
+    "encode_hand_setpoint",   # FW 57: the Hand's name for the same bytes (I-FW-24 lint)
     "encode_set_input_pos",
     "encode_set_input_vel",
     "encode_set_input_torque",
@@ -101,10 +102,10 @@ def test_only_the_sanctioned_tus_emit_a_motion_command(canbridge):
     # is a byte-formatter, not a producer — so it is excluded by construction
     # rather than allow-listed, and this assert proves the exclusion still holds.
     echo = canbridge.get("telemetry.cpp", "")
-    assert "encode_leg_setpoint" in echo, "telemetry.cpp no longer builds the hand echo"
+    assert "encode_hand_setpoint" in echo, "telemetry.cpp no longer builds the hand echo"
     assert "can_jugglebot_send" not in echo and "can_jugglebot_tx" not in echo, (
         "telemetry.cpp now TRANSMITS — it was a pure byte-formatter and its "
-        "encode_leg_setpoint call was safe only because of that")
+        "encode_hand_setpoint call was safe only because of that")
     found.pop("telemetry.cpp", None)
 
     assert set(found) == set(_ALLOWED_MOTION_TUS), (
@@ -118,9 +119,9 @@ def test_only_the_sanctioned_tus_emit_a_motion_command(canbridge):
 def test_leg_interp_is_the_only_streamed_axis_6_producer(canbridge):
     """Exactly one line in the whole image streams a setpoint to the hand."""
     hits = {
-        name: len(re.findall(r"encode_leg_setpoint\s*\(\s*HAND_AXIS", body))
+        name: len(re.findall(r"encode_hand_setpoint\s*\(", body))
         for name, body in canbridge.items()
-        if re.search(r"encode_leg_setpoint\s*\(\s*HAND_AXIS", body)
+        if re.search(r"encode_hand_setpoint\s*\(", body)
     }
     hits.pop("telemetry.cpp", None)   # the echo formatter, excluded above
     assert hits == {"leg_interp.cpp": 1}, (
@@ -184,7 +185,7 @@ def test_the_coldstart_interlock_names_all_three_cold_start_ops(canbridge):
         assert op in pred, f"the coldstart interlock no longer covers {op}"
     assert re.search(
         r"if\s*\(\s*s_output_enabled\s*&&\s*!coldstart\s*\)[\s\S]{0,3000}?"
-        r"encode_leg_setpoint\s*\(\s*HAND_AXIS", body), (
+        r"encode_hand_setpoint\s*\(", body), (
         "the hand's streamed TX has escaped the `s_output_enabled && !coldstart` "
         "gate — it would then be the one producer that ignores the interlock")
 
