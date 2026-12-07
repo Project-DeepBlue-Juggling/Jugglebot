@@ -1346,9 +1346,25 @@ class FaultHandler(StateHandler):
             # clear_errors (routed below) clears the Teensy latch; the next /link_status
             # drops guard_latched and this fires. ActiveHandler resumes WITHOUT re-arming
             # (see resume_active_no_rearm) so the live stream is never disturbed.
+            #
+            # BUG-196 (2026-12-07): "the ODrives never disarmed" is checked, not
+            # assumed. A firmware RETURN under the latch (or a drive dropping out)
+            # can leave the Legs Idle at Stow; resuming ACTIVE there armed onto
+            # Idle Legs (11 arm refusals, then a causeless ACTIVE -> FAULT). Legs
+            # not all Closed-loop demote to the real-fault path exactly as the
+            # error promotion above does, and the real-fault exit routes to BOOT
+            # (or stows a Closed-loop set) on a later tick.
             if not ctx.guard_latched:
-                ctx.resume_active_no_rearm = True
-                return RobotState.ACTIVE
+                if ctx.legs_closed_loop:
+                    ctx.resume_active_no_rearm = True
+                    return RobotState.ACTIVE
+                self._guard_only = False
+                ctx.control_mode = 'ERROR'
+                ctx.request = 'disarm_setpoints'
+                ctx.notify('Guard cleared but the Legs are not all Closed-loop '
+                           '(BUG-196): not resuming Active; taking the fault '
+                           'exit (re-validate from BOOT)')
+                return None
         else:
             # Real fault: exit FAULT when all error conditions clear. BOOT re-validates
             # heartbeats, then skips to IDLE if already homed. A latched Teensy guard

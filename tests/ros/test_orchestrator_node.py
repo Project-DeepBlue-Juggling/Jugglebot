@@ -970,6 +970,7 @@ class TestGuardLatch:
         assert spy.call_async.call_args[0][0].command == 'clear_errors'
 
         # Teensy latch released → /link_status back to NONE → FAULT exits.
+        orch.ctx.legs_closed_loop = True   # BUG-196: the Legs held the pose
         orch._on_link_status(_link_status('NONE'))
         orch._tick()
         assert orch.sm.state != RobotState.FAULT
@@ -993,6 +994,7 @@ class TestGuardLatch:
         orch._tick()
         assert orch.sm.state == RobotState.FAULT
 
+        orch.ctx.legs_closed_loop = True   # BUG-196: the Legs held the pose
         orch._on_link_status(_link_status('NONE'))
         orch._tick()                       # FAULT.execute → return ACTIVE (resume armed)
         assert orch.sm.state == RobotState.ACTIVE

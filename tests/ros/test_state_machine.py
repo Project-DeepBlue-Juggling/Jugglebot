@@ -1213,11 +1213,53 @@ class TestFaultHandler:
         ctx.guard_latched = True
         ctx.prev_state = RobotState.ACTIVE   # guard-only requires ACTIVE origin
         ctx.wire_armed = True                # ... AND an armed wire
+        ctx.legs_closed_loop = True          # ... AND (BUG-196) the Legs holding
         handler.on_enter(ctx)
         assert handler.execute(ctx) is None            # held while latched
         ctx.guard_latched = False
         assert handler.execute(ctx) == RobotState.ACTIVE
         assert ctx.resume_active_no_rearm is True
+
+    def test_guard_clear_with_legs_idle_never_resumes_active(self):
+        """BUG-196, the 2026-12-07 sequence: a Guard latch while Armed in ACTIVE
+        (guard-only), then the firmware RETURN Idles every Leg at Stow, then the
+        operator clear_errors drops the latch. The Legs are not Closed-loop, so the
+        exit must NOT be ACTIVE (it armed onto Idle Legs on 2026-12-07): it demotes
+        to the real-fault path (ERROR, disarm) and exits to BOOT."""
+        handler = FaultHandler()
+        ctx = Context()
+        ctx.active_mode = ActiveMode.TRAJECTORY
+        ctx.guard_latched = True
+        ctx.prev_state = RobotState.ACTIVE
+        ctx.wire_armed = True
+        ctx.legs_closed_loop = True          # latched while holding the pose
+        handler.on_enter(ctx)
+        assert ctx.control_mode == 'TRAJECTORY'        # guard-only on entry
+        assert 'disarm_setpoints' not in ctx.drain_requests()
+        assert handler.execute(ctx) is None            # held while latched
+        ctx.legs_closed_loop = False                   # RETURN: Legs Idle at Stow
+        assert handler.execute(ctx) is None            # still latched: held
+        ctx.guard_latched = False                      # clear_errors
+        assert handler.execute(ctx) is None            # NOT ACTIVE
+        assert ctx.resume_active_no_rearm is False
+        assert ctx.control_mode == 'ERROR'             # demoted
+        assert 'disarm_setpoints' in ctx.drain_requests()
+        assert handler.execute(ctx) == RobotState.BOOT  # the real-fault exit
+
+    def test_guard_clear_with_legs_closed_loop_still_resumes(self):
+        """BUG-196 keeps the guard-only resume for the case it was built for: Legs
+        still Closed-loop when the latch clears -> straight back to ACTIVE, armed."""
+        handler = FaultHandler()
+        ctx = Context()
+        ctx.guard_latched = True
+        ctx.prev_state = RobotState.ACTIVE
+        ctx.wire_armed = True
+        ctx.legs_closed_loop = True
+        handler.on_enter(ctx)
+        ctx.guard_latched = False
+        assert handler.execute(ctx) == RobotState.ACTIVE
+        assert ctx.resume_active_no_rearm is True
+        assert 'disarm_setpoints' not in ctx.drain_requests()
 
     def test_guard_latch_default_is_false(self):
         assert Context().guard_latched is False
