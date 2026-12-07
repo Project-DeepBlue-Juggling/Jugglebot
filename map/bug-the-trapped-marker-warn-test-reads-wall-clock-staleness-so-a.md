@@ -2,19 +2,20 @@
 id: BUG-192
 kind: bug
 title: The trapped-marker WARN test reads wall-clock staleness, so a loaded nightly logs 1 WARN where 3 are asserted
-status: inbox
+status: complete
 created: '2026-12-07'
-updated: '2026-12-06T15:55:58Z'
+updated: '2026-12-07T15:49:39Z'
 owners: []
 priority: low
 effort: xs
 hardware: none
 owner: none
 radius: local
-diagnosis: hypothesis
+diagnosis: confirmed
 area: tracking
 blocked_by: []
-links: []
+links:
+- logbook/2026-12-08-trapped-warn-test-wall-clock.md
 filed_by: claude
 ---
 
