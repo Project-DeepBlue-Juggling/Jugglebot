@@ -289,7 +289,7 @@ Native binaries (direct g++ builds with `build.py`'s flags): `test_leg_interp` 1
 `test_leg_deactivate` 49/49, `test_fault_machine` 48/48, `test_rpc_dispatch` 56/56, `test_leg_stow_gate` 23/23,
 `test_platform_relay` 39/39 (seven new "busoff episode:" cases), measured at the unit that last touched each.
 
-**Full gate: pending.** (`flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`, to be filled in after the audit.)
+**Full gate** (2026-12-07 23:38-23:56, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full` on 7909d4b1): parallel 13002 passed, 1 failed, 57 skipped, 1 xfailed in 958.57 s; serial 18 passed in 71.96 s; RESULT FAIL. The one failure was `tests/sim/test_map_items.py::test_item_bodies_are_readable`: three Sitting blocks over the 500-character cap, two in the ladder Item from b89d7fa1 and one in the BUG-193 swap check added here; split into shorter bullets (no wording change). Scoped rerun (2026-12-07, `pytest -q tests/sim/test_map_items.py tests/sim/test_mapkit*.py tests/sim/test_docs_links.py`): 286 passed. The full gate needs one more run on the final tip.
 
 Documentation unit (tier 3 plus the host fix): named tests only, see the commit message.
 

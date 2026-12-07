@@ -62,7 +62,10 @@ Console lines naming a CAN bus fault, its onset and its counters are approved an
 - setup: bridge-cycled
 - why: First check the 2026-12-07 loom swap against FW 57's role map and read whether the bit1 errors followed the loom to CAN1 or stayed with the old CAN2 channel; then find the part that holds the core CAN bus dominant, with the robot unarmed.
 - do:
-  - Swap check (FW 57, before anything else): confirm the USB serial boot line reads `[boot] can-bridge bus roles: jugglebot=CAN1 ball_butler=CAN2 wave_camera=CAN3` and the bridge node logs the same `can-bridge bus roles:` line with no MISMATCH ERROR. Check the cables match it: the Jugglebot loom on the CAN1 transceiver, Ball Butler on CAN2, the Wave camera on CAN3. With the 45 V off (the drives run on 12 V logic power), confirm all seven Jugglebot drives (Legs 0-5 and the Hand) are heard. Then hold ten minutes, Legs and Hand Idle, nothing armed, reading the Jugglebot bus error counters by kind (bit0, bit1, ack, crc, form, stuff, TEC steps) at the start and the end.
+  - Swap check (FW 57, first): the USB serial boot line reads `[boot] can-bridge bus roles: jugglebot=CAN1 ball_butler=CAN2 wave_camera=CAN3`, and the bridge node logs the same `can-bridge bus roles:` line with no MISMATCH ERROR.
+  - Cables match that line: the Jugglebot loom on the CAN1 transceiver, Ball Butler on CAN2, the Wave camera on CAN3.
+  - With the 45 V off (the drives run on 12 V logic power), all seven Jugglebot drives (Legs 0-5 and the Hand) are heard.
+  - Hold ten minutes, Legs and Hand Idle, nothing armed. Read the Jugglebot bus error counters by kind (bit0, bit1, ack, crc, form, stuff, TEC steps) at the start and the end.
   - Power off. Measure CANH to CANL end to end and write it down (60 ohm expected).
   - Power on, launch up, Legs Idle. Wiggle each Platform loom connector in turn and watch the CAN error counters on the GUI.
   - Attach a listen-only sniffer or scope. Hold 2 minutes and record the error rate.
