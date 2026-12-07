@@ -2,9 +2,9 @@
 id: BUG-193
 kind: bug
 title: The core CAN bus goes BUS_OFF in bit1 error storms on the bridge's transmit side with no ACK errors, the 2026-07-31 signature again
-status: inbox
+status: in_progress
 created: '2026-12-07'
-updated: '2026-12-07T01:15:49Z'
+updated: '2026-12-07T13:22:39Z'
 owners: []
 priority: high
 effort: m
@@ -69,3 +69,7 @@ Console lines naming a CAN bus fault, its onset and its counters are approved an
 - pass: End-to-end resistance is 60 ohm, a 2 minute hold shows 0 TX errors, and the cause of any storm is named by the wiggle, sniffer or swap result.
 - record: The resistance, which connector changed the count, the sniffer or scope capture path, the error counts per hold with each controller.
 - minutes: 60
+
+## Progress
+
+- 2026-12-08: 2026-12-08: looms swapped, FW 57 flashed (jugglebot=CAN1). The storm FOLLOWED THE LOOM to the CAN1 port: 16 bit1 at boot, cantest 100 gave bit1 447 form 215; CAN3 to the Wave adapter clean. FW 57 CAN1 registers match FW 56. Prime suspect is now the loom, a connector or a node, not the old transceiver. Next: power-off resistance and wiggle, one ODrive alone on CAN1, bisect.
