@@ -8,4 +8,68 @@ steps:
     comments: ''
     saved_at: '2026-12-07 10:50:54'
     status: done
+  3:
+    comments: ''
+    saved_at: '2026-12-07 10:52:53'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-07 10:52:56'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-07 10:54:04'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-07 10:54:12'
+    status: done
+  7:
+    comments: ''
+    saved_at: '2026-12-07 10:54:13'
+    status: done
+  8:
+    comments: 'Attempts: 1 - OUT. Clean finish 2 - IN. Clean finish. Ball1 started
+      getting a little unsteady towards the end, but the pattern recovered 3 - OUT.
+      Mid-air collision making both balls uncatchable, after 19 throws 4 - OUT. Clean
+      finish 5 - IN. Ended with a messy Ball2 catch that wobbled out of the Hand 6
+      - IN. Immediate mid-air collision. 7 - OUT. Ended due to messy Ball1 throws.
+      8 - IN. Immediate mid-air collision 9 - OUT. Immediate mid-air collision 10
+      - OUT. Ball2 feed collided with Platform strut. After this Attempt, I moved
+      the Base a little to try and make the Ball2 feed a little easier. 11 - IN. Immediate
+      mid-air collision 12 - OUT. Immediate mid-air collision 13 - OUT. Ball2 feed
+      collided with Platform strut 14 - IN. Ball2 feed wasn''t caught properly 15
+      - IN. Same outcome as attempt 3 16 - OUT. clean finish 17 - IN. Ball2 feed collided
+      with Platform 18 - IN. clean finish 19 - IN. clean finish 20 - IN. Ball2 feed
+      collided with Platform 21 - IN. Ball2 progressively moved further -ve x, until
+      becoming uncatchable. 22 - OUT. Clean finish 23 - IN. Poor Ball2 feed, which
+      became briefly jammed under the Hand 24 - OUT. Very slight mid-air collision
+      made Ball2 uncatchable. 25 - IN. Ended with LIMIT_ACC for Leg 1.'
+    saved_at: '2026-12-07 11:14:15'
+    status: done
+  9:
+    comments: ''
+    saved_at: '2026-12-07 11:14:51'
+    status: done
+  10:
+    comments: 'Attempts: 1 - Started off pretty messy, almost recovered, but ended
+      with a Platform collision. 2 - Ended with LANE_REFUSED. No `clear_errors` required
+      3 - Didn''t get a good look at why this ended. 4 - Very early mid-air collision
+      5 - messy catch 6 - Ended with NO_ADMISSIBLE_COMMAND 7 - collided with top of
+      Platform 8 - Same as Attempt 7 9 - Very slight mid-air collision made both balls
+      uncatcheble 10 - Messy catches.'
+    saved_at: '2026-12-07 11:23:18'
+    status: done
+  11:
+    comments: ''
+    saved_at: '2026-12-07 11:23:45'
+    status: done
+  12:
+    comments: ''
+    saved_at: '2026-12-07 11:23:47'
+    status: done
+  13:
+    comments: ''
+    saved_at: '2026-12-07 11:26:34'
+    status: done
 verdicts: {}
