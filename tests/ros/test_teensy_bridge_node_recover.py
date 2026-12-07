@@ -82,6 +82,16 @@ def _hand_diag_up(teensy, node, pos_rev=0.0):
                                 and 6 in node._latest_diag), timeout=2.0)
 
 
+def _post_request_heartbeats(teensy, n=3, dt=0.03):
+    """The bridge's own heartbeats after the park request: no ladder owns anything.
+    The park waits for a heartbeat newer than its request (FW 57 audit finding 4), as
+    _run_activate does, so a fake bridge that stops heartbeating after the request is a
+    bridge whose ladder state is unknown, never a parked Hand."""
+    for _ in range(n):
+        teensy.send_heartbeat_t2j(fault_state=int(FaultState.NONE))
+        time.sleep(dt)
+
+
 def test_recover_happy_path_reseeds_verifies_then_clears():
     teensy, client, node = _node()
     try:
@@ -488,6 +498,7 @@ def test_recover_parks_the_hand_the_latch_left_mid_stroke():
             time.sleep(0.3)                                # the TRAP_TRAJ walk
             teensy.send_telemetry(pos_rev=tuple([0.1] * 6 + [0.0]),
                                   vel_rps=tuple([0.0] * 7))
+            _post_request_heartbeats(teensy)       # the firmware's 10 Hz heartbeat goes on
 
         th = threading.Thread(target=_park_arrives)
         th.start()
@@ -561,6 +572,7 @@ def test_recover_escape_hatch_also_parks_the_hand():
             time.sleep(0.3)
             teensy.send_telemetry(pos_rev=tuple([0.1] * 6 + [0.0]),
                                   vel_rps=tuple([0.0] * 7))
+            _post_request_heartbeats(teensy)       # the firmware's 10 Hz heartbeat goes on
 
         th = threading.Thread(target=_park_arrives)
         th.start()
@@ -605,6 +617,7 @@ def test_the_park_waits_out_the_10hz_fault_task_then_parks():
             time.sleep(0.3)                       # then the TRAP_TRAJ walk
             teensy.send_telemetry(pos_rev=tuple([0.1] * 6 + [0.0]),
                                   vel_rps=tuple([0.0] * 7))
+            _post_request_heartbeats(teensy)       # the firmware's 10 Hz heartbeat goes on
 
         th = threading.Thread(target=_fault_task_clears_then_park_arrives)
         th.start()
@@ -688,6 +701,7 @@ def test_park_hand_service_parks_a_hand_left_at_the_top_of_the_stroke():
             time.sleep(0.3)
             teensy.send_telemetry(pos_rev=tuple([0.1] * 6 + [0.0]),
                                   vel_rps=tuple([0.0] * 7))
+            _post_request_heartbeats(teensy)       # the firmware's 10 Hz heartbeat goes on
 
         th = threading.Thread(target=_park_arrives)
         th.start()
@@ -813,6 +827,7 @@ def test_recover_disarms_an_armed_wire_to_park_and_leaves_it_disarmed():
             time.sleep(0.3)
             teensy.send_telemetry(pos_rev=tuple([0.1] * 6 + [0.0]),
                                   vel_rps=tuple([0.0] * 7))
+            _post_request_heartbeats(teensy)       # the firmware's 10 Hz heartbeat goes on
 
         th = threading.Thread(target=_park_arrives)
         th.start()
@@ -865,6 +880,7 @@ def test_clear_errors_fallback_parks_the_hand_too():
             time.sleep(0.3)
             teensy.send_telemetry(pos_rev=tuple([0.1] * 6 + [0.0]),
                                   vel_rps=tuple([0.0] * 7))
+            _post_request_heartbeats(teensy)       # the firmware's 10 Hz heartbeat goes on
 
         th = threading.Thread(target=_park_arrives)
         th.start()
@@ -961,5 +977,65 @@ def test_odrive_command_shares_the_recover_callback_group():
         assert svcs['odrive_command'].callback_group is svcs['clear_errors'].callback_group
         # quick RPC: own blocking-RPC group since BUG-98, still not the recover group
         assert svcs['reboot_odrives'].callback_group is node._blocking_rpc_cbgroup
+    finally:
+        _teardown(teensy, client, node)
+
+
+def _park_with_short_ladder_wait(monkeypatch):
+    import jugglebot.teensy_bridge_node as tbn
+    monkeypatch.setattr(tbn, '_ACTIVATE_LADDER_END_S', 0.6)
+
+
+def test_the_park_needs_a_heartbeat_newer_than_its_request(monkeypatch):
+    """FW 57 audit finding 4: the Hand arrives but no heartbeat follows the request.
+    The latest heartbeat predates the firmware's acceptance, so "no ladder" in it says
+    nothing about ACTIVATE(6): the park FAILS instead of returning OK."""
+    _park_with_short_ladder_wait(monkeypatch)
+    teensy, client, node = _node()
+    try:
+        _capture(teensy, RpcMethod.ACTIVATE)
+        _bring_link_and_telem_up(teensy, node, leg_pos=0.1)
+        _hand_diag_up(teensy, node, pos_rev=8.7382)
+        teensy.send_heartbeat_t2j(fault_state=int(FaultState.NONE))
+        assert _wait_until(lambda: node._latest_heartbeat is not None, timeout=2.0)
+
+        def _arrives_without_heartbeat():
+            time.sleep(0.3)
+            teensy.send_telemetry(pos_rev=tuple([0.1] * 6 + [0.0]), vel_rps=tuple([0.0] * 7))
+
+        th = threading.Thread(target=_arrives_without_heartbeat)
+        th.start()
+        ok, msg = node._park_hand()
+        th.join()
+        assert ok is False, msg
+        assert 'no fresh heartbeat since the request' in msg
+    finally:
+        _teardown(teensy, client, node)
+
+
+def test_the_park_fails_when_the_hand_is_not_closed_loop_after_the_ladder(monkeypatch):
+    """FW 57 audit finding 4: the event-independent backstop _run_activate already has.
+    The ladder ends (fresh heartbeats, nothing owned) with no LADDER_EVENT, but the Hand
+    reads IDLE: the park failed, whatever the missing event says."""
+    _park_with_short_ladder_wait(monkeypatch)
+    teensy, client, node = _node()
+    try:
+        _capture(teensy, RpcMethod.ACTIVATE)
+        _bring_link_and_telem_up(teensy, node, leg_pos=0.1)
+        _hand_diag_up(teensy, node, pos_rev=8.7382)
+
+        def _arrives_idle():
+            time.sleep(0.3)
+            teensy.send_telemetry(pos_rev=tuple([0.1] * 6 + [0.0]), vel_rps=tuple([0.0] * 7))
+            diag = Diagnostic(axis_id=6, axis_state=1, active_errors=0, disarm_reason=0)
+            teensy.send_to_jetson(int(MsgType.DIAGNOSTIC), diag.pack())
+            _post_request_heartbeats(teensy)
+
+        th = threading.Thread(target=_arrives_idle)
+        th.start()
+        ok, msg = node._park_hand()
+        th.join()
+        assert ok is False, msg
+        assert 'not Closed-loop' in msg
     finally:
         _teardown(teensy, client, node)

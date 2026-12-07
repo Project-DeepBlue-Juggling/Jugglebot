@@ -10646,6 +10646,7 @@ class TeensyBridgeNode(Node):
         ok, msg, _ = self.teensy_activate(_HAND_AXIS)
         if not ok:
             return False, f'hand park ACTIVATE rejected: {msg}'
+        gen_req = self._heartbeat_gen_now()
         mon = ActivateMonitor([_HAND_AXIS], {_HAND_AXIS: target})
         hard_deadline = time.monotonic() + mon.timeout_s + 5.0
         while True:
@@ -10664,11 +10665,24 @@ class TeensyBridgeNode(Node):
         # FW 57 (U7b): the firmware holds the Hand until it is inside 0.03 rev; the re-arm
         # that follows would be refused (and its Hand preamble too) while it does.
         end_ok, end_why = self._await_ladder_end(
-            # No freshness floor here (min_gen None): the re-arm that follows needs a fresh
-            # heartbeat anyway (arm precondition a) and re-reads the ladder bits (a6).
-            'hand park', min_gen=None,
+            # FW 57 audit finding 4: a heartbeat sent AFTER the request, as _run_activate
+            # requires. A Hand just outside the band can satisfy the monitor within one
+            # 10 Hz heartbeat of the request; the latest heartbeat then predates the
+            # firmware's acceptance and shows "no ladder" while ACTIVATE(6) still owns
+            # the Hand, and the re-arm's age-based freshness check can reuse it.
+            'hand park', min_gen=gen_req + _LADDER_FRESH_HEARTBEATS,
             timeout_s=_ACTIVATE_LADDER_END_S, poll_dt=poll_dt)
         cause = self._ladder_end_cause(ev_mark, _ladder_event.LadderId.ACTIVATE)
+        if not cause and end_ok:
+            # Event-independent backstop (as _run_activate's hand_watch): the forwarder
+            # relay drops a LADDER_EVENT on a full socket, so a park whose ladder ended
+            # with the Hand out of Closed-loop is a failed park, event or not.
+            with self._lock:
+                d = self._latest_diag.get(_HAND_AXIS)
+            if d is None or int(d.axis_state) != int(proto.ODRIVE_STATES['CLOSED_LOOP']):
+                cause = ('the Hand is not Closed-loop after the park ladder ('
+                         + ('no diagnostic' if d is None else f'axis_state {int(d.axis_state)}')
+                         + '; no LADDER_EVENT received)')
         if cause or not end_ok:
             why = cause or end_why
             self._activate_abnormal = why
