@@ -48,6 +48,7 @@
 #include "udp_protocol.h"   // JbUdp::BusHealth
 #include "protocol_config.h"  // PlatformCanId (relay reply ids)
 #include "canbridge_config.h" // BUS_PARTNER_STALENESS_US (TX presence gate)
+#include "can_selftest.h"   // FW 57 U9: cantest pure logic + result type
 #include "imu_ring.h"        // ImuDataRingT (FW 45 Platform IMU_DATA ring, header-only)
 
 namespace CanBridge {
@@ -656,6 +657,12 @@ BusoffReport can_jugglebot_busoff_report();
 bool busoff_sim_start(uint32_t count, uint32_t spacing_ms);
 void busoff_sim_stop();
 bool busoff_sim_active();
+
+// FW 57 U9 (BUG-193): the console self-test for one bus (0 = bb/CAN1, 1 = cone/CAN3, 2 = jugglebot/CAN2).
+// Blocks the caller (task_diag) for about n + 50 ms per pass; `delay_ms` is the caller's task delay.
+// The interlock is the caller's (busoff_sim's). The loopback window is restored on every exit; see can_selftest.h.
+const char* can_selftest_bus_name(uint8_t bus);
+CantestResult can_selftest_run(uint8_t bus, uint32_t n, void (*delay_ms)(uint32_t));
 
 struct CanRxHealth {
   BusRxHealth bb, cone, jugglebot;

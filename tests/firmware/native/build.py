@@ -243,6 +243,12 @@ _BINARIES = {
         NATIVE_DIR / "test_can_tx_result.cpp",
         [],
     ),
+    # FW 57 U9: the `cantest` self-test's pure logic (interlock, parser, verdict, restore-on-every-exit
+    # runner against a fake port). Pure header, no linked objects.
+    "test_can_selftest": (
+        NATIVE_DIR / "test_can_selftest.cpp",
+        [],
+    ),
     # ODrive-encoder coverage: EXECUTE the real odrive_protocol.h encoders + emit a
     # cross-language golden (pinned by the Python xref to odrive.py). Pure header.
     "test_odrive_protocol": (

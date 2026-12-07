@@ -464,8 +464,11 @@ uint32_t can_cmd_result_fwd_drops() { return s_cmd_result_fwd_drops; }
 // s_bb_rx and dropped.
 static inline void platform_ring_push(const CAN_message_t& msg, uint64_t now);   // relay ring, below
 
+static volatile uint32_t s_cantest_rx[3] = {0, 0, 0};   // FW 57 U9: CANTEST_ID frames received per bus (bb, cone, jugglebot)
+
 static void on_bb_rx(const CAN_message_t& msg) {
   s_bb_rx++;
+  if (msg.id == CANTEST_ID) { s_cantest_rx[0] = s_cantest_rx[0] + 1u; return; }
   // DUAL-USE split: the health stamp is an INTERVAL (→ micros64), but the
   // relay-ring t_bridge_us is a WIRE-BOUND absolute timestamp copied into the
   // CMD_RESULT uplink (→ wall). Keep them on separate clocks.
@@ -501,6 +504,7 @@ static volatile uint32_t s_cone_fwd_drops = 0;
 // the cone-uplink ring for the Jetson relay. The RX timestamp also drives the
 // cone-presence gate in can_cone_send() (cone-absent tolerance).
 static void on_cone_rx(const CAN_message_t& msg) {
+  if (msg.id == CANTEST_ID) { s_cantest_rx[1] = s_cantest_rx[1] + 1u; return; }
   // DUAL-USE split: s_cone_last_rx_us drives the cone-presence gate + health
   // (INTERVAL → micros64); the ring t_bridge_us is a wire-bound absolute timestamp (→ wall).
   const uint64_t now      = now_wall_us();   // wire-bound absolute timestamp — wall by contract
@@ -627,6 +631,7 @@ bool can_hand_cmd_echo_pop(HandCmdEchoRec& out) {
 // filter the relay replies were silently counted as decode_bad_axis and dropped.)
 static void on_jugglebot_rx(const CAN_message_t& msg) {
   s_jugglebot_rx++;
+  if (msg.id == CANTEST_ID) { s_cantest_rx[2] = s_cantest_rx[2] + 1u; return; }
   // DUAL-USE split: s_jugglebot_last_rx_us drives bus health (INTERVAL →
   // micros64); the relay-ring t_bridge_us is a wire-bound absolute timestamp copied
   // into the PLATFORM_FRAME uplink (→ wall).
@@ -1433,4 +1438,51 @@ void can_buses_dump_timing() {
   dump_one_timing("jugglebot", IMXRT_FLEXCAN3_ADDRESS, can_clk);
 }
 
+}  // namespace CanBridge
+
+// ── FW 57 U9: cantest (see can_selftest.h for the method, the test ID and why it is safe) ──
+namespace CanBridge {
+const char* can_selftest_bus_name(uint8_t bus) {
+  return bus == 0 ? "bb (CAN1)" : bus == 1 ? "cone (CAN3)" : "jugglebot (CAN2)";
+}
+
+template <class Bus>
+struct FcSelftestPort {
+  Bus& bus;
+  volatile BusRxHealth& h;
+  uintptr_t base;
+  volatile uint32_t& rxc;
+  volatile uint64_t& last_rx_us;
+  void (*delay_ms)(uint32_t);
+  void loopback(bool on) { bus.enableLoopBack(on); }   // FlexCAN_T4: freeze, LPB set/clear, SRXDIS clear/set, unfreeze
+  bool send(uint32_t id, uint8_t seq) {
+    CAN_message_t m;
+    m.id = id; m.len = 8; m.flags.extended = 0;
+    for (uint8_t i = 0; i < 8; ++i) m.buf[i] = (uint8_t)(i == 0 ? seq : 0xA5);
+    const uint32_t pm = __get_PRIMASK(); __disable_irq();
+    const int rc = bus.write(m);
+    __set_PRIMASK(pm);
+    return rc != 0;     // +1 mailbox, -1 queued; this overload never returns 0
+  }
+  uint32_t rx_count() { return rxc; }
+  bool partner() { return bus_partner_present(atomic_read_u64(&last_rx_us), micros64()); }
+  CantestCounts counts() {
+    CantestCounts c;
+    c.bit0 = h.bit0_cnt; c.bit1 = h.bit1_cnt; c.ack = h.ack_cnt;
+    c.crc = h.crc_cnt;   c.form = h.form_cnt; c.stuff = h.stuff_cnt;
+    c.tec_inc = h.tec_inc_sum;
+    const uint32_t ecr = *(volatile uint32_t*)(base + 0x1Cu);
+    c.tec = ecr & 0xFFu; c.rec = (ecr >> 8) & 0xFFu;
+    return c;
+  }
+  void settle() { delay_ms(50); }   // let the 1 kHz service task fold the ESR1 snapshots into h
+  void pace() { delay_ms(1); }
+};
+
+CantestResult can_selftest_run(uint8_t bus, uint32_t n, void (*delay_ms)(uint32_t)) {
+  if (bus == 0) { FcSelftestPort<decltype(can_bb)> p{can_bb, s_bb_rxh, IMXRT_FLEXCAN1_ADDRESS, s_cantest_rx[0], s_bb_last_rx_us, delay_ms}; return cantest_run(p, n); }
+  if (bus == 1) { FcSelftestPort<decltype(can_cone)> p{can_cone, s_cone_rxh, IMXRT_FLEXCAN3_ADDRESS, s_cantest_rx[1], s_cone_last_rx_us, delay_ms}; return cantest_run(p, n); }
+  FcSelftestPort<decltype(can_jugglebot)> p{can_jugglebot, s_jugglebot_rxh, IMXRT_FLEXCAN2_ADDRESS, s_cantest_rx[2], s_jugglebot_last_rx_us, delay_ms};
+  return cantest_run(p, n);
+}
 }  // namespace CanBridge

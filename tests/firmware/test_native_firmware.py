@@ -320,6 +320,17 @@ def test_native_can_tx_result_binary_passes(binaries):
         f"ruling rests on:\n{r.stdout}\n{r.stderr}")
 
 
+def test_native_can_selftest_binary_passes(binaries):
+    """can_selftest.h (the console ``cantest``, FW 57 U9 / BUG-193): the interlock, the
+    frame-count parser, the verdict table, and the runner against a fake port, including
+    that the controller mode is restored on every exit (clean, erroring, and a port that
+    throws inside the loopback window)."""
+    r = _run(binaries["test_can_selftest"])
+    assert r.returncode == 0, (
+        "native test_can_selftest FAILED — the cantest logic diverged:\n"
+        f"{r.stdout}\n{r.stderr}")
+
+
 def test_native_odrive_protocol_binary_passes(binaries):
     """The compiled odrive_protocol.h encoders pass their self-checks (arb_id packing,
     the <fhh set_input_pos round-trip, zero-length get_version). The

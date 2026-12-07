@@ -494,6 +494,48 @@ static bool busoff_sim_console(const char* line) {
   return true;
 }
 
+// FW 57 U9 (BUG-193): `cantest [n]` separates the bridge's CAN controller from the transceiver and the bus. Per bus
+// (bb CAN1, cone CAN3, jugglebot CAN2): an internal-loopback pass (excludes transceiver and bus), then a normal-mode
+// pass of n frames (default 100, 1..200, id 0x7C0, no node answers it; see can_selftest.h), with the error counters by
+// kind before and after, and one verdict line. Controller mode is restored on every exit. A bus with no partner seen
+// skips its normal pass (a frame nobody can ACK errors by itself). INTERLOCK as busoff_sim, plus every Leg and the Hand
+// IDLE: refused while a stream is armed or any ladder runs or a drive is not Idle. Blocks the console task ~0.5 s.
+static void cantest_delay_ms(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
+static void cantest_print_counts(const char* tag, const CantestCounts& d) {
+  Serial.printf("[cantest]   %s: bit0=%lu bit1=%lu ack=%lu crc=%lu form=%lu stuff=%lu tec_inc=%lu tec=%lu rec=%lu\n", tag,
+                (unsigned long)d.bit0, (unsigned long)d.bit1, (unsigned long)d.ack, (unsigned long)d.crc,
+                (unsigned long)d.form, (unsigned long)d.stuff, (unsigned long)d.tec_inc, (unsigned long)d.tec,
+                (unsigned long)d.rec);
+}
+static bool cantest_console(const char* line) {
+  if (strncmp(line, "cantest", 7) != 0 || (line[7] != '\0' && line[7] != ' ')) return false;
+  const char* arg = line + 7;
+  while (*arg == ' ') ++arg;
+  uint32_t n = 0;
+  if (!cantest_parse_n(arg, n)) { Serial.println("[cantest] usage: cantest [frames 1..200]"); return true; }
+  bool drives_idle = true;
+  for (uint8_t i = 0; i < NUM_AXES; ++i)
+    if (axes[i].heartbeat_seen && axes[i].axis_state != 1u) drives_idle = false;   // 1 = IDLE
+  if (!cantest_allowed(fault_mpc_active(), ladder_owned_mask(), ladder_active_bits(), drives_idle)) {
+    Serial.println("[cantest] REFUSED: a stream is armed, a ladder is running, or a drive is not Idle");
+    return true;
+  }
+  Serial.printf("[cantest] %lu frames per pass, id 0x%lX\n", (unsigned long)n, (unsigned long)CANTEST_ID);
+  for (uint8_t b = 0; b < 3; ++b) {
+    const CantestResult r = can_selftest_run(b, n, cantest_delay_ms);
+    Serial.printf("[cantest] %s: loopback sent=%lu rx=%lu\n", can_selftest_bus_name(b),
+                  (unsigned long)r.loop_sent, (unsigned long)r.loop_rx);
+    cantest_print_counts("loopback", r.loop_delta);
+    if (r.norm_skipped) Serial.println("[cantest]   normal: SKIPPED (no partner seen on this bus)");
+    else cantest_print_counts("normal  ", r.norm_delta);
+    Serial.printf("[cantest] %s: VERDICT %s\n", can_selftest_bus_name(b),
+                  r.norm_skipped ? (r.loop_err ? "loopback erroring: CONTROLLER or its Teensy pin (normal skipped, no partner)"
+                                               : "loopback clean; normal skipped (no partner seen)")
+                                 : cantest_verdict_text(r.verdict));
+  }
+  return true;
+}
+
 // USB Serial console — line-oriented bench commands, the only INPUT the console
 // has ever had (it was print-only until the hand ball sensor needed a live
 // on/off). Polled from task_diag, so a typed command lands within one diag tick;
@@ -511,7 +553,7 @@ static void console_step() {
         // anything else, so the chain short-circuits on the first owner and the
         // final `else` is a genuine unknown. `hand7` (FW 17) is the hand-lane
         // status + the observe→arm switch for the hand deviation guard.
-        if (!gpio_poll_console(line) && !interp_hand7_console(line) && !busoff_sim_console(line))
+        if (!gpio_poll_console(line) && !interp_hand7_console(line) && !busoff_sim_console(line) && !cantest_console(line))
           Serial.printf("[console] unknown command: %s\n", line);
       }
       len = 0;

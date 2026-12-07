@@ -66,6 +66,7 @@ Console lines naming a CAN bus fault, its onset and its counters are approved an
   - Power on, launch up, Legs Idle. Wiggle each Platform loom connector in turn and watch the CAN error counters on the GUI.
   - Attach a listen-only sniffer or scope. Hold 2 minutes and record the error rate.
   - Swap the controller that carries the bus, repeat the 2 minute hold, record whether the errors follow the port.
+  - Console self-test (FW 57), Legs and Hand Idle, nothing armed: type `cantest` at the bridge console at step 1 (cold), again at each wiggle (while the counters move) and after the swap. Read the `jugglebot (CAN2)` VERDICT line. Loopback clean with normal mode erroring means transceiver or bus; both erroring means the controller or its Teensy pin; both clean means not reproduced. Record the full output.
 - pass: End-to-end resistance is 60 ohm, a 2 minute hold shows 0 TX errors, and the cause of any storm is named by the wiggle, sniffer or swap result.
-- record: The resistance, which connector changed the count, the sniffer or scope capture path, the error counts per hold with each controller.
+- record: The `cantest` output at each step, the resistance, which connector changed the count, the sniffer or scope capture path, the error counts per hold with each controller.
 - minutes: 60

@@ -340,6 +340,22 @@ entries (flag at 50 ms, held 200 ms, `sustained_eps` +1, and the host Faults on 
 Refused while the stream is armed or any ladder runs. It does not touch the real
 controller, the instantaneous health word or the command gate. Not a wire short.
 
+### `cantest` — CAN controller vs transceiver vs bus (FW 57 U9, BUG-193)
+
+`cantest [frames 1..200]` (default 100), one pass per bus (bb CAN1, cone CAN3, jugglebot
+CAN2). First an internal-loopback pass on that controller (FlexCAN `CTRL1.LPB`; excludes
+the transceiver and the bus), then a normal-mode pass of the same frames (id `0x7C0`: ODrive
+node 62, which nothing uses; no ODrive, Platform Teensy, Ball Butler or cone id is near it).
+Error counters by kind (bit0 bit1 ack crc form stuff, TEC steps, TEC/REC) are printed as
+deltas for each pass, then one `VERDICT` line per bus:
+- loopback clean, normal erroring: transceiver or bus (loom, connector, termination, a node);
+- loopback erroring and normal erroring: the controller or its Teensy pin;
+- both clean: not reproduced (run it while the counters are moving, a quiet bus proves nothing).
+A bus with no partner seen skips its normal pass (an unACKed frame errors by itself).
+Refused unless no stream is armed, no ladder runs and every Leg and the Hand report Idle.
+Blocks the console about 0.5 s; controller mode is restored on every exit. It cannot tell the
+transceiver from the loom: that still needs the scope or sniffer.
+
 ## Module layout
 
 ```
