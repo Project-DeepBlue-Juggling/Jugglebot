@@ -72,4 +72,14 @@ steps:
     comments: ''
     saved_at: '2026-12-07 11:26:34'
     status: done
+  14:
+    comments: 'I was stuck on the phone before starting this, and I noticed that there
+      were many traces of apparent human throws in the GUI and ROS2 launch console.
+      All apparent human throws before 11:33:30 were false positives. I ran a couple
+      human lobs, but started getting apparent CAN bus problems, so I rebooted the
+      Jetson. Second launch has: `| tee -ia ~/Desktop/Jugglebot/temp/logs/launch_2026-12-07_1-1.log`
+      After the reboot, I got a few more lobs in, but we''re still getting CAN bus
+      problems.'
+    saved_at: '2026-12-07 11:45:35'
+    status: done
 verdicts: {}
