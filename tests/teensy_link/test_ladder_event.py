@@ -77,6 +77,19 @@ def test_the_deduper_passes_each_ev_seq_once_and_counts_the_lost():
     assert d.missing == 2            # 2 and 3 never arrived
 
 
+def test_the_deduper_accepts_the_first_events_after_a_bridge_reboot():
+    """Audit finding 5 (FW 57): events 1..3, a bridge reboot, then 1 must be accepted
+    (an ACTIVATE HAND_PARK_TIMEOUT after a mid-Session power cycle was dropped)."""
+    d = le.LadderEventDeduper()
+    r = lambda s, t: le.decode_ladder_event_frame(_frame(ev_seq=s, tx_mono=t, t_mono=t - 10))
+    for s in (1, 2, 3):
+        assert d.accept(r(s, 900_000_000 + s * 1000))
+    assert d.accept(r(1, 3_500_000))                   # the reboot: tx_mono went back
+    assert not d.accept(r(1, 3_500_000))
+    assert d.accept(r(2, 3_600_000))
+    assert d.reboots == 1
+
+
 def test_heartbeat_readers():
     HF = p.HeartbeatT2JFlags
     assert le.ladder_active_bits(0) == 0

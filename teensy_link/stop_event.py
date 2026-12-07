@@ -148,28 +148,58 @@ class StopEventDeduper:
     before edge 5's +2 ms copy), so a late copy of a missing edge is accepted
     and leaves :attr:`missing`. The first ``ev_seq`` seen opens the window (edges
     before the host started are not counted); an older one that is neither seen
-    nor missing (a bridge reboot restarts at 1) starts a new window."""
+    nor missing (a bridge reboot restarts at 1) starts a new window.
+
+    A bridge reboot is detected BEFORE the duplicate test (audit finding 5 of FW 57):
+    after a reboot ``ev_seq`` restarts at 1, so the first new edges carry numbers still
+    in the seen-set and were dropped as duplicates. The record's ``tx_mono_us`` (the
+    bridge's monotonic clock at send, which every copy carries in send order) going
+    backwards by more than :attr:`REBOOT_BACKSTEP_US` is a new boot: the state resets
+    and the record is accepted. Copies of one edge leave within milliseconds of each
+    other in send order, so no copy or interleave steps back by a second; a reboot
+    restarts the clock at 0 and needs more than a second to bring the link up, so any
+    reboot of a bridge that had been up for more than about two seconds is seen. A
+    reboot earlier than that still falls to the ``ev_seq`` rule below."""
 
     WINDOW = 64
+    REBOOT_BACKSTEP_US = 1_000_000
 
     def __init__(self) -> None:
         self.last_seq = 0
         self.duplicates = 0
+        self.reboots = 0
         self._seen = set()
         self._missing = set()
+        self._last_tx_mono_us = None
 
     @property
     def missing(self) -> int:
         """Edges inside the window that no copy has delivered (yet)."""
         return len(self._missing)
 
-    def accept(self, rec: StopEventRecord) -> bool:
+    def _reset(self) -> None:
+        dup, boots = self.duplicates, self.reboots
+        self.__init__()
+        self.duplicates, self.reboots = dup, boots
+
+    def accept(self, rec) -> bool:
         s = rec.ev_seq
+        t = getattr(rec, 'tx_mono_us', None)
+        if t is not None:
+            t = int(t)
+            last_t = self._last_tx_mono_us
+            if last_t is not None and t + self.REBOOT_BACKSTEP_US < last_t:
+                self._reset()                  # the bridge clock went backwards: a reboot
+                self.reboots += 1
+            if self._last_tx_mono_us is None or t > self._last_tx_mono_us:
+                self._last_tx_mono_us = t
         if s in self._seen:
             self.duplicates += 1
             return False
         if s < self.last_seq and s not in self._missing:
-            self.__init__()   # older than the newest yet never missed: a new epoch (the bridge rebooted)
+            last_t = self._last_tx_mono_us
+            self._reset()     # older than the newest yet never missed: a new epoch (the bridge rebooted)
+            self._last_tx_mono_us = t if t is not None else last_t
         self._seen.add(s)
         if s > self.last_seq:
             if self.last_seq:

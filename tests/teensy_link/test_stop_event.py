@@ -108,3 +108,20 @@ def test_deduper_passes_each_edge_once_and_tracks_missing_ones():
     assert d.duplicates == 3
     assert d.accept(_rec(1))          # a bridge reboot restarts at 1
     assert d.missing == 0 and d.last_seq == 1
+
+
+def test_deduper_accepts_the_first_edges_after_a_bridge_reboot():
+    """Audit finding 5 (FW 57): after a reboot ev_seq restarts at 1; those numbers are
+    still in the seen-set, and the duplicate test used to run before the epoch test,
+    so the first new edges were dropped. The bridge clock going backwards is a reboot."""
+    import dataclasses
+    rec = lambda seq, t: dataclasses.replace(_rec(seq), tx_mono_us=t)
+    d = StopEventDeduper()
+    for k, seq in enumerate((1, 2, 3)):
+        assert d.accept(rec(seq, 600_000_000 + 1000 * k))
+    assert not d.accept(rec(3, 600_002_500))          # a +2 ms copy is still a duplicate
+    assert d.accept(rec(1, 4_000_000))                # rebooted: 1 again, clock 4 s
+    assert d.accept(rec(2, 4_001_000))
+    assert not d.accept(rec(2, 4_003_000))            # its copy, in the new epoch
+    assert d.reboots == 1 and d.last_seq == 2 and d.missing == 0
+    assert d.duplicates == 2
