@@ -418,6 +418,20 @@ def _human_catch_pattern(config: NominationConfig, n: int) -> HumanCatchPattern:
         banking_scale=float(pol.banking_scale))
 
 
+def _hop_bias_m(config: NominationConfig) -> float:
+    """BUG-198: the Hop's outward bias (m) for this nomination.  Only a
+    Pattern whose two balls share one Apex is biased: the collision that
+    motivated it was observed there.  Unequal Apexes (``columns_highlow``,
+    or any ``apex_m_ball2`` differing from ``apex_m``) have a collision
+    geometry nobody analysed, and the bias refused them, so they stay 0."""
+    if (config.pattern == 'columns_highlow'
+            or (config.apex_m_ball2 is not None
+                and abs(float(config.apex_m_ball2) - float(config.apex_m))
+                > 1e-9)):
+        return 0.0
+    return float(config.hop_outward_bias_mm) / 1000.0
+
+
 def build_pattern(config: NominationConfig, n_throws: Optional[int] = None):
     """THE ``Pattern`` / ``OneBallPattern`` for ``config`` -- the one builder
     skill_node and a nomination share.  ``n_throws`` = the operator's count
@@ -485,8 +499,7 @@ def build_pattern(config: NominationConfig, n_throws: Optional[int] = None):
                           dwell_s=config.dwell_s, n_throws=n,
                           apex_m_ball_b=config.apex_m_ball2,
                           step_deg=float(config.step_deg),
-                          hop_outward_bias_m=(
-                              float(config.hop_outward_bias_mm) / 1000.0))
+                          hop_outward_bias_m=_hop_bias_m(config))
     if p in COLUMNS_FED:
         sites = st.columns_sites(config.separation_mm,
                                  config.angle_deg if p == 'columns_turned' else 0.0)
@@ -498,7 +511,7 @@ def build_pattern(config: NominationConfig, n_throws: Optional[int] = None):
                           apex_m_ball_b=(config.apex_m_ball2
                                          if p == 'columns_highlow' else None),
                           hop_outward_bias_m=(
-                              float(config.hop_outward_bias_mm) / 1000.0
+                              _hop_bias_m(config)
                               if config.entry == 'hop' else 0.0))
     if p == 'columns_1ball':
         sites = st.columns_sites(config.separation_mm)

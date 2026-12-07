@@ -1571,7 +1571,8 @@ class SkillNode(Node):
         # target, so an accurate Hop no longer passes Ball 2's first Throw
         # with about 29 mm of clearance (5 of 25 fed Attempts lost both
         # balls on 2026-12-07). 0 disables (the Hop aimed at its Site).
-        # Fed two-ball Columns and rotating Columns only; read once per
+        # Fed two-ball Columns and rotating Columns with EQUAL Apexes only
+        # (never columns_highlow or unequal apex_m_ball2: nominate._hop_bias_m); read once per
         # goal into the Pattern (nominate.build_pattern), so the executor,
         # the Learner's desired landing, the Hop's Catch and a nomination
         # all use the one biased point. Bounded by

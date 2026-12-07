@@ -49,7 +49,6 @@ def _unit(a, b):
     dict(pattern='columns', feed_site='P1'),
     dict(pattern='columns', feed_site='P2'),
     dict(pattern='columns_turned', angle_deg=30.0),
-    dict(pattern='columns_highlow', apex_m_ball2=0.85),
     dict(pattern='columns_rotating', step_deg=15.0),
 ])
 def test_the_hop_lands_outward_along_the_feed_to_target_line(kw):
@@ -152,3 +151,19 @@ def test_the_hops_catch_and_a_nomination_expect_the_biased_point():
     pos, _v, t_land, _n = nom._landing(sched, ci, sched.skills[ci])
     assert np.allclose(pos, want)
     assert t_land == pytest.approx(land.t_land_abs_s)
+
+
+def test_high_low_is_never_biased_whatever_the_parameter():
+    """Unequal Apexes: the collision geometry was never analysed and the bias
+    refused every nominated high-low Pattern, so it compiles as at bias 0."""
+    kw = dict(apex_m_ball2=0.85)
+    s0 = nom.compile_schedule(_cfg('columns_highlow', bias=0.0, **kw))
+    s20 = nom.compile_schedule(_cfg('columns_highlow', bias=20.0, **kw))
+    assert nom.build_pattern(_cfg('columns_highlow', bias=30.0,
+                                  **kw)).hop_outward_bias_m == 0.0
+    assert _sig(s0) == _sig(s20)
+    # a plain Columns with an explicit ball-2 Apex that differs is not biased
+    assert nom.build_pattern(_cfg('columns', bias=20.0,
+                                  **kw)).hop_outward_bias_m == 0.0
+    # equal Apexes stay biased
+    assert nom.build_pattern(_cfg('columns', bias=20.0)).hop_outward_bias_m == 0.020
