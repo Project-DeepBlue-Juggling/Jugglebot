@@ -353,3 +353,5 @@ Nothing has been flashed, so every item below is unverified. Bench first (the It
 - The firmware command gate still aborts an ACTIVATE on one 1.4 ms bus-off (decision: left instant).
 - The file-top comments of `leg_deactivate.cpp` / `.h` still describe the TRAP_TRAJ ladder.
 - Whether Hand-only park timeouts occur often enough to want a re-send (decision: no).
+
+- Full gate, final (2026-12-08, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full` on 7482c0f0, quiet box): **13003 passed, 57 skipped, 1 xfailed in 970.57 s (parallel); 18 passed (serial); RESULT PASS.** Flashed to the bridge 2026-12-08 from 1fcdaa92 (firmware sources identical to this tip except the cantest verdict wording of 22964244, which is not on the board).
