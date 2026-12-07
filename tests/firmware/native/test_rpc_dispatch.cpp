@@ -38,6 +38,7 @@
 #include "can_buses.h"
 #include "fault_machine.h"
 #include "leg_homing.h"
+#include "lane_stub.h"          // audit finding 2: lane_owned_mask() stub (g_lane_owned)
 #include "leg_activate.h"
 #include "leg_deactivate.h"
 #include "leg_stow_gate.h"
