@@ -644,6 +644,16 @@ TEST_CASE("a target Leg reported IDLE mid-descent freezes the others") {
   CHECK(leg_freeze_target(1.4f, -2.5f, POSED, 0.0f) == doctest::Approx(1.4f - 6.25f / 60.0f));
   for (uint8_t i = 0; i < NUM_LEGS; ++i) CHECK(deactivate_result(i) == DEACTIVATE_FAILED);
   CHECK(leg_held_mask() == 0x3B);                  // everyone but leg 2
+  // Audit finding 2(a): the dropped Leg leaves the lane AT ONCE (as ACTIVATE's return
+  // does), not "at rest" after up to ~1 s more descent toward Stow with the ladder gone.
+  CHECK((s_lane_rel_mask & 0x04) != 0);
+  CHECK((s_lane_rest_req & 0x04) == 0);
+  interp_isr();
+  CHECK((lane_owned_mask() & 0x04) == 0);
+  // Audit finding 2(b): the five braking Legs are still the lane's after the registry
+  // dropped the ladder, and ownership says so (the RPC gate and the arm refusal read it).
+  CHECK((lane_owned_mask() & 0x3B) != 0);
+  CHECK((ladder_owned_mask() & 0x3B) == (lane_owned_mask() & 0x3B));
 }
 
 // FW 53 audit follow-up (SHOULD-FIX 1): the descent continues through a Soft E-stop

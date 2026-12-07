@@ -314,6 +314,11 @@ static void post_ladder_event(uint8_t kind, uint8_t reason) {
 }
 // Registry: ACTIVATE and HAND_MOVE_TO share this TU's state machine; the id follows s_mode.
 static void publish_ladder() {
+  // Audit note 6: compute AND store under PRIMASK. The net task (a request accepted)
+  // and the ladder task (end of step) both publish; a ladder task preempted between
+  // its read of s_phase / s_start_req and its stores would write "no ladder, owned 0"
+  // over the acceptance for up to one 10 ms step, and an arm in that step was honoured.
+  const uint32_t pm = __get_PRIMASK(); __disable_irq();
   const bool running = (s_phase != APhase::IDLE);
   const bool hm = running ? (s_mode == AMode::HAND_MOVE) : s_hm_req;
   const bool act_pending = !running && s_start_req;
@@ -324,6 +329,7 @@ static void publish_ladder() {
   if (!running && s_hm_req) owned = (uint8_t)(1u << HAND_AXIS);
   ladder_publish(JbUdp::LadderId::ACTIVATE, a_on, owned, (uint8_t)s_phase, s_targets);
   ladder_publish(JbUdp::LadderId::HAND_MOVE, h_on, owned, (uint8_t)s_phase, s_targets);
+  __set_PRIMASK(pm);
 }
 
 // ── The abort paths (FW 53 U3; see the header comment) ──────────────────────

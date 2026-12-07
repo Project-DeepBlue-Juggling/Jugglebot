@@ -74,18 +74,27 @@ static volatile uint8_t  s_lev_tail = 0;   // next read
 static volatile uint32_t s_lev_seq = 0;
 static volatile uint32_t s_lev_overflow = 0;
 
+static uint8_t registry_owned_mask();
 void ladder_publish(uint8_t id, bool active, uint8_t owned_mask, uint8_t phase, uint8_t holding_mask) {
   if (id < 1 || id > 5) return;
   s_lad_owned[id]   = active ? owned_mask : 0;
   s_lad_phase[id]   = active ? phase : 0;
   s_lad_holding[id] = active ? holding_mask : 0;
   s_lad_active[id]  = active ? 1 : 0;
-  if (ladder_owned_mask() == 0) { s_arm_ev_posted = false; s_stream_ev_posted = false; }
+  if (registry_owned_mask() == 0) { s_arm_ev_posted = false; s_stream_ev_posted = false; }
 }
-uint8_t ladder_owned_mask() {
+static uint8_t registry_owned_mask() {
   uint8_t m = 0;
   for (uint8_t k = 1; k <= 5; ++k) if (s_lad_active[k]) m |= s_lad_owned[k];
   return m;
+}
+// Audit finding 2 (I-FW-25): a drive is owned while a ladder holds it OR while the Leg
+// lane still drives it. Every abnormal end releases its Legs "at rest", so the lane
+// keeps a Leg for up to ~83 ms (braking from a freeze) after the registry has dropped
+// the ladder; the RPC gate, the arm refusal, the heartbeat mask and the suppressed-
+// stream count all read this one union, so that tail is owned too.
+uint8_t ladder_owned_mask() {
+  return (uint8_t)(registry_owned_mask() | lane_owned_mask());
 }
 uint8_t ladder_active_bits() {
   uint8_t b = 0;

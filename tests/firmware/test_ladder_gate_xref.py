@@ -42,3 +42,22 @@ def test_the_enforcement_point_is_axis_precheck():
     assert 'refused_while_ladder(method, requested_state)' in pre
     assert 'ERR_LADDER_ACTIVE' in pre
     assert len(re.findall(r'refused_while_ladder\(', text)) == 2     # the definition and the one call
+
+
+def test_publish_ladder_computes_and_stores_under_primask():
+    """FW 57 audit note 6: the ladder registry is published from the net task (a request
+    accepted) and from the lower-priority ladder task (end of step). A ladder task
+    preempted between its read of the phase and its stores overwrote the acceptance with
+    "no ladder, owned 0" for up to one 10 ms step, and an arm in that step was honoured.
+    Each module's publish_ladder() must compute and store inside one PRIMASK section."""
+    import re
+    from pathlib import Path
+    fw = Path(__file__).resolve().parents[2] / 'ros_ws/src/jugglebot/Teensy_code_canbridge'
+    for name in ('leg_activate.cpp', 'leg_deactivate.cpp', 'leg_homing.cpp'):
+        src = (fw / name).read_text()
+        m = re.search(r'static void publish_ladder\(\) \{(.*?)\n\}', src, re.S)
+        assert m, name
+        body = re.sub(r'//[^\n]*', '', m.group(1))       # code only
+        first_read = min(body.find('s_phase'), body.find('ladder_publish'))
+        assert '__disable_irq()' in body and body.find('__disable_irq()') < first_read, name
+        assert body.rstrip().endswith('__set_PRIMASK(pm);'), name

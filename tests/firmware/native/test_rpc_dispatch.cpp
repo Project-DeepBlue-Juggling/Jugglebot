@@ -1438,6 +1438,20 @@ TEST_CASE("I-FW-25: an axis the ladder does not own, and the pass-through method
   CHECK(CanBridge::ladder_rpc_refused_count() == 0);
 }
 
+TEST_CASE("I-FW-25 (audit finding 2): a Leg the lane still drives after its ladder ended is owned") {
+  reset_all();
+  CanBridge::lane_stub_reset();
+  CanBridge::g_lane_owned = 0x08;                              // Leg 3 braking to rest, no ladder registered
+  CHECK(CanBridge::ladder_owned_mask() == 0x08);
+  ArgControllerMode cm{}; cm.axis = 3;
+  CHECK(call(RpcMethod::SET_CONTROLLER_MODE, cm) == RpcStatus::ERR_LADDER_ACTIVE);
+  ArgAxisState cl{}; cl.axis = 3; cl.state = ODriveState::CLOSED_LOOP;
+  CHECK(call(RpcMethod::SET_AXIS_STATE, cl) == RpcStatus::ERR_LADDER_ACTIVE);
+  CHECK(fake_sent_count() == 0);
+  CanBridge::g_lane_owned = 0;                                 // landed: let go
+  CHECK(call(RpcMethod::SET_CONTROLLER_MODE, cm) == RpcStatus::OK);
+}
+
 TEST_CASE("I-FW-25: the refusal lifts the tick the ladder ends") {
   reset_all();
   CanBridge::ladder_publish(JbUdp::LadderId::DEACTIVATE, true, 0x3F, 3, 0x3F);

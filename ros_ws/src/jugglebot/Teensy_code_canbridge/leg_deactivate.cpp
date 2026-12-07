@@ -1,17 +1,19 @@
 // =============================================================================
-//  leg_deactivate.cpp — firmware deactivate (TRAP_TRAJ → STOW → IDLE)
+//  leg_deactivate.cpp — firmware deactivate (Leg lane descent → STOW → IDLE)
 // =============================================================================
 //  See leg_deactivate.h for the design rationale. The ladder, per targeted leg:
 //    SETUP   : refuse if any target leg has active_errors (legacy _gentle_move
-//              parity) → seed input_pos(actual current, NON-clipped) → traj
-//              vel/acc limits → POSITION/TRAP_TRAJ mode → CLOSED_LOOP
+//              parity) → one lane seed frame at the measured position (through
+//              the choke, NON-clipped inside the physical range) → PASSTHROUGH
+//              → CLOSED_LOOP (FW 57 U4: no traj limits, no TRAP_TRAJ)
 //    settle  : let CLOSED_LOOP engage + mode/limits take effect
 //    confirm : (FW 53 U8) every target Leg's post-CL heartbeat reports
 //              CLOSED_LOOP, no error (legs_cl_confirm, bounded CL_CONFIRM_WAIT_US)
-//    COMMAND : set_input_pos(STOW_OFF_POSE_REV) → ODrive TRAP_TRAJ descends
+//    COMMAND : a Leg lane goal at STOW_OFF_POSE_REV → the bridge's 500 Hz ramp
+//              descends (2.5 rev/s cruise, I-FW-24's lane bound per frame)
 //    MONITOR : stay active until every target leg reaches STOW + settles
 //              (|pos−stow| ≤ tol AND |vel| ≤ tol) → IDLE the leg → mark OK.
-//  The ODrive owns the trajectory; the Jetson observes the CLOSED_LOOP → IDLE
+//  The bridge's Leg lane owns the trajectory (FW 57); the Jetson observes the CLOSED_LOOP → IDLE
 //  completion via telemetry. The IDLE-on-arrival is the one difference from
 //  ACTIVATE (which holds the active pose in CLOSED_LOOP) — deactivate safes the
 //  robot, ending de-energised. Staying active through MONITOR is what makes
@@ -64,7 +66,7 @@ namespace CanBridge {
 // ── Sub-phase ladder (mirror leg_activate's APhase) ───────────────────────────
 enum class DPhase : uint8_t {
   IDLE,      // nothing running
-  SETUP,     // error gate + seed + traj limits + TRAP_TRAJ mode + CLOSED_LOOP issued
+  SETUP,     // error gate + lane seed + PASSTHROUGH + CLOSED_LOOP issued (FW 57 U4)
   COMMAND,   // settle elapsed → command the STOW target
   MONITOR,   // target commanded → wait for the leg(s) to reach + settle, then IDLE
   ABORT_WAIT,// pre-descent abort waiting (bounded) for CL confirmation before the gated IDLE
@@ -197,11 +199,17 @@ static void post_end_event() {
 }
 // Registry entry (I-FW-25): the Legs this ladder drives while it runs or is pending.
 static void publish_ladder() {
+  // Audit note 6: compute AND store under PRIMASK. The net task (a request accepted)
+  // and the ladder task (end of step) both publish; a ladder task preempted between
+  // its read of s_phase / s_start_req and its stores would write "no ladder, owned 0"
+  // over the acceptance for up to one 10 ms step, and an arm in that step was honoured.
+  const uint32_t pm = __get_PRIMASK(); __disable_irq();
   const bool running = (s_phase != DPhase::IDLE);
   uint8_t owned = s_targets;
   if (!running && s_start_req) owned = resolve_targets(s_start_axis);
   ladder_publish(JbUdp::LadderId::DEACTIVATE, running || s_start_req, owned, (uint8_t)s_phase,
                  (uint8_t)(s_targets & ~s_done));
+  __set_PRIMASK(pm);
 }
 static void end_ladder(uint8_t result, bool lane_now = false) {
   { bool live = false; for (uint8_t i = 0; i < NUM_LEGS; ++i) live = live || is_live(i);
@@ -229,7 +237,7 @@ static void gated_idle_live() {
 // already-stowed Platform) the legs IDLE as in FW 52; while the only refusals are
 // Legs whose CLOSED_LOOP is not yet confirmed by a heartbeat, wait (bounded by
 // CL_CONFIRM_WAIT_US, nothing sent); otherwise the gate refuses: nothing is sent,
-// configured legs hold their measured seed in TRAP_TRAJ, the others hold their
+// configured legs hold their measured seed on the lane, the others hold their
 // stream pose, HELD (fw53_design.md 3.1). Bus down ends at once with no frame.
 static void abort_wait_step(uint64_t now) {
   if (fault_can_bus_down()) { s_why = JbUdp::LadderReason::BUS_DOWN; end_ladder(DEACTIVATE_FAILED, true); return; }
@@ -431,7 +439,7 @@ static void deactivate_step_impl() {
       break;
     }
     case DPhase::MONITOR: {
-      // The ODrives are executing TRAP_TRAJ to STOW. Owner decision 1: by default a
+      // The Leg lane is descending to STOW (FW 57 U4). Owner decision 1: by default a
       // Soft E-stop / commands-not-allowed is not consulted after COMMAND (see
       // DESCENT_CONTINUES_THROUGH_ESTOP).
       if (!DESCENT_CONTINUES_THROUGH_ESTOP && !deactivate_allowed()) {
@@ -443,6 +451,12 @@ static void deactivate_step_impl() {
       // that disarmed itself → freeze the others; arrival → gated IDLE per leg
       // (retried next tick if refused); timeout → gated IDLE at Stow, else freeze.
       const uint8_t done_before = s_done;
+      // Audit finding 2(a): the Legs that dropped out, sampled with the same predicate
+      // stow_descent_step uses, so a DROPPED end can let them go at once (as ACTIVATE's
+      // return does) instead of leaving their lane descending after the ladder ended.
+      uint8_t dropped = 0;
+      for (uint8_t i = 0; i < NUM_LEGS; ++i)
+        if (is_live(i) && leg_dropped_out(i, now)) dropped = (uint8_t)(dropped | (1u << i));
       const DescentStep r = stow_descent_step(s_targets, s_done, s_seed, s_seed, timed_out, now);
       // A leg IDLE'd this tick: OK at arrival, FAILED when the timeout IDLE'd it.
       const uint8_t newly = (uint8_t)(s_done & ~done_before);
@@ -456,6 +470,10 @@ static void deactivate_step_impl() {
       if (r == DescentStep::RUNNING) break;
       if (r == DescentStep::ARRIVED) { s_idled |= s_done; release_lane_legs(false); s_idled = 0; s_phase = DPhase::IDLE; s_targets = 0; s_done = 0; return; }
       s_why = (r == DescentStep::BUS_DOWN) ? JbUdp::LadderReason::BUS_DOWN : (r == DescentStep::DROPPED) ? JbUdp::LadderReason::DROPPED : JbUdp::LadderReason::TIMEOUT;
+      if (r == DescentStep::DROPPED && (dropped & s_lane_legs)) {   // the dropped Leg: let go now
+        lane_release((uint8_t)(dropped & s_lane_legs));
+        s_lane_legs = (uint8_t)(s_lane_legs & ~dropped);
+      }
       end_ladder(DEACTIVATE_FAILED, r == DescentStep::BUS_DOWN);   // BUS_DOWN, DROPPED, TIMED_OUT: the live legs FAILED
       return;
     }

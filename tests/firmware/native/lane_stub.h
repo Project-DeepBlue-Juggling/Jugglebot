@@ -9,5 +9,6 @@ struct LaneStopCall { float lo; float hi; bool sd; };
 extern int          g_lane_stop_calls;               // since lane_stub_reset()
 extern uint8_t      g_lane_stop_mask;                // Legs that got a stop since the reset
 extern LaneStopCall g_lane_stop_last[6];             // the latest stop per Leg
+extern uint8_t      g_lane_owned;                    // what lane_owned_mask() returns (audit finding 2)
 void lane_stub_reset();
 }  // namespace CanBridge

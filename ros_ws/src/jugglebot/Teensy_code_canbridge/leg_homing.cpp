@@ -220,10 +220,16 @@ uint8_t homing_result(uint8_t axis) {
 
 // FW 57 U5 (I-FW-25): the registry entry. HOME drives one axis, so it owns that axis.
 static void publish_ladder() {
+  // Audit note 6: compute AND store under PRIMASK. The net task (a request accepted)
+  // and the ladder task (end of step) both publish; a ladder task preempted between
+  // its read of s_phase / s_start_req and its stores would write "no ladder, owned 0"
+  // over the acceptance for up to one 10 ms step, and an arm in that step was honoured.
+  const uint32_t pm = __get_PRIMASK(); __disable_irq();
   const bool running = (s_phase != Phase::IDLE);
   const uint8_t ax = running ? s_axis : (uint8_t)s_start_axis;
   const uint8_t bit = (ax < NUM_AXES) ? (uint8_t)(1u << ax) : (uint8_t)0;
   ladder_publish(JbUdp::LadderId::HOMING, running || s_start_req, bit, (uint8_t)s_phase, bit);
+  __set_PRIMASK(pm);
 }
 static void homing_step_impl();
 void homing_step() { homing_step_impl(); publish_ladder(); }

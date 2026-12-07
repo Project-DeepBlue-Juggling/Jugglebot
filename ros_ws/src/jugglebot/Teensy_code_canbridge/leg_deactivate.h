@@ -1,17 +1,18 @@
 #pragma once
 // =============================================================================
-//  leg_deactivate.h — firmware deactivate (TRAP_TRAJ move to STOW,
+//  leg_deactivate.h — firmware deactivate (Leg lane descent to STOW,
 //  then IDLE)
 // =============================================================================
 //  The controlled inverse of ACTIVATE: lowers the legs from the active pose
 //  (≈ 2.19 rev) back to the STOW pose (CanBridge::STOW_OFF_POSE_REV = 0.0 rev —
-//  the same off-pose can_node deactivated to) using the ODrive's onboard
-//  TRAP_TRAJ planner, then drops every leg to IDLE once it has arrived and
-//  settled. This is the Teensy-side analogue of can_node `deactivate`
-//  (`_gentle_move_steps(0.0, deactivating=True)` → IDLE), but it delegates the
-//  trajectory to the ODrive (POSITION/TRAP_TRAJ) instead of streaming a software
-//  trapezoid over PASSTHROUGH — ODrive-autonomous, no host streaming, exactly as
-//  ACTIVATE does (the offload philosophy).
+//  the same off-pose can_node deactivated to) on the bridge's Leg lane (FW 57
+//  U4: a 500 Hz ramp generated in the can-bridge and sent through the I-FW-24
+//  choke in PASSTHROUGH; until FW 56 the drive's TRAP_TRAJ planner ran it, and a
+//  far target delegated to an unread input mode moved the Platform at 12 rev/s
+//  on 2026-12-07), then drops every leg to IDLE once it has arrived and settled.
+//  This is the Teensy-side analogue of can_node `deactivate`
+//  (`_gentle_move_steps(0.0, deactivating=True)` → IDLE), with no host
+//  streaming, exactly as ACTIVATE does.
 //
 //  Why a bounded firmware op (not a generic SET_INPUT_POS RPC): identical to
 //  ACTIVATE — the Teensy-side architecture has no per-leg "move" RPC and only the gated
@@ -45,10 +46,9 @@
 //  Jetson trusts the firmware's clean IDLE end-state.
 //
 //  Precondition: the legs already have usable gains/limits (a prior /configure)
-//  and are holding the active pose in CLOSED_LOOP. Deactivate sets the traj
-//  limits, TRAP_TRAJ mode, re-asserts CLOSED_LOOP, seeds the actual current
-//  position (so the descent is fully TRAP_TRAJ-profiled, no clip-snap), then
-//  commands the STOW target.
+//  and are holding the active pose in CLOSED_LOOP. Deactivate seeds one lane
+//  frame at the measured position (no clip-snap), sets PASSTHROUGH, re-asserts
+//  CLOSED_LOOP, then gives the lane the STOW goal; the lane ramps every frame.
 //
 //  Fire-and-monitor: the DEACTIVATE RPC validates + latches a start and returns
 //  OK immediately; `deactivate_step()` runs the SETUP → settle → COMMAND →

@@ -4793,8 +4793,19 @@ TEST_CASE("I-FW-24: the bound scales with the measured interval, floored at one 
     prime(1.0f, 1.0f);
     fake_advance(7000);
     write_pos_vel(axes[0], 1.2f, 0.0f, fake_mono_us());
+    const uint32_t lane_c0 = interp_leg_lane_slew_clamps(), re0 = interp_leg_lane_reanchors();
+    const uint32_t leg_c0 = interp_leg_slew_clamps(0);
     CHECK(leg_position_tx(0, 1.0f, 0, 0, LegTxWho::LANE, 1.2f, fake_mono_us()).clamped);
     CHECK(last_to(0).pos == doctest::Approx(1.2f - LEG_LANE_SLEW_RPS * LEG_TX_GAP_US * 1e-6f).epsilon(1e-6));
+    // Audit note 7: measured from the encoder after a gap, a lane clamp is a re-anchor,
+    // counted apart, never as a lane slew clamp (the bench's "zero clamps" criterion).
+    CHECK(interp_leg_lane_reanchors() == re0 + 1u);
+    CHECK(interp_leg_lane_slew_clamps() == lane_c0);
+    CHECK(interp_leg_slew_clamps(0) == leg_c0);
+    // Inside the gap the same far lane frame is still a lane clamp (a bug by construction).
+    fake_advance(INTERP_PERIOD_US);
+    CHECK(leg_position_tx(0, 0.0f, 0, 0, LegTxWho::LANE, 1.2f, fake_mono_us()).clamped);
+    CHECK(interp_leg_lane_slew_clamps() == lane_c0 + 1u);
   }
 }
 
@@ -4867,6 +4878,50 @@ TEST_CASE("I-FW-24: rule 3, a stream frame moving toward the encoder inside the 
   prime(1.0f, 1.0f);
   fake_advance(INTERP_PERIOD_US);
   CHECK(leg_position_tx(0, 1.0f + 0.09f, 0, 0, LegTxWho::STREAM, 1.0f, fake_mono_us()).clamped);
+}
+
+TEST_CASE("I-FW-24: rule 3 never admits a frame that crosses the encoder (audit finding 1)") {
+  using namespace ifw24;
+  SUBCASE("ref = anchor + 0.10, p = anchor - 0.10: clamped onto the bound, not a 0.20 rev reversal") {
+    prime(1.0f, 1.0f);
+    fake_advance(INTERP_PERIOD_US);
+    REQUIRE_FALSE(leg_position_tx(0, 1.0f + 0.0185f, 0, 0, LegTxWho::STREAM, 1.0f, fake_mono_us()).clamped);
+    // The encoder has moved up under it: anchor 0.9185, last frame 0.10 above it.
+    const float a = 0.9185f;
+    fake_advance(INTERP_PERIOD_US);
+    const LegTxOutcome o = leg_position_tx(0, a - 0.10f, 0, 0, LegTxWho::STREAM, a, fake_mono_us());
+    CHECK(o.clamped);
+    CHECK(last_to(0).pos == doctest::Approx(1.0185f - B_STREAM_TICK).epsilon(1e-6));
+    CHECK(interp_leg_slew_clamps(0) == 1u);
+  }
+  SUBCASE("a smaller crossing (p 0.03 past the encoder) is clamped too") {
+    prime(1.0f, 1.0f);
+    fake_advance(INTERP_PERIOD_US);
+    leg_position_tx(0, 1.0185f, 0, 0, LegTxWho::STREAM, 0.95f, fake_mono_us());
+    fake_advance(INTERP_PERIOD_US);
+    CHECK(leg_position_tx(0, 0.92f, 0, 0, LegTxWho::STREAM, 0.95f, fake_mono_us()).clamped);
+  }
+  SUBCASE("FW 31/32 anchor snap backwards with the lead clamp on: p = a + LEAD stays between, passes") {
+    // The lead clamp held the command ahead of the anchor; a fresh encoder frame snaps
+    // the anchor 0.05 back, and the clamped command follows it down (0.09 of lead here:
+    // exactly MAX_LEAD_REV sits on a float ulp of the band, true before and after the fix).
+    prime(1.0f, 1.0f);
+    fake_advance(INTERP_PERIOD_US);
+    leg_position_tx(0, 1.0185f, 0, 0, LegTxWho::STREAM, 0.9285f, fake_mono_us());
+    const float a_new = 0.8785f;
+    fake_advance(INTERP_PERIOD_US);
+    const LegTxOutcome o = leg_position_tx(0, a_new + 0.09f, 0, 0, LegTxWho::STREAM, a_new, fake_mono_us());
+    CHECK_FALSE(o.clamped);
+    CHECK(last_to(0).pos == doctest::Approx(a_new + 0.09f));
+    CHECK(interp_leg_slew_clamps(0) == 0u);
+  }
+  SUBCASE("below the anchor, a snap up toward it is still admitted (mirror image)") {
+    prime(1.0f, 1.0f);
+    fake_advance(INTERP_PERIOD_US);
+    leg_position_tx(0, 1.0f - 0.0185f, 0, 0, LegTxWho::STREAM, 1.08f, fake_mono_us());
+    fake_advance(INTERP_PERIOD_US);
+    CHECK_FALSE(leg_position_tx(0, 1.06f, 0, 0, LegTxWho::STREAM, 1.08f, fake_mono_us()).clamped);   // 0.02 below, between
+  }
 }
 
 TEST_CASE("I-FW-24: NaN, Inf and out-of-range input never reach the wire as such") {
@@ -5307,6 +5362,36 @@ TEST_CASE("U3 lane_stop: a freeze mid-move brakes at 30 rev/s^2 onto pos + v|v|/
   CHECK(interp_leg_lane_slew_clamps() == 0u);
   Trace h; tick(h); tick(h);
   CHECK(h.wire[0].empty());                           // released: the drive holds the landing frame
+}
+
+TEST_CASE("I-FW-25 (audit finding 2): the lane's tail after a ladder is owned, and the stream skipping it is counted") {
+  using namespace lane;
+  reset_interp_test();
+  leg_stow_gate_init();
+  float enc[6] = {0.0f, 0, 0, 0, 0, 0};
+  present(0x1, enc);
+  float g[6] = {2.2f, 0, 0, 0, 0, 0};
+  lane_goal(0x1, g, 30.0f);
+  Trace t;
+  for (int k = 0; k < 200; ++k) tick(t);
+  REQUIRE(lane_stop(0, 0.0f, 2.2f, true));
+  lane_release_at_rest(0x1);                          // end_ladder: the registry has no ladder
+  interp_set_output_enabled(true);                    // an arm got through: the stream is live
+  LadderSnapshot a; ladder_snapshot(a);
+  Trace s;
+  int n = 0;
+  while ((lane_owned_mask() & 0x1) && n < 200) {
+    CHECK((ladder_owned_mask() & 0x1) == 0x1);        // owned for as long as the lane drives it
+    tick(s); ++n;
+  }
+  LadderSnapshot b; ladder_snapshot(b);
+  CHECK(b.stream_suppressed_ticks - a.stream_suppressed_ticks >= (uint32_t)(n - 1));
+  CHECK(b.stream_suppressed_ticks - a.stream_suppressed_ticks <= (uint32_t)n);
+  for (int k = 0; k < 5; ++k) tick(s);                // let go: the stream has it, nothing counted
+  LadderSnapshot c; ladder_snapshot(c);
+  CHECK(c.stream_suppressed_ticks == b.stream_suppressed_ticks);
+  CHECK(ladder_owned_mask() == 0);
+  interp_set_output_enabled(false);
 }
 
 TEST_CASE("U3 lane_stop: clamped to the segment; without the stopping distance the goal is the encoder") {

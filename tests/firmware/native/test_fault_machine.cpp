@@ -2477,7 +2477,7 @@ TEST_CASE("I-FW-25: an arm during a ladder leaves mpc_active false, counts, and 
   fault_set_mpc_active(true);                                   // the host repeats the arm at heartbeat rate
   CHECK_FALSE(fault_mpc_active());
   LadderSnapshot ls; ladder_snapshot(ls);
-  CHECK(ls.arm_refused_ladder == 2u);                           // every refusal counted
+  CHECK(ls.arm_refused_ladder == 1u);                           // audit finding 3: once per arm attempt
   JbUdp::LadderEventPayload e{};
   REQUIRE(ladder_event_pop(&e));
   CHECK(e.kind == JbUdp::LadderEventKind::ARM_REFUSED);
@@ -2485,10 +2485,34 @@ TEST_CASE("I-FW-25: an arm during a ladder leaves mpc_active false, counts, and 
   CHECK(e.ladder == JbUdp::LadderId::ACTIVATE);
   CHECK(e.owned_mask == 0x7F);
   CHECK_FALSE(ladder_event_pop(&e));                            // once per ladder run
-  ladder_publish(JbUdp::LadderId::ACTIVATE, false, 0, 0, 0);    // the ladder ends: the arm takes
+  ladder_publish(JbUdp::LadderId::ACTIVATE, false, 0, 0, 0);    // the ladder ends ...
+  fault_set_mpc_active(true);                                   // ... and the next heartbeat resends the flag
+  CHECK_FALSE(fault_mpc_active());                              // audit finding 3: latched, never arms by itself
+  ladder_snapshot(ls);
+  CHECK(ls.arm_refused_ladder == 1u);
+  fault_set_mpc_active(false);                                  // the host drops the flag (its 5 Hz backstop)
+  fault_set_mpc_active(true);                                   // a fresh arm, no ladder: it takes
+  CHECK(fault_mpc_active());
+  fault_set_mpc_active(false);
+}
+
+TEST_CASE("I-FW-25 (audit finding 2): an arm while the lane still drives a Leg after its ladder ended is refused") {
+  fault_set_mpc_active(false);
+  leg_stow_gate_init();
+  const uint8_t saved = s_lane_owned;
+  s_lane_owned = 0x04;                                          // Leg 2 braking to rest, registry empty
+  fault_set_mpc_active(true);
+  CHECK_FALSE(fault_mpc_active());
+  LadderSnapshot ls; ladder_snapshot(ls);
+  CHECK(ls.arm_refused_ladder == 1u);
+  CHECK(ls.owned_mask == 0x04);                                 // the heartbeat mask carries the tail
+  s_lane_owned = 0;
+  fault_set_mpc_active(false);
   fault_set_mpc_active(true);
   CHECK(fault_mpc_active());
   fault_set_mpc_active(false);
+  s_lane_owned = saved;
+  while (true) { JbUdp::LadderEventPayload d; if (!ladder_event_pop(&d)) break; }
 }
 
 TEST_CASE("I-FW-25: the ladder bits and the suppressed-tick counter reach the snapshot the heartbeat reads") {

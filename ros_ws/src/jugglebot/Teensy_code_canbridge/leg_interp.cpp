@@ -323,6 +323,12 @@ static volatile uint32_t s_leg_slew_clamps[NUM_LEGS]     = {0, 0, 0, 0, 0, 0};
 static volatile float    s_leg_slew_excess_max[NUM_LEGS] = {0, 0, 0, 0, 0, 0};
 static volatile uint32_t s_leg_tx_refused[NUM_LEGS]      = {0, 0, 0, 0, 0, 0};
 static volatile uint32_t s_leg_lane_slew_clamps          = 0;
+// Audit note 7: a LANE frame clamped while the reference is the encoder (no frame
+// within LEG_TX_GAP_US: an ISR or bus gap) is a re-anchor, not a lane bug: the lane
+// leads the encoder by its tracking lag and the gap rule's 0.015 rev bound clips that
+// lead. Counted here ONLY (not in the slew-clamp counters, whose bench criterion is
+// zero); the frame is still clamped and the lane follows it, as before.
+static volatile uint32_t s_leg_lane_reanchors            = 0;
 
 // The decision, pure (no state, no I/O) so the native test can pin it directly.
 // `have_ref`: a frame was sent to this Leg within LEG_TX_GAP_US and not invalidated;
@@ -357,8 +363,13 @@ static inline LegTxDecision leg_tx_decide(float p, float v, float tor, LegTxWho 
   const float adev = std::fabs(dev);
   if (adev <= bound + LEG_TX_SLEW_EPS_REV) return d;           // rule 1: inside the bound, bit for bit
   if (who == LegTxWho::STREAM) {                               // rule 3: toward the encoder, in the band
+    // Admitted only when p lies between the last frame and the encoder (same side
+    // of the anchor as ref, or on it). Without the side test a frame at anchor-0.10
+    // after one at anchor+0.10 passed: a 0.20 rev reversal across the encoder in one
+    // tick (audit finding 1). A crossing frame falls through to rule 4.
     const float pa = std::fabs(p - anchor);
-    if (pa <= MAX_LEAD_REV && pa <= std::fabs(ref - anchor)) return d;
+    if (pa <= MAX_LEAD_REV && pa <= std::fabs(ref - anchor)
+        && (p - anchor) * (ref - anchor) >= 0.0f) return d;
   }
   const float step = (dev > 0.0f) ? bound : -bound;            // rule 4: onto the bound
   d.pos = ref + step;
@@ -400,9 +411,13 @@ LegTxOutcome leg_position_tx(uint8_t i, float p, float v, float tor, LegTxWho wh
   if (!d.send) { ++s_leg_tx_refused[i]; return o; }
   if (d.clamped) {
     d.pos = clip_for(i, d.pos, who);                           // an out-of-range encoder reference
-    ++s_leg_slew_clamps[i];
-    if (d.excess > s_leg_slew_excess_max[i]) s_leg_slew_excess_max[i] = d.excess;
-    if (who == LegTxWho::LANE) ++s_leg_lane_slew_clamps;
+    if (who == LegTxWho::LANE && !have_ref) {
+      ++s_leg_lane_reanchors;                                  // note 7: the gap rule, not a lane bug
+    } else {
+      ++s_leg_slew_clamps[i];
+      if (d.excess > s_leg_slew_excess_max[i]) s_leg_slew_excess_max[i] = d.excess;
+      if (who == LegTxWho::LANE) ++s_leg_lane_slew_clamps;
+    }
   }
   o.r = can_jugglebot_tx(ODrive::encode_leg_setpoint(i, d.pos, d.vel, d.tor, floor_for(who)), TxCls::LEGS);
   if (o.r != TxResult::FAILED) { s_ltx_pos[i] = d.pos; s_ltx_us[i] = now_us; s_ltx_valid[i] = true; }
@@ -414,6 +429,7 @@ uint32_t interp_leg_slew_clamps(uint8_t i)     { return (i < NUM_LEGS) ? s_leg_s
 float    interp_leg_slew_excess_max(uint8_t i) { return (i < NUM_LEGS) ? s_leg_slew_excess_max[i] : 0.0f; }
 uint32_t interp_leg_tx_refused(uint8_t i)      { return (i < NUM_LEGS) ? s_leg_tx_refused[i] : 0u; }
 uint32_t interp_leg_lane_slew_clamps()         { return s_leg_lane_slew_clamps; }
+uint32_t interp_leg_lane_reanchors()           { return s_leg_lane_reanchors; }
 
 // ── THE LEG LANE (FW 57 U2): bridge-generated Leg ramps ──────────────────────
 // Root cause it serves: the choke (above) makes a far one-shot Leg target
@@ -2157,7 +2173,11 @@ static void interp_isr() {
   const bool coldstart = homing_active() || activate_active() || deactivate_active();
   // FW 57 U5 (I-FW-25 backstop): the stream is enabled while a ladder owns a Leg. With the
   // arm refused this stays 0; a non-zero count is the 2026-12-07 shape (8.6 s of it).
-  if (out_en && coldstart && (ladder_owned_mask() & (uint8_t)((1u << NUM_LEGS) - 1u)) != 0)
+  // Audit finding 2: ownership is the registry OR the lane, so a Leg the lane still
+  // drives after its ladder ended (the stream skips it below) is counted as well. The
+  // deferred Stow is excluded: it owns the Legs by design with output forced on.
+  if (out_en && !s_stow_active && (ladder_owned_mask() & (uint8_t)((1u << NUM_LEGS) - 1u)) != 0
+      && (coldstart || (s_lane_owned & (uint8_t)((1u << NUM_LEGS) - 1u)) != 0))
     ladder_note_stream_suppressed_tick();
 
   // ── The Leg lane, and the deferred Stow as its client (FW 57 U2) ──
@@ -2966,6 +2986,7 @@ void interp_reset() {
     s_leg_slew_clamps[i] = 0; s_leg_slew_excess_max[i] = 0.0f; s_leg_tx_refused[i] = 0;
   }
   s_leg_lane_slew_clamps = 0;
+  s_leg_lane_reanchors = 0;
   // FW 22 scheduled playback
   s_sq_n = 0;
   for (uint8_t gi = 0; gi < 2; ++gi) s_sg[gi] = SchedGroup{};

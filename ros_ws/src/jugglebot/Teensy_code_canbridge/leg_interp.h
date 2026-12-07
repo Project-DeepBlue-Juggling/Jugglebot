@@ -154,6 +154,7 @@ uint32_t interp_leg_slew_clamps(uint8_t i);
 float    interp_leg_slew_excess_max(uint8_t i);
 uint32_t interp_leg_tx_refused(uint8_t i);
 uint32_t interp_leg_lane_slew_clamps();
+uint32_t interp_leg_lane_reanchors();         // audit note 7: lane frames clamped by the gap rule (encoder reference)
 
 // Per-leg torque_ff-ingest-clamp bitmask from the most recent ACCEPTED setpoint
 // frame (bit i = leg i; set when |torque_ff[i]| was clamped to

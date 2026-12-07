@@ -153,14 +153,21 @@ static bool          s_reboot_saw_stale   = false;    // legs went stale since a
 // BEFORE s_mpc_active, so the fault task never sees mpc_active true beside the
 // previous arm's stamp; 64-bit, so atomic_*_u64 on both sides.
 static volatile uint64_t s_arm_edge_us = 0;
+// Audit finding 3: a refused arm is LATCHED until the host's arm flag drops. The flag
+// is a level resent in every J2T heartbeat, so without the latch the first heartbeat
+// after the ladder ends armed the firmware by itself, onto a stream the host had
+// already decided to undo. Net-task only (the heartbeat handler is the one caller).
+static bool s_arm_refused_latch = false;
 
 void fault_set_mpc_active(bool a) {
+  if (!a) s_arm_refused_latch = false;                  // the falling edge re-opens the arm
   if (a && !s_mpc_active) {
+    if (s_arm_refused_latch) return;                    // still the refused attempt: not counted again
     // FW 57 U5 (I-FW-25): no arm is honoured while a ladder owns the drives. The refusal
     // is counted (HeartbeatT2J.arm_refused_ladder) and posts one ARM_REFUSED LADDER_EVENT
     // per ladder; MPC_ACTIVE (flags bit 3) stays 0, which is what the host already reads
     // as "the arm did not take". An already-armed state is left alone.
-    if (ladder_owned_mask() != 0) { ladder_note_arm_refused(); return; }
+    if (ladder_owned_mask() != 0) { s_arm_refused_latch = true; ladder_note_arm_refused(); return; }
     atomic_write_u64(&s_arm_edge_us, micros64());
   }
   s_mpc_active = a;
