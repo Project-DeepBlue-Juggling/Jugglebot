@@ -475,3 +475,28 @@ def test_tx_seq_gap_free_and_in_order_under_concurrent_senders(path):
     assert sock.seqs() == list(range(n))
     assert client.stats.tx_frames == n
     assert client.stats.tx_count_by_type[int(MsgType.SETPOINT)] == n
+
+
+def test_a_protocol_version_mismatch_is_named_once_at_error(fake_teensy_and_client, caplog):
+    import logging
+
+    teensy, client = fake_teensy_and_client
+    # A frame from a board on another protocol version: the version byte is
+    # rewritten. The version is checked before the CRC, so the stale CRC does
+    # not matter.
+    frame = bytearray(p.encode_frame(int(MsgType.HEARTBEAT_T2J), 0, HeartbeatT2J().pack()))
+    frame[2] = (p.PROTOCOL_VERSION - 1) & 0xFF
+    with caplog.at_level(logging.ERROR, logger="teensy_link.client"):
+        for _ in range(5):
+            teensy.stream_sock.sendto(bytes(frame), teensy._jetson_addr)  # type: ignore[attr-defined]
+        deadline = time.time() + 1.0
+        while time.time() < deadline and client.stats.decode_errors < 5:
+            time.sleep(0.01)
+    assert client.stats.decode_errors >= 5
+    msgs = [r for r in caplog.records
+            if r.levelno == logging.ERROR and "PROTOCOL VERSION MISMATCH" in r.getMessage()]
+    assert len(msgs) == 1, "once per connection, never per frame"
+    text = msgs[0].getMessage()
+    assert "protocol %d" % (p.PROTOCOL_VERSION - 1) in text
+    assert "expects %d" % p.PROTOCOL_VERSION in text
+    assert "FW 57" in text

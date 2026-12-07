@@ -301,6 +301,9 @@ class TeensyLinkClient:
         # Stats — read-only externally; mutated only on the RX/TX threads
         # (the TX fields under _tx_stats_lock, see _count_tx_frame).
         self.stats = LinkStats()
+        # One ERROR per connection when the board speaks another protocol
+        # version (reset in start()); see _note_version_mismatch.
+        self._version_mismatch_logged = False
 
     # ── Lifecycle ────────────────────────────────────────────────────────
 
@@ -309,6 +312,7 @@ class TeensyLinkClient:
         if self._rx_thread is not None and self._rx_thread.is_alive():
             return
         self._stop_event.clear()
+        self._version_mismatch_logged = False
         self._open_sockets()
         self._rx_thread = threading.Thread(
             target=self._rx_loop, name="teensy_link_rx", daemon=True
@@ -588,6 +592,29 @@ class TeensyLinkClient:
             for s in ready:
                 self._drain_socket(s)
 
+    def _note_version_mismatch(self, data: bytes, addr) -> None:
+        """Name a protocol version mismatch once per connection, at ERROR.
+
+        A board on another protocol version has every frame dropped at the
+        header check, so the operator would otherwise see only NO_HEARTBEAT.
+        Never per frame: the flag is reset only by start().
+        """
+        if self._version_mismatch_logged:
+            return
+        self._version_mismatch_logged = True
+        try:
+            # Header: magic u16, version u8, msg_type u8, seq u16, length u16.
+            board = struct.unpack_from("<HBBHH", data, 0)[1]
+        except struct.error:
+            board = -1
+        logger.error(
+            "can-bridge PROTOCOL VERSION MISMATCH: the board at %s speaks protocol %d, "
+            "this host expects %d, so every frame is dropped (the link will read "
+            "NO_HEARTBEAT). Flash the board to FW 57 (protocol 16), or run a host "
+            "checkout that expects the board's protocol version.",
+            addr[0] if addr else "?", board, p.PROTOCOL_VERSION,
+        )
+
     # Cap frames drained per socket per select-wakeup so a
     # sustained flood on one socket can't starve the other within a single wakeup
     # (the stream socket could otherwise monopolise the RX loop and delay RPC
@@ -661,6 +688,8 @@ class TeensyLinkClient:
                 # Structural decode error (bad magic/version/length/short frame).
                 self.stats.decode_errors += 1
                 logger.debug("decode failure: %s (%d bytes from %s)", e, len(data), addr)
+                if str(e).startswith("bad version"):
+                    self._note_version_mismatch(data, addr)
                 continue
             # Sequence tracking is PEER-ONLY. 5005/5006 are fixed, well-known
             # ports: a second binder on this box (another client, a bench probe,
