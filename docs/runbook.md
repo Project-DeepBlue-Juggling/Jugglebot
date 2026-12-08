@@ -96,4 +96,4 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
 ## Questions a Sitting can answer
 
-- none
+- TKT-125 BUG-198: bias the Hop target outward, delay Ball 2's first Throw, or read the bags first? (parent BUG-198)
