@@ -286,9 +286,9 @@ def _ident(j, b, w):
                            ctrl_jugglebot=j, ctrl_ball_butler=b, ctrl_wave_camera=w)
 
 
-def test_expected_role_map_is_the_owner_swap():
-    # protocol_config.yaml can_bus.bridge_roles, 2026-12-07 (BUG-193).
-    assert cbl.expected_role_map() == {'jugglebot': 1, 'ball_butler': 2, 'wave_camera': 3}
+def test_expected_role_map_is_the_live_table():
+    # protocol_config.yaml can_bus.bridge_roles, 2026-12-08 (BUG-193: back on CAN2).
+    assert cbl.expected_role_map() == {'jugglebot': 2, 'ball_butler': 1, 'wave_camera': 3}
 
 
 def test_role_map_decode_and_log_line():

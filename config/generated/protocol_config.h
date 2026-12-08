@@ -21,8 +21,8 @@ namespace CanBus {
 // Source: protocol_config.yaml can_bus.bridge_roles. The firmware derives every
 // controller type, pin, ESR1 base and printed bus name from these (can_roles.h).
 namespace CanBusRoles {
-  constexpr uint8_t JUGGLEBOT = 1u;  // CAN1
-  constexpr uint8_t BALL_BUTLER = 2u;  // CAN2
+  constexpr uint8_t JUGGLEBOT = 2u;  // CAN2
+  constexpr uint8_t BALL_BUTLER = 1u;  // CAN1
   constexpr uint8_t WAVE_CAMERA = 3u;  // CAN3
   constexpr bool JUGGLEBOT_NEEDS_FD = false;
   constexpr bool BALL_BUTLER_NEEDS_FD = false;

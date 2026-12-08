@@ -23,7 +23,8 @@
 //  History: pre-July jugglebot=CAN3 ball_butler=CAN1 cone=CAN2; 2026-07-31
 //  jugglebot=CAN2, third bus=CAN3 (CAN3 drive-path fault); 2026-12-07
 //  jugglebot=CAN1, ball_butler=CAN2, wave_camera=CAN3 (bit1 storms and BUS_OFF
-//  on CAN2, BUG-193; the owner swapped the looms to match).
+//  on CAN2, BUG-193; the owner swapped the looms to match); 2026-12-08 back to
+//  jugglebot=CAN2, ball_butler=CAN1 (the storm followed the loom, not the port).
 // =============================================================================
 
 #include <cstdint>

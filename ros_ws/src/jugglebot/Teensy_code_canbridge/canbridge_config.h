@@ -110,10 +110,10 @@ constexpr uint8_t  NETMASK[4]   = { 255, 255, 255, 252 };   // /30
 //  role runs on is ONE table, protocol_config.yaml can_bus.bridge_roles,
 //  generated into protocol_config.h (CanBusRoles::) and turned into instance
 //  types, pins, ESR1 bases and printed bus names by can_roles.h and
-//  can_buses.cpp. Today (FW 57, 2026-12-07):
+//  can_buses.cpp. Today (FW 57, 2026-12-08):
 //
-//    jugglebot   = CAN1  (6 Leg ODrives + Hand ODrive + Platform Teensy)  TX 22 / RX 23
-//    ball_butler = CAN2  (Ball Butler Teensy + its two ODrives)           TX  1 / RX  0
+//    ball_butler = CAN1  (Ball Butler Teensy + its two ODrives)           TX 22 / RX 23
+//    jugglebot   = CAN2  (6 Leg ODrives + Hand ODrive + Platform Teensy)  TX  1 / RX  0
 //    wave_camera = CAN3  (Wave camera adapter, or the catching cone)      TX 31 / RX 30
 //
 //  Pins are per CONTROLLER (FlexCAN_T4 DEF mux, FlexCAN_T4.tpp setTX/setRX);
@@ -122,7 +122,8 @@ constexpr uint8_t  NETMASK[4]   = { 255, 255, 255, 252 };   // /30
 //  time-sync broadcast. The board prints the map at boot and reports it in
 //  BridgeIdentity. History: pre-July jugglebot=CAN3 BB=CAN1 cone=CAN2;
 //  2026-07-31 jugglebot=CAN2 (CAN3 drive-path fault); 2026-12-07 jugglebot=CAN1,
-//  BB=CAN2 (BUG-193, looms swapped). ADR-0013 lists CAN2 and CAN3 TX/RX
+//  BB=CAN2 (BUG-193, looms swapped); 2026-12-08 back to jugglebot=CAN2, BB=CAN1
+//  (the storm followed the loom, not the port). ADR-0013 lists CAN2 and CAN3 TX/RX
 //  reversed; the FlexCAN_T4 mux is authoritative.
 constexpr uint32_t CAN_BITRATE  = CanBus::BAUD_RATE;   // 1 Mbps, all nodes agree
 

@@ -5,7 +5,7 @@ ball_butler, wave_camera) to a FlexCAN controller. ``config/generate_config.py``
 emits it as ``CanBusRoles::`` into protocol_config.h and ``can_roles.h`` derives
 the pins, register base and printed name from it; ``can_buses.cpp`` derives the
 FlexCAN_T4 instance types. These tests build the generated header for two
-mappings (today's and the 2026-07-31 one), compile ``can_roles.h`` against each
+mappings (today's, which is also the 2026-07-31 one, and the 2026-12-07 swap), compile ``can_roles.h`` against each
 with the host g++ and assert the derived pins and controllers by static_assert,
 then show that a duplicate controller or an FD role on a non-FD controller is
 refused by the generator AND by the firmware's static_asserts.
@@ -42,8 +42,8 @@ def _cfg(roles: dict, need_fd=()):
     return cfg
 
 
-TODAY = {"jugglebot": "CAN1", "ball_butler": "CAN2", "wave_camera": "CAN3"}
-JULY = {"jugglebot": "CAN2", "ball_butler": "CAN1", "wave_camera": "CAN3"}
+TODAY = {"jugglebot": "CAN2", "ball_butler": "CAN1", "wave_camera": "CAN3"}
+SWAP = {"jugglebot": "CAN1", "ball_butler": "CAN2", "wave_camera": "CAN3"}
 PINS = {"CAN1": (22, 23), "CAN2": (1, 0), "CAN3": (31, 30)}
 
 
@@ -74,10 +74,10 @@ def _checks(roles: dict) -> str:
 def test_generator_validates_the_live_table():
     gen = _gen()
     live = yaml.safe_load((ROOT / "config/protocol_config.yaml").read_text())["can_bus"]
-    assert gen.bridge_roles(live) == {"jugglebot": 1, "ball_butler": 2, "wave_camera": 3}
+    assert gen.bridge_roles(live) == {"jugglebot": 2, "ball_butler": 1, "wave_camera": 3}
 
 
-@pytest.mark.parametrize("roles", [TODAY, JULY], ids=["2026-12-07", "2026-07-31"])
+@pytest.mark.parametrize("roles", [TODAY, SWAP], ids=["2026-12-08", "2026-12-07"])
 def test_generated_header_for_mapping(roles):
     gen = _gen()
     h = gen.generate_cpp(_cfg(roles))
@@ -86,7 +86,7 @@ def test_generated_header_for_mapping(roles):
 
 
 @needs_gxx
-@pytest.mark.parametrize("roles", [TODAY, JULY], ids=["2026-12-07", "2026-07-31"])
+@pytest.mark.parametrize("roles", [TODAY, SWAP], ids=["2026-12-08", "2026-12-07"])
 def test_can_roles_compiles_and_derives_pins(tmp_path, roles):
     gen = _gen()
     rc, err = _compile(tmp_path, gen.generate_cpp(_cfg(roles)), _checks(roles))

@@ -100,12 +100,14 @@ can_bus:
   # generator and a firmware static_assert both refuse a duplicate).
   # History: pre-July jugglebot=CAN3 ball_butler=CAN1 cone=CAN2; 2026-07-31
   # jugglebot=CAN2 third bus=CAN3 (CAN3 drive-path fault); 2026-12-07 jugglebot=CAN1
-  # ball_butler=CAN2 (bit1 storms and BUS_OFF on CAN2, BUG-193; looms swapped).
+  # ball_butler=CAN2 (bit1 storms and BUS_OFF on CAN2, BUG-193; looms swapped);
+  # 2026-12-08 back to jugglebot=CAN2 ball_butler=CAN1: the storm had followed the
+  # loom to CAN1, and a high-resistance loom connector was found and re-seated.
   # wave_camera = the third bus: the Freefly Wave camera adapter today; a catching
   # cone on the same drop is still relayed verbatim (CONE_FRAME), never both.
   bridge_roles:
-    jugglebot:   CAN1   # 6 Leg ODrives + Hand ODrive + Platform Teensy
-    ball_butler: CAN2   # Ball Butler Teensy + its pitch/Hand ODrives
+    jugglebot:   CAN2   # 6 Leg ODrives + Hand ODrive + Platform Teensy
+    ball_butler: CAN1   # Ball Butler Teensy + its pitch/Hand ODrives
     wave_camera: CAN3   # Wave camera adapter (ESP32), or the catching cone
   # Roles that need CAN-FD (only CAN3 is FD-capable). None today: every node is
   # classical 1 Mbps.

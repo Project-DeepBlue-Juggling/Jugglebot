@@ -60,17 +60,17 @@ Console lines naming a CAN bus fault, its onset and its counters are approved an
 ## Sitting
 
 - setup: bridge-cycled
-- why: First check the 2026-12-07 loom swap against FW 57's role map and read whether the bit1 errors followed the loom to CAN1 or stayed with the old CAN2 channel; then find the part that holds the core CAN bus dominant, with the robot unarmed.
+- why: The errors followed the loom to CAN1. After the owner re-seated the loom connectors (2026-12-08) the bus was clean over a 60 minute soak, a connector flex, 10 minutes at 45 V and a one minute juggle. Show that it stays clean over a full-length Sitting.
 - do:
-  - Swap check (FW 57, first): the USB serial boot line reads `[boot] can-bridge bus roles: jugglebot=CAN1 ball_butler=CAN2 wave_camera=CAN3`, and the bridge node logs the same `can-bridge bus roles:` line with no MISMATCH ERROR.
-  - Cables match that line: the Jugglebot loom on the CAN1 transceiver, Ball Butler on CAN2, the Wave camera on CAN3.
+  - Swap check (FW 57, first): the USB serial boot line reads `[boot] can-bridge bus roles: jugglebot=CAN2 ball_butler=CAN1 wave_camera=CAN3`, and the bridge node logs the same `can-bridge bus roles:` line with no MISMATCH ERROR.
+  - Cables match that line: the Jugglebot loom on the CAN2 transceiver, Ball Butler on CAN1, the Wave camera on CAN3.
   - With the 45 V off (the drives run on 12 V logic power), all seven Jugglebot drives (Legs 0-5 and the Hand) are heard.
   - Hold ten minutes, Legs and Hand Idle, nothing armed. Read the Jugglebot bus error counters by kind (bit0, bit1, ack, crc, form, stuff, TEC steps) at the start and the end.
   - Power off. Measure CANH to CANL end to end and write it down (60 ohm expected).
   - Power on, launch up, Legs Idle. Wiggle each Platform loom connector in turn and watch the CAN error counters on the GUI.
   - Attach a listen-only sniffer or scope. Hold 2 minutes and record the error rate.
-  - Console self-test (FW 57), Legs and Hand Idle, nothing armed: type `cantest` at the bridge console at step 1 (cold) and again at each wiggle (while the counters move). Read the `jugglebot (CAN1)` VERDICT line. Loopback clean with normal mode erroring means transceiver or bus; both erroring means the controller or its Teensy pin; both clean means not reproduced. Record the full output.
-- pass: The swap check reads as: errors gone over the ten minute hold = the old CAN2 channel was at fault (the fix stands, no further hunt); errors still there on CAN1 = the loom, a node or the termination, so carry on with the steps below. End-to-end resistance is 60 ohm, a 2 minute hold shows 0 TX errors, and the cause of any storm is named by the wiggle, sniffer or swap result.
+  - Console self-test (FW 57), Legs and Hand Idle, nothing armed: type `cantest` at the bridge console at step 1 (cold) and again at each wiggle (while the counters move). Read the `jugglebot (CAN2)` VERDICT line. Loopback clean with normal mode erroring means transceiver or bus; both erroring means the controller or its Teensy pin; both clean means not reproduced. Record the full output.
+- pass: 0 errors over the ten minute hold and while each connector is flexed, first ODrive 3's end of the 2-3 cable and ODrive 1's end of the 0-1 cable; any error names that connector for replacement. End-to-end resistance is 60 ohm, a 2 minute hold shows 0 TX errors, and the cause of any storm is named by the wiggle, sniffer or swap result.
 - record: The boot role line, the seven drives heard (yes or no each), the Jugglebot bus counters by kind at the start and end of the ten minute hold; the `cantest` output at each step, the resistance, which connector changed the count, the sniffer or scope capture path, the error counts per hold with each controller.
 - minutes: 60
 
