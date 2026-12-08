@@ -2,9 +2,9 @@
 id: TKT-124
 kind: ticket
 title: 'BUG-195: should one BUS_OFF sample keep forcing a Fault and Stow, and should the host latch it until the bus is quiet?'
-status: open
+status: complete
 created: '2026-12-08'
-updated: '2026-12-07T15:51:08Z'
+updated: '2026-12-08T22:05:37Z'
 owners: []
 priority: medium
 effort: xs
@@ -34,3 +34,7 @@ A or B lets a night build the host latch with a state machine test (A needs the 
 ## Recommendation
 
 A. A sustain lets the Platform keep moving on a bus that is dropping frames, and without a latch the operator re-arms into the storm. Answer with the letter, and for A the quiet window.
+
+## Answer
+
+Yep. Go Option A with a 5 second window
