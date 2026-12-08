@@ -2,9 +2,9 @@
 id: TKT-125
 kind: ticket
 title: 'BUG-198: bias the Hop target outward, delay Ball 2''s first Throw, or read the bags first?'
-status: open
+status: complete
 created: '2026-12-08'
-updated: '2026-12-07T15:51:50Z'
+updated: '2026-12-08T22:07:26Z'
 owners: []
 priority: high
 effort: xs
@@ -36,3 +36,7 @@ A or D lets a night build the bias (held for its Sitting, which the Item's Sitti
 ## Recommendation
 
 D. Answer with the letter and, for A or D, the outward bias in mm.
+
+## Answer
+
+Sure, we might as well check the bags first, but I'm fairly confident that biasing the Hop target will help a lot here. I think a 15 mm bias is a good place to start.
