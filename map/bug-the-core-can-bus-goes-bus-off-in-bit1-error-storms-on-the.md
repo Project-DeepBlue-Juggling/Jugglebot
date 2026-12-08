@@ -59,16 +59,15 @@ Console lines naming a CAN bus fault, its onset and its counters are approved an
 
 ## Sitting
 
-- setup: bridge-cycled
-- why: Find the part that holds the core CAN bus dominant, with the robot unarmed.
+- setup: level, armed
+- why: The fault was traced to a high-resistance loom connector, re-seated on 2026-12-08 (bus about 60 ohm; a 60 min soak, a connector flex, 10 min at 45 V and a 59 s Armed juggle test all had 0 errors). The 2026-12-07 storm came 36 minutes into a launch, so only a full-length Sitting shows that the repair holds.
 - do:
-  - Power off. Measure CANH to CANL end to end and write it down (60 ohm expected).
-  - Power on, launch up, Legs Idle. Wiggle each Platform loom connector in turn and watch the CAN error counters on the GUI.
-  - Attach a listen-only sniffer or scope. Hold 2 minutes and record the error rate.
-  - Swap the controller that carries the bus, repeat the 2 minute hold, record whether the errors follow the port.
-- pass: End-to-end resistance is 60 ohm, a 2 minute hold shows 0 TX errors, and the cause of any storm is named by the wiggle, sniffer or swap result.
-- record: The resistance, which connector changed the count, the sniffer or scope capture path, the error counts per hold with each controller.
-- minutes: 60
+  - After Homing, read bus1_health and can3_errors from /link_status and write them down with the clock time (the counts run since the bridge last booted).
+  - Keep that one launch up for the whole Sitting, at least 45 minutes, while the other Items fly.
+  - Before standing down, read both again with the clock time, and grep the launch log for the core bus lines.
+- pass: at least 45 minutes between the two reads, every error count in can3_errors the same in both, bus1_health OK in both, and no "Jugglebot core bus (CAN3) degraded" line and no "Fatal CAN bus issue" Fault in the launch log.
+- record: both reads with their clock times, and every core bus line. If errors return, note which connector was touched last; the suspects are the ODrive 3 end of the 2-3 cable and the ODrive 1 end of the 0-1 cable.
+- minutes: 5
 
 ## Progress
 

@@ -51,8 +51,11 @@ Recommendation: D. The bag read is cheap and settles the inference; the outward 
 ## Sitting
 
 - setup: bb-fed
-- why: Check that the chosen remedy stops the Hop colliding with Ball 2's first Throw.
-- do: Fly 25 fed Columns Attempts with the Hop remedy loaded, alternating Empty and Holding starts.
-- pass: No Attempt ends 0/2 at skill 3, and the bag shows Ball 1 to Ball 2 closest approach above 74 mm at every Attempt.
-- record: Attempts ending at skill 3, Hop dx and dy per Attempt, closest approach from the bag.
+- why: Check that the Hop's 15 mm outward bias (hop_outward_bias_mm) stops the Hop colliding with Ball 2's first Throw without costing the Hop's Catch.
+- do:
+  - Fly 25 fed Columns Attempts at Sep. 125 mm, Apex 0.95 m, Dwell 0.27 s with the launch default hop_outward_bias_mm 15, alternating Empty and Holding starts.
+  - Fly one rotating Columns goal at the same Apex and Dwell.
+- pass: No Attempt ends 0/2 at skill 3, no Hop is lost at its Catch while the tracker's fit lands within 30 mm of the biased point, no LIMIT_ or REJECTED refusal on skill 0 or the Hop's Catch, and no Leg lifts off its Base joint.
+- record: Attempts ending at skill 3, Hop landing dx and dy per Attempt against the biased point, HOP-COMMAND lines, closest approach from the bag where read.
 - minutes: 45
+- branch: offline/fixes-2026-12-07-hop
