@@ -2,9 +2,9 @@
 id: BUG-193
 kind: bug
 title: The core CAN bus goes BUS_OFF in bit1 error storms on the bridge's transmit side with no ACK errors, the 2026-07-31 signature again
-status: inbox
+status: in_progress
 created: '2026-12-07'
-updated: '2026-12-07T01:15:49Z'
+updated: '2026-12-08T12:01:15Z'
 owners: []
 priority: high
 effort: m
@@ -69,3 +69,9 @@ Console lines naming a CAN bus fault, its onset and its counters are approved an
 - pass: End-to-end resistance is 60 ohm, a 2 minute hold shows 0 TX errors, and the cause of any storm is named by the wiggle, sniffer or swap result.
 - record: The resistance, which connector changed the count, the sniffer or scope capture path, the error counts per hold with each controller.
 - minutes: 60
+
+## Progress
+
+- 2026-12-08: 2026-12-08: looms swapped, FW 57 flashed (jugglebot=CAN1). The storm FOLLOWED THE LOOM to the CAN1 port: 16 bit1 at boot, cantest 100 gave bit1 447 form 215; CAN3 to the Wave adapter clean. FW 57 CAN1 registers match FW 56. Prime suspect is now the loom, a connector or a node, not the old transceiver. Next: power-off resistance and wiggle, one ODrive alone on CAN1, bisect.
+- 2026-12-08: Owner found a high-resistance loom connector (ODrive 3 end of the 2-3 cable, or ODrive 1 end of the 0-1 cable) and re-seated it; the bus now reads about 60 ohm. FW 57 reflashed with jugglebot=CAN2, ball_butler=CAN1. A 60 min soak, 45 V off and unarmed, had 0 errors in 8.1 M frames. Still to show: connector flex, 45 V on, motion.
+- 2026-12-08: Connector flex clean, 10 min at 45 V clean, then a juggle test on FW 56 (bag 2026-12-08_22-56-51): columns 20 of 20 caught, 59 s Armed at 64 % bus load, 0 CAN errors. Close after a full-length Sitting stays clean; the 2026-12-07 storm came 36 min in.

@@ -2,13 +2,13 @@
 id: BUG-199
 kind: bug
 title: Human Throw detection passes phantom static markers into /balls and three unexplained fast tracks reached /human_throws
-status: inbox
+status: in_progress
 created: '2026-12-07'
-updated: '2026-12-07T01:17:04Z'
+updated: '2026-12-07T04:28:47Z'
 owners: []
 priority: medium
 effort: s
-hardware: none
+hardware: robot
 owner: decision
 radius: subsystem
 diagnosis: confirmed
@@ -42,3 +42,18 @@ Real lobs have headroom: lowest vz 3160 mm/s, highest horizontal speed 1076 mm/s
 ## Owner decision
 
 vz at least 2500 mm/s plus horizontal speed at most 1500 mm/s, or a Fit-landing radius of 700 mm; and whether to add the fixed-cell exclusion. Both are detection thresholds.
+
+## Sitting
+
+- setup: level, armed
+- why: The shape test (upward speed at least 2500 mm/s, horizontal at most 1500 mm/s at detection) was chosen from bags; only the robot shows that no false track reaches /human_throws in a standing room and that real lobs are not rejected by it.
+- do:
+  - With the launch up and the Platform Active, start a human_catch goal with human Throw detection on and stand still for 60 seconds without throwing.
+  - Then throw 15 lobs from your usual place and height.
+- pass: no track reaches /human_throws during the 60 seconds of standing still, and none of the 15 lobs is rejected by the new rules (no `HUMAN-THROW-REJECTED` line naming min_start_vz or max_start_horizontal for a lob).
+- record: the count of `HUMAN-THROW-REJECTED` lines by rule over the whole goal, any `/human_throws` event during the standing time, and the 15 lob results.
+- minutes: 8
+
+## Progress
+
+- 2026-12-07: 2026-12-07: owner chose the shape test (upward speed >= 2500 mm/s, horizontal <= 1500 mm/s at detection, in HumanThrowEventConfig). Landed on main (unflown); the exclusion cells and the landing radius were not approved. Needs the Sitting below before closing.

@@ -37,6 +37,17 @@ Bias the Hop target outward, or delay Ball 2's first Throw. Both change a geomet
 
 A bag read of Attempts 6, 8, 9, 11 and 12 (Ball 1 and Ball 2 tracks from Ball 2's release to +0.3 s) would confirm or kill the collision inference. Related: BUG-74 (mid-air collisions), BUG-186 (the Hop learns its offset).
 
+## Options (2026-12-08)
+
+Rough numbers, interpolated linearly from the body's two ballistic points (103 mm closest approach for a Hop on its Site, 79 mm for one 30 mm inward, so about 0.8 mm of clearance per mm inward), with the measured Hop scatter (sd 18 mm in x, mean 7 mm inward) and contact below 74 mm:
+
+- **A. Bias the Hop target outward by about 15 mm.** The mean Hop then sits about 8 mm outward (about 109 mm clearance) and a Hop 2 sd inward (about 28 mm inward of its Site) still clears at about 81 mm. Cost: the Hop's Catch moves 15 mm outward; no timing changes.
+- **B. Delay Ball 2's first Throw.** Ball 2 rises after the Hop has passed. It changes the Pattern's timing at its first Beat, and the delay has to come from a sim sweep, not from these two points.
+- **C. Bag read first.** Read Ball 1 and Ball 2 tracks for Attempts 6, 8, 9, 11 and 12 (Ball 2's release to +0.3 s) to confirm or rule out the collision before changing a geometry limit. Offline and read-only: a night can run it.
+- **D. C, then A at the bias you name.**
+
+Recommendation: D. The bag read is cheap and settles the inference; the outward bias is the smaller change and moves no timing.
+
 ## Sitting
 
 - setup: bb-fed

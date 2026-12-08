@@ -18,6 +18,8 @@ PROPOSED owner decisions (not yet confirmed; every number lives in
       4/82. For flight_seq >= 1 (a re-Throw on a kept track id) the input is
       the Kalman speed at the first admitted sample of the new flight; that
       variant is unscored (the P1 gate scores it).
+  D1b shape rule (BUG-199, owner 2026-12-07): start upward speed >= 2500 mm/s
+      and start horizontal speed <= 1500 mm/s, at the same instant as D1.
   D2  usable rule for revision 0: Fit valid (FlightFit's own n >= 12 /
       span >= 0.05 s / two-pass gate), rms <= 6 mm, and two Fits at least
       20 ms apart agree on the landing within 30 mm and 20 ms, and the
@@ -51,6 +53,8 @@ _log = logging.getLogger(__name__)
 # Reasons (counter keys).
 R_PHANTOM = 'phantom_start_speed'
 R_SPEED_UNKNOWN = 'start_speed_unknown'
+R_RISE = 'start_rise_too_slow'
+R_SIDEWAYS = 'start_sideways_too_fast'
 R_NO_FIT = 'fit_invalid'
 R_RMS = 'rms_too_high'
 R_UNSTABLE = 'unstable'
@@ -62,6 +66,12 @@ R_NO_LANDING = 'no_landing'
 class HumanThrowEventConfig:
     """The proposed owner decisions, in one place (see the module doc)."""
     min_start_speed_mm_s: float = 500.0   # D1
+    # BUG-199 (owner decision 2026-12-07): the shape of a human Throw at
+    # detection. 47 real lobs (three bags) rose at >= 3160 mm/s and moved
+    # sideways at <= 1076 mm/s; the three false tracks of 2026-12-07 rose at
+    # 3.3-4.3 m/s but moved sideways at 2.7-2.9 m/s.
+    min_start_vz_mm_s: float = 2500.0
+    max_start_horizontal_mm_s: float = 1500.0
     rms_mm: float = 6.0                   # D2
     stable_mm: float = 30.0               # D2
     stable_gap_ms: float = 20.0           # D2 PROPOSED: minimum gap between the two Fits
@@ -179,6 +189,35 @@ class HumanThrowEventEmitter:
             self._logger.info(
                 'HUMAN-THROW-REJECTED id %d seq %d: start speed %.0f mm/s < %.0f',
                 track_id, fit.flight_seq, speed, cfg.min_start_speed_mm_s)
+            return None
+
+        # Shape rule (BUG-199): a human Throw rises fast and moves little
+        # sideways. Same instant as the speed rule (the tracker's start state).
+        vel = fit.start_velocity_mm_s
+        if vel is None:
+            fl.phantom = True
+            self._count(R_SPEED_UNKNOWN)
+            self._logger.info(
+                'HUMAN-THROW-REJECTED id %d seq %d: start velocity unknown',
+                track_id, fit.flight_seq)
+            return None
+        vz = float(vel[2])
+        horiz = float(np.hypot(vel[0], vel[1]))
+        if vz < cfg.min_start_vz_mm_s:
+            fl.phantom = True
+            self._count(R_RISE)
+            self._logger.info(
+                'HUMAN-THROW-REJECTED id %d seq %d: rule min_start_vz: upward '
+                'speed %.0f mm/s < %.0f (horizontal %.0f mm/s)',
+                track_id, fit.flight_seq, vz, cfg.min_start_vz_mm_s, horiz)
+            return None
+        if horiz > cfg.max_start_horizontal_mm_s:
+            fl.phantom = True
+            self._count(R_SIDEWAYS)
+            self._logger.info(
+                'HUMAN-THROW-REJECTED id %d seq %d: rule max_start_horizontal: '
+                'horizontal speed %.0f mm/s > %.0f (upward %.0f mm/s)',
+                track_id, fit.flight_seq, horiz, cfg.max_start_horizontal_mm_s, vz)
             return None
 
         frozen = fit.frozen

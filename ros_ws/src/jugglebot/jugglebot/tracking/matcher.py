@@ -587,6 +587,7 @@ class BallTracker:
                     # human-Throw event phantom rule; flight 0 is set at
                     # promotion).
                     ffit.start_speed_mm_s = float(np.linalg.norm(kf.velocity))
+                    ffit.start_velocity_mm_s = np.array(kf.velocity, dtype=np.float64)
                     ffit.start_speed_pending = False
             else:
                 ball.frames_without_measurement += 1
@@ -1081,8 +1082,9 @@ class BallTracker:
         # Flight 0's start state is the promotion state (human-Throw event
         # phantom rule). Creating the fit here is behaviour-neutral: it holds
         # no samples until the first matched frame, as before.
-        self._get_or_create_flight_fit(ball_id, ball).start_speed_mm_s = float(
-            np.linalg.norm(kf.velocity))
+        ffit0 = self._get_or_create_flight_fit(ball_id, ball)
+        ffit0.start_speed_mm_s = float(np.linalg.norm(kf.velocity))
+        ffit0.start_velocity_mm_s = np.array(kf.velocity, dtype=np.float64)
 
     # ------------------------------------------------------------------
     # Internal: Lifecycle transitions
