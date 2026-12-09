@@ -8,4 +8,104 @@ steps:
     comments: ''
     saved_at: '2026-12-09 22:35:22'
     status: done
-verdicts: {}
+  3:
+    comments: ''
+    saved_at: '2026-12-09 22:36:43'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-09 22:36:59'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-09 22:37:02'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-09 22:37:16'
+    status: done
+  7:
+    comments: ''
+    saved_at: '2026-12-09 22:37:29'
+    status: done
+  10:
+    comments: ''
+    saved_at: '2026-12-09 22:42:45'
+    status: done
+  11:
+    comments: ''
+    saved_at: '2026-12-09 22:43:26'
+    status: done
+  12:
+    comments: 'Pretty good result! Result: success: true outcome: COMPLETED throws:
+      17 caught: 9 per_throw: - ''human_catch result: 9 of 17 human Throws caught,
+      1 missed, 5 not confirmed (cup history blind or the Attempt ended first), 2
+      refused by the planner (nothing moved); not counted as Feeds'' Goal finished
+      with status: SUCCEEDED'
+    saved_at: '2026-12-09 22:45:24'
+    status: done
+  13:
+    comments: 'Nice! Result: success: true outcome: COMPLETED throws: 17 caught: 11
+      per_throw: - ''human_catch result: 11 of 17 human Throws caught, 1 missed, 3
+      not confirmed (cup history blind or the Attempt ended first), 2 refused by the
+      planner (nothing moved); not counted as Feeds'' Goal finished with status: SUCCEEDED'
+    saved_at: '2026-12-09 22:48:11'
+    status: done
+  14:
+    comments: ''
+    saved_at: '2026-12-09 22:47:40'
+    status: done
+  15:
+    comments: 'Nice. Result: success: true outcome: COMPLETED throws: 17 caught: 11
+      per_throw: - ''human_catch result: 11 of 17 human Throws caught, 1 missed, 3
+      not confirmed (cup history blind or the Attempt ended first), 2 refused by the
+      planner (nothing moved); not counted as Feeds'' Goal finished with status: SUCCEEDED'
+    saved_at: '2026-12-09 22:50:09'
+    status: done
+  16:
+    comments: ''
+    saved_at: '2026-12-09 22:50:27'
+    status: done
+  17:
+    comments: 'That felt really good. Seemed better than the results indicate... Result:
+      success: true outcome: COMPLETED throws: 16 caught: 7 per_throw: - ''human_catch
+      result: 7 of 16 human Throws caught, 2 missed, 6 not confirmed (cup history
+      blind or the Attempt ended first), 1 refused by the planner (nothing moved);
+      not counted as Feeds'' Goal finished with status: SUCCEEDED'
+    saved_at: '2026-12-09 22:54:07'
+    status: done
+  18:
+    comments: ''
+    saved_at: '2026-12-09 22:53:34'
+    status: done
+  20:
+    comments: ''
+    saved_at: '2026-12-09 22:53:39'
+    status: done
+  21:
+    comments: ''
+    saved_at: '2026-12-09 22:54:20'
+    status: done
+  22:
+    comments: ''
+    saved_at: '2026-12-09 22:54:22'
+    status: done
+verdicts:
+  8:
+    IDEA-16:
+      notes: 'Result: success: true outcome: COMPLETED throws: 17 caught: 7 per_throw:
+        - ''human_catch result: 7 of 17 human Throws caught, 4 missed, 4 not confirmed
+        (cup history blind or the Attempt ended first), 2 refused by the planner (nothing
+        moved); not counted as Feeds'' Goal finished with status: SUCCEEDED'
+      saved_at: '2026-12-09 22:39:51'
+  9:
+    IDEA-32:
+      notes: 'Result: success: true outcome: COMPLETED throws: 21 caught: 9 per_throw:
+        - ''human_catch result: 9 of 21 human Throws caught, 4 missed, 2 not confirmed
+        (cup history blind or the Attempt ended first), 6 refused by the planner (nothing
+        moved); not counted as Feeds'' Goal finished with status: SUCCEEDED'
+      saved_at: '2026-12-09 22:42:27'
+  19:
+    BUG-187:
+      notes: Neither event happened.
+      saved_at: '2026-12-09 22:53:31'
