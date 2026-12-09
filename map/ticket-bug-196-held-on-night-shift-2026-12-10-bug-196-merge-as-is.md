@@ -2,9 +2,9 @@
 id: TKT-126
 kind: ticket
 title: 'BUG-196 held on night-shift/2026-12-10-BUG-196: merge as is, keep it for your Session, or drop?'
-status: open
+status: complete
 created: '2026-12-10'
-updated: '2026-12-09T17:51:16Z'
+updated: '2026-12-09T22:51:22Z'
 owners: []
 priority: medium
 effort: xs
@@ -31,3 +31,7 @@ The gate held it at (g) only: the Item was filed with `owner: hands`, and the ni
 - **C. Drop it.** The night removes its claim and leaves the Item open; you delete the branch.
 
 Recommendation: A. The change only stops a resume onto Idle Legs, the case seen on 2026-12-07, and leaves a Closed-loop resume exactly as before.
+
+## Answer
+
+Agreed. Go with Option A
