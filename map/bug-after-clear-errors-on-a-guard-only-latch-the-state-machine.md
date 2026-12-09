@@ -2,20 +2,21 @@
 id: BUG-196
 kind: bug
 title: After clear_errors on a Guard-only latch the state machine goes from FAULT to ACTIVE with the Legs Idle
-status: inbox
+status: complete
 created: '2026-12-07'
-updated: '2026-12-07T01:16:24Z'
+updated: '2026-12-09T15:53:02Z'
 owners: []
 priority: medium
 effort: xs
 hardware: none
-owner: hands
+owner: none
 radius: local
 diagnosis: confirmed
 area: skill-stack
 blocked_by: []
 links:
 - logbook/2026-12-07-sitting-debrief.md
+- logbook/2026-12-10-guard-only-clear-needs-closed-loop-legs.md
 filed_by: claude
 ---
 
