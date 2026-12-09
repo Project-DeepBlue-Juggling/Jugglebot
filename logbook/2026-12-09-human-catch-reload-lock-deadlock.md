@@ -1,5 +1,5 @@
 ---
-title: "skill_node no longer deadlocks on its own reload lock when the Robot frame goes unsettled between human Catch lobs (BUG-201)"
+title: "skill_node no longer deadlocks on its own lock when the Robot frame goes unsettled between human Catch lobs (BUG-201)"
 type: bugfix
 date: 2026-12-09
 status: complete
@@ -12,7 +12,7 @@ files_changed:
   - logbook/INDEX.md
 ---
 
-# skill_node no longer deadlocks on its own reload lock (BUG-201)
+# skill_node no longer deadlocks on its own `_reload_lock` (BUG-201)
 
 **What happened.** At the Sitting of 2026-12-09, skill_node hung twice during a `human_catch` goal. The first
 hang was in launch 1 at 19:28:55, HOLDING after a Catch. The second was in launch 2 at 19:41:23, RETURNING after
