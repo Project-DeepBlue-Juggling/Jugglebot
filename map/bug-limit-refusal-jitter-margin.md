@@ -21,8 +21,8 @@ links:
 parent: two-ball-oval
 filed_by: claude
 night_skip: waiting-trigger
-night_skip_on: '2026-12-06'
-night_skip_note: '2026-11-25 tally: no Attempt ended on a LIMIT refusal in 117 goals; the class has not grown.'
+night_skip_on: '2026-12-10'
+night_skip_note: '2026-12-09: 2 LIMIT_ACC ends in 33 Attempt starts (+3.3, +2.2 %); you decided no limit change. Re-opens if the class grows.'
 ---
 
 Landing-time jitter of +-20-30 ms against the 10 % margin, with session acc/jerk sitting on the YAML ceilings, makes `LIMIT_*` refusals the likely dominant miss class. Source: the sitting-4 analysis in `plans/archived/two-ball-skill-stack.md` and the wave-3 tally. Trigger: `LIMIT_*` returns as the dominant miss; the owner's options (a)-(d) from sitting 4 are still undecided. More Dwell costs transit.
@@ -61,4 +61,4 @@ A question ticket carries this to the owner; the answer under its `## Answer` re
 - 2026-11-04: 2026-11-03 Sitting at 600/8000 (P4): 0 LIMIT_VEL and 0 LIMIT_ACC refusals across the Sitting, so the CATCH leg-velocity class did not recur. One LIMIT_JERK refusal on a CATCH re-aim RESEND (peak leg jerk 510456 vs 200000, leg 0, canary throw 20); the first plan stood and the ball was caught.
 - 2026-11-08: 2026-11-08 owner decision: two more refusals on 2026-11-07, both LIMIT_JERK Catch installs (203,074 and 200,003 against 200,000; 2 of 48 goals). No gate tolerance: add them to the tally; option 2 (absorb jitter in the re-aim) is the preferred fix if the class grows.
 - 2026-11-25: tally 2026-11-25 over the Sittings 11-18, 11-20, 11-22 and 11-23 (117 goals): no Attempt ended on a LIMIT refusal (LIMIT_JERK 26 and LIMIT_ACC 1, all re-sends that left the old plan installed). The dominant miss is MISSED_CATCH. Trigger not fired; stays open.
-- 2026-12-09: 2026-12-09: 2 LIMIT_ACC ends in 33 Attempt starts, both skill 2 first install, Leg 2 at +0.100 s, 5373.7 and 5317.05 vs 5200 mm/s2 (+3.3, +2.2 %), each after an outward-clamped skill 1 re-aim of the Feed. Not the dominant miss (11 missed Catches). Owner decided: no limit change.
+- 2026-12-09: 2 LIMIT_ACC ends in 33 Attempt starts, both skill 2 first install, Leg 2 at +0.100 s, 5373.7 and 5317.05 vs 5200 mm/s2 (+3.3, +2.2 %), each after an outward-clamped skill 1 re-aim of the Feed. Not the dominant miss (11 missed Catches). Owner decided: no limit change.

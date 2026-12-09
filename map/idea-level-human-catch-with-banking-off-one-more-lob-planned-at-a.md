@@ -4,7 +4,7 @@ kind: idea
 title: 'Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate'
 status: in_progress
 created: '2026-12-01'
-updated: '2026-12-09T09:32:12Z'
+updated: '2026-12-09T21:59:43Z'
 owners: []
 priority: low
 effort: s
@@ -21,8 +21,8 @@ links:
 - logbook/2026-12-06-sitting-debrief-2.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-07'
-night_skip_note: '2026-12-06: Banking off caught 4 of 15 against 8 of 15, confounded by SETTLE_SITE refusals; re-flies once Banking moves the Cup.'
+night_skip_on: '2026-12-10'
+night_skip_note: '2026-12-09: Banking off 7 of 21, full Banking 7 of 13 before the hang. Re-fly once Banking visibly moves the Cup.'
 ---
 
 Side finding of the pre-tilt work, 2026-12-01. In sim/human_catch_gate.py a level Catch with banking off (--pretilt-deg 0.01 --catch-mode fixed) plans 16 of the 17 reachable lobs of 2026-11-30 at a median peak Leg jerk of 75k mm/s^3, against 15 lobs and 99k for today's level Catch, which leaves banking on (receive_tilt (0, 0)).
@@ -80,6 +80,13 @@ What it would take: a launch argument (or `receive_tilt` default) that turns ban
   - Full-Banking arm = step 14 goal, ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log line 22988: '7 of 13 caught, 4 missed, 2 not confirmed, 0 refused', which did NOT end by itself (skill_node hung, result printed at shutdown after Ctrl-C), so the criterion's first clause (both goals end by themselves) is not met by the first arm.
   - Banking off: 6 SETTLE_SITE refusals (0 in the full arm), 7 caught of 15 flown Catches against 7 of 13. Bounce-outs and peak Leg jerk not read from the bag.]
 
+## Sitting result (2026-12-09)
+
+- verdict: data
+- notes (split into bullets):
+  - Result: success: true outcome: COMPLETED throws: 21 caught: 9 per_throw: - 'human_catch result: 9 of 21 human Throws caught, 4 missed, 2 not confirmed (cup history blind or the Attempt ended first), 6 refused by the planner (nothing moved); not counted as Feeds' Goal finished with status: SUCCEEDED (sheet 2026-12-09-robot-2, step 9) [derived: launch.log :1451 Banking 1.0 7 of 17 (2 refused),
+  - :2541 Banking 0.0 9 of 21 (6 refused SETTLE_SITE); both ended by themselves. Cup-sensor corrected: 7/15 vs 11/15 planned (Fisher p=0.26). Median aim error 54 vs 32.5 mm. Rim strikes 8 vs 3. Peak Leg jerk not read.]
+
 ## Progress
 
 - 2026-12-01: Cause found: Banking may spend half the Leg jerk limit, and lob 541 is refused at 264k of 200k mm/s^3 when Banking's peak lands on the move's own. Built, sim only: a Banking scale and a default-off ladder (1.0, 0.5, 0.0); the ladder plans 16 of 17. Not on the wire (BANKING_SCALE_NOT_ON_WIRE).
@@ -91,3 +98,4 @@ What it would take: a launch argument (or `receive_tilt` default) that turns ban
 - 2026-12-06: Data at the Sitting of 2026-12-06: Banking off caught 4 of 15 against 8 of 15 with Banking, confounded by 6 SETTLE_SITE refusals against 3 (lob placement); bounce-outs and Leg jerk not read
 - 2026-12-07: Not flown at the Sitting of 2026-12-07 (stopped at step 14 of 28 on the core CAN bus fault, BUG-193); verdict inconclusive.
 - 2026-12-09: Data at the Sitting of 2026-12-09: Banking off 7 of 21 caught (6 refused SETTLE_SITE, ended by itself); full Banking 7 of 13 when skill_node hung (BUG-201), so the first arm did not end by itself. Bounce-outs and peak Leg jerk not read.
+- 2026-12-10: Data, Sitting of 2026-12-09 (sheet 2, step 9): Banking 0 caught 11/15 planned against Banking 1.0 7/15 by the Cup sensor (p=0.26); 6 against 2 SETTLE_SITE refusals; rim strikes 3 against 8; median aim error 32.5 against 54 mm. Peak Leg jerk not read. Goal 1 was the launch's first goal.

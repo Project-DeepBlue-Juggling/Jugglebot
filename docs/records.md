@@ -8,9 +8,9 @@ The most Catches in one continuous Attempt on the robot (never the sim), per Pat
 
 ## Drops to date
 
-<!-- drops: live=411 since=2026-11-11 caught=7437 history=819 history_caught=6485 history_from=2026-07-23 history_through=2026-11-10 -->
+<!-- drops: live=416 since=2026-11-11 caught=7618 history=819 history_caught=6485 history_from=2026-07-23 history_through=2026-11-10 -->
 
-Drops to date: 1230 (411 counted live since 2026-11-11; 819 from history, 2026-07-23 to 2026-11-10). 15,152 Throws and Feeds to catch, 91.9 % caught, 8.1 % dropped. A drop is a ball thrown to be caught by Jugglebot that was not caught.
+Drops to date: 1235 (416 counted live since 2026-11-11; 819 from history, 2026-07-23 to 2026-11-10). 15,338 Throws and Feeds to catch, 91.9 % caught, 8.1 % dropped. A drop is a ball thrown to be caught by Jugglebot that was not caught.
 
 ## 1 ball
 
@@ -55,6 +55,8 @@ Drops to date: 1230 (411 counted live since 2026-11-11; 819 from history, 2026-0
 | 2026-11-30 20:23 | 15 | 5 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose |
 | 2026-11-30 20:25 | 15 | 7 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose |
 | 2026-12-06 16:04 | 15 | 8 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose; release_acc_step=false |
+| 2026-12-09 22:42 | 15 | 9 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose; release_acc_step=false |
+| 2026-12-09 22:47 | 15 | 11 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose; release_acc_step=false |
 
 <!-- pattern: oval_1ball balls: 1 -->
 ### Oval — Ball 1
@@ -130,6 +132,7 @@ _No record yet._
 | 2026-11-02 18:21 | 65 | 64 | compute (LIMIT_VEL) |  | apex_m=0.95; separation_mm=125; dwell_s=0.27; planner=pose |
 | 2026-11-06 14:59 | 73 | 73 | other (LANE_REFUSED) |  | apex_m=1; separation_mm=125; dwell_s=0.27; planner=pose |
 | 2026-12-06 12:56 | 79 | 78 | drop (MISSED_CATCH) |  | apex_m=0.95; separation_mm=125; dwell_s=0.27; planner=pose; release_acc_step=false |
+| 2026-12-09 23:20 | 95 | 94 | drop (MISSED_CATCH) |  | apex_m=0.95; separation_mm=125; dwell_s=0.27; planner=pose; release_acc_step=false |
 
 <!-- pattern: columns_highlow balls: 2 -->
 ### Columns — high-low
@@ -698,6 +701,8 @@ A landing score is the distance in mm from the Fit's landing to the target Site,
 | 2026-12-09 19:19 | 20 | 24 | 0 | 45 19 24 34 16 33 24 28 40 24 42 27 15 21 27 20 35 23 10 18 |
 | 2026-12-09 19:21 | 12 | 39 | 0 | 3 52 46 23 47 12 39 31 38 94 6 75 |
 | 2026-12-09 19:21 | 12 | 26 | 2 | 32 10 13 34 25 30 12 5 11 52 26 34 |
+| 2026-12-09 23:14 | 20 | 24 | 0 | 55 23 13 29 54 35 35 21 15 25 21 27 10 28 9 35 9 16 47 9 |
+| 2026-12-09 23:20 | 94 | 25 | 1 | 51 25 24 21 30 21 25 21 9 32 52 23 31 21 23 22 26 31 42 5 36 50 26 21 32 32 35 10 46 8 46 18 33 13 28 11 24 17 3 43 25 25 12 23 15 29 9 13 30 31 23 25 38 17 29 41 41 36 30 9 12 23 35 49 28 18 14 18 18 12 34 22 27 24 39 22 19 10 23 22 23 27 33 27 14 49 46 22 37 17 12 34 26 48 |
 
 <!-- scores: pattern=columns_highlow -->
 ### Columns — high-low
@@ -773,6 +778,9 @@ A landing score is the distance in mm from the Fit's landing to the target Site,
 | 2026-12-09 19:23 | 18 | 28 | 0 | 28 24 37 33 21 9 14 29 28 32 7 47 26 12 27 41 40 30 |
 | 2026-12-09 19:23 | 23 | 24 | 1 | 36 45 23 17 47 42 35 13 61 27 24 32 20 16 16 24 22 24 14 37 11 18 9 |
 | 2026-12-09 19:24 | 8 | 33 | 1 | 7 45 46 25 38 22 27 46 |
+| 2026-12-09 23:17 | 8 | 28 | 1 | 35 20 10 17 41 35 42 19 |
+| 2026-12-09 23:18 | 46 | 28 | 1 | 47 39 55 33 33 23 41 30 7 42 41 4 40 22 32 37 11 22 34 50 29 20 23 15 25 15 29 18 23 17 40 51 43 20 27 35 7 23 21 25 18 30 42 30 10 16 |
+| 2026-12-09 23:18 | 9 | 40 | 1 | 40 40 31 29 64 25 41 42 58 |
 
 <!-- scores: pattern=columns_turned -->
 ### Columns — turned
@@ -1147,3 +1155,8 @@ A landing score is the distance in mm from the Fit's landing to the target Site,
 | 2026-12-09 19:23 | columns_rotating | 6 |
 | 2026-12-09 19:23 | columns_rotating | 13 |
 | 2026-12-09 19:24 | columns_rotating | 17 |
+| 2026-12-09 23:14 | columns | 16 |
+| 2026-12-09 23:17 | columns_rotating | 15 |
+| 2026-12-09 23:18 | columns_rotating | 26 |
+| 2026-12-09 23:18 | columns_rotating | 2 |
+| 2026-12-09 23:20 | columns | 8 |

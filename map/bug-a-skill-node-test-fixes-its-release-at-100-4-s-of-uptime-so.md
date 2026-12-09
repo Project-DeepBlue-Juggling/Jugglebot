@@ -2,9 +2,9 @@
 id: BUG-200
 kind: bug
 title: A skill node test fixes its release at 100.4 s of uptime, so a nightly that runs just after a boot goes RED
-status: inbox
+status: complete
 created: '2026-12-09'
-updated: '2026-12-08T22:28:28Z'
+updated: '2026-12-09T16:38:10Z'
 owners: []
 priority: low
 effort: xs
@@ -16,6 +16,7 @@ area: tests-tooling
 blocked_by: []
 links:
 - logbook/2026-12-07-tests-depend-on-uptime.md
+- logbook/2026-12-10-skill-node-test-release-uptime.md
 filed_by: claude
 ---
 

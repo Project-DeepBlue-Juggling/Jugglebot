@@ -882,7 +882,7 @@ def _runtime_rows(node):
         sn._REPO_ROOT, node._params['plant_id']))
 
 
-def test_record_only_is_the_default_and_moves_nothing(tmp_path, monkeypatch):
+def test_record_only_moves_nothing(tmp_path, monkeypatch):
     node, client, clock, _cup = _hc_node()
     node._params['human_catch_learned_landing'] = False   # the OFF path (default True since 2026-12-10)
     monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))

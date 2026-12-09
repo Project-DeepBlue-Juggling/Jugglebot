@@ -17,6 +17,9 @@ blocked_by: []
 links:
 - logbook/2026-12-07-sitting-debrief.md
 filed_by: claude
+night_skip: frozen-path
+night_skip_on: '2026-12-10'
+night_skip_note: The five fixes are can-bridge firmware (ladder owns its drives, Hand-only timeout); a day Session builds them, bench first.
 ---
 
 The can-bridge Activate ladder timed out after 10 s on a Hand that never reached its park band. Its return to Stow then stepped all six Legs down at the drives' 12 rev/s limit (11.8 to 12.4 rev/s over 0.26 s, 2.2 rev to Stow, 4.7 times a normal Stow). The Legs reached the bottom and overshot to -0.12 rev. This needs no bus fault: any Hand outside its park band for 10 s reproduces it.

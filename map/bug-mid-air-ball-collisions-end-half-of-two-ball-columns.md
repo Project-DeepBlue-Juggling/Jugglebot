@@ -24,8 +24,8 @@ links:
 - logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
 filed_by: claude
 night_skip: waiting-trigger
-night_skip_on: '2026-12-07'
-night_skip_note: Your 2026-12-03 direction is input shaping with the Platform IMU (IDEA-27), not landed; 2026-12-06 rate about 0.9 and 2.1 per 100 Throws.
+night_skip_on: '2026-12-10'
+night_skip_note: '2026-12-09: 0.55 collisions per 100 Throws with the Hop bias on. Waits on input shaping (IDEA-27).'
 ---
 
 At the Sitting of 2026-11-06 four of eight two-ball Columns Attempts (Apex 1.00, Dwell 0.27) ended on a mid-air collision between the two balls; a fifth early end is unclassified. Collisions are now the main Attempt killer for Columns.
@@ -58,4 +58,4 @@ At the Sitting of 2026-11-06 four of eight two-ball Columns Attempts (Apex 1.00,
 - 2026-12-03: Owner, 2026-12-03: a wider Separation is not the way; it raises the Leg acceleration and jerk asked for and will likely widen the spread. The direction is input shaping measured with the Platform IMU (IDEA-27), to remove the wobble at the end of Platform moves that gives the ball its sideways velocity at release. The Sep. 150 Sitting step is withdrawn.
 - 2026-12-06: Sitting 2026-12-06: owner saw mid-air collisions end 3 of 16 fixed Columns Attempts and 5 of 12 rotating ones (about 0.9 and 2.1 per 100 Throws). Not confirmed from the bag: no closest-approach read was made.
 - 2026-12-07: 2026-12-07: the bag read of the lost Attempts is still owed. The Hop meeting Ball 2's first Throw (5 of 25 fed Attempts) is BUG-198; rotating Attempts 1, 7, 8 hit the top of the Platform per the owner, cause not determined.
-- 2026-12-09: 2026-12-09: 3 mid-air collisions in about 550 Throws (0.55 per 100, against 0.9 and 2.1 on 2026-12-06), all contacts about 0.39 m below the Apex with 140-270 mm/s kicks; the Hop's 15 mm outward bias (BUG-198) was on.
+- 2026-12-09: 3 mid-air collisions in about 550 Throws (0.55 per 100, against 0.9 and 2.1 on 2026-12-06), all contacts about 0.39 m below the Apex with 140-270 mm/s kicks; the Hop's 15 mm outward bias (BUG-198) was on.

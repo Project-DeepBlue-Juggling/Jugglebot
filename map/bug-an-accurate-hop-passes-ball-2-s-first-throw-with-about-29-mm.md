@@ -17,6 +17,9 @@ blocked_by: []
 links:
 - logbook/2026-12-07-sitting-debrief.md
 filed_by: claude
+night_skip: owner-session
+night_skip_on: '2026-12-10'
+night_skip_note: Passed at the Sitting of 2026-12-09 (15 mm bias); lands when a day Session merges offline/fixes-2026-12-07-hop.
 ---
 
 Now that the Hop lands on its Site, it passes Ball 2's first Throw with about 29 mm of clearance. Five of 25 fed Columns Attempts lost both balls at once (Attempts 6, 8, 9, 11, 12), and the owner saw an immediate mid-air collision at each.

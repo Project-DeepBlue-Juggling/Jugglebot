@@ -18,9 +18,9 @@ links:
 - logbook/2026-12-06-sitting-debrief-2.md
 - logbook/2026-12-06-emitter-backstop-time-base.md
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-07'
-night_skip_note: Backstop fix built on the held branch offline/fixes-2026-12-06-int (cap frame depth minus 1); waits on its robot Sitting.
+night_skip: owner-session
+night_skip_on: '2026-12-10'
+night_skip_note: Passed at the Sitting of 2026-12-07; lands when a day Session merges the held branch offline/fixes-2026-12-07-hop.
 ---
 
 The emitter's per-tick step backstop compares the new frame with the last shipped frame against a one-Knot bound, but after a skipped tick the two frames are 2 Knots apart. It then trips on a healthy plan.

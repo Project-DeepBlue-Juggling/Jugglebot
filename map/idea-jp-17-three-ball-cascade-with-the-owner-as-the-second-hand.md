@@ -27,8 +27,8 @@ links:
 - logbook/2026-12-06-sitting-debrief-2.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 night_skip: sitting
-night_skip_on: '2026-12-07'
-night_skip_note: 2026-12-06 human Catch failure was BUG-176's TILT_PIN refusals, fixed on the held branch offline/fixes-2026-12-06-int; flies with BUG-176.
+night_skip_on: '2026-12-10'
+night_skip_note: '2026-12-09: 7 of 13 caught when skill_node hung (BUG-201), so the 15-lob gate is undecided. Flies again.'
 ---
 
 Owner 2026-10-30: a plain three-ball cascade, every throw at an equal Apex and timing, the Platform held tilted toward the owner the whole Attempt, catch and throw sites free.
@@ -184,6 +184,13 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
   - (sheet 2026-12-09-robot, step 14) [derived: ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log line 21222 goal accepted 19:27:46 (Level, full Banking: HC-ATTITUDE line 21221); skill_node hung, goal result printed only at shutdown, line 22988 (19:34:13): 'human_catch result: 7 of 13 human Throws caught, 4 missed, 2 not confirmed, 0 refused by the planner'.
   - The line does not read 'C of 15' and C=7 (at most 11 if the 2 not-confirmed were Catches and the 2 unflown ones were too); no phantom replay run. The skill_node hang cut the goal short, so the gate (C >= 10 of 15) is not decided, though the counted C is 7. No Catch planned on a phantom is visible in the log (planned ids 662 onward all follow a real lob, but no bag replay).]
 
+## Sitting result (2026-12-09)
+
+- verdict: fail
+- notes (split into bullets):
+  - Result: success: true outcome: COMPLETED throws: 17 caught: 7 per_throw: - 'human_catch result: 7 of 17 human Throws caught, 4 missed, 4 not confirmed (cup history blind or the Attempt ended first), 2 refused by the planner (nothing moved); not counted as Feeds' Goal finished with status: SUCCEEDED (sheet 2026-12-09-robot-2,
+  - step 8) [derived: launch.log (~/.ros/log/2026-12-09-22-35-56-166917-jetson-1433073) :1451 goal 1 'human_catch result: 7 of 17 human Throws caught, 4 missed, 4 not confirmed, 2 refused'; bag shows no hidden Catch in goal 1 (corrected 7 of 15 planned); phantom replay not run. Later goals reached 14 of 15 planned by the Cup sensor (goals 5, 6).]
+
 ## Progress
 
 - 2026-11-03: Human-throw bench landed: two human-only Sittings scored, owner decisions recorded, data Sitting section written (detail below)
@@ -223,3 +230,4 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-07: Flown at the Sitting of 2026-12-07, verdict inconclusive: launch 1 goal 4 of 8 (3 refused SETTLE_SITE, stopped by the operator), launch 2 goal 1 of 9 (ABORTED_FAULT on the CAN bus fault). Re-aim declined again at 0.42 to 0.46 s against 0.49 s. Phantom replay not run. (detail in logbook/2026-12-07-sitting-debrief.md)
 - 2026-12-09: Flown at the Sitting of 2026-12-09, verdict unresolved: the goal reached 7 of 13 caught when skill_node hung (BUG-201), so C of 15 is undecided; no phantom replay run.
 - 2026-12-10: Owner adopted the 0.43 s re-aim floor as the default 2026-12-10, on offline/hc-land-2026-12-10 (after the Sitting of 2026-12-09).
+- 2026-12-10: Failed at the Sitting of 2026-12-09 (sheet 2, step 8): goal 1 7 of 17. Later goals reached 14 of 15 planned by the Cup sensor (8 deg; Level with re-aim floor 0.43 s); the result line undercounts Catches when the Cup window is NOT LIVE (new Bug filed today).
