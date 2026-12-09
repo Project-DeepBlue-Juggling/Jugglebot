@@ -1315,8 +1315,9 @@ class FaultHandler(StateHandler):
           straight back to ACTIVE (the legs never disarmed), and ActiveHandler
           resumes WITHOUT re-arming.
         - Core bus latch (BUG-195, owner decision TKT-124, 2026-12-10): a visit
-          that saw ctx.fatal_can_error (a BUS_OFF on the core bus, CAN3) at any
-          tick is latched. The exit stow still runs at once, but FAULT is not
+          that saw ctx.fatal_can_error at any tick is latched (the bridge's
+          has_fatal_can_error: a BUS_OFF on the core bus, CAN3, and also CAN bus
+          down or link loss). The exit stow still runs at once, but FAULT is not
           left for BOOT, and clear_errors is refused with a one-line notice,
           until the core bus has read quiet (OK, no transmit-error growth) for
           CORE_BUS_QUIET_S; the clear that arrives after that releases the latch
@@ -1494,7 +1495,7 @@ class FaultHandler(StateHandler):
                 ctx.notify(
                     f'clear_errors refused: the core bus (CAN3) has been quiet '
                     f'{quiet:.1f} s of the {CORE_BUS_QUIET_S:.1f} s needed after '
-                    f'a BUS_OFF')
+                    f'a core bus fault')
                 return None
             self._bus_latched = False      # quiet long enough: route as usual
         if cmd == 'clear_errors':
