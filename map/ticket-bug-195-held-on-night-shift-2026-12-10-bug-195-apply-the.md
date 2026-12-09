@@ -2,9 +2,9 @@
 id: TKT-127
 kind: ticket
 title: 'BUG-195 held on night-shift/2026-12-10-BUG-195: apply the audit''s 2 fixes and merge, apply one, merge as is, or drop?'
-status: open
+status: complete
 created: '2026-12-10'
-updated: '2026-12-09T19:13:43Z'
+updated: '2026-12-09T22:49:13Z'
 owners: []
 priority: medium
 effort: xs
@@ -35,3 +35,7 @@ The Night Shift of 2026-12-10 built your option A (TKT-124, 5 s window) on `nigh
 - **D. Drop it.**
 
 Recommendation: A. Fix 1 closes the case you chose option A for; fix 2 keeps a Stow retry possible on a stormy bus.
+
+## Answer
+
+Agreed. Go with Option 1
