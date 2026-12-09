@@ -56,4 +56,5 @@ runtime condition, would hang the node the same way, with the action cancel dead
 - 2026-12-09, `python -m pytest tests/ros/test_skill_node_lock_order.py -q -p no:xdist`: **11 passed**.
 - Before the duplicate was deleted, the duplicate test failed with `['_attempt_running']`.
 - The checker run against the 93c53c5d source reports the BUG-201 self-edge.
-- The full gate on the merged branch is recorded in the follow-up commit that merges `main`.
+- 2026-12-09, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full` on the branch with `main` merged (0988407e):
+  **parallel 13100 passed, 60 skipped, 1 xfailed in 1002.97 s; serial 18 passed; RESULT PASS** (total 1092 s).
