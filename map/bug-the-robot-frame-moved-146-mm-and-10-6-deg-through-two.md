@@ -4,7 +4,7 @@ kind: bug
 title: 'The Robot frame moved 146 mm and 10.6 deg through two Columns launches: the base may be creeping on the floor'
 status: in_progress
 created: '2026-12-03'
-updated: '2026-12-09T10:56:33Z'
+updated: '2026-12-09T22:00:13Z'
 owners: []
 priority: medium
 effort: s
@@ -45,3 +45,4 @@ Either the robot's base is walking on the floor while it juggles Columns, or the
 - 2026-12-09: the Robot frame origin moved 93.7 mm in x and 17.9 mm in y (yaw 0.22 deg) between launch 1 (18:58) and launch 2 (19:34), fit rms 1.25-1.45 mm both times; mocap reported the frame unsettled 6 times in launch 1 and once in launch 2. Real Base movement or a weak-axis fit is still undecided.
 - 2026-12-09: Bag analysis of 2026-12-09: the Base physically crept, not a fit artefact. Raw Base markers moved rigidly by about (-94, -17) mm world between +150 s and +1500 s of launch 1, then stopped; launch 2 starts where launch 1 ended. Static cone and Ball Butler markers held within 1.6 mm.
 - 2026-12-09: The creep is about 3.7 mm/min in jolts of 4-5 mm, each a settled=0 report, toward Ball Butler: about (-59, -75) mm in the Robot frame. Next: chock or bolt the Base, then gate on this Item's pass. Do not loosen the frame code. It explains under 5 mm of the human Catch aim bias. Notes: scratchpad bug179/report.md.
+- 2026-12-10: Not reproduced in the two later launches of 2026-12-09 (22:35 Ball Butler off; 23:12 Ball Butler on): Robot frame moved at most 3 mm, no jolts, Base not chocked. The 94 mm creep of launch 1 remains unexplained.

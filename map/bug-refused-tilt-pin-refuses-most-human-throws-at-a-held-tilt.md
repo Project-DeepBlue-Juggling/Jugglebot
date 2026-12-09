@@ -4,7 +4,7 @@ kind: bug
 title: 'REFUSED_TILT_PIN refuses most human Throws at a held Tilt: the seed attitude is 0.06 to 0.09 deg off the receive attitude against a 0.057 deg tolerance'
 status: in_progress
 created: '2026-12-03'
-updated: '2026-12-09T09:32:40Z'
+updated: '2026-12-09T21:58:55Z'
 owners: []
 priority: high
 effort: m
@@ -59,6 +59,11 @@ Sitting of 2026-12-02, launch 3: in three tilted human_catch goals the Catch was
   - (sheet 2026-12-09-robot, step 19) [derived: step 19 skipped, not flown (the 8 deg goal and its re-seat check were never flown). Step 17 and 18 4 deg goals in ~/.ros/log/2026-12-09-19-34-38-456411-jetson-932546/launch.log (lines 1702-3808): 0 TILT_PIN lines, 0 HUMAN-CATCH-RESEAT lines, 13 HUMAN-CATCH-REFUSED in the whole launch, all SETTLE_SITE (reach box, none TILT_PIN).
   - The criterion asks for both goals (4 and 8 deg) with Catches that end far from the wait Site; only 4 deg was flown, and its second goal stalled before the end.]
 
+## Sitting result (2026-12-09)
+
+- verdict: pass
+- notes: (sheet 2026-12-09-robot-2, step 13) [derived: launch.log: 0 TILT_PIN, 0 HUMAN-CATCH-RESEAT lines in goals 3-5 (4 and 8 deg); refusals 2 per 15-lob tilted goal (SETTLE_SITE x3, LIMIT_JERK x1 at :4082 for a Landing 10 mm outside the reach box); result lines end ', 2 refused by the planner (nothing moved)' (:3729, :4636). 2026-12-06: 29 of 53 refused TILT_PIN.]
+
 ## Progress
 
 - 2026-12-03: Fixed offline 2026-12-03: a Catch dispatched after its REST ended was re-keyed through the tilt map at the seed position, while the REST had commanded the attitude in its own frame (replay 0.0774 deg, live 0.077). A fixed-Tilt Catch now takes the record's frame (I-LEVEL-3). Waits on its Sitting check.
@@ -68,3 +73,4 @@ Sitting of 2026-12-02, launch 3: in three tilted human_catch goals the Catch was
 - 2026-12-07: Sitting section updated 2026-12-07: far-Catch lobs required, re-seat lines named, flown with FEAT-74 and IDEA-16 (detail above).
 - 2026-12-07: Not flown at the Sitting of 2026-12-07 (stopped at step 14 of 28 on the core CAN bus fault, BUG-193); verdict inconclusive. No TILT_PIN refusal in the 17 human lobs of the level goals.
 - 2026-12-09: Flown at the Sitting of 2026-12-09, verdict unresolved: the 8 deg goal was skipped. The 4 deg goals (22 lobs) had 0 TILT_PIN and 0 RESEAT lines; all 13 refusals were SETTLE_SITE (Fit Landings well outside the reach box).
+- 2026-12-10: Passed at the Sitting of 2026-12-09 (sheet 2, step 13): 0 TILT_PIN refusals in 34 lobs at 4 and 8 deg (29 of 53 on 2026-12-06). Lands with offline/fixes-2026-12-07-hop, still held.

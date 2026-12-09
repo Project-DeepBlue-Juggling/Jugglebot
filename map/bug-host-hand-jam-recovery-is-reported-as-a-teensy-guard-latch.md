@@ -4,7 +4,7 @@ kind: bug
 title: Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-09T09:32:58Z'
+updated: '2026-12-09T21:59:53Z'
 owners: []
 priority: medium
 effort: m
@@ -60,8 +60,14 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related: BUG-183.
   - Two ends read 'never left the hand (no release evidence by +0.5 s)' at ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log lines 7497 (Attempt 11, throw 19/21) and 9506 (Attempt 14, throw 21/21); operator note for Attempt 14 is 'messy catch rolled out of the hand right at the end' (a Ball that may have left the Hand), Attempt 11 'messy catch led to messier throw'.
   - Step 10 Attempt 6 had a Ball briefly jammed under the Hand but produced no RECOVERING end line (ended MISSED_CATCH, line 20503). The criterion says no verdict if neither happened.]
 
+## Sitting result (2026-12-09)
+
+- verdict: inconclusive
+- notes: Neither event happened. (sheet 2026-12-09-robot-2, step 19) [derived: grep RECOVERING / left the hand wild / never left the hand / Teensy guard in launch.log: 0 lines; owner: neither event happened.]
+
 ## Progress
 
 - 2026-12-07: Wording fix built and gated on the held branch offline/fixes-2026-12-06-int; awaits a robot Sitting (entry logbook/2026-12-06-fault-wording.md): RECOVERING is a host word, a wild release says so. Text only; needs no flight, read the text if a Hand jam or wild release happens.
 - 2026-12-07: Not flown at the Sitting of 2026-12-07 (neither a Hand jam recovery nor a wild release happened); verdict inconclusive.
 - 2026-12-09: Not flown at the Sitting of 2026-12-09: no Hand jam recovery and no wild-release refusal happened. Two ABORTED_NO_RELEASE ends (Attempts 11 and 14) read the old 'never left the hand' wording; their release in the bag is unread (see BUG-183).
+- 2026-12-10: Flown at the Sitting of 2026-12-09, verdict unresolved: neither a Hand jam recovery nor a wild release happened, so the new wording was not shown.

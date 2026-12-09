@@ -2,9 +2,9 @@
 id: IDEA-34
 kind: idea
 title: 'Owner design view: orient each human Catch per Throw so the Cup axis is colinear with the ball velocity at the Catch'
-status: inbox
+status: in_progress
 created: '2026-12-06'
-updated: '2026-12-06T15:52:19Z'
+updated: '2026-12-09T22:00:22Z'
 owners: []
 priority: medium
 effort: l
@@ -58,3 +58,4 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`.
 ## Progress
 
 - 2026-12-07: Unchanged. The learned human Catch landing correction on the held branch offline/fixes-2026-12-06-int (BUG-188) is a first learned element on the Catch side.
+- 2026-12-10: Bag read of 2026-12-09 (launch 2): a Level human Catch commands Level (schedule.py passes receive_tilt=(0,0)), so the Cup axis misses the arrival by the full arrival angle, median 7.9 deg (4-10.5, 92 Throws). Held 8 deg left 1.5 deg and was the best goal (14/15). Rim strikes vs residual: p=0.55 Level, too few failures to tell.
