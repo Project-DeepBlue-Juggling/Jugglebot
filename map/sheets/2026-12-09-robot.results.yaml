@@ -8,4 +8,154 @@ steps:
     comments: ''
     saved_at: '2026-12-09 18:58:22'
     status: done
-verdicts: {}
+  3:
+    comments: ''
+    saved_at: '2026-12-09 18:59:10'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-09 18:59:27'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-09 18:59:31'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-09 18:59:50'
+    status: done
+  7:
+    comments: ''
+    saved_at: '2026-12-09 18:59:51'
+    status: done
+  8:
+    comments: 'Attempts: 1 - OUT. Ball2 throw was too far -ve x to be caught 2 - IN.
+      Clean finish 3 - OUT. Ball1 was just missed on a catch 4 - IN. Clean finish
+      5 - OUT. clean finish 6 - IN. clean finish 7 - OUT. Slight mid-air collision
+      made both balls uncatchable 8 - OUT. clean finish 9 - IN. clean finish 10 -
+      IN. clean finish 11 - OUT. Messy catch led to messier throw 12 - IN. clean finish
+      13 - OUT. clean finish 14 - OUT. Messy catch rolled out of the hand right at
+      the end 15 - IN. clean finish 16 - OUT. Ball2 moved progressively further -ve
+      x until being uncatchable 17 - OUT. Clean finish 18 - IN. clean finish 19 -
+      OUT. Messy catch spiraled around cup and was yeeted 20 - IN. clean finish 21
+      - IN. clean finish 22 - OUT. clean finish 23 - OUT. clean finish 24 - IN. clean
+      finish 25 - IN. LIMIT_ACC right at the start 26 (bonus) - IN. clean finish What
+      an exceptional run! Jugglebot is getting very good.'
+    saved_at: '2026-12-09 19:20:00'
+    status: done
+  9:
+    comments: ''
+    saved_at: '2026-12-09 19:20:03'
+    status: done
+  10:
+    comments: 'Attempts: 1 - collision with top of Platform 2 - Mid-air collision
+      (that was almost recovered from) just made both balls uncatchable 3 - LIMIT_ACC
+      right at the start 4 - Messy catch led to a messier throw 5 - Messy catch; ball
+      spiraled around hand and was yeeted on the throw 6 - Collision with the top
+      of the Platform. A ball was also briefly jammed under the Hand.'
+    saved_at: '2026-12-09 19:24:40'
+    status: done
+  11:
+    comments: '(venv) jetson:/home/jetson/Desktop/Jugglebot/ (173666aa) $ python3
+      -c "import sys,rclpy; from diagnostic_msgs.msg import DiagnosticStatus as D;
+      rclpy.init(); n=rclpy.create_node(''ls_peek''); m=[]; n.create_subscription(D,''/link_status'',m.append,10);
+      any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print({k.key:k.value
+      for k in m[0].values if k.key in sys.argv[1:]} if m else ''NO /link_status message
+      in 20 s'')" bus1_health can3_errors && date +%H:%M {''can3_errors'': ''flt=0
+      sust=0 tec=0 rec=0 tecInc=0 recInc=0 ack=0 crc=0 form=0 stuff=0 bit0=0 bit1=0
+      txctx=0 rxctx=0 gated=0'', ''bus1_health'': ''OK''} 19:25'
+    saved_at: '2026-12-09 19:25:37'
+    status: done
+  12:
+    comments: ''
+    saved_at: '2026-12-09 19:25:40'
+    status: done
+  13:
+    comments: ''
+    saved_at: '2026-12-09 19:26:49'
+    status: done
+  14:
+    comments: Stalled after a couple throws. Catches still seemed to be too far back
+      in -ve y, and the stall appeared to be just after the Base was measured to have
+      moved.
+    saved_at: '2026-12-09 19:30:47'
+    status: null
+  15:
+    comments: '`skill_node` seems to have stalled; no `ros2 param get/set` command
+      was getting through, so I re-launched with the log file: `launch_2026-12-09_1-1.log`
+      Result was: " success: true outcome: COMPLETED throws: 21 caught: 7 per_throw:
+      - ''human_catch result: 7 of 21 human Throws caught, 7 missed, 1 not confirmed
+      (cup history blind or the Attempt ended first), 6 refused by the planner (nothing
+      moved); not counted as Feeds'' Goal finished with status: SUCCEEDED "'
+    saved_at: '2026-12-09 19:38:01'
+    status: done
+  16:
+    comments: ''
+    saved_at: '2026-12-09 19:38:16'
+    status: done
+  17:
+    comments: '(venv) jetson:/home/jetson/Desktop/Jugglebot/ (173666aa) $ grep -n
+      "HC-ATTITUDE\|HC-LEVEL-ON-END\|TILT_NOT_HONOURED\|human_catch result" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-09_1.log
+      | tail -4 2101:19:27:46.201 skill HC-ATTITUDE human_catch goal: Level (Tilt
+      0); full Banking (scale 1) 2329:19:34:13.577 skill human_catch result: 7 of
+      13 human Throws caught, 4 missed, 2 not confirmed (cup history blind or the
+      Attempt ended first), 0 refused by the planner (nothing moved); not counted
+      as Feeds'
+    saved_at: '2026-12-09 19:39:11'
+    status: done
+  18:
+    comments: Seemed a little more reliable than 0 degrees, but again the system stalled
+      and stopped trying to catch balls, and after CTRL-Cing the action request, the
+      skill_node wasn't responding to any set/get calls. I've ended the Sitting here
+      because it's tedious to re-launch.
+    saved_at: '2026-12-09 19:43:42'
+    status: done
+  19:
+    comments: ''
+    saved_at: '2026-12-09 19:43:51'
+    status: skipped
+  20:
+    comments: ''
+    saved_at: '2026-12-09 19:43:53'
+    status: skipped
+  21:
+    comments: ''
+    saved_at: '2026-12-09 19:43:54'
+    status: skipped
+  22:
+    comments: ''
+    saved_at: '2026-12-09 19:43:56'
+    status: skipped
+  23:
+    comments: ''
+    saved_at: '2026-12-09 19:43:57'
+    status: skipped
+  24:
+    comments: ''
+    saved_at: '2026-12-09 19:47:10'
+    status: done
+  25:
+    comments: '(venv) jetson:/home/jetson/Desktop/Jugglebot/ (173666aa) $ python3
+      -c "import sys,rclpy; from diagnostic_msgs.msg import DiagnosticStatus as D;
+      rclpy.init(); n=rclpy.create_node(''ls_peek''); m=[]; n.create_subscription(D,''/link_status'',m.append,10);
+      any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print({k.key:k.value
+      for k in m[0].values if k.key in sys.argv[1:]} if m else ''NO /link_status message
+      in 20 s'')" bus1_health can3_errors && date +%H:%M {''can3_errors'': ''flt=0
+      sust=0 tec=0 rec=0 tecInc=0 recInc=0 ack=0 crc=0 form=0 stuff=0 bit0=0 bit1=0
+      txctx=0 rxctx=0 gated=0'', ''bus1_health'': ''OK''} 19:44 Looks good to me!'
+    saved_at: '2026-12-09 19:45:40'
+    status: done
+  26:
+    comments: ''
+    saved_at: '2026-12-09 19:47:12'
+    status: done
+  27:
+    comments: ''
+    saved_at: '2026-12-09 19:47:14'
+    status: done
+verdicts:
+  14:
+    BUG-199:
+      notes: In the 60 seconds of standing still, there were two 'HUMAN_THROW_REJECTED'
+        occurrences (id 656 and 657)
+      saved_at: '2026-12-09 19:30:47'
