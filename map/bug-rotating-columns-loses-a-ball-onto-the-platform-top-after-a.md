@@ -4,10 +4,13 @@ kind: bug
 title: Rotating Columns loses a ball onto the Platform top after a missed Ball 2 Throw
 status: inbox
 created: '2026-12-09'
-updated: '2026-12-09T09:36:22Z'
+updated: '2026-12-09T17:51:56Z'
 owners: []
 priority: low
+effort: m
 hardware: robot
+owner: hands
+radius: subsystem
 diagnosis: unknown
 area: skill-stack
 blocked_by: []
