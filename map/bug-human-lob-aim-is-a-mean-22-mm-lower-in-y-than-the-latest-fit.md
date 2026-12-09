@@ -2,9 +2,9 @@
 id: BUG-188
 kind: bug
 title: Human lob aim is a mean 22 mm lower in y than the latest Fit landing
-status: in_progress
+status: complete
 created: '2026-12-06'
-updated: '2026-12-09T23:06:06Z'
+updated: '2026-12-09T23:41:39Z'
 owners: []
 priority: medium
 effort: m
@@ -17,10 +17,8 @@ blocked_by: []
 links:
 - logbook/2026-12-06-sitting-debrief-2.md
 - logbook/2026-12-06-learned-human-catch.md
+- logbook/2026-12-10-hop-branch-lands.md
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-10'
-night_skip_note: Learned block skipped on 2026-12-09; offline replay predicts 33-38 mm against 51 mm. Flies on the held branch.
 ---
 
 The owner saw at the robot that the Platform aims too far negative y for human lobs. The log confirms it in sign and size.
@@ -78,3 +76,4 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`.
 - 2026-12-09: Offline walk-forward replay of the branch's learner over 37 lobs of 2026-12-09: correction ON predicts a median aim error of about 33-38 mm against about 51 mm record-only (better in 26 of 37 lobs); the 60 mm cap does not bind; the per-lob scatter floor is about 33 mm. No code defect found.
 - 2026-12-09: Risk: the law has no heading term, so steep-heading lobs (as late in launch 2) are over-corrected by about +15-20 mm in y; lobs from the opposite side are untested. The aim moves about 30 mm toward +y, so watch SETTLE_SITE refusals in the flight.
 - 2026-12-10: Passed at the Sitting of 2026-12-09 (sheet 2, step 17): learned correction ON, median aim error 23 mm (n=8) against 54 mm record-only (p=0.0007); Cup-sensor Catches 12/15 against 7/15. Default still record-only; the owner decides the default. Lands with the hop branch, still held.
+- 2026-12-10: Landed on main 2026-12-10 with offline/hc-land-2026-12-10 (the Hop branch plus BUG-205 and the owner's human Catch defaults), after its Sitting pass; --full gate PASS.
