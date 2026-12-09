@@ -1200,3 +1200,69 @@ def test_a_healthy_waiting_goal_keeps_waiting():
     _tick_until(node, clock, clock.t + 0.5)
     assert node._reload_ctx is not None and _phase(node) == hcp.WAITING
     assert node._goal_end_code == ''
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# BUG-201: an unsettled Robot frame between executors must not deadlock the
+# tick. `_observations` reads `_attempt_running()` (which takes the
+# non-reentrant `_reload_lock`) whenever the frame is unsettled; built inside
+# `_hc_service`'s `_reload_lock` it hung skill_node twice at the Sitting of
+# 2026-12-09 (HOLDING after a Catch, then RETURNING after the REST retired).
+# The tick runs in a daemon thread so a regression fails instead of hanging
+# the worker.
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _unsettle(node):
+    from diagnostic_msgs.msg import DiagnosticStatus, KeyValue
+    from jugglebot import mocap_status as mocap_st
+    node._on_mocap_status(DiagnosticStatus(values=[
+        KeyValue(key=mocap_st.KEY_ROBOT_FRAME_SETTLED, value='0')]))
+    assert node._robot_frame_settled is False
+
+
+def _tick_returns(node, clock, t):
+    import threading
+    th = threading.Thread(target=_tick, args=(node, clock, t), daemon=True)
+    th.start()
+    th.join(2.0)
+    assert not th.is_alive(), 'the tick deadlocked'
+    assert not node._reload_lock.locked() and not node._tick_lock.locked()
+
+
+def test_an_unsettled_robot_frame_while_waiting_does_not_deadlock_the_tick():
+    node, client, clock = _waiting_goal()
+    _unsettle(node)
+    _tick_returns(node, clock, clock.t + 0.025)
+    # an unsettled frame never ends a running Attempt (accept-time only)
+    assert node._reload_ctx is not None and _phase(node) == hcp.WAITING
+    assert node._goal_end_code == ''
+
+
+def test_an_unsettled_robot_frame_while_holding_does_not_deadlock_the_tick():
+    node, client, clock, cup = _hc_node()
+    _start(node, clock)
+    _plan_one(node, clock, client, lead=0.60, x=-20.0)
+    cup[0] = _SEATED
+    _retire(node, clock, '')                      # caught: HOLDING
+    assert _phase(node) == hcp.HOLDING and node._executor is None
+    _unsettle(node)
+    _tick_returns(node, clock, clock.t + 0.025)
+    assert _phase(node) == hcp.HOLDING and node._goal_end_code == ''
+
+
+def test_an_unsettled_robot_frame_while_returning_does_not_deadlock_the_tick():
+    node, client, clock, cup = _hc_node()
+    _start(node, clock)
+    _plan_one(node, clock, client, lead=0.60, x=-20.0)
+    cup[0] = _SEATED
+    _retire(node, clock, '')
+    cup[0] = _EMPTY
+    _tick(node, clock, clock.t + 0.025)
+    _tick(node, clock, clock.t + 0.60)
+    assert _phase(node) == hcp.RETURNING
+    rest = node._executor.schedule.skills[0]
+    _tick(node, clock, rest.dispatch_s())         # the REST retires
+    assert node._executor is None and _phase(node) == hcp.RETURNING
+    _unsettle(node)
+    _tick_returns(node, clock, clock.t + 0.025)
+    assert node._goal_end_code == ''

@@ -7686,6 +7686,14 @@ class SkillNode(Node):
         lock is released (`_hc_finish`)."""
         lines = []
         end = None
+        # BUG-201: the machine snapshot for BUG-197's check is taken HERE,
+        # before `_reload_lock`. `_observations` reads `_attempt_running()`
+        # whenever the Robot frame is unsettled, and that takes
+        # `_reload_lock`, which is not reentrant: built inside the lock it
+        # deadlocked the tick (and with it every callback of the node) the
+        # first time mocap reported the frame unsettled between lobs
+        # (Sitting 2026-12-09, twice).
+        obs = self._observations(now)
         with self._reload_lock:
             ctx = self._reload_ctx
             if ctx is None or getattr(ctx, 'kind', '') != 'human_catch':
@@ -7711,7 +7719,7 @@ class SkillNode(Node):
             # wording, `ex.fault_cause`), a machine out of TRAJECTORY mode
             # ABORTED_MODE_CHANGED. Both are CLOSING_EXCLUDED_END_CODES, so
             # no level REST is swapped in after them.
-            end = self._hc_machine_end(ctx, now)
+            end = self._hc_machine_end(ctx, now, obs)
             if end is not None:
                 return end
             pol = ctx.policy
@@ -7831,14 +7839,17 @@ class SkillNode(Node):
             self.get_logger().info(line)
         return end
 
-    def _hc_machine_end(self, ctx, now: float):
+    def _hc_machine_end(self, ctx, now: float, obs):
         """BUG-197: the between-executor half of `SkillExecutor.tick`'s
         machine checks (caller holds `_reload_lock`, no executor is live):
         ``None`` while the machine is armed and streaming, else the
         `_hc_end_in_lock` end. Same predicates, same order and the same
         words as the executor's tick: ``machine_fault`` first, the Guard
-        latch with it (`ex.fault_cause` names which), then a mode change."""
-        obs = self._observations(now)
+        latch with it (`ex.fault_cause` names which), then a mode change.
+
+        ``obs`` is the caller's `_observations` snapshot, taken BEFORE
+        `_reload_lock` (BUG-201): building it here, under the lock, calls
+        `_attempt_running()`, which takes the same non-reentrant lock."""
         if obs.machine_fault or obs.guard_latched:
             cause = ex.fault_cause(obs)
             message = ('human_catch: %s between Throws -- nothing more is '
