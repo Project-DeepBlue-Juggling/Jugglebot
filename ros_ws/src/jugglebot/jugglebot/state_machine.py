@@ -10,6 +10,7 @@ The orchestrator node drives the machine by calling sm.tick(ctx) on a timer.
 """
 
 import math
+import re
 import time
 from collections import deque
 from enum import Enum, auto
@@ -224,6 +225,93 @@ def ctx_idle_refusal(ctx):
     return idle_refusal(ctx.leg_states, age)
 
 
+# ── Core bus quiet window (BUG-195, owner decision TKT-124) ───────
+
+# How long the core bus (CAN3, bus1_health) must read quiet before a Fault that a
+# BUS_OFF caused may be cleared. Owner decision TKT-124, 2026-12-10: "Option A
+# with a 5 second window" -- keep the one-sample Fault and Stow, and refuse
+# clear_errors until the bus has read OK with no transmit-error growth for this
+# long. A BUS_OFF self-recovers in ~1.4 ms, so the host sees one 100 ms sample
+# at most; without the window the Fault cleared itself and the operator re-armed
+# onto the same storm (three times on 2026-12-07).
+CORE_BUS_QUIET_S = 5.0
+
+# A /link_status older than this is no evidence the bus is quiet (the bridge
+# publishes it at 10 Hz): quiet_for reads 0 and a gap restarts the window.
+CORE_BUS_SAMPLE_MAX_AGE_S = 1.0
+
+_TEC_INC_RE = re.compile(r'(?:^|\s)tecInc=(\d+)(?:\s|$)')
+
+
+def parse_core_bus_sample(bus1_health, can3_errors):
+    """The CoreBusQuiet inputs from two /link_status KeyValue strings.
+
+    ``bus1_health``: the core bus health word ('OK', 'WARN', 'BUS_OFF',
+    'UNKNOWN'), or None when the KeyValue is absent (the bridge has no
+    heartbeat). ``can3_errors``: the bridge's CAN3 counter row
+    (``flt=0 sust=0 tec=0 rec=0 tecInc=12 ...``) or ``unknown (never seen)``.
+    Returns ``(health, tec_inc)``: health stripped (None when absent or empty)
+    and the cumulative transmit-error-increment count, None when absent or
+    unparseable (CoreBusQuiet then decides on health alone).
+    """
+    health = None
+    if bus1_health is not None:
+        health = str(bus1_health).strip() or None
+    tec_inc = None
+    if can3_errors is not None:
+        m = _TEC_INC_RE.search(str(can3_errors))
+        if m is not None:
+            tec_inc = int(m.group(1))
+    return health, tec_inc
+
+
+class CoreBusQuiet:
+    """How long the core bus has read quiet, from the /link_status samples.
+
+    Fed by the orchestrator once per /link_status (``feed``); read by
+    FaultHandler's bus latch (``quiet_for``). A sample is NOT quiet when the
+    health word is anything but 'OK' (absent and 'UNKNOWN' included: an
+    unobserved bus is not a quiet one), or when tecInc grew since the previous
+    sample that carried one. A sample without a parseable tecInc is decided by
+    health alone and leaves the growth baseline where it was; a tecInc that
+    fell (a bridge restart resets the counter) is a new baseline, not growth.
+    A gap longer than CORE_BUS_SAMPLE_MAX_AGE_S between samples restarts the
+    window at the next one: nobody watched the bus during it.
+    """
+
+    def __init__(self, clock=None):
+        self._clock = clock            # None: time.monotonic at call time
+        self._last_sample = None       # time of the newest sample
+        self._quiet_since = None       # start of the current quiet run
+        self._tec_inc = None           # last parsed tecInc (growth baseline)
+
+    def now(self):
+        return self._clock() if self._clock is not None else time.monotonic()
+
+    def feed(self, health, tec_inc, now):
+        quiet = health == 'OK'
+        if tec_inc is not None:
+            if self._tec_inc is not None and tec_inc > self._tec_inc:
+                quiet = False
+            self._tec_inc = tec_inc
+        gap = (self._last_sample is None
+               or now - self._last_sample > CORE_BUS_SAMPLE_MAX_AGE_S)
+        if not quiet or gap or self._quiet_since is None:
+            self._quiet_since = now
+        self._last_sample = now
+
+    def quiet_for(self, now=None):
+        """Seconds since the last not-quiet sample (or the start of the
+        current unbroken run of samples); 0 when no sample is fresher than
+        CORE_BUS_SAMPLE_MAX_AGE_S."""
+        if now is None:
+            now = self.now()
+        if (self._last_sample is None
+                or now - self._last_sample > CORE_BUS_SAMPLE_MAX_AGE_S):
+            return 0.0
+        return max(0.0, now - self._quiet_since)
+
+
 # ── Context ───────────────────────────────────────────────────────
 
 class Context:
@@ -264,6 +352,11 @@ class Context:
         self.errors = []                     # Error strings from /robot_state
         self.fatal_error = False
         self.fatal_can_error = False
+        # BUG-195 (TKT-124): how long the core bus has read quiet, fed by the
+        # orchestrator from every /link_status (bus1_health + can3_errors tecInc).
+        # FaultHandler refuses clear_errors on a BUS_OFF-latched Fault until it
+        # reads CORE_BUS_QUIET_S.
+        self.core_bus_quiet = CoreBusQuiet()
         self.undervoltage = False
         # FIX 2 — Teensy guard-latch awareness. Set by the orchestrator from the
         # bridge's /link_status (fault_state != NONE). The guard SUPPRESSES leg output
@@ -1221,6 +1314,14 @@ class FaultHandler(StateHandler):
           'clear_errors' clears the Teensy latch; once the guard drops, FAULT exits
           straight back to ACTIVE (the legs never disarmed), and ActiveHandler
           resumes WITHOUT re-arming.
+        - Core bus latch (BUG-195, owner decision TKT-124, 2026-12-10): a visit
+          that saw ctx.fatal_can_error (a BUS_OFF on the core bus, CAN3) at any
+          tick is latched. The exit stow still runs at once, but FAULT is not
+          left for BOOT, and clear_errors is refused with a one-line notice,
+          until the core bus has read quiet (OK, no transmit-error growth) for
+          CORE_BUS_QUIET_S; the clear that arrives after that releases the latch
+          and is routed as above. The Fault used to clear itself one sample
+          later and the operator re-armed onto the same storm.
 
     BOOT (the real-fault exit) then re-validates heartbeats and either skips to
     IDLE (if already homed) or proceeds through HOMING (if ODrives rebooted).
@@ -1252,8 +1353,13 @@ class FaultHandler(StateHandler):
         self._mixed_tried = False
         self._mixed_said = None
         self._mixed_notice = ''
+        # BUG-195 core bus latch, per visit: set whenever ctx.fatal_can_error is
+        # seen (on_enter and every execute), released only by a clear_errors
+        # accepted after CORE_BUS_QUIET_S of quiet bus.
+        self._bus_latched = False
 
     def on_enter(self, ctx):
+        self._bus_latched = bool(ctx.fatal_can_error)
         self._stow_requested = False
         self._stow_done = False
         self._stow_failed = False
@@ -1325,6 +1431,11 @@ class FaultHandler(StateHandler):
         if ctx.boot_timed_out and ctx.all_heartbeats:
             ctx.boot_timed_out = False
 
+        # BUG-195: any tick of this visit with a fatal CAN error latches it (a
+        # guard-only visit is promoted to real just below by the same signal).
+        if ctx.fatal_can_error:
+            self._bus_latched = True
+
         # A guard-only fault that GAINS a real ODrive error mid-fault is no longer
         # guard-only: promote to the real-fault path so a genuine fault can never be
         # masked by the preserved streaming mode (publish 'ERROR', route to BOOT on
@@ -1360,8 +1471,11 @@ class FaultHandler(StateHandler):
             self._resolve_stow(ctx)
             if (not ctx.has_fatal_error and not ctx.errors
                     and not ctx.boot_timed_out and not ctx.guard_latched):
+                # The exit stow is requested inside _real_fault_exit exactly as
+                # without the latch (the Platform comes down at once on a
+                # dropping bus); only LEAVING FAULT waits for the latch.
                 nxt = self._real_fault_exit(ctx)
-                if nxt is not None:
+                if nxt is not None and not self._bus_latched:
                     return nxt
             if self._stow_requested:
                 # The stow is in flight in the orchestrator's single tracked
@@ -1373,6 +1487,16 @@ class FaultHandler(StateHandler):
                 return None
 
         cmd = ctx.consume_command()
+        if cmd == 'clear_errors' and self._bus_latched:
+            quiet = ctx.core_bus_quiet.quiet_for()
+            if quiet < CORE_BUS_QUIET_S:
+                # Refused: not routed, no stow retry re-armed, nothing sealed.
+                ctx.notify(
+                    f'clear_errors refused: the core bus (CAN3) has been quiet '
+                    f'{quiet:.1f} s of the {CORE_BUS_QUIET_S:.1f} s needed after '
+                    f'a BUS_OFF')
+                return None
+            self._bus_latched = False      # quiet long enough: route as usual
         if cmd == 'clear_errors':
             ctx.request = 'clear_errors'
             ctx.boot_timed_out = False

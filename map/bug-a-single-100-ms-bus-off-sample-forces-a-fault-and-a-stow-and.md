@@ -2,20 +2,21 @@
 id: BUG-195
 kind: bug
 title: A single 100 ms BUS_OFF sample forces a Fault and a Stow and the host does not latch it, so the operator re-arms onto the same bus
-status: inbox
+status: complete
 created: '2026-12-07'
-updated: '2026-12-07T01:16:14Z'
+updated: '2026-12-09T15:57:12Z'
 owners: []
 priority: medium
 effort: s
 hardware: none
-owner: decision
+owner: none
 radius: subsystem
 diagnosis: confirmed
 area: skill-stack
 blocked_by: []
 links:
 - logbook/2026-12-07-sitting-debrief.md
+- logbook/2026-12-10-bus-off-fault-latches-until-the-core-bus-is-quiet.md
 filed_by: claude
 ---
 

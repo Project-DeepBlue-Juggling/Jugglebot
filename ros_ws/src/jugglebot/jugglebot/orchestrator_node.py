@@ -34,7 +34,7 @@ from diagnostic_msgs.msg import DiagnosticStatus
 
 from jugglebot.state_machine import (
     RobotState, Context, build_default_machine, BOOT_TIMEOUT_S,
-    LEG_STATES_MAX_AGE_S,
+    LEG_STATES_MAX_AGE_S, parse_core_bus_sample,
 )
 from jugglebot import mocap_status as mocap_st
 from jugglebot.leg_reference import is_mixed_leg_states, MIXED_CASE_REMEDY
@@ -585,6 +585,12 @@ class OrchestratorNode(Node):
         self.ctx.wire_armed = self._kv_get(
             msg.values, 'mpc_active', '0') == '1'
         self.ctx.link_status_seen = True
+        # BUG-195 (TKT-124): feed the core bus quiet window that FaultHandler's
+        # BUS_OFF latch reads before it accepts clear_errors.
+        health, tec_inc = parse_core_bus_sample(
+            self._kv_get(msg.values, 'bus1_health', None),
+            self._kv_get(msg.values, 'can3_errors', None))
+        self.ctx.core_bus_quiet.feed(health, tec_inc, time.monotonic())
 
     def _on_mocap_status(self, msg):
         """Cache mocap_node's ``mocap/status`` KeyValues (F4/Q3).

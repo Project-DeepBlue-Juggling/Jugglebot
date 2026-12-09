@@ -899,6 +899,34 @@ class TestGuardLatch:
         orch._on_link_status(_link_status('NONE'))
         assert orch.ctx.guard_latched is False
 
+
+class TestCoreBusQuietFeed:
+    """BUG-195 (TKT-124): /link_status bus1_health + can3_errors tecInc feed
+    ctx.core_bus_quiet, which FaultHandler's BUS_OFF latch reads."""
+
+    @staticmethod
+    def _msg(health, can3):
+        msg = _link_status('NONE')
+        if health is not None:
+            msg.values.append(KeyValue(key='bus1_health', value=health))
+        msg.values.append(KeyValue(key='can3_errors', value=can3))
+        return msg
+
+    def test_link_status_feeds_the_quiet_window(self, orch):
+        q = orch.ctx.core_bus_quiet
+        assert q.quiet_for() == 0.0               # nothing fed yet
+        orch._on_link_status(self._msg('OK', 'flt=0 sust=0 tecInc=12 recInc=0'))
+        q._quiet_since -= 3.0                     # backdate: 3 s of quiet
+        assert q.quiet_for() >= 3.0
+        orch._on_link_status(self._msg('OK', 'flt=0 sust=0 tecInc=13 recInc=0'))
+        assert q.quiet_for() < 0.5                # tecInc grew: restarted
+        q._quiet_since -= 3.0
+        orch._on_link_status(self._msg('BUS_OFF', 'unknown (never seen)'))
+        assert q.quiet_for() < 0.5
+        q._quiet_since -= 3.0
+        orch._on_link_status(self._msg(None, 'unknown (never seen)'))
+        assert q.quiet_for() < 0.5                # no heartbeat: not quiet
+
     def test_unknown_fault_state_is_not_latched(self, orch):
         # 'UNKNOWN' (no heartbeat yet) must not be read as a latch.
         orch._on_link_status(_link_status('UNKNOWN'))
