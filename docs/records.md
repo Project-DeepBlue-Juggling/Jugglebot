@@ -55,6 +55,8 @@ Drops to date: 1230 (411 counted live since 2026-11-11; 819 from history, 2026-0
 | 2026-11-30 20:23 | 15 | 5 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose |
 | 2026-11-30 20:25 | 15 | 7 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose |
 | 2026-12-06 16:04 | 15 | 8 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose; release_acc_step=false |
+| 2026-12-09 22:42 | 15 | 9 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose; release_acc_step=false |
+| 2026-12-09 22:47 | 15 | 11 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose; release_acc_step=false |
 
 <!-- pattern: oval_1ball balls: 1 -->
 ### Oval — Ball 1
