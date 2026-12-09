@@ -20,9 +20,9 @@ Fix: at the EXIT moment only (guard cleared) a Guard-only visit now requires `ct
 
 `legs_closed_loop` is recomputed from every `/robot_state` (orchestrator_node.py ~281), with no freshness term: it is False for a short message and holds its last value if `/robot_state` stops. It cannot flap on its own while the Legs are really Closed-loop, so a one-shot check at exit is sound.
 
-Tests: three new in `TestFaultHandler` (Legs not Closed-loop at clear: held one tick with 'ERROR', disarm and notice, then BOOT; Closed-loop: ACTIVE no-rearm; latched with the flag False: stays guard-only). Existing resume tests now set `legs_closed_loop = True` (`test_exits_fault_when_guard_clears`, two in `TestGuardLatch` in test_orchestrator_node.py); `TestFaultExitStow.test_guard_only_clear_resumes_active_without_stow` already pinned it.
+Tests: three new in `TestFaultHandler` (Legs not Closed-loop at clear: held one tick with 'ERROR', disarm and notice, then BOOT; Closed-loop: ACTIVE no-rearm; latched with the flag False: stays guard-only), plus one from the audit (Legs read Closed-loop on the tick after the demotion: the exit stow, never ACTIVE). Existing resume tests now set `legs_closed_loop = True` (`test_exits_fault_when_guard_clears`, two in `TestGuardLatch` in test_orchestrator_node.py); `TestFaultExitStow.test_guard_only_clear_resumes_active_without_stow` already pinned it.
 
 ## Verification
 
 - 2026-12-10, `pytest tests/ros/test_state_machine.py -k guard_only` with the fix reverted (Night Shift wrapper): the new Legs-not-Closed-loop test FAILED (1 failed, 9 passed).
-- 2026-12-10, `pytest tests/ros/test_state_machine.py tests/ros/test_state_machine_deactivate_confirm.py tests/ros/test_orchestrator_node.py -q -p no:cacheprovider` (wrapper): **380 passed in 5.00 s**; re-run after the one-tick hold, **380 passed in 4.55 s**.
+- 2026-12-10, `pytest tests/ros/test_state_machine.py tests/ros/test_state_machine_deactivate_confirm.py tests/ros/test_orchestrator_node.py -q -p no:cacheprovider` (wrapper): **380 passed in 5.00 s**; re-run after the one-tick hold and the audit's added test, **381 passed in 4.50 s**.

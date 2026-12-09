@@ -1353,6 +1353,18 @@ class TestFaultHandler:
         assert ctx.drain_requests() == []
         assert ctx.operator_notices == []
 
+    def test_guard_only_demoted_then_legs_read_closed_loop_stows_not_resumes(self):
+        """After the demotion tick the visit is a real fault for good: Legs that read
+        Closed-loop on the next tick get the real-fault exit stow, never ACTIVE."""
+        handler, ctx = self._guard_only_entered(legs_closed_loop=False)
+        ctx.guard_latched = False
+        assert handler.execute(ctx) is None
+        assert 'disarm_setpoints' in ctx.drain_requests()
+        ctx.legs_closed_loop = True
+        assert handler.execute(ctx) is None
+        assert ctx.resume_active_no_rearm is False
+        assert ctx.control_mode == 'ERROR'
+        assert 'deactivate' in ctx.drain_requests()
 
     def test_non_guard_fault_control_mode_and_exit_unchanged(self):
         """(iii) With NO guard latch, on_enter publishes 'ERROR' and execute exits to
