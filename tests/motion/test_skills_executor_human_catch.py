@@ -312,6 +312,54 @@ def test_an_unverifiable_human_window_counts_neither_way():
     assert x.missed_feed_catches == 0
 
 
+def _gappy(n_seated, gap_s=0.06):
+    """A NOT LIVE window (max gap over MISSED_CATCH_MAX_GAP_S) with
+    ``n_seated`` raw-SEATED samples (BUG-205)."""
+    def window(t0, t1):
+        return ex.SeatWindow(n_valid=int(round((t1 - t0) * 100)),
+                             n_seated=n_seated, max_gap_s=gap_s,
+                             t_first_seated_s=(t1 - 0.2 if n_seated else None))
+    return window
+
+
+def test_bug205_seated_samples_in_a_not_live_window_count_a_human_catch():
+    """A 60 ms gap with 3 SEATED samples: the Cup history proves a seat, so
+    the human Catch counts; the row is still dropped without a MISSED verdict
+    and the log says the window was not live."""
+    sch = _hc_schedule()
+    x, _inst = _executor(sch, _gappy(3))
+    lines = _run(x, sch.skills[0].dispatch_s(), _verdict_time() + 1.0)
+    assert x.human_caught == 1 and x.human_caught_not_live == 1
+    assert x.missed_human_catches == 0 and x.end_code != ex.MISSED_CATCH
+    text = ''.join(lines)
+    assert 'window NOT LIVE' in text and 'counted as a human Catch' in text
+
+
+def test_bug205_a_not_live_window_with_no_seated_sample_still_abstains():
+    sch = _hc_schedule()
+    x, _inst = _executor(sch, _gappy(0))
+    lines = _run(x, sch.skills[0].dispatch_s(), _verdict_time() + 1.0)
+    assert x.human_caught == 0 and x.human_caught_not_live == 0
+    assert x.missed_human_catches == 0 and x.end_code != ex.MISSED_CATCH
+    assert 'CATCH-EVIDENCE-ABSTAIN' in ''.join(lines)
+
+
+def test_bug205_a_live_window_is_unchanged():
+    sch = _hc_schedule()
+    x, _inst = _executor(sch, _live(5))
+    lines = _run(x, sch.skills[0].dispatch_s(), _verdict_time())
+    assert x.human_caught == 1 and x.human_caught_not_live == 0
+    assert 'counted as a human Catch' not in ''.join(lines)
+
+
+def test_bug205_a_feed_window_with_a_gap_still_abstains():
+    sch = _feed_schedule()
+    x, _inst = _executor(sch, _gappy(3))
+    _run(x, sch.skills[0].dispatch_s(), _verdict_time() + 1.0)
+    assert x.human_caught == 0 and x.human_caught_not_live == 0
+    assert x.feed_reports == [] and x.missed_feed_catches == 0
+
+
 def _feed_schedule():
     """The human CATCH's Schedule relabelled a non-human Pattern: a CATCH
     carrying ``landing_prior`` on a Ball Butler Feed's Schedule, armed from

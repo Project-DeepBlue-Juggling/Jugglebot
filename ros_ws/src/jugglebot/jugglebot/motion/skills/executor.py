@@ -3271,6 +3271,10 @@ class SkillExecutor:
         #: blind or gappy window abstains and counts in neither.  Recorded
         #: facts only, read by ``skill_node``; nothing here reads them.
         self.human_caught = 0
+        #: BUG-205: how many of ``human_caught`` came from a window that was
+        #: NOT LIVE (a gap over MISSED_CATCH_MAX_GAP_S) but held a SEATED
+        #: sample. Logged on the ABSTAIN line so the debrief can still see them.
+        self.human_caught_not_live = 0
         self.missed_human_catches = 0
         #: FEAT-47: Throws lost to an EMPTY Cup, i.e. the inbound flight of a
         #: ball whose Catch ended :data:`MISSED_CATCH` while that flight's
@@ -7085,8 +7089,14 @@ class SkillExecutor:
             if (live and window.n_seated > 0 and pend.is_feed
                     and window.t_first_seated_s is not None):
                 self._report_feed(pend, float(window.t_first_seated_s))
-            if live and window.n_seated > 0 and pend.is_human:
+            # BUG-205: a SEATED sample is a safe positive whatever `live`
+            # says (the gap guard protects only the MISSED/EMPTY verdict).
+            counted_not_live = (not live and window.n_seated > 0
+                                and pend.is_human)
+            if window.n_seated > 0 and pend.is_human:
                 self.human_caught += 1
+                if counted_not_live:
+                    self.human_caught_not_live += 1
             if not live or window.n_seated > 0:
                 # Confirmed (a raw-SEATED sample vetoes), or not trustworthy
                 # (under-covered / gappy): no verdict, row dropped -- logged
@@ -7099,14 +7109,17 @@ class SkillExecutor:
                     '%.3f CATCH-EVIDENCE-ABSTAIN the CATCH of %s (skill %d): '
                     '%s over [%+.2f, %+.2f] s of its scheduled landing -- '
                     '%d valid of ~%.0f expected, %d SEATED, max gap %.0f ms'
-                    '%s -- no verdict, row dropped'
+                    '%s -- no verdict, row dropped%s'
                     % (t_abs_s, ball_label(pend.ball_id), pend.catch_idx,
                        'window NOT LIVE' if not live
                        else 'cup read SEATED (a catch, or a late-stamped '
                             'sample of the previous ball)',
                        t_open_rel, t_close_rel, window.n_valid, expected,
                        window.n_seated, 1000.0 * float(window.max_gap_s),
-                       first))
+                       first,
+                       ' (counted as a human Catch: SEATED sample in a '
+                       'window that was not live)' if counted_not_live
+                       else ''))
                 continue
             if (pend.ends_on_stop and not self.attempt_ended
                     and self._ends_on_stop_final_catch(
