@@ -16,7 +16,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | BUG-186 The hop (first Throw of Ball 1) lands about 44 mm and 47 mm off every Attempt and writes no Memory row, so it never learns | 25 | level, armed, bb-fed | `offline/fixes-2026-12-06-int` | - |
 | BUG-194 The bridge Activate ladder timed out on an unparked Hand and its return to Stow stepped all six Legs down at the drives' 12 rev/s limit | 45 | bridge-cycled | - | - |
 | BUG-198 An accurate Hop passes Ball 2's first Throw with about 29 mm of clearance and 5 of 25 fed Attempts lost both balls at once | 45 | bb-fed | `offline/fixes-2026-12-07-hop` | - |
-| BUG-201 skill_node deadlocks on its own lock when the Robot frame goes unsettled between human Catch lobs | 5 | level, armed | `offline/fixes-2026-12-07-hop` | - |
+| BUG-201 skill_node deadlocks on its own lock when the Robot frame goes unsettled between human Catch lobs | 5 | level, armed | `offline/fixes-2026-12-07-hop` | 2026-12-09-robot-2 |
 | BUG-58 Firmware scheduler STOPs a streamed lane while frames arrive on time and the host stream is clean: LANE_REFUSED ends, cause unseen | 40 | armed | - | - |
 | BUG-89 teensy_bridge_node forwards only the newest waiting knot; harmless at emit lead 0, but the cover has 7-14 ms of margin against a stall | 40 | level, armed, bb-fed | - | - |
 | FEAT-31 Solver worker on SCHED_FIFO: take the CATCH solve out of the fair-share queue (wall ~= CPU at any box load) | 30 | level, armed, bb-fed | `night-shift/2026-11-29-FEAT-31` | - |

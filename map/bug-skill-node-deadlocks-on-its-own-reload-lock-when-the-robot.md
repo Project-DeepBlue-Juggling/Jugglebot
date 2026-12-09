@@ -37,7 +37,7 @@ Fix on offline/fixes-2026-12-07-hop: the snapshot is taken before the lock and p
 - why: Check that skill_node keeps answering through a human Catch goal when mocap reports the Robot frame unsettled between lobs, on the branch that carries the BUG-201 fix.
 - do:
   - Fly the human Catch goals of the next Sitting on offline/fixes-2026-12-07-hop at a54bd386 or later (both packages built), 15 lobs each.
-  - During one goal, after a Catch, run ros2 param get /skill_node plant_id in Terminal 2.
+  - During one goal, after a Catch, run ros2 param get /skill_node plant_id in a second terminal (Terminal 2 holds the goal).
 - pass: Every human Catch goal ends by itself with its human_catch result line before the launch is stopped, and ros2 param get answers during the goal; any robot_frame_settled=0 report inside a goal is followed by more skill_node lines within 1 s.
 - record: The result line of each goal, the param get reply, and the times of any robot_frame_settled=0 report from the bag.
 - minutes: 5
