@@ -4,7 +4,7 @@ kind: bug
 title: Columns Attempts with a Holding start complete far less often than those with an Empty start
 status: in_progress
 created: '2026-12-03'
-updated: '2026-12-07T01:17:47Z'
+updated: '2026-12-09T09:32:03Z'
 owners: []
 priority: medium
 effort: m
@@ -43,12 +43,22 @@ Sitting of 2026-12-02, 50 two-ball Columns Attempts at Sep. 125, Apex 0.95, Dwel
 - verdict: data
 - notes: (sheet 2026-12-07-robot, step 8) [derived: launch 1 start lines 1229..12484: after a failure, Empty starts 7 (1 completed, 4 ended at skill 6 or earlier, mean 7.0 Catches); Holding starts 8 (2 completed, 4 early, mean 9.6). Fewer than 8 of each kind, as the sheet expected]
 
+## Sitting result (2026-12-09 20:30)
+
+- verdict: data
+- notes (split into bullets):
+  - (sheet 2026-12-09-robot, step 8) [derived: ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log lines 848-16866 (26 fed Columns Attempts). Start kinds from the start lines: Empty 13, Holding 13. Completed (20/20, 'columns done') 18 = Empty 6 + Holding 12; ENDED 8 = Empty 7 + Holding 1.
+  - Attempts that followed a failed Attempt (operator OUT/IN tally, 8 failures: Attempts 1,3,7,11,14,16,19,25): Empty starts 2 (Attempts 8 and 17, both completed 20/20, none ended at skill 6 or earlier); Holding starts 6 (Attempts 2,4,12,15,20,26, all completed 20/20, none early).
+  - Only 8 post-failure starts against the Sitting's target of at least 8 of each kind; most Empty starts here followed a clean Attempt. The two early ends (skill 6 or earlier) were Attempt 1 (line 1060, skill 3 CATCH of Ball 2, Empty, first Attempt) and Attempt 25 (line 16212, END LIMIT_ACC at skill 2 CATCH, Holding, followed a clean Attempt): neither followed a failure.
+  - Operator tally matches the log start kinds 26 of 26 (OUT=Empty start, IN=Holding start).]
+
 ## Progress
 
 - 2026-12-03: Diagnosed offline 2026-12-03: partly selection (every Holding start follows a failed Attempt; against Empty starts after a failure it is 3 of 19 against 5 of 11). New on 2026-12-02: the held ball is lost at one of its first Catches, 5 of 19 against 1 of 31. The schedule is identical from skill 0; the Holding start alone skips the pre-level move and the seated-ball settle check.
 - 2026-12-06: Flown at the Sitting of 2026-12-06, data: 15 Empty starts (1 ended at skill 6 or earlier, 312 of 329 caught) and 1 Holding start (ended at Throw 10, no release, 7 of 8 caught). The alternation was not flown, so the comparison stays open.
 - 2026-12-06: Data at the Sitting of 2026-12-06: direction not supported. Of Attempts after a failure, Empty starts ended early (skill 6 or earlier) 5 of 7 against Holding starts 4 of 12; the dominant early killer is the hop's first Throw offset, not the start kind (BUG filed for the hop)
 - 2026-12-07: Data from 2026-12-07 (25 fed Attempts): after a failure Empty 7 (1 completed, 4 early, mean 7.0 Catches), Holding 8 (2 completed, 4 early, mean 9.6). Every early end was a Hop collision or a lost Feed. Direction not supported again. (detail in logbook/2026-12-07-sitting-debrief.md)
+- 2026-12-09: Data at the Sitting of 2026-12-09 (26 fed Attempts, alternating): after a failure, Empty starts 2/2 completed and Holding starts 6/6 completed, no early end; both early ends (Attempts 1 and 25) followed a clean Attempt or none. Fewer than the 8 of each kind wanted.
 
 ## Sitting
 

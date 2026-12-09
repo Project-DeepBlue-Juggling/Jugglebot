@@ -137,6 +137,10 @@ class FlightFit:
         #: the promotion state for flight 0, the Kalman velocity at the first
         #: admitted sample for a later flight. None = not yet known.
         self.start_speed_mm_s: Optional[float] = None
+        #: The same start state as a vector (mm/s, world frame, z up), set with
+        #: `start_speed_mm_s` (BUG-199: the human Throw shape test reads its
+        #: vertical and horizontal parts). None = not yet known.
+        self.start_velocity_mm_s: Optional[np.ndarray] = None
         #: True from the moment a later flight begins until the owner has
         #: recorded its start speed (the tracker polls this after add()).
         self.start_speed_pending: bool = False
@@ -213,6 +217,7 @@ class FlightFit:
             self.reset()
             self.flight_seq += 1
             self.start_speed_mm_s = None
+            self.start_velocity_mm_s = None
             self.start_speed_pending = True
 
     def __len__(self) -> int:

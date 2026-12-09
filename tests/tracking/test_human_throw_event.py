@@ -21,7 +21,8 @@ from jugglebot.tracking.ball import Ball, BallStatus, TrackingConfidence
 from jugglebot.tracking.ballistics import GRAVITY_MMPS2
 from jugglebot.tracking.flight_fit import FlightFit
 from jugglebot.tracking.human_throw_event import (
-    HumanThrowEventConfig, HumanThrowEventEmitter, R_PHANTOM, R_RMS)
+    HumanThrowEventConfig, HumanThrowEventEmitter, R_PHANTOM, R_RISE, R_RMS,
+    R_SIDEWAYS, R_SPEED_UNKNOWN)
 from jugglebot.tracking.matcher import BallTracker
 
 PLANE = 830.0
@@ -45,9 +46,13 @@ def _ball(i=7, source='human_throw', status=BallStatus.IN_FLIGHT,
     return Ball(id=i, status=status, tracking=tracking, source=source)
 
 
-def _fit(start_speed=4500.0):
+def _fit(start_speed=4500.0, start_vel=None):
+    """`start_vel` defaults to straight up at `start_speed` (shape rule BUG-199)."""
     f = FlightFit(throw_time=0.0, landing_z=PLANE, new_flight_rise_mm=50.0)
     f.start_speed_mm_s = start_speed
+    if start_vel is None and start_speed is not None:
+        start_vel = (0.0, 0.0, start_speed)
+    f.start_velocity_mm_s = None if start_vel is None else np.array(start_vel, float)
     return f
 
 
@@ -148,10 +153,12 @@ class TestPhantomRule:
 
     def test_bar_is_inclusive_at_the_default_500(self):
         assert _run(HumanThrowEventEmitter(), _fit(499.9), _ball()) == []
-        assert _run(HumanThrowEventEmitter(), _fit(500.0), _ball()) != []
+        no_shape = HumanThrowEventConfig(min_start_vz_mm_s=0.0)
+        assert _run(HumanThrowEventEmitter(no_shape), _fit(500.0), _ball()) != []
 
     def test_bar_is_a_constructor_parameter(self):
-        cfg = HumanThrowEventConfig(min_start_speed_mm_s=300.0)
+        cfg = HumanThrowEventConfig(min_start_speed_mm_s=300.0,
+                                    min_start_vz_mm_s=0.0)
         assert _run(HumanThrowEventEmitter(cfg), _fit(365.0), _ball()) != []
 
     def test_unknown_start_speed_is_not_a_throw(self, caplog):
@@ -160,6 +167,75 @@ class TestPhantomRule:
             assert _run(em, _fit(start_speed=None), _ball()) == []
         assert sum('HUMAN-THROW-REJECTED' in r.getMessage()
                    for r in caplog.records) == 1
+
+
+class TestShapeRule:
+    """BUG-199: rise at least 2500 mm/s, sideways at most 1500 mm/s, at the
+    tracker's start state. Real lobs (47, three bags): vz 3160-4900, sideways
+    550-1076. The false tracks of 2026-12-07 (ids 509/513/514): 4.4-5.0 m/s
+    total, vz 3.3-4.3 m/s, sideways 2.7-2.9 m/s."""
+
+    @staticmethod
+    def _go(vel, cfg=None, caplog=None):
+        v = np.array(vel, float)
+        return _run(HumanThrowEventEmitter(cfg), _fit(float(np.linalg.norm(v)), v),
+                    _ball(i=41))
+
+    def test_real_lob_shapes_are_accepted(self):
+        for vel in ((300.0, 100.0, 3160.0), (1000.0, 400.0, 4500.0),
+                    (-500.0, 0.0, 4900.0), (1076.0, 0.0, 3300.0)):
+            assert self._go(vel) != [], vel
+
+    def test_slow_rise_rejects_alone(self, caplog):
+        em = HumanThrowEventEmitter()
+        v = np.array([200.0, 0.0, 2400.0])
+        with caplog.at_level(logging.INFO):
+            ev = _run(em, _fit(float(np.linalg.norm(v)), v), _ball(i=41))
+        assert ev == [] and em.rejections == {R_RISE: 1}
+        line = [r.getMessage() for r in caplog.records
+                if 'HUMAN-THROW-REJECTED' in r.getMessage()]
+        assert len(line) == 1
+        assert 'id 41 seq 0' in line[0] and 'min_start_vz' in line[0]
+        assert '2400' in line[0] and '2500' in line[0]
+
+    def test_sideways_speed_rejects_alone(self, caplog):
+        em = HumanThrowEventEmitter()
+        v = np.array([1600.0, 0.0, 4000.0])
+        with caplog.at_level(logging.INFO):
+            ev = _run(em, _fit(float(np.linalg.norm(v)), v), _ball(i=41))
+        assert ev == [] and em.rejections == {R_SIDEWAYS: 1}
+        line = [r.getMessage() for r in caplog.records
+                if 'HUMAN-THROW-REJECTED' in r.getMessage()]
+        assert 'max_start_horizontal' in line[0]
+        assert '1600' in line[0] and '1500' in line[0]
+
+    def test_the_three_false_tracks_of_2026_12_07_are_rejected(self):
+        # 4.4-5.0 m/s, vz 3.3-4.3 m/s, sideways 2.7-2.9 m/s, heading -x.
+        for vz, hx in ((3300.0, -2900.0), (4300.0, -2700.0), (3700.0, -2800.0)):
+            em = HumanThrowEventEmitter()
+            v = np.array([hx, 100.0, vz])
+            assert _run(em, _fit(float(np.linalg.norm(v)), v), _ball()) == []
+            assert em.rejections == {R_SIDEWAYS: 1}
+
+    def test_limits_are_inclusive(self):
+        assert self._go((1500.0, 0.0, 2500.0)) != []
+
+    def test_limits_are_constructor_parameters(self):
+        cfg = HumanThrowEventConfig(min_start_vz_mm_s=2000.0,
+                                    max_start_horizontal_mm_s=2000.0)
+        assert self._go((1800.0, 0.0, 2100.0), cfg) != []
+        assert self._go((1800.0, 0.0, 2100.0)) == []
+
+    def test_defaults(self):
+        cfg = HumanThrowEventConfig()
+        assert cfg.min_start_vz_mm_s == 2500.0
+        assert cfg.max_start_horizontal_mm_s == 1500.0
+
+    def test_unknown_start_velocity_is_not_a_throw(self):
+        em = HumanThrowEventEmitter()
+        f = _fit(4500.0)
+        f.start_velocity_mm_s = None
+        assert _run(em, f, _ball()) == [] and em.rejections == {R_SPEED_UNKNOWN: 1}
 
 
 class TestUsableRule:
@@ -222,6 +298,7 @@ class TestPerFlightSequence:
             fit.add(t, p + rng.normal(0.0, 1.5, 3))
             if fit.start_speed_pending and len(fit) > 0:
                 fit.start_speed_mm_s = 4000.0
+                fit.start_velocity_mm_s = np.array([0.0, 0.0, 4000.0])
                 fit.start_speed_pending = False
             events += em.step([ball], {ball.id: fit}, t)
             t += DT

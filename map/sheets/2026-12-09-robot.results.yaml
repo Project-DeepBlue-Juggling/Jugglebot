@@ -1,0 +1,363 @@
+closed:
+  at: 2026-12-09 20:30
+  items:
+  - BUG-176
+  - BUG-178
+  - BUG-187
+  - BUG-188
+  - BUG-193
+  - BUG-198
+  - BUG-199
+  - FEAT-74
+  - IDEA-16
+  - IDEA-32
+confirmed:
+  at: 2026-12-09 20:30
+  changed: []
+derived:
+  8:
+    BUG-178:
+      by: sitting-debrief 2026-12-09
+      criterion: a data row. The debrief compares completed Attempts and ends at skill
+        6 or earlier between Empty starts and Holding starts that followed a failure.
+      evidence: '~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log lines
+        848-16866 (26 fed Columns Attempts). Start kinds from the start lines: Empty
+        (reload) 13, Holding 13. Completed (20/20, ''columns done'') 18 = Empty 6
+        + Holding 12; ENDED 8 = Empty 7 + Holding 1. Attempts that followed a failed
+        Attempt (operator OUT/IN tally, 8 failures: Attempts 1,3,7,11,14,16,19,25):
+        Empty starts 2 (Attempts 8 and 17, both completed 20/20, none ended at skill
+        6 or earlier); Holding starts 6 (Attempts 2,4,12,15,20,26, all completed 20/20,
+        none early). Only 8 post-failure starts against the Sitting''s target of at
+        least 8 of each kind; most Empty starts here followed a clean Attempt. The
+        two early ends (skill 6 or earlier) were Attempt 1 (line 1060, skill 3 CATCH
+        of Ball 2, Empty, first Attempt) and Attempt 25 (line 16212, END LIMIT_ACC
+        at skill 2 CATCH, Holding, followed a clean Attempt): neither followed a failure.
+        Operator tally matches the log start kinds 26 of 26 (OUT=reload start, IN=Holding
+        start).'
+      verdict: data
+  10:
+    BUG-198:
+      by: sitting-debrief 2026-12-09
+      criterion: No Attempt ends 0/2 at skill 3, no Hop is lost at its Catch while
+        the tracker's fit lands within 30 mm of the biased point, no LIMIT_ or REJECTED
+        refusal on skill 0 or the Hop's Catch, and no Leg lifts off its Base joint.
+      evidence: 'Steps 8 and 10, ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log
+        lines 848-20503, hop_outward_bias_mm 15. No Attempt ended 0/2 at skill 3 (the
+        one skill-3 end, line 1060, was 3/4). The Hop is skill 0 of a Holding start
+        (HOP-COMMAND skill 0, 33 lines) and its Catch is that start''s skill 1: 16
+        Holding starts across both steps, one ended early (line 16212, LIMIT_ACC at
+        skill 2, 1/2 caught, after the Hop''s Catch), none lost the Hop and none has
+        a LIMIT_ or REJECTED line on skill 0 or 1. The four REJECTED_CYCLE_INFEASIBLE
+        lines at skill 1 (3135 and 8939 REPLAN_WINDOW, 4445 and 20189 CATCH_AXIS)
+        are RESEND re-aim refusals in Empty (reload) starts, where skill 1 is the
+        Catch of Ball Butler''s Feed, not a Hop; the committed Catch was kept each
+        time. The rotating LIMIT_ACC (18816, leg 2 5317 > 5200 mm/s2) is skill 2 of
+        an Empty start. No Leg lift in the operator''s notes. Mid-air collisions noted
+        by the operator: step 8 Attempt 7 (an Empty start, no Hop) and rotating Attempt
+        2; Platform-top collisions in rotating Attempts 1 and 6. Hop landing dx/dy
+        against the biased point not read (not needed: no Hop was lost).'
+      verdict: pass
+  14:
+    BUG-199:
+      by: sitting-debrief 2026-12-09
+      criterion: no track reaches /human_throws during the 60 seconds of standing
+        still, and none of the 15 lobs is rejected by the new rules (no `HUMAN-THROW-REJECTED`
+        line naming min_start_vz or max_start_horizontal for a lob).
+      evidence: '~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log: detect_human_throws
+        set True at line 20871 (19:26:05); goal accepted at 21222. Before the goal
+        (the standing-still period) 6 tracks were rejected, ids 656-661 (lines 20975-21195:
+        656 and 657 ''start speed 84/82 mm/s < 500'', 658 53 mm/s, 659 min_start_vz
+        705 mm/s up with 1670 horizontal, 660, 661); first accepted human Throw is
+        id 662 at line 21245, after the goal started. So no track reached /human_throws
+        while standing still (the operator''s two rejections 656/657 are the old speed
+        rule, not a /human_throws event). During the goal 29 HUMAN-THROW-REJECTED
+        lines: 9 name min_start_vz, with upward speeds from -703 to +705 mm/s (hand
+        motion, not lobs: accepted lobs launch at lead 0.6-0.8 s from 1.8 m apex),
+        0 name max_start_horizontal; 13 lobs were accepted and flown (7 caught). Caveat:
+        only 13 of the 15 lobs were thrown (skill_node hang); lines 21182 (id 659)
+        and the 8 negative-vz ones are not lobs by speed; count of lobs by the operator
+        not recorded.'
+      verdict: pass
+    IDEA-16:
+      by: sitting-debrief 2026-12-09
+      criterion: 'the goal''s result line reads "human_catch result: C of 15 human
+        Throws caught" with C at least 10, and the debrief''s replay of the bag finds
+        no Catch planned on a phantom.'
+      evidence: '~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log line
+        21222 goal accepted 19:27:46 (Level, full Banking: HC-ATTITUDE line 21221);
+        skill_node hung, goal result printed only at shutdown, line 22988 (19:34:13):
+        ''human_catch result: 7 of 13 human Throws caught, 4 missed, 2 not confirmed,
+        0 refused by the planner''. The line does not read ''C of 15'' and C=7 (at
+        most 11 if the 2 not-confirmed were Catches and the 2 unflown ones were too);
+        no phantom replay run. The skill_node hang cut the goal short, so the gate
+        (C >= 10 of 15) is not decided, though the counted C is 7. No Catch planned
+        on a phantom is visible in the log (planned ids 662 onward all follow a real
+        lob, but no bag replay).'
+      verdict: inconclusive
+  15:
+    IDEA-32:
+      by: sitting-debrief 2026-12-09
+      criterion: 'both goals end by themselves and both result lines are recorded.
+        A data row: the debrief compares Catches, bounce-outs and peak Leg jerk between
+        the two arms.'
+      evidence: '~/.ros/log/2026-12-09-19-34-38-456411-jetson-932546/launch.log line
+        478 HC-ATTITUDE ''Level (Tilt 0); Banking off (scale 0)'', goal 479-1412 ended
+        by itself COMPLETED, line 1413: ''7 of 21 human Throws caught, 7 missed, 1
+        not confirmed, 6 refused by the planner''. Full-Banking arm = step 14 goal,
+        ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log line 22988:
+        ''7 of 13 caught, 4 missed, 2 not confirmed, 0 refused'', which did NOT end
+        by itself (skill_node hung, result printed at shutdown after Ctrl-C), so the
+        criterion''s first clause (both goals end by themselves) is not met by the
+        first arm. Banking off: 6 SETTLE_SITE refusals (0 in the full arm), 7 caught
+        of 15 flown Catches against 7 of 13. Bounce-outs and peak Leg jerk not read
+        from the bag.'
+      verdict: data
+  19:
+    BUG-176:
+      by: sitting-debrief 2026-12-09
+      criterion: no `TILT_PIN` refusal in either goal, or if one appears a HUMAN-CATCH-RESEAT
+        sequence follows and the next lob plans; every lob within reach is planned
+        and flown. The result line now ends `, R refused by the planner (nothing moved)`.
+      evidence: 'step 19 skipped, not flown (the 8 deg goal and its re-seat check
+        were never flown). Step 17 and 18 4 deg goals in ~/.ros/log/2026-12-09-19-34-38-456411-jetson-932546/launch.log
+        (lines 1702-3808): 0 TILT_PIN lines, 0 HUMAN-CATCH-RESEAT lines, 13 HUMAN-CATCH-REFUSED
+        in the whole launch, all SETTLE_SITE (reach box, none TILT_PIN). The criterion
+        asks for both goals (4 and 8 deg) with Catches that end far from the wait
+        Site; only 4 deg was flown, and its second goal stalled before the end.'
+      verdict: inconclusive
+    FEAT-74:
+      by: sitting-debrief 2026-12-09
+      criterion: every tilted goal ends with the Platform Level (Mocap Platform tilt
+        under 0.5 deg within 2 s of the end line, and the level REST's install in
+        the log), no TILT_NOT_HONOURED line, and the 4 deg goal's Catches are at least
+        the level goal's.
+      evidence: 'step 19 skipped, not flown. Earlier flown 4 deg goals partly decide:
+        step 17 (goal at ~/.ros/log/2026-12-09-19-34-38-456411-jetson-932546/launch.log
+        1702, 1/2 caught) ended COMPLETED and HC-LEVEL-ON-END line 1815 dispatched
+        a level REST in place (level at 1796805530.081, 1.7 s after the end), Mocap
+        tilt not read; step 18 (goal 1985, 4 deg, 15 lobs: 7 of 20 caught, 3 missed,
+        3 not confirmed, 7 refused SETTLE_SITE) never ended by itself (hang, Ctrl-C,
+        deactivate line 3748 ''platform stowed'') and has no HC-LEVEL-ON-END line,
+        so ''every tilted goal ends Level'' is not shown; TILT_NOT_HONOURED count
+        0 in both launches. Catch comparison: level goal 7 of 13 (launch 1) against
+        4 deg 7 of 20 (7 refused); the 8 deg goal not flown.'
+      verdict: inconclusive
+  23:
+    BUG-188:
+      by: sitting-debrief 2026-12-09
+      criterion: the median HUMAN-CATCH-TRUTH aim error with learning on is below
+        the record-only goal's, and Catches are at least the record-only goal's; no
+        rise in SETTLE_SITE refusals; one TRUTH line per Throw, no `HUMAN-CATCH-ROWS-NOT-WRITTEN`,
+        no `human Throw truth disabled`.
+      evidence: 'step 23 skipped, not flown (the learned block was not flown). Record-only
+        data exist: HUMAN-CATCH-LAW lines ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log
+        21208 rows=240, ~/.ros/log/2026-12-09-19-34-38-456411-jetson-932546/launch.log
+        470 rows=406, 1689 rows=829, 1972 rows=868 (record=on, correction=off); ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log
+        14 HUMAN-CATCH-TRUTH lines, ~/.ros/log/2026-12-09-19-34-38-456411-jetson-932546/launch.log
+        44; no ROWS-NOT-WRITTEN and no ''truth disabled'' line in either launch. Median
+        aim error with learning on was not measured.'
+      verdict: inconclusive
+  25:
+    BUG-187:
+      by: sitting-debrief 2026-12-09
+      criterion: 'a Hand jam recovery reads "a host recovery is in progress" and never
+        "Teensy guard latched"; a refused-by-identity-bound release reads "left the
+        hand wild: landed N mm from the Site"; if neither happened, the check is not
+        flown and no verdict is drawn.'
+      evidence: 'neither named event happened as worded: grep RECOVERING|left the
+        hand wild in ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log
+        and ~/.ros/log/2026-12-09-19-34-38-456411-jetson-932546/launch.log prints
+        nothing. Two ends read ''never left the hand (no release evidence by +0.5
+        s)'' at ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log lines
+        7497 (Attempt 11, throw 19/21) and 9506 (Attempt 14, throw 21/21); operator
+        note for Attempt 14 is ''messy catch rolled out of the hand right at the end''
+        (a Ball that may have left the Hand), Attempt 11 ''messy catch led to messier
+        throw''. Step 10 Attempt 6 had a Ball briefly jammed under the Hand but produced
+        no RECOVERING end line (ended MISSED_CATCH, line 20503). The criterion says
+        no verdict if neither happened.'
+      verdict: inconclusive
+    BUG-193:
+      by: sitting-debrief 2026-12-09
+      criterion: at least 45 minutes between the two reads, every error count in can3_errors
+        the same in both, bus1_health OK in both, and no "Jugglebot core bus (CAN3)
+        degraded" line and no "Fatal CAN bus issue" Fault in the launch log.
+      evidence: '/link_status read from the bags (bus1_health, can3_errors): ~/Desktop/rosbags/2026-12-09_18-58-43
+        first sample 18:58:48 and last 19:34:13 (21249 samples), ~/Desktop/rosbags/2026-12-09_19-34-38
+        first 19:34:43 and last 19:44:38 (5953 samples): in every sample bus1_health
+        OK and can3_errors flt=0 sust=0 tec=0 rec=0 tecInc=0 recInc=0 ack=0 crc=0
+        form=0 stuff=0 bit0=0 bit1=0 txctx=0 rxctx=0 gated=0 (a single distinct row
+        per file), fault_state NONE. Span 18:58:48 to 19:44:38 = 45 min 50 s. Operator
+        reads: step 11 19:25 and step 25 19:44, both all-zero and OK (step 3''s read
+        time and text were not recorded: step 3 comments empty, step saved 18:59:10,
+        so the operator''s own pair is 44 to 45 min and the bag samples settle the
+        45 min). grep ''core bus (CAN3) degraded|Fatal CAN bus issue'' in both launch
+        logs: no match. Caveat: the 45 minutes span two launches (restart at 19:34:38
+        after the skill_node hang, no Homing, no bridge or board power cycle recorded);
+        the ''Do'' says keep that one launch up, the pass text does not mention launches
+        and the bag counters are the board''s since its boot.'
+      verdict: pass
+schema: 2
+steps:
+  1:
+    comments: ''
+    saved_at: '2026-12-09 18:55:15'
+    status: done
+  2:
+    comments: ''
+    saved_at: '2026-12-09 18:58:22'
+    status: done
+  3:
+    comments: ''
+    saved_at: '2026-12-09 18:59:10'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-09 18:59:27'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-09 18:59:31'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-09 18:59:50'
+    status: done
+  7:
+    comments: ''
+    saved_at: '2026-12-09 18:59:51'
+    status: done
+  8:
+    comments: 'Attempts: 1 - OUT. Ball2 throw was too far -ve x to be caught 2 - IN.
+      Clean finish 3 - OUT. Ball1 was just missed on a catch 4 - IN. Clean finish
+      5 - OUT. clean finish 6 - IN. clean finish 7 - OUT. Slight mid-air collision
+      made both balls uncatchable 8 - OUT. clean finish 9 - IN. clean finish 10 -
+      IN. clean finish 11 - OUT. Messy catch led to messier throw 12 - IN. clean finish
+      13 - OUT. clean finish 14 - OUT. Messy catch rolled out of the hand right at
+      the end 15 - IN. clean finish 16 - OUT. Ball2 moved progressively further -ve
+      x until being uncatchable 17 - OUT. Clean finish 18 - IN. clean finish 19 -
+      OUT. Messy catch spiraled around cup and was yeeted 20 - IN. clean finish 21
+      - IN. clean finish 22 - OUT. clean finish 23 - OUT. clean finish 24 - IN. clean
+      finish 25 - IN. LIMIT_ACC right at the start 26 (bonus) - IN. clean finish What
+      an exceptional run! Jugglebot is getting very good.'
+    saved_at: '2026-12-09 19:20:00'
+    status: done
+  9:
+    comments: ''
+    saved_at: '2026-12-09 19:20:03'
+    status: done
+  10:
+    comments: 'Attempts: 1 - collision with top of Platform 2 - Mid-air collision
+      (that was almost recovered from) just made both balls uncatchable 3 - LIMIT_ACC
+      right at the start 4 - Messy catch led to a messier throw 5 - Messy catch; ball
+      spiraled around hand and was yeeted on the throw 6 - Collision with the top
+      of the Platform. A ball was also briefly jammed under the Hand.'
+    saved_at: '2026-12-09 19:24:40'
+    status: done
+  11:
+    comments: '(venv) jetson:/home/jetson/Desktop/Jugglebot/ (173666aa) $ python3
+      -c "import sys,rclpy; from diagnostic_msgs.msg import DiagnosticStatus as D;
+      rclpy.init(); n=rclpy.create_node(''ls_peek''); m=[]; n.create_subscription(D,''/link_status'',m.append,10);
+      any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print({k.key:k.value
+      for k in m[0].values if k.key in sys.argv[1:]} if m else ''NO /link_status message
+      in 20 s'')" bus1_health can3_errors && date +%H:%M {''can3_errors'': ''flt=0
+      sust=0 tec=0 rec=0 tecInc=0 recInc=0 ack=0 crc=0 form=0 stuff=0 bit0=0 bit1=0
+      txctx=0 rxctx=0 gated=0'', ''bus1_health'': ''OK''} 19:25'
+    saved_at: '2026-12-09 19:25:37'
+    status: done
+  12:
+    comments: ''
+    saved_at: '2026-12-09 19:25:40'
+    status: done
+  13:
+    comments: ''
+    saved_at: '2026-12-09 19:26:49'
+    status: done
+  14:
+    comments: Stalled after a couple throws. Catches still seemed to be too far back
+      in -ve y, and the stall appeared to be just after the Base was measured to have
+      moved.
+    saved_at: '2026-12-09 19:30:47'
+    status: null
+  15:
+    comments: '`skill_node` seems to have stalled; no `ros2 param get/set` command
+      was getting through, so I re-launched with the log file: `launch_2026-12-09_1-1.log`
+      Result was: " success: true outcome: COMPLETED throws: 21 caught: 7 per_throw:
+      - ''human_catch result: 7 of 21 human Throws caught, 7 missed, 1 not confirmed
+      (cup history blind or the Attempt ended first), 6 refused by the planner (nothing
+      moved); not counted as Feeds'' Goal finished with status: SUCCEEDED "'
+    saved_at: '2026-12-09 19:38:01'
+    status: done
+  16:
+    comments: ''
+    saved_at: '2026-12-09 19:38:16'
+    status: done
+  17:
+    comments: '(venv) jetson:/home/jetson/Desktop/Jugglebot/ (173666aa) $ grep -n
+      "HC-ATTITUDE\|HC-LEVEL-ON-END\|TILT_NOT_HONOURED\|human_catch result" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-09_1.log
+      | tail -4 2101:19:27:46.201 skill HC-ATTITUDE human_catch goal: Level (Tilt
+      0); full Banking (scale 1) 2329:19:34:13.577 skill human_catch result: 7 of
+      13 human Throws caught, 4 missed, 2 not confirmed (cup history blind or the
+      Attempt ended first), 0 refused by the planner (nothing moved); not counted
+      as Feeds'
+    saved_at: '2026-12-09 19:39:11'
+    status: done
+  18:
+    comments: Seemed a little more reliable than 0 degrees, but again the system stalled
+      and stopped trying to catch balls, and after CTRL-Cing the action request, the
+      skill_node wasn't responding to any set/get calls. I've ended the Sitting here
+      because it's tedious to re-launch.
+    saved_at: '2026-12-09 19:43:42'
+    status: done
+  19:
+    comments: ''
+    saved_at: '2026-12-09 19:43:51'
+    status: skipped
+  20:
+    comments: ''
+    saved_at: '2026-12-09 19:43:53'
+    status: skipped
+  21:
+    comments: ''
+    saved_at: '2026-12-09 19:43:54'
+    status: skipped
+  22:
+    comments: ''
+    saved_at: '2026-12-09 19:43:56'
+    status: skipped
+  23:
+    comments: ''
+    saved_at: '2026-12-09 19:43:57'
+    status: skipped
+  24:
+    comments: ''
+    saved_at: '2026-12-09 19:48:19'
+    status: done
+  25:
+    comments: '(venv) jetson:/home/jetson/Desktop/Jugglebot/ (173666aa) $ python3
+      -c "import sys,rclpy; from diagnostic_msgs.msg import DiagnosticStatus as D;
+      rclpy.init(); n=rclpy.create_node(''ls_peek''); m=[]; n.create_subscription(D,''/link_status'',m.append,10);
+      any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print({k.key:k.value
+      for k in m[0].values if k.key in sys.argv[1:]} if m else ''NO /link_status message
+      in 20 s'')" bus1_health can3_errors && date +%H:%M {''can3_errors'': ''flt=0
+      sust=0 tec=0 rec=0 tecInc=0 recInc=0 ack=0 crc=0 form=0 stuff=0 bit0=0 bit1=0
+      txctx=0 rxctx=0 gated=0'', ''bus1_health'': ''OK''} 19:44 Looks good to me!'
+    saved_at: '2026-12-09 19:45:40'
+    status: done
+  26:
+    comments: ''
+    saved_at: '2026-12-09 19:47:12'
+    status: done
+  27:
+    comments: ''
+    saved_at: '2026-12-09 19:48:20'
+    status: done
+  28:
+    comments: ''
+    saved_at: '2026-12-09 19:49:03'
+    status: done
+verdicts:
+  14:
+    BUG-199:
+      notes: In the 60 seconds of standing still, there were two 'HUMAN_THROW_REJECTED'
+        occurrences (id 656 and 657)
+      saved_at: '2026-12-09 19:30:47'

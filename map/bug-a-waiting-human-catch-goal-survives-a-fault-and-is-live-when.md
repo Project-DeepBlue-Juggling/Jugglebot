@@ -4,7 +4,7 @@ kind: bug
 title: A waiting human_catch goal survives a FAULT and is live when the operator re-arms
 status: in_progress
 created: '2026-12-07'
-updated: '2026-12-07T04:39:33Z'
+updated: '2026-12-09T09:31:54Z'
 owners: []
 priority: medium
 effort: xs
@@ -47,3 +47,4 @@ At the top of _hc_service, after the closing and live-executor checks, end the A
 ## Progress
 
 - 2026-12-07: Fixed on offline/fixes-2026-12-07-hop: _hc_service ends a goal between executors ABORTED_FAULT on a Fault or Guard latch (ABORTED_MODE_CHANGED out of TRAJECTORY), before any plan; unflown
+- 2026-12-09: its fix (7ddf372a) deadlocked skill_node twice at the Sitting when the Robot frame went unsettled between lobs: BUG-201, fixed on the same branch at a54bd386. No Fault happened during a waiting goal, so BUG-197 itself is still unshown.

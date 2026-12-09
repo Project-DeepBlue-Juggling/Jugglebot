@@ -6,7 +6,7 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (28 Items, 859 min)
+## Robot  (28 Items, 804 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
@@ -14,9 +14,9 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | BUG-176 REFUSED_TILT_PIN refuses most human Throws at a held Tilt: the seed attitude is 0.06 to 0.09 deg off the receive attitude against a 0.057 deg tolerance | 15 | level, armed | `offline/fixes-2026-12-06-int` | - |
 | BUG-184 Emitter step backstop compares frames 2 Knots apart against a one-Knot bound after a skipped tick, freezing the Hand mid-Throw | 25 | level, armed, bb-fed | `offline/fixes-2026-12-06-int` | - |
 | BUG-186 The hop (first Throw of Ball 1) lands about 44 mm and 47 mm off every Attempt and writes no Memory row, so it never learns | 25 | level, armed, bb-fed | `offline/fixes-2026-12-06-int` | - |
-| BUG-193 The core CAN bus goes BUS_OFF in bit1 error storms on the bridge's transmit side with no ACK errors, the 2026-07-31 signature again | 60 | bridge-cycled | - | - |
 | BUG-194 The bridge Activate ladder timed out on an unparked Hand and its return to Stow stepped all six Legs down at the drives' 12 rev/s limit | 45 | bridge-cycled | - | - |
 | BUG-198 An accurate Hop passes Ball 2's first Throw with about 29 mm of clearance and 5 of 25 fed Attempts lost both balls at once | 45 | bb-fed | `offline/fixes-2026-12-07-hop` | - |
+| BUG-201 skill_node deadlocks on its own lock when the Robot frame goes unsettled between human Catch lobs | 5 | level, armed | `offline/fixes-2026-12-07-hop` | - |
 | BUG-58 Firmware scheduler STOPs a streamed lane while frames arrive on time and the host stream is clean: LANE_REFUSED ends, cause unseen | 40 | armed | - | - |
 | BUG-89 teensy_bridge_node forwards only the newest waiting knot; harmless at emit lead 0, but the cover has 7-14 ms of margin against a stall | 40 | level, armed, bb-fed | - | - |
 | FEAT-31 Solver worker on SCHED_FIFO: take the CATCH solve out of the fair-share queue (wall ~= CPU at any box load) | 30 | level, armed, bb-fed | `night-shift/2026-11-29-FEAT-31` | - |
@@ -61,6 +61,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 - BUG-156 [Robot] IMU Charts appear out-of-sync in live viewer: no ## Sitting section
 - BUG-166 [Bench hand] Hand stop from the end of the grace window overruns the stroke clip at high Apex: no ## Sitting section
 - BUG-185 [Robot] After an emitter freeze the hold has no Hand track and the forwarder holds before the stop curve ends, so any freeze on FW 56 ends the Attempt in a refusal: no ## Sitting section
+- BUG-202 [Robot] Rotating Columns loses a ball onto the Platform top after a missed Ball 2 Throw: no ## Sitting section
 - BUG-27 [Robot] can-bridge CAN3 analog drive path has a load-dependent hardware fault (the Jugglebot loom stays on CAN2): no ## Sitting section
 - BUG-29 [Robot] RestTerminal.holds_ball never reaches the node: every REST is rebuilt as holding a ball: no ## Sitting section
 - BUG-32 [Robot] Oval CATCH solve CPU (81 ms p50) leaves no margin under the 150 ms unpinned re-aim cliff: no ## Sitting section

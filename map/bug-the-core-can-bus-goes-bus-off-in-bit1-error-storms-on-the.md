@@ -2,9 +2,9 @@
 id: BUG-193
 kind: bug
 title: The core CAN bus goes BUS_OFF in bit1 error storms on the bridge's transmit side with no ACK errors, the 2026-07-31 signature again
-status: inbox
+status: complete
 created: '2026-12-07'
-updated: '2026-12-07T01:15:49Z'
+updated: '2026-12-09T09:31:26Z'
 owners: []
 priority: high
 effort: m
@@ -16,6 +16,7 @@ area: can-bridge
 blocked_by: []
 links:
 - logbook/2026-12-07-sitting-debrief.md
+- logbook/2026-12-09-sitting-debrief.md
 filed_by: claude
 ---
 
@@ -59,13 +60,28 @@ Console lines naming a CAN bus fault, its onset and its counters are approved an
 
 ## Sitting
 
-- setup: bridge-cycled
-- why: Find the part that holds the core CAN bus dominant, with the robot unarmed.
+- setup: level, armed
+- why: The fault was traced to a high-resistance loom connector, re-seated on 2026-12-08 (bus about 60 ohm; a 60 min soak, a connector flex, 10 min at 45 V and a 59 s Armed juggle test all had 0 errors). The 2026-12-07 storm came 36 minutes into a launch, so only a full-length Sitting shows that the repair holds.
 - do:
-  - Power off. Measure CANH to CANL end to end and write it down (60 ohm expected).
-  - Power on, launch up, Legs Idle. Wiggle each Platform loom connector in turn and watch the CAN error counters on the GUI.
-  - Attach a listen-only sniffer or scope. Hold 2 minutes and record the error rate.
-  - Swap the controller that carries the bus, repeat the 2 minute hold, record whether the errors follow the port.
-- pass: End-to-end resistance is 60 ohm, a 2 minute hold shows 0 TX errors, and the cause of any storm is named by the wiggle, sniffer or swap result.
-- record: The resistance, which connector changed the count, the sniffer or scope capture path, the error counts per hold with each controller.
-- minutes: 60
+  - After Homing, read bus1_health and can3_errors from /link_status and write them down with the clock time (the counts run since the bridge last booted).
+  - Keep that one launch up for the whole Sitting, at least 45 minutes, while the other Items fly.
+  - Before standing down, read both again with the clock time, and grep the launch log for the core bus lines.
+- pass: at least 45 minutes between the two reads, every error count in can3_errors the same in both, bus1_health OK in both, and no "Jugglebot core bus (CAN3) degraded" line and no "Fatal CAN bus issue" Fault in the launch log.
+- record: both reads with their clock times, and every core bus line. If errors return, note which connector was touched last; the suspects are the ODrive 3 end of the 2-3 cable and the ODrive 1 end of the 0-1 cable.
+- minutes: 5
+
+## Sitting result (2026-12-09 20:30)
+
+- verdict: pass
+- notes (split into bullets):
+  - (sheet 2026-12-09-robot, step 25) [derived: /link_status read from the bags (bus1_health, can3_errors): ~/Desktop/rosbags/2026-12-09_18-58-43 first sample 18:58:48 and last 19:34:13 (21249 samples),
+  - ~/Desktop/rosbags/2026-12-09_19-34-38 first 19:34:43 and last 19:44:38 (5953 samples): in every sample bus1_health OK and can3_errors flt=0 sust=0 tec=0 rec=0 tecInc=0 recInc=0 ack=0 crc=0 form=0 stuff=0 bit0=0 bit1=0 txctx=0 rxctx=0 gated=0 (a single distinct row per file), fault_state NONE. Span 18:58:48 to 19:44:38 = 45 min 50 s.
+  - Operator reads: step 11 19:25 and step 25 19:44, both all-zero and OK (step 3's read time and text were not recorded: step 3 comments empty, step saved 18:59:10, so the operator's own pair is 44 to 45 min and the bag samples settle the 45 min). grep 'core bus (CAN3) degraded|Fatal CAN bus issue' in both launch logs: no match.
+  - Caveat: the 45 minutes span two launches (restart at 19:34:38 after the skill_node hang, no Homing, no bridge or board power cycle recorded); the 'Do' says keep that one launch up, the pass text does not mention launches and the bag counters are the board's since its boot.]
+
+## Progress
+
+- 2026-12-08: 2026-12-08: looms swapped, FW 57 flashed (jugglebot=CAN1). The storm FOLLOWED THE LOOM to the CAN1 port: 16 bit1 at boot, cantest 100 gave bit1 447 form 215; CAN3 to the Wave adapter clean. FW 57 CAN1 registers match FW 56. Prime suspect is now the loom, a connector or a node, not the old transceiver. Next: power-off resistance and wiggle, one ODrive alone on CAN1, bisect.
+- 2026-12-08: Owner found a high-resistance loom connector (ODrive 3 end of the 2-3 cable, or ODrive 1 end of the 0-1 cable) and re-seated it; the bus now reads about 60 ohm. FW 57 reflashed with jugglebot=CAN2, ball_butler=CAN1. A 60 min soak, 45 V off and unarmed, had 0 errors in 8.1 M frames. Still to show: connector flex, 45 V on, motion.
+- 2026-12-08: Connector flex clean, 10 min at 45 V clean, then a juggle test on FW 56 (bag 2026-12-08_22-56-51): columns 20 of 20 caught, 59 s Armed at 64 % bus load, 0 CAN errors. Close after a full-length Sitting stays clean; the 2026-12-07 storm came 36 min in.
+- 2026-12-09: Passed at the Sitting of 2026-12-09: 45 min 50 s of /link_status (18:58:48 to 19:44:38, two launches, no bridge power cycle) with every can3_errors counter 0 and bus1_health OK throughout, no degraded or Fatal CAN line; the 2026-12-08 loom connector re-seat holds. If storms return, suspect the ODrive 3 end of the 2-3 cable and the ODrive 1 end of the 0-1 cable first.

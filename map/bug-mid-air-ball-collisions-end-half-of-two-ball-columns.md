@@ -4,7 +4,7 @@ kind: bug
 title: 'Mid-air ball collisions end half of two-ball Columns Attempts at Apex 1.00: closest approach about 70 mm at Sep. 100, 125 and 135'
 status: in_progress
 created: '2026-11-06'
-updated: '2026-12-07T01:19:09Z'
+updated: '2026-12-09T09:34:09Z'
 owners: []
 priority: medium
 effort: l
@@ -58,3 +58,4 @@ At the Sitting of 2026-11-06 four of eight two-ball Columns Attempts (Apex 1.00,
 - 2026-12-03: Owner, 2026-12-03: a wider Separation is not the way; it raises the Leg acceleration and jerk asked for and will likely widen the spread. The direction is input shaping measured with the Platform IMU (IDEA-27), to remove the wobble at the end of Platform moves that gives the ball its sideways velocity at release. The Sep. 150 Sitting step is withdrawn.
 - 2026-12-06: Sitting 2026-12-06: owner saw mid-air collisions end 3 of 16 fixed Columns Attempts and 5 of 12 rotating ones (about 0.9 and 2.1 per 100 Throws). Not confirmed from the bag: no closest-approach read was made.
 - 2026-12-07: 2026-12-07: the bag read of the lost Attempts is still owed. The Hop meeting Ball 2's first Throw (5 of 25 fed Attempts) is BUG-198; rotating Attempts 1, 7, 8 hit the top of the Platform per the owner, cause not determined.
+- 2026-12-09: 2026-12-09: 3 mid-air collisions in about 550 Throws (0.55 per 100, against 0.9 and 2.1 on 2026-12-06), all contacts about 0.39 m below the Apex with 140-270 mm/s kicks; the Hop's 15 mm outward bias (BUG-198) was on.

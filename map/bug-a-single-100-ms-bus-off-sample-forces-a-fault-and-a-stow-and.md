@@ -33,3 +33,12 @@ One 100 ms /robot_state sample of BUS_OFF forces ACTIVE to FAULT and a Stow, and
 Should a single BUS_OFF sample force a Fault and a Stow, or must it be sustained (a staleness or guard threshold)? A sustain would not cure the wiring and would let the Platform keep moving on a bus that is dropping frames. Whether the Fault should latch on the host until the bus is quiet is a second question.
 
 The bus fault itself is BUG-193. Console lines naming the fault, onset and counters are approved and being built separately.
+
+## Options (2026-12-08)
+
+- **A. Single sample, latched on the host until the bus is quiet (recommended).** Keep today's one-sample Fault and Stow, and refuse clear_errors until the core bus has read OK with no transmit-error growth for a quiet window you name (for example 10 s). Stops the re-arm onto a storming bus seen three times on 2026-12-07; the Platform never moves on a dropping bus.
+- **B. Single sample, latched until the operator clears it.** As A without the quiet window: the Fault stays until clear_errors, which is accepted at once. Simpler, but the operator can still re-arm into a storm.
+- **C. Sustained BUS_OFF only.** Fault only after BUS_OFF on N consecutive samples (for example 2, 200 ms), like the firmware's 1.0 s error-passive sustain. Fewer Stows on a single blip, but the Platform keeps moving on a bus that is dropping frames.
+- **D. Leave it.** Single sample, self-clearing; the approved console lines tell the operator what happened.
+
+Recommendation: A. The wiring fault is BUG-193; until it is found, a latch that waits for a quiet bus is the only option that stops the cycle of re-arm, storm, Fault.
