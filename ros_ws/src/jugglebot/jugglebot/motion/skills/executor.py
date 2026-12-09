@@ -3266,9 +3266,10 @@ class SkillExecutor:
         #: the executor reads it.
         self.missed_feed_catches = 0
         #: PWAY-11 P2 U5b: a ``human_catch`` Schedule's CATCH, booked on its
-        #: own (never in the Feed figures above): confirmed seats (a LIVE
-        #: window with a raw-SEATED sample) and MISSED_CATCH verdicts.  A
-        #: blind or gappy window abstains and counts in neither.  Recorded
+        #: own (never in the Feed figures above): confirmed seats (any
+        #: raw-SEATED sample in the window, live or not since BUG-205) and
+        #: MISSED_CATCH verdicts (a live window only).  A blind window, or a
+        #: gappy one with no SEATED sample, abstains and counts in neither.  Recorded
         #: facts only, read by ``skill_node``; nothing here reads them.
         self.human_caught = 0
         #: BUG-205: how many of ``human_caught`` came from a window that was
