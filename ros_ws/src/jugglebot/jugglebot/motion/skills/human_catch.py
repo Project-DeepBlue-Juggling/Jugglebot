@@ -481,7 +481,7 @@ class HumanCatchPolicy:
         Human Throws only: the Ball Butler and robot-Throw Fits never pass
         through this policy.
     :param reaim_min_lead_s: the shortest lead (landing time less now) at
-        which a re-aim is still ASKED (default 0.49 s; 0 = no lead rule).
+        which a re-aim is still ASKED (default 0.43 s since owner 2026-12-10, was 0.49 s; 0 = no lead rule).
         Below it :meth:`reaim_declined` says LEAD and the node keeps the
         Catch's committed aim.  Evidence (2026-11-30, IDEA-16): 9 re-aims
         refused LIMIT_JERK (244k-437k against 200,000 mm/s^3) and 1
@@ -520,7 +520,7 @@ class HumanCatchPolicy:
         BEFORE the edge aim, on the first plan and on every re-aim target,
         and in place of ``landing_drag_k`` while it is active
         (:meth:`learned_replaces_drag`).  The node passes one only when
-        ``human_catch_learned_landing`` is true (default false), and may swap
+        ``human_catch_learned_landing`` is true (the node's default since 2026-12-10), and may swap
         in a refitted law between Throws (:meth:`set_landing_law`); a Throw
         keeps the law it was claimed with for its aim and every re-aim
         (:meth:`law_for`).
@@ -551,7 +551,7 @@ class HumanCatchPolicy:
                  workspace_half_mm: float = 150.0,
                  edge_aim_mm: float = 35.0,
                  landing_drag_k: float = 0.0,
-                 reaim_min_lead_s: float = 0.49,
+                 reaim_min_lead_s: float = 0.43,
                  max_reaims_per_throw: int = 1,
                  banking_scale: float = 1.0,
                  banking_ladder: bool = False,

@@ -755,7 +755,7 @@ def test_a_bad_drag_k_is_refused(k):
 
 def test_reaim_rule_defaults_and_validation():
     p = _waiting()
-    assert p.reaim_min_lead_s == 0.49 and p.max_reaims_per_throw == 1
+    assert p.reaim_min_lead_s == 0.43 and p.max_reaims_per_throw == 1
     with pytest.raises(ValueError):
         hc.HumanCatchPolicy(home_xy_mm=HOME, reaim_min_lead_s=-0.1)
     with pytest.raises(ValueError):
@@ -767,10 +767,10 @@ def test_a_reaim_ask_below_the_min_lead_is_declined_once_with_a_line():
     cur = _lob(-20.0, 30.0, 0.6)
     p.on_event(cur, now_s=0.0)
     ask = _lob(-5.0, 30.0, 0.6, rev=1)                      # 15 mm move
-    reason, line = p.reaim_declined(ask, 0.15)              # lead 0.45 s
+    reason, line = p.reaim_declined(ask, 0.20)              # lead 0.40 s
     assert reason == 'LEAD'
-    assert line.startswith('HUMAN-CATCH-REAIM-DECLINED LEAD id 1 seq 0 rev 1: lead 0.450 s')
-    again = p.reaim_declined(_lob(-4.0, 30.0, 0.6, rev=2), 0.16, 0, cur)
+    assert line.startswith('HUMAN-CATCH-REAIM-DECLINED LEAD id 1 seq 0 rev 1: lead 0.400 s')
+    again = p.reaim_declined(_lob(-4.0, 30.0, 0.6, rev=2), 0.21, 0, cur)
     assert again == ('LEAD', None)                          # once per Throw
     assert p.reaims_declined[(1, 0)] == 1
 

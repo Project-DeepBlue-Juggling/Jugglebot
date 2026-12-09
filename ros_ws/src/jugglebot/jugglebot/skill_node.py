@@ -751,7 +751,7 @@ HC_RETURN_UNSCHEDULABLE = 'REJECTED_HUMAN_CATCH_UNSCHEDULABLE'
 #: The learned Landing correction's limits (I-LEARN-3, owner 2026-12-06),
 #: each a ``human_catch_learn_<name>`` parameter defaulting to
 #: `human_catch_learner.LawConfig` (ONE source). Used only while
-#: ``human_catch_learned_landing`` is true (default false). Read at goal
+#: ``human_catch_learned_landing`` is true (default true since 2026-12-10). Read at goal
 #: accept only. Rows are recorded (Unit 2) while ``human_catch_learn_record``
 #: is true (default true: passive, moves nothing).
 #: ``human_catch_learn_ridge`` (2) is the prior toward zero on both law
@@ -1445,8 +1445,10 @@ class SkillNode(Node):
                                    _HC_DEFAULTS[_name])
         self.declare_parameter('human_catch_home_x_mm',
                                float(_HC_DEFAULTS['home_xy_mm'][0]))
-        # I-LEARN-3: the learned Landing correction, OFF until flown.
-        self.declare_parameter('human_catch_learned_landing', False)
+        # I-LEARN-3: the learned Landing correction, ON by default (owner,
+        # 2026-12-10, after the Sitting of 2026-12-09: median aim error
+        # 54 -> 23 mm; capped at human_catch_learn_cap_mm = 60 mm).
+        self.declare_parameter('human_catch_learned_landing', True)
         # I-LEARN-3 Unit 2: append each human Throw's rows (its Fit revisions
         # against the Tracker's true crossing) to the runtime rows file. On by
         # default: recording reads /human_throw_truth and writes a file off

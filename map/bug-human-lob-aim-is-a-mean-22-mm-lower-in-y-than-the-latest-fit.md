@@ -4,7 +4,7 @@ kind: bug
 title: Human lob aim is a mean 22 mm lower in y than the latest Fit landing
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-09T09:32:49Z'
+updated: '2026-12-09T23:06:06Z'
 owners: []
 priority: medium
 effort: m
@@ -69,3 +69,4 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`.
 - 2026-12-07: Learned human Catch built and gated on the held branch offline/fixes-2026-12-06-int; awaits a robot Sitting (entry logbook/2026-12-06-learned-human-catch.md). Six limits accepted as launch parameters; default is record-only (human_catch_learned_landing false).
 - 2026-12-07: Not flown at the Sitting of 2026-12-07 (stopped at step 14); verdict inconclusive. Record-only rows written: 240 data rows, all live, none before the goal started.
 - 2026-12-09: Flown at the Sitting of 2026-12-09, verdict unresolved: the learned block (step 23) was skipped. Record-only rows grew 240 to 868 with no write failures; the aim error is biased -y (launch 1 mean y -42.6 mm, n=10; launch 2 x -31.7, y -18.1 mm, n=31).
+- 2026-12-10: Owner adopted the correction ON by default 2026-12-10, on offline/hc-land-2026-12-10.

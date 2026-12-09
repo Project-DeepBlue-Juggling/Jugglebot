@@ -313,7 +313,7 @@ def test_a_reaim_asked_under_the_min_lead_is_declined_before_the_solve():
     t_land = clock.t + 0.60
     _plan_one(node, clock, client, lead=0.60, x=-50.0)
     log = _lines(node)
-    clock.t += 0.15                                    # lead 0.45 s < 0.49
+    clock.t += 0.20                                    # lead 0.40 s < 0.43
     _event(node, clock, lead=t_land - clock.t, x=-25.0, rev=1)
     _tick(node, clock, clock.t + 0.03)
     assert len(_catches(client)) == 1                  # no solve, no install
@@ -758,10 +758,10 @@ def _learn_rows(path, n=5):
     hcl.HumanCatchMemory(str(path)).append(rows)
 
 
-def test_learned_landing_is_off_by_default_with_the_owner_limits():
+def test_learned_landing_is_on_by_default_with_the_owner_limits():
     from jugglebot.motion.skills import human_catch_learner as hcl
     node, _client, _clock, _cup = _hc_node()
-    assert node._params['human_catch_learned_landing'] is False
+    assert node._params['human_catch_learned_landing'] is True
     for name in ('cap_mm', 'min_throws', 'ridge', 'heading_bw_deg',
                  'truth_max_extrap_ms', 'row_gate_mm'):
         assert node._params['human_catch_learn_' + name] == \
@@ -772,6 +772,7 @@ def test_learned_landing_is_off_by_default_with_the_owner_limits():
 def test_learned_landing_off_plans_the_fit_bit_for_bit(tmp_path, monkeypatch):
     """With the parameter off a file full of rows changes nothing."""
     node, client, clock, _cup = _hc_node()
+    node._params['human_catch_learned_landing'] = False   # the OFF path (default True since 2026-12-10)
     monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
     _learn_rows(tmp_path / 'temp' / 'learn' / node._params['plant_id']
                 / 'human_catch_v1.csv')
@@ -883,9 +884,10 @@ def _runtime_rows(node):
 
 def test_record_only_is_the_default_and_moves_nothing(tmp_path, monkeypatch):
     node, client, clock, _cup = _hc_node()
+    node._params['human_catch_learned_landing'] = False   # the OFF path (default True since 2026-12-10)
     monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
     assert node._params['human_catch_learn_record'] is True
-    assert node._params['human_catch_learned_landing'] is False
+    assert node._params['human_catch_learn_record'] is True
     _sync_learning(node)
     log = _lines(node)
     _start(node, clock)
@@ -959,6 +961,7 @@ def test_learning_refits_between_throws_never_during_a_flight(
 def test_a_rows_write_failure_is_logged_and_the_sitting_carries_on(
         tmp_path, monkeypatch):
     node, client, clock, _cup = _hc_node()
+    node._params['human_catch_learned_landing'] = False   # the OFF path (default True since 2026-12-10)
     monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
     _sync_learning(node)
     log = _lines(node)
@@ -982,6 +985,7 @@ def test_a_rows_write_failure_is_logged_and_the_sitting_carries_on(
 
 def test_a_gated_truth_gives_one_line_and_no_rows(tmp_path, monkeypatch):
     node, client, clock, _cup = _hc_node()
+    node._params['human_catch_learned_landing'] = False   # the OFF path (default True since 2026-12-10)
     monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
     _sync_learning(node)
     log = _lines(node)
@@ -1012,6 +1016,7 @@ def test_the_goal_start_line_says_the_correction_is_inactive_under_min_throws(
 
 def test_recording_off_and_learning_off_reads_no_truth(tmp_path, monkeypatch):
     node, client, clock, _cup = _hc_node()
+    node._params['human_catch_learned_landing'] = False   # the OFF path (default True since 2026-12-10)
     monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
     node._params['human_catch_learn_record'] = False
     _sync_learning(node)
@@ -1027,6 +1032,7 @@ def test_recording_off_and_learning_off_reads_no_truth(tmp_path, monkeypatch):
 
 def test_a_record_only_file_problem_never_refuses_the_goal(tmp_path, monkeypatch):
     node, client, clock, _cup = _hc_node()
+    node._params['human_catch_learned_landing'] = False   # the OFF path (default True since 2026-12-10)
     monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
     p = tmp_path / 'temp' / 'learn' / node._params['plant_id']
     p.mkdir(parents=True)
@@ -1087,6 +1093,7 @@ def test_a_record_only_open_exception_is_one_warn_and_no_recording(
     Attempt runs unrecorded (recording never stops a Sitting)."""
     from jugglebot.motion.skills import human_catch_learner as hcl
     node, client, clock, _cup = _hc_node()
+    node._params['human_catch_learned_landing'] = False   # the OFF path (default True since 2026-12-10)
     monkeypatch.setattr(sn, '_REPO_ROOT', str(tmp_path))
 
     def boom(path):

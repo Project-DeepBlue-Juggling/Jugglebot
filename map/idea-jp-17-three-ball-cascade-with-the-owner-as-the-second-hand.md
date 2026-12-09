@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-09T09:32:21Z'
+updated: '2026-12-09T23:06:20Z'
 owners: []
 priority: medium
 effort: xl
@@ -222,3 +222,4 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-07: Its 2026-12-06 human_catch failure was the TILT_PIN refusals of BUG-176, fixed on the held branch offline/fixes-2026-12-06-int; fly this with BUG-176 after the Sitting build.
 - 2026-12-07: Flown at the Sitting of 2026-12-07, verdict inconclusive: launch 1 goal 4 of 8 (3 refused SETTLE_SITE, stopped by the operator), launch 2 goal 1 of 9 (ABORTED_FAULT on the CAN bus fault). Re-aim declined again at 0.42 to 0.46 s against 0.49 s. Phantom replay not run. (detail in logbook/2026-12-07-sitting-debrief.md)
 - 2026-12-09: Flown at the Sitting of 2026-12-09, verdict unresolved: the goal reached 7 of 13 caught when skill_node hung (BUG-201), so C of 15 is undecided; no phantom replay run.
+- 2026-12-10: Owner adopted the 0.43 s re-aim floor as the default 2026-12-10, on offline/hc-land-2026-12-10 (after the Sitting of 2026-12-09).
