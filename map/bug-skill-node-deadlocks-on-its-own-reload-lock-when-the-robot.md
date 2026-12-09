@@ -19,6 +19,9 @@ links:
 - logbook/2026-12-09-sitting-debrief.md
 - logbook/2026-12-09-human-catch-reload-lock-deadlock.md
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-10'
+night_skip_note: Fixed at a54bd386 on the held branch offline/fixes-2026-12-07-hop; its Sitting section is the check.
 ---
 
 Sitting 2026-12-09, steps 14 and 18: during a human_catch goal skill_node stopped catching and stopped answering ros2 param get/set and the action cancel, twice. Launch 1 hung at 19:28:55 (HOLDING after a Catch), launch 2 at 19:41:23 (RETURNING after the REST retired). Mocap reported robot_frame_settled=0 0.08 s and 0.57 s after each hang's last skill_node line (the operator saw the Base measured to have moved).

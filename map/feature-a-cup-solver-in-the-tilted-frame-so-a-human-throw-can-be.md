@@ -20,8 +20,8 @@ links:
 - logbook/2026-12-06-sitting-debrief-2.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-07'
-night_skip_note: 2026-12-06 failure was BUG-176's TILT_PIN refusals, fixed on the held branch offline/fixes-2026-12-06-int; flies with BUG-176.
+night_skip_on: '2026-12-10'
+night_skip_note: '2026-12-09: 4 deg flown, 0 TILT_NOT_HONOURED; the 8 deg goal was skipped after the skill_node hang (BUG-201). Flies again.'
 ---
 
 From IDEA-16 (owner, Sitting of 2026-11-30: 'when the Platform starts tilting to receive the balls, this will be really good').

@@ -19,8 +19,8 @@ links:
 - logbook/2026-12-06-learned-human-catch.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-07'
-night_skip_note: Learned human Catch built on the held branch offline/fixes-2026-12-06-int (record-only by default); waits on its robot Sitting.
+night_skip_on: '2026-12-10'
+night_skip_note: Learned block skipped on 2026-12-09; offline replay predicts 33-38 mm against 51 mm. Flies on the held branch.
 ---
 
 The owner saw at the robot that the Platform aims too far negative y for human lobs. The log confirms it in sign and size.

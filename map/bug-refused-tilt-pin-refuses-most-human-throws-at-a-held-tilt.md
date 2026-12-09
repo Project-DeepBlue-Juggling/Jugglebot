@@ -21,8 +21,8 @@ links:
 - logbook/2026-12-06-tilt-pin-frame-identity.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-07'
-night_skip_note: Frame-identity fix built on the held branch offline/fixes-2026-12-06-int; its robot Sitting flies it with FEAT-74 and IDEA-16.
+night_skip_on: '2026-12-10'
+night_skip_note: 'Fix rides offline/fixes-2026-12-07-hop. 2026-12-09: 22 lobs at 4 deg, 0 TILT_PIN; the 8 deg goal was skipped, so it flies again.'
 ---
 
 Sitting of 2026-12-02, launch 3: in three tilted human_catch goals the Catch was refused REFUSED_TILT_PIN (seed attitude off the held receive attitude, unified_cycle.py near line 2583) on 7 of 10, 6 of 6 and 9 of 15 Throws, gap 0.061 to 0.087 deg over a 0.0573 deg (0.001 rad) tolerance. It began before the Leg 0 fault of that launch. This is why the owner saw no attempt to catch in the 8 deg goal (0 of 15). Why the seed gap varies per goal is not known.
