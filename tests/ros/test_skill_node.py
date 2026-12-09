@@ -450,7 +450,12 @@ def test_stop_keeps_ticking_until_a_pending_flight_finalises_then_appends_its_ro
     rather than writing into the repo's own ``temp/learn/`` — a fixed shared
     path would accumulate rows across repeated runs (CLAUDE.md: "write files
     via tmp_path, never a fixed shared path")."""
-    node, _client = _node_with_client(response=_response(t_release_mono=50.0))
+    # The release is the response's `t_event_mono`; `_response()`'s literal 100.4
+    # is still in the FUTURE on a box up < 100 s (the nightly right after a
+    # boot), where `flight_in_progress` correctly serves no landing. Put the
+    # release a few seconds in the past on the node's own clock instead.
+    node, _client = _node_with_client(response=_response(
+        t_event_mono=time.perf_counter() - 5.0, t_release_mono=50.0))
     node._on_traj_status(_status())
     _prelevel_ready(node)
     plant_id = 'test_stop_mid_flight'
