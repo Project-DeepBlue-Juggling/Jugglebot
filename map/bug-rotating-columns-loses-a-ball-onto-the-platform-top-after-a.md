@@ -18,6 +18,9 @@ links:
 - bug-mid-air-ball-collisions-end-half-of-two-ball-columns
 - bug-hand-stalls-at-the-70-a-clamp-mid-dive-probably-on-a-ball
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-10'
+night_skip_note: 'Cause unseen: the bag shows the lost flight, not the contact. Needs eyes or video on rotating Columns at a Sitting.'
 ---
 
 Sitting 2026-12-09, step 10 (rotating Columns): the operator saw a ball hit the top of the Platform in rotating Attempts 1 and 6 (Attempt 6 also jammed a ball under the Hand: a 70.1 A Hand stall for 156 ms at 19:24:13). Both came straight after a missed Ball 2 Throw (landed -12/-10 mm and +36/-30 mm off). The bag shows the lost flight but not the contact.

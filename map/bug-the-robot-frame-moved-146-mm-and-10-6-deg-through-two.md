@@ -18,8 +18,8 @@ links:
 - logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-06'
-night_skip_note: 'On the 2026-12-06-robot Sitting sheet: counts the Robot frame MOVED lines after your base fix.'
+night_skip_on: '2026-12-10'
+night_skip_note: 'Bag of 2026-12-09: the Base crept about 94 mm. Chock or bolt the Base, then fly this Item''s check.'
 ---
 
 Sitting of 2026-12-02. The launch log's `Robot frame MOVED` lines step the Robot frame's origin from x -91 mm to x -237 mm and its yaw from -37.2 deg to -47.9 deg across the two Columns launches (15 steps in the first, 23 in the second), always the same way, in steps of about 5 mm and 0.3 deg.

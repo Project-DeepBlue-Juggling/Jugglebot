@@ -21,8 +21,8 @@ links:
 - logbook/2026-12-06-sitting-debrief-2.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-07'
-night_skip_note: '2026-12-06: Banking off caught 4 of 15 against 8 of 15, confounded by SETTLE_SITE refusals; re-flies once Banking moves the Cup.'
+night_skip_on: '2026-12-10'
+night_skip_note: '2026-12-09: Banking off 7 of 21, full Banking 7 of 13 before the hang. Re-fly once Banking visibly moves the Cup.'
 ---
 
 Side finding of the pre-tilt work, 2026-12-01. In sim/human_catch_gate.py a level Catch with banking off (--pretilt-deg 0.01 --catch-mode fixed) plans 16 of the 17 reachable lobs of 2026-11-30 at a median peak Leg jerk of 75k mm/s^3, against 15 lobs and 99k for today's level Catch, which leaves banking on (receive_tilt (0, 0)).

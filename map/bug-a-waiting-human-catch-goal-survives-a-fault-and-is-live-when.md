@@ -17,6 +17,9 @@ blocked_by: []
 links:
 - logbook/2026-12-07-sitting-debrief.md
 filed_by: claude
+night_skip: owner-session
+night_skip_on: '2026-12-10'
+night_skip_note: Fix 7ddf372a (and BUG-201's) is on the held branch offline/fixes-2026-12-07-hop; it lands with that branch.
 ---
 
 A human_catch goal that is WAITING survives a FAULT and is live when the operator re-arms.

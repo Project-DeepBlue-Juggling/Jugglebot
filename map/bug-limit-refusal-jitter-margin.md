@@ -21,8 +21,8 @@ links:
 parent: two-ball-oval
 filed_by: claude
 night_skip: waiting-trigger
-night_skip_on: '2026-12-06'
-night_skip_note: '2026-11-25 tally: no Attempt ended on a LIMIT refusal in 117 goals; the class has not grown.'
+night_skip_on: '2026-12-10'
+night_skip_note: '2026-12-09: 2 LIMIT_ACC ends in 33 Attempt starts (+3.3, +2.2 %); you decided no limit change. Re-opens if the class grows.'
 ---
 
 Landing-time jitter of +-20-30 ms against the 10 % margin, with session acc/jerk sitting on the YAML ceilings, makes `LIMIT_*` refusals the likely dominant miss class. Source: the sitting-4 analysis in `plans/archived/two-ball-skill-stack.md` and the wave-3 tally. Trigger: `LIMIT_*` returns as the dominant miss; the owner's options (a)-(d) from sitting 4 are still undecided. More Dwell costs transit.
