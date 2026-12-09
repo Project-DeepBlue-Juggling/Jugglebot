@@ -2,9 +2,9 @@
 id: BUG-197
 kind: bug
 title: A waiting human_catch goal survives a FAULT and is live when the operator re-arms
-status: inbox
+status: in_progress
 created: '2026-12-07'
-updated: '2026-12-07T01:16:33Z'
+updated: '2026-12-09T09:31:54Z'
 owners: []
 priority: medium
 effort: xs
@@ -30,3 +30,7 @@ A human_catch goal that is WAITING survives a FAULT and is live when the operato
 ## Fix (not a threshold)
 
 At the top of _hc_service, after the closing and live-executor checks, end the Attempt ABORTED_FAULT through _hc_end_in_lock when Observations.machine_fault or guard_latched is set. One predicate, shared with the executor. Pin it with a test that raises a Fault while a goal is WAITING.
+
+## Progress
+
+- 2026-12-09: 2026-12-09: its fix (7ddf372a) deadlocked skill_node twice at the Sitting when the Robot frame went unsettled between lobs: BUG-201, fixed on the same branch at a54bd386. No Fault happened during a waiting goal, so BUG-197 itself is still unshown.

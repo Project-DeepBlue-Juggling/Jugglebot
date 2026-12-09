@@ -4,7 +4,7 @@ kind: bug
 title: Hand stalls at the 70 A clamp mid-dive, probably on a Ball under the Cup, and the next launch comes up slow
 status: in_progress
 created: '2026-11-07'
-updated: '2026-12-06T15:14:57Z'
+updated: '2026-12-09T09:34:00Z'
 owners: []
 priority: medium
 effort: m
@@ -69,3 +69,4 @@ Sources: `~/.ros/log/2026-11-07-16-15-21-645789-jetson-2503132/launch.log`, `tem
 - 2026-12-06: Confirmed again 2026-12-06 15:46:30: Hand stalled at 2.08 rev against 0.14 commanded, 70.5 A for about 130 ms, finder TRAPPED MARKER COINCIDES with Ball 458, recovery 6.9 s, motor 42.3 C peak
 - 2026-12-06: Open owner question 2026-12-06: the armed plan played on 83 ms after detection and its upward stroke (up to 50.9 A) freed the Ball; acceptable, or should the detector's fire edge freeze the Hand lane
 - 2026-12-07: Owner 2026-12-06: the upward stroke after a detected jam is accepted; keep as is.
+- 2026-12-09: 2026-12-09 19:24:13: Hand stall 70.1 A for 156 ms (pos 2.42 rev vs cmd 0.40) in rotating Attempt 6, 0.2 s after Ball 1 landed 131 mm off on the Platform; the operator saw a ball jammed under the Hand; the finder cannot see a marker. No Guard, motor 35 C.

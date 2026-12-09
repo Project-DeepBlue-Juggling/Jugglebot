@@ -4,7 +4,7 @@ kind: feature
 title: A Cup solver in the tilted frame, so a human Throw can be Caught with the Platform tilted toward the thrower
 status: in_progress
 created: '2026-12-01'
-updated: '2026-12-07T01:18:24Z'
+updated: '2026-12-09T09:32:31Z'
 owners: []
 priority: medium
 effort: l
@@ -76,6 +76,14 @@ Before any tilt is wired to the node, six goal exits must level the Platform bef
 - verdict: inconclusive
 - notes: (sheet 2026-12-07-robot, step 19) [derived: step 19 not flown: the Sitting stopped at step 14 on core CAN bus Faults]
 
+## Sitting result (2026-12-09 20:30)
+
+- verdict: inconclusive
+- notes (split into bullets):
+  - (sheet 2026-12-09-robot, step 19) [derived: step 19 skipped, not flown.
+  - Earlier flown 4 deg goals partly decide: step 17 (goal at ~/.ros/log/2026-12-09-19-34-38-456411-jetson-932546/launch.log 1702, 1/2 caught) ended COMPLETED and HC-LEVEL-ON-END line 1815 dispatched a level REST in place (level at 1796805530.081, 1.7 s after the end), Mocap tilt not read; step 18 (goal 1985, 4 deg, 15 lobs: 7 of 20 caught, 3 missed, 3 not confirmed,
+  - 7 refused SETTLE_SITE) never ended by itself (hang, Ctrl-C, deactivate line 3748 'platform stowed') and has no HC-LEVEL-ON-END line, so 'every tilted goal ends Level' is not shown; TILT_NOT_HONOURED count 0 in both launches. Catch comparison: level goal 7 of 13 (launch 1) against 4 deg 7 of 20 (7 refused); the 8 deg goal not flown.]
+
 ## Progress
 
 - 2026-12-01: Design landed: plans/active/tilted-frame-cup-solver.md. P1 built (sim only): at 4 and 8 deg the tilted frame plans 13 of 17 lobs at a median Leg jerk of 66k and 63k mm/s^3 (level 15 at 99k). It loses the two long lobs 469 and 532 on Leg acceleration when leaning toward the thrower.
@@ -88,3 +96,4 @@ Before any tilt is wired to the node, six goal exits must level the Platform bef
 - 2026-12-06: Failed at the Sitting of 2026-12-06: 4 deg goals caught 1 of 2, 4 of 15, 2 of 15 against 8 of 15 level; the Cup solver is not at fault, 29 of 53 tilted lobs were refused TILT_PIN (BUG-176); the tilted Catches flown were the cleanest yet, 12 caught of 20
 - 2026-12-07: Its 2026-12-06 failure was the TILT_PIN refusals of BUG-176, fixed on the held branch offline/fixes-2026-12-06-int; fly this with BUG-176 after the Sitting build.
 - 2026-12-07: Not flown at the Sitting of 2026-12-07 (stopped at step 14 of 28 on the core CAN bus fault, BUG-193); verdict inconclusive. The held branch is unflown for this.
+- 2026-12-09: Flown at the Sitting of 2026-12-09, verdict unresolved: the 8 deg goal (step 19) was skipped after the second skill_node hang. At 4 deg: 0 TILT_NOT_HONOURED; the two-lob goal ended Level through HC-LEVEL-ON-END; the 15-lob goal (7 of 20, 7 refused) hung before its end.

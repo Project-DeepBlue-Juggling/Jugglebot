@@ -2,9 +2,9 @@
 id: BUG-198
 kind: bug
 title: An accurate Hop passes Ball 2's first Throw with about 29 mm of clearance and 5 of 25 fed Attempts lost both balls at once
-status: inbox
+status: in_progress
 created: '2026-12-07'
-updated: '2026-12-07T01:16:43Z'
+updated: '2026-12-09T09:33:22Z'
 owners: []
 priority: high
 effort: s
@@ -59,3 +59,17 @@ Recommendation: D. The bag read is cheap and settles the inference; the outward 
 - record: Attempts ending at skill 3, Hop landing dx and dy per Attempt against the biased point, HOP-COMMAND lines, closest approach from the bag where read.
 - minutes: 45
 - branch: offline/fixes-2026-12-07-hop
+
+## Sitting result (2026-12-09 20:30)
+
+- verdict: pass
+- notes (split into bullets):
+  - (sheet 2026-12-09-robot, step 10) [derived: Steps 8 and 10, ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log lines 848-20503, hop_outward_bias_mm 15. No Attempt ended 0/2 at skill 3 (the one skill-3 end, line 1060, was 3/4).
+  - The Hop is skill 0 of a Holding start (HOP-COMMAND skill 0, 33 lines) and its Catch is that start's skill 1: 16 Holding starts across both steps, one ended early (line 16212, LIMIT_ACC at skill 2, 1/2 caught, after the Hop's Catch), none lost the Hop and none has a LIMIT_ or REJECTED line on skill 0 or 1.
+  - The four REJECTED_CYCLE_INFEASIBLE lines at skill 1 (3135 and 8939 REPLAN_WINDOW, 4445 and 20189 CATCH_AXIS) are RESEND re-aim refusals in Empty starts, where skill 1 is the Catch of Ball Butler's Feed, not a Hop; the committed Catch was kept each time. The rotating LIMIT_ACC (18816, leg 2 5317 > 5200 mm/s2) is skill 2 of an Empty start. No Leg lift in the operator's notes.
+  - Mid-air collisions noted by the operator: step 8 Attempt 7 (an Empty start, no Hop) and rotating Attempt 2; Platform-top collisions in rotating Attempts 1 and 6. Hop landing dx/dy against the biased point not read (not needed: no Hop was lost).]
+
+## Progress
+
+- 2026-12-09: Passed at the Sitting of 2026-12-09 (owner confirmed): over 16 Holding starts at hop_outward_bias_mm 15 no Hop was lost or refused, and no Attempt ended 0/2 at skill 3. The 4 REJECTED re-aim refusals at skill 1 were Feed Catches of Empty starts. Mid-air collisions fell to 3 in about 550 Throws.
+- 2026-12-09: Stays in progress: its branch offline/fixes-2026-12-07-hop is held because it also carries unflown Items (BUG-176, BUG-187, BUG-188) and now BUG-201's fix (a54bd386).

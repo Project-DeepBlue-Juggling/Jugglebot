@@ -4,7 +4,7 @@ kind: idea
 title: 'Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate'
 status: in_progress
 created: '2026-12-01'
-updated: '2026-12-07T01:18:15Z'
+updated: '2026-12-09T09:32:12Z'
 owners: []
 priority: low
 effort: s
@@ -72,6 +72,14 @@ What it would take: a launch argument (or `receive_tilt` default) that turns ban
 - verdict: inconclusive
 - notes: (sheet 2026-12-07-robot, step 15) [derived: step 15 not flown: the Sitting stopped at step 14 on core CAN bus Faults]
 
+## Sitting result (2026-12-09 20:30)
+
+- verdict: data
+- notes (split into bullets):
+  - (sheet 2026-12-09-robot, step 15) [derived: ~/.ros/log/2026-12-09-19-34-38-456411-jetson-932546/launch.log line 478 HC-ATTITUDE 'Level (Tilt 0); Banking off (scale 0)', goal 479-1412 ended by itself COMPLETED, line 1413: '7 of 21 human Throws caught, 7 missed, 1 not confirmed, 6 refused by the planner'.
+  - Full-Banking arm = step 14 goal, ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log line 22988: '7 of 13 caught, 4 missed, 2 not confirmed, 0 refused', which did NOT end by itself (skill_node hung, result printed at shutdown after Ctrl-C), so the criterion's first clause (both goals end by themselves) is not met by the first arm.
+  - Banking off: 6 SETTLE_SITE refusals (0 in the full arm), 7 caught of 15 flown Catches against 7 of 13. Bounce-outs and peak Leg jerk not read from the bag.]
+
 ## Progress
 
 - 2026-12-01: Cause found: Banking may spend half the Leg jerk limit, and lob 541 is refused at 264k of 200k mm/s^3 when Banking's peak lands on the move's own. Built, sim only: a Banking scale and a default-off ladder (1.0, 0.5, 0.0); the ladder plans 16 of 17. Not on the wire (BANKING_SCALE_NOT_ON_WIRE).
@@ -82,3 +90,4 @@ What it would take: a launch argument (or `receive_tilt` default) that turns ban
 - 2026-12-03: Bag analysis 2026-12-03: the Platform's tilt changed by less than 1 deg in both arms on 2026-12-02, so the Banking-full and Banking-off goals compared two flat Cups. The comparison has to be flown again once Banking is seen to move the Platform.
 - 2026-12-06: Data at the Sitting of 2026-12-06: Banking off caught 4 of 15 against 8 of 15 with Banking, confounded by 6 SETTLE_SITE refusals against 3 (lob placement); bounce-outs and Leg jerk not read
 - 2026-12-07: Not flown at the Sitting of 2026-12-07 (stopped at step 14 of 28 on the core CAN bus fault, BUG-193); verdict inconclusive.
+- 2026-12-09: Data at the Sitting of 2026-12-09: Banking off 7 of 21 caught (6 refused SETTLE_SITE, ended by itself); full Banking 7 of 13 when skill_node hung (BUG-201), so the first arm did not end by itself. Bounce-outs and peak Leg jerk not read.

@@ -4,7 +4,7 @@ kind: bug
 title: The bridge Activate ladder timed out on an unparked Hand and its return to Stow stepped all six Legs down at the drives' 12 rev/s limit
 status: inbox
 created: '2026-12-07'
-updated: '2026-12-07T01:15:59Z'
+updated: '2026-12-09T09:34:28Z'
 owners: []
 priority: high
 effort: m
@@ -65,3 +65,7 @@ The Legs overshot to -0.12 rev past the -0.11 rev Stow window (STOW_WINDOW_MIN) 
 - pass: No Leg moves faster than 3 rev/s in any Activate, Deactivate or Stow, and a Hand outside its band never returns the Legs.
 - record: Peak Leg velocity per ladder move, the ladder event line, the Hand park position and the inspection result.
 - minutes: 45
+
+## Progress
+
+- 2026-12-09: 2026-12-09 on FW 56: all Activates were clean (1.2-1.3 s, no ladder timeout) with the Hand read before each and 15 s standing clear. The log does not print the Hand position at Activate, so this is no evidence the class is closed.

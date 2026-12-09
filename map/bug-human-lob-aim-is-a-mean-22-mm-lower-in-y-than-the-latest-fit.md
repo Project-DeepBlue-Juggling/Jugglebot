@@ -4,7 +4,7 @@ kind: bug
 title: Human lob aim is a mean 22 mm lower in y than the latest Fit landing
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-07T01:18:42Z'
+updated: '2026-12-09T09:32:49Z'
 owners: []
 priority: medium
 effort: m
@@ -56,7 +56,16 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`.
 - verdict: inconclusive
 - notes: (sheet 2026-12-07-robot, step 23) [derived: step 23 not flown: the Sitting stopped at step 14 on core CAN bus Faults]
 
+## Sitting result (2026-12-09 20:30)
+
+- verdict: inconclusive
+- notes (split into bullets):
+  - (sheet 2026-12-09-robot, step 23) [derived: step 23 skipped, not flown (the learned block was not flown).
+  - Record-only data exist: HUMAN-CATCH-LAW lines ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log 21208 rows=240, ~/.ros/log/2026-12-09-19-34-38-456411-jetson-932546/launch.log 470 rows=406, 1689 rows=829, 1972 rows=868 (record=on, correction=off); ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log 14 HUMAN-CATCH-TRUTH lines,
+  - ~/.ros/log/2026-12-09-19-34-38-456411-jetson-932546/launch.log 44; no ROWS-NOT-WRITTEN and no 'truth disabled' line in either launch. Median aim error with learning on was not measured.]
+
 ## Progress
 
 - 2026-12-07: Learned human Catch built and gated on the held branch offline/fixes-2026-12-06-int; awaits a robot Sitting (entry logbook/2026-12-06-learned-human-catch.md). Six limits accepted as launch parameters; default is record-only (human_catch_learned_landing false).
 - 2026-12-07: Not flown at the Sitting of 2026-12-07 (stopped at step 14); verdict inconclusive. Record-only rows written: 240 data rows, all live, none before the goal started.
+- 2026-12-09: Flown at the Sitting of 2026-12-09, verdict unresolved: the learned block (step 23) was skipped. Record-only rows grew 240 to 868 with no write failures; the aim error is biased -y (launch 1 mean y -42.6 mm, n=10; launch 2 x -31.7, y -18.1 mm, n=31).
