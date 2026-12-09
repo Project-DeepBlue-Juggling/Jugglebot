@@ -2,14 +2,15 @@
 id: BUG-195
 kind: bug
 title: A single 100 ms BUS_OFF sample forces a Fault and a Stow and the host does not latch it, so the operator re-arms onto the same bus
-status: inbox
+status: in_progress
 created: '2026-12-07'
-updated: '2026-12-07T01:16:14Z'
-owners: []
+updated: '2026-12-09T19:13:31Z'
+owners:
+- night-shift
 priority: medium
 effort: s
 hardware: none
-owner: decision
+owner: none
 radius: subsystem
 diagnosis: confirmed
 area: skill-stack
@@ -42,3 +43,7 @@ The bus fault itself is BUG-193. Console lines naming the fault, onset and count
 - **D. Leave it.** Single sample, self-clearing; the approved console lines tell the operator what happened.
 
 Recommendation: A. The wiring fault is BUG-193; until it is found, a latch that waits for a quiet bus is the only option that stops the cycle of re-arm, storm, Fault.
+
+## Progress
+
+- 2026-12-10: Night Shift 2026-12-10: held on night-shift/2026-12-10-BUG-195: (b) 2 audit findings open, (g) owner re-rated; suite passed; unblocked by your answer on its ticket
