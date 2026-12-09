@@ -6,7 +6,7 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (21 Items, 634 min)
+## Robot  (22 Items, 648 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
@@ -29,6 +29,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | FEAT-49 Arm a power capture with the fault trigger on the robot Hand to catch a BUG-57 fault | 60 | armed | - | - |
 | FEAT-50 Live warning when a marker dwells under the Hand | 10 | armed | - | - |
 | IDEA-16 JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them | 40 | level, armed | - | - |
+| IDEA-34 Owner design view: orient each human Catch per Throw so the Cup axis is colinear with the ball velocity at the Catch | 14 | level, armed | - | - |
 | IDEA-27 Measure the Platform ring at Dwell 0.40 with the IMU | 15 | level, armed, bb-fed | - | 2026-12-04-robot |
 | IDEA-32 Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate | 10 | level, armed | - | - |
 
@@ -86,7 +87,6 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 - IDEA-26 [Robot] Platform IMU residue: unflown checks and the unmeasured lever arm: no ## Sitting section
 - IDEA-28 [Robot] Measure QTM's true latency with a physical edge seen by QTM and the bridge: no ## Sitting section
 - IDEA-31 [Robot] The oval on the shared Memory: compile the oval on compile_beats, then fly it on plant jugglebot: no ## Sitting section
-- IDEA-34 [Robot] Owner design view: orient each human Catch per Throw so the Cup axis is colinear with the ball velocity at the Catch: no ## Sitting section
 
 ## Questions a Sitting can answer
 
