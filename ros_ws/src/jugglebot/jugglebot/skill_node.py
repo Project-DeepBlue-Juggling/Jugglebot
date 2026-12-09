@@ -4448,15 +4448,6 @@ class SkillNode(Node):
             severity, text = notices.pop(0)
             self._log_at(severity, text)
 
-    def _attempt_running(self) -> bool:
-        """True while any goal's work is live: an executor, a reload/feed
-        wait, or a magazine throw (the `_refuse_if_running` predicate without
-        its response)."""
-        with self._reload_lock:
-            reloading = self._reload_ctx is not None
-        return (self._executor is not None or reloading
-                or self._magazine_ctx is not None)
-
     def _on_set_parameters(self, params):
         """Validation hook for the runtime-settable parameters:
         `planner_mode` (accepted only inside `uc.PLANNER_MODES`, refused by
