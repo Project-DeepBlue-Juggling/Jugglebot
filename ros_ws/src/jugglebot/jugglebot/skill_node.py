@@ -741,7 +741,11 @@ _HC_PARAM_NAMES = ('first_lead_s', 'plan_lead_s', 'max_fit_age_s',
                    # starts; the policy validates them. The Banking LADDER
                    # (`banking_ladder`) is deliberately NOT a parameter: it
                    # stays sim only.
-                   'tilt_deg', 'tilt_az_deg', 'banking_scale')
+                   'tilt_deg', 'tilt_az_deg', 'banking_scale',
+                   # IDEA-34 (2026-12-10): the colinear Cup, a per-Throw
+                   # receive pin from the plan-instant Fit; default False
+                   # (the level pin). Refused with a held Tilt (the policy).
+                   'colinear_cup')
 _HC_DEFAULTS = {name: p.default for name, p in
                 inspect.signature(hcp.HumanCatchPolicy).parameters.items()}
 #: The code a `human_catch` Attempt ends with when its RETURNING REST cannot
@@ -5264,7 +5268,7 @@ class SkillNode(Node):
 
     def _hc_nomination_fields(self, overrides=None) -> dict:
         """``NominationConfig`` ``hc_tilt_deg`` / ``hc_tilt_az_deg`` /
-        ``hc_banking_scale``: the ``human_catch_*`` parameters, each replaced
+        ``hc_banking_scale`` / ``hc_colinear_cup`` (IDEA-34): the ``human_catch_*`` parameters, each replaced
         by ``overrides[tilt_deg|tilt_az_deg|banking_scale]`` when that key is
         present (``skills/nominate``; present, so 0 means 0 there: a level or
         Banking-off rehearsal, never "the default")."""
@@ -5277,6 +5281,11 @@ class SkillNode(Node):
             else:
                 out[key] = float(
                     self.get_parameter('human_catch_' + name).value)
+        if overrides and 'colinear_cup' in overrides:
+            out['hc_colinear_cup'] = bool(float(overrides['colinear_cup']))
+        else:
+            out['hc_colinear_cup'] = bool(
+                self.get_parameter('human_catch_colinear_cup').value)
         return out
 
     def _turned_feed_site_name(self, separation_mm, angle_deg):
@@ -7135,6 +7144,7 @@ class SkillNode(Node):
         kw['resend_max'] = int(kw['resend_max'])
         kw['mean_n'] = int(kw['mean_n'])
         kw['max_reaims_per_throw'] = int(kw['max_reaims_per_throw'])
+        kw['colinear_cup'] = bool(kw['colinear_cup'])
         home = (float(self.get_parameter('human_catch_home_x_mm').value),
                 float(self.get_parameter('human_catch_home_y_mm').value))
         kw['landing_law'] = None if learn is None else learn.law
@@ -7613,7 +7623,12 @@ class SkillNode(Node):
             reaims_installed=installed, reaims_asked=asked,
             arrival_deg=(None if last is None else
                          hcp.arrival_deg_from_vel(last.landing_vel_mm_s)),
-            landing_xy=None if last is None else last.landing_mm[:2])
+            landing_xy=None if last is None else last.landing_mm[:2],
+            cup_tilt_deg=hcp.tilt_deg_of(getattr(ctx, 'cup_tilt', None)),
+            cup_res_deg=(None if last is None
+                         or getattr(ctx, 'cup_tilt', None) is None
+                         else hcp.cup_residual_deg(ctx.cup_tilt,
+                                                   last.landing_vel_mm_s)))
 
     def _hc_plan(self, ctx, d, now: float) -> List[str]:
         """Compile and swap in the per-Throw CATCH for PLAN decision ``d``
@@ -7630,7 +7645,8 @@ class SkillNode(Node):
                                             ctx.policy.held_tilt_rad()
                                             if ctx.policy.tilted else None),
                                         banking_scale=(
-                                            ctx.policy.banking_scale))
+                                            ctx.policy.banking_scale),
+                                        colinear_cup=ctx.policy.colinear_cup)
             executor = self._build_hc_executor(sched, ctx.policy)
         except ValueError as exc:
             ctx.policy.on_executor_done(ex.WINDOW_TOO_SHORT, moved=False)
@@ -7662,6 +7678,11 @@ class SkillNode(Node):
         ctx.latest = evt
         ctx.last_fit = None
         ctx.plan_lead_s = lead
+        # IDEA-34: the commanded Cup attitude at the Catch knot (the held
+        # Tilt, or the touch-down pin: level, or colinear), for the LOB line
+        sk0 = sched.skills[0]
+        ctx.cup_tilt = (sk0.fixed_tilt if sk0.fixed_tilt is not None
+                        else sk0.receive_tilt)
         ctx.decision = d
         self._executor = executor
         self._goal_human_claimed += 1
@@ -9605,7 +9626,8 @@ class SkillNode(Node):
                                 % (pattern, self._PATTERNS))
             return response
         hc_keys = sorted(k for k in ('tilt_deg', 'tilt_az_deg',
-                                     'banking_scale') if k in vals)
+                                     'banking_scale', 'colinear_cup')
+                         if k in vals)
         if hc_keys and pattern != 'human_catch':
             # FEAT-74 P6: accepted and ignored would read as if a Tilt applied
             response.success = False
@@ -9680,7 +9702,8 @@ class SkillNode(Node):
             feed_site=feed_site, polygon_n=polygon_n, orbit_n=orbit_n,
             step_deg=step_deg, n_throws=n_nom,
             hc_overrides={k: vals[k] for k in ('tilt_deg', 'tilt_az_deg',
-                                               'banking_scale')
+                                               'banking_scale',
+                                               'colinear_cup')
                           if k in vals}),
             with_aim=True)
         response.success = res.ok

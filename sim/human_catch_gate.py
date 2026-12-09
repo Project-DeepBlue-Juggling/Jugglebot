@@ -48,7 +48,11 @@ lets the planner move and bank freely in between, settling level;
 ``--catch-mode held`` is the reload's held-axis branch
 (``CatchTerminal.hold_tilt``, rest on ``segments.hold_axis_site``), which
 refuses ``CATCH_AXIS`` for every recorded lob (2026-12-01: its capture move
-takes at most 46 mm of lateral slide; a lob is 20-200 mm from the wait Site).  Cost of ACQUIRING the attitude (the 1.0 s pre-tilt REST) is not
+takes at most 46 mm of lateral slide; a lob is 20-200 mm from the wait Site).
+``--colinear`` (IDEA-34, ``HumanCatchPolicy.colinear_cup``) pins each level
+CATCH's touch-down attitude to its own Fit's colinear receive tilt
+(``compile_human_catch(colinear_cup=True)``), from the level wait REST;
+``residual_deg`` is then the pin's, not the level Cup's.  Cost of ACQUIRING the attitude (the 1.0 s pre-tilt REST) is not
 in this per-lob number; it happens once while WAITING.
 """
 from __future__ import annotations
@@ -196,7 +200,8 @@ class HumanCatchGate:
                  pretilt_deg: float = 0.0, pretilt_az_deg: float = 36.0,
                  with_return: bool = True,
                  catch_mode: str = 'receive', drag_k: float = 0.0,
-                 banking_scale: float = 1.0, banking_ladder: bool = False):
+                 banking_scale: float = 1.0, banking_ladder: bool = False,
+                 colinear: bool = False):
         if catch_mode not in CATCH_MODES:
             raise ValueError('catch_mode is one of %r, got %r'
                              % (CATCH_MODES, catch_mode))
@@ -212,7 +217,7 @@ class HumanCatchGate:
             home_xy_mm=tuple(self.wait_xy), landing_drag_k=drag_k,
             banking_scale=banking_scale, banking_ladder=banking_ladder,
             tilt_deg=min(max(float(pretilt_deg), 0.0), float(tg.MAX_TILT_DEG)),
-            tilt_az_deg=pretilt_az_deg)
+            tilt_az_deg=pretilt_az_deg, colinear_cup=colinear)
         self.tilt = self.policy.held_tilt_rad()
         self.held = self.policy.tilted
         self._seed = None
@@ -274,7 +279,8 @@ class HumanCatchGate:
         fixed = self.held and self.catch_mode == 'fixed'
         sched = sc.compile_human_catch(aim, lob.vel_mm_s, t_land, T_NOW,
                                        DISPATCH_LOOKAHEAD_S,
-                                       fixed_tilt=self.tilt if fixed else None)
+                                       fixed_tilt=self.tilt if fixed else None,
+                                       colinear_cup=self.policy.colinear_cup)
         sk = sched.skills[0]
         lp = sk.landing_prior
         rest = sk.site.rest_site_mm()
@@ -335,7 +341,9 @@ class HumanCatchGate:
         err = (None if lob.truth_xy is None
                else float(np.linalg.norm(aim[:2] - lob.truth_xy)))
         return LobResult(lob.id, code, margin, peaks, aim[:2], bool(edge),
-                         err, residual_deg(self.tilt, lob.vel_mm_s), ret,
+                         err, residual_deg(
+                             sk.receive_tilt if self.policy.colinear_cup
+                             else self.tilt, lob.vel_mm_s), ret,
                          banking_scale=walk.scale, tried=walk.tried,
                          solve_s=tuple(walls))
 
@@ -391,13 +399,17 @@ def main(argv=None) -> int:
     ap.add_argument('--banking-ladder', action='store_true',
                     help='HumanCatchPolicy banking_ladder (re-plan a refused '
                          'Catch at 1.0, 0.5, 0.0 of the Banking)')
+    ap.add_argument('--colinear', action='store_true',
+                    help='HumanCatchPolicy colinear_cup (IDEA-34): pin each '
+                         'Catch to its Fit\'s colinear receive tilt')
     a = ap.parse_args(argv)
     lim = tuple(float(v) for v in a.limits.split(','))
     gate = HumanCatchGate(limits=lim, pretilt_deg=a.pretilt_deg,
                           pretilt_az_deg=a.pretilt_az_deg,
                           catch_mode=a.catch_mode, drag_k=a.drag_k,
                           banking_scale=a.banking_scale,
-                          banking_ladder=a.banking_ladder)
+                          banking_ladder=a.banking_ladder,
+                          colinear=a.colinear)
     res = gate.run(load_lobs(a.lobs))
     print('id    code           margin  vel   acc     jerk    aim (x, y)  '
           'edge  aim_err  residual_deg  rung  tried (ms)')

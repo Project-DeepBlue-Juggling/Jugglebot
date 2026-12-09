@@ -143,12 +143,18 @@ REAIM_ASK_TOL_MM = 10.0
 
 def format_lob_line(key, outcome: str, *, lead_first_s=None, lead_plan_s=None,
                     fit_err_plan_mm=None, aim_xy=None, reaims_installed=0,
-                    reaims_asked=0, arrival_deg=None, landing_xy=None) -> str:
+                    reaims_asked=0, arrival_deg=None, landing_xy=None,
+                    cup_tilt_deg=None, cup_res_deg=None) -> str:
     """The one per-lob summary line at a human Throw's end (IDEA-16,
     2026-12-01), ``HUMAN-CATCH-LOB id=<n> seq=<m> outcome=<CAUGHT|MISSED|
     REFUSED_<code>|NOT_CONFIRMED> lead_first_s=.. lead_plan_s=..
     fit_err_plan_mm=.. aim=(x,y) reaims=<installed>/<asked> arrival_deg=..
-    landing=(x,y)``.  A field whose value is None is left out."""
+    landing=(x,y) cup_tilt_deg=.. cup_res_deg=..``.  A field whose value is
+    None is left out.  ``cup_tilt_deg`` (IDEA-34) is the commanded Cup
+    attitude at the Catch knot off vertical (the touch-down pin or the held
+    Tilt), ``cup_res_deg`` the angle between that Cup axis and the final
+    Fit's reversed arrival: a Sitting reads the colinear residual per Throw
+    from the log."""
     parts = ['HUMAN-CATCH-LOB id=%d seq=%d outcome=%s'
              % (key[0], key[1], outcome)]
     for name, val, fmt in (('lead_first_s', lead_first_s, '%.3f'),
@@ -163,6 +169,10 @@ def format_lob_line(key, outcome: str, *, lead_first_s=None, lead_plan_s=None,
         parts.append('arrival_deg=%.1f' % float(arrival_deg))
     if landing_xy is not None:
         parts.append('landing=(%.0f,%.0f)' % (landing_xy[0], landing_xy[1]))
+    for name, val in (('cup_tilt_deg', cup_tilt_deg),
+                      ('cup_res_deg', cup_res_deg)):
+        if val is not None and math.isfinite(float(val)):
+            parts.append('%s=%.1f' % (name, float(val)))
     return ' '.join(parts)
 
 
@@ -203,6 +213,34 @@ def format_learned_line(evt, plan_fit, law, corr) -> str:
     return head + (' corrected by (%+.1f, %+.1f) mm = along %+.1f across '
                    '%+.1f mm of its heading, heading evidence %.2f%s'
                    % (dx, dy, along, across, scale, size))
+
+
+def cup_residual_deg(tilt, vel_mm_s) -> Optional[float]:
+    """IDEA-34: the angle (deg) between the Cup axis at ``tilt`` (rx, ry)
+    rad and the reversed arrival ``-vel_mm_s``, or None when either is not
+    finite or the velocity is zero.  0 is a colinear Cup; a level Cup reads
+    the arrival angle (:func:`arrival_deg_from_vel`)."""
+    try:
+        rx, ry = (float(t) for t in tilt[:2])
+        v = np.asarray([float(x) for x in vel_mm_s[:3]], dtype=float)
+    except (TypeError, ValueError):
+        return None
+    speed = float(np.linalg.norm(v))
+    if not (math.isfinite(rx) and math.isfinite(ry) and np.all(np.isfinite(v))
+            and speed > 0.0):
+        return None
+    axis = tg.cup_axis(rx, ry)
+    return math.degrees(math.acos(max(-1.0, min(1.0, float(
+        np.dot(axis, -v / speed))))))
+
+
+def tilt_deg_of(tilt) -> Optional[float]:
+    """The Cup axis' angle off vertical (deg) at ``tilt`` (rx, ry) rad, or
+    None when ``tilt`` is None."""
+    if tilt is None:
+        return None
+    axis = tg.cup_axis(float(tilt[0]), float(tilt[1]))
+    return math.degrees(math.acos(max(-1.0, min(1.0, float(axis[2])))))
 
 
 def arrival_deg_from_vel(vel_mm_s) -> Optional[float]:
@@ -513,6 +551,15 @@ class HumanCatchPolicy:
     :param tilt_az_deg: the azimuth (degrees, schedule frame, from +x toward
         +y) the Cup axis leans TOWARD (default 36.0, the 2026-11-30 mean
         arrival).  :meth:`held_tilt_rad` is the (rx, ry) the pair yields.
+    :param colinear_cup: IDEA-34 (node parameter
+        ``human_catch_colinear_cup``, default False = the level pin, today's
+        Catch bit for bit): pin each CATCH's touch-down attitude to the
+        colinear receive tilt of its plan-instant Fit
+        (``schedule.compile_human_catch(colinear_cup=True)``, the Cup axis
+        anti-parallel to the arrival, clamped at ``MAX_TILT_DEG``), Banking
+        carrying the Platform from and back to level.  Refused (ValueError)
+        with ``tilt_deg > 0``: the held Tilt is the other answer to the same
+        question and a held window cannot change its attitude per Throw.
     :param landing_law: the learned Landing correction (I-LEARN-3), an
         object with ``correction(lg_s, span_s, vel_xy) -> (dx, dy, scale)``
         (``human_catch_learner.HumanCatchLaw``), or None (default) = the
@@ -557,6 +604,7 @@ class HumanCatchPolicy:
                  banking_ladder: bool = False,
                  tilt_deg: float = 0.0,
                  tilt_az_deg: float = 36.0,
+                 colinear_cup: bool = False,
                  landing_law=None):
         self.home_xy_mm = np.asarray(home_xy_mm, dtype=float)[:2].copy()
         self.first_lead_s = float(first_lead_s)
@@ -607,6 +655,13 @@ class HumanCatchPolicy:
         if not math.isfinite(self.tilt_az_deg):
             raise ValueError('tilt_az_deg must be finite, got %r'
                              % (tilt_az_deg,))
+        self.colinear_cup = bool(colinear_cup)
+        if self.colinear_cup and self.tilt_deg > 0.0:
+            raise ValueError('colinear_cup is refused with a held Tilt '
+                             '(tilt_deg %g > 0): the held Tilt holds one '
+                             'attitude for the whole Attempt, the colinear '
+                             'Cup pins a new one per Throw; set one of them'
+                             % self.tilt_deg)
         if np.any(np.abs(self.home_xy_mm) > self.workspace_half_mm):
             raise ValueError('home_xy_mm %r is outside the +-%.0f mm cup '
                              'workspace' % (tuple(self.home_xy_mm),
@@ -761,13 +816,19 @@ class HumanCatchPolicy:
                     'Tilt has none; banking_scale %g not used)'
                     % (self.tilt_deg, self.tilt_az_deg, rx, ry,
                        self.banking_scale))
+        if self.colinear_cup:
+            lead = ('Level wait; colinear Cup at each Catch (receive tilt '
+                    'from the plan-instant Fit, clamp %g deg)'
+                    % tg.MAX_TILT_DEG)
+        else:
+            lead = 'Level (Tilt 0)'
         if self.banking_scale == 1.0:
             banking = 'full Banking (scale 1)'
         elif self.banking_scale == 0.0:
             banking = 'Banking off (scale 0)'
         else:
             banking = 'Banking scale %g' % self.banking_scale
-        return 'Level (Tilt 0); %s' % banking
+        return '%s; %s' % (lead, banking)
 
     def banking_rungs(self) -> Tuple[float, ...]:
         """The Banking scales a Catch plan tries, in order: just

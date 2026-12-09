@@ -3001,8 +3001,8 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
 
 def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
                         t_now_s: float, dispatch_lead_s: float,
-                        fixed_tilt=None, banking_scale: float = 1.0
-                        ) -> Schedule:
+                        fixed_tilt=None, banking_scale: float = 1.0,
+                        colinear_cup: bool = False) -> Schedule:
     """The per-Throw Schedule of the ``human_catch`` Pattern (PWAY-11 P2,
     ``design-human-catch.md`` section 2.1): ONE level CATCH at a human
     Throw's predicted Landing, planned from the REST the machine is holding at
@@ -3050,6 +3050,24 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
     is the Catch above bit for bit, ``0.0`` Banking off. Inert under a
     non-level ``fixed_tilt`` (the held attitude has no Banking).
 
+    ``colinear_cup`` (IDEA-34, ``human_catch_colinear_cup``, default False):
+    the touch-down pin becomes the Fit's colinear receive tilt,
+    ``tilt_geometry.tilt_to_receive(landing_vel_mm_s)`` clamped at
+    ``MAX_TILT_DEG`` (12 deg), instead of the level ``(0, 0)``: the Cup axis
+    anti-parallel to the arrival at the Catch knot, the Banking (scaled by
+    ``banking_scale``) carrying the Platform from the level wait REST to it
+    and the rest terminal back to level, exactly the auto receive tilt a
+    columns CATCH without a feed plans.  The pin is computed ONCE, here, from
+    the plan-instant Fit and rides on ``Skill.receive_tilt``; a live re-aim
+    re-plans with the same Skill, so it keeps this pin and moves the
+    touch-down and its time only (the Fit's arrival direction moves 0.7 deg
+    median, 1.2 deg max between the planned and the final revision over 103
+    Throws of 2026-12-09; logbook 2026-12-10-human-catch-colinear-cup).
+    ``False`` is the level Catch above bit for bit.  With a non-level
+    ``fixed_tilt`` it raises ``ValueError``: a held Tilt and a per-Throw pin
+    are two answers to one question (``CycleGoals.fixed_tilt`` excludes
+    ``receive_tilt``), and the policy refuses the pair at goal accept.
+
     **The CATCH's verdict window opens at ``t_now_s``**
     (``Skill.catch_open_abs_s``, schedule clock 0.0 before the shift): this
     Schedule holds no release, so the MISSED_CATCH rule's usual anchor (the
@@ -3084,13 +3102,21 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
     fixed = (None if fixed_tilt is None
              else (float(fixed_tilt[0]), float(fixed_tilt[1])))
     tilted = fixed is not None and bool(np.hypot(*fixed) > 0.0)
+    if colinear_cup and tilted:
+        raise ValueError('colinear_cup with a non-level fixed_tilt %r: the '
+                         'held Tilt and the per-Throw colinear pin exclude '
+                         'each other' % (fixed,))
+    receive = (0.0, 0.0)
+    if colinear_cup:
+        rx, ry = tg.tilt_to_receive(vel, max_tilt_deg=tg.MAX_TILT_DEG)
+        receive = (float(rx), float(ry))
     site = Site(name='HC', cup_mm=np.array([landing[0], landing[1],
                                             CATCH_CUP_Z_MM]))
     skills = [Skill(kind=CATCH, ball_id=0, site=site, t_abs_s=t_rel,
                     window_s=window,
                     landing_prior=LandingPrior(pos_mm=landing, vel_mm_s=vel,
                                                t_land_abs_s=t_land),
-                    receive_tilt=None if tilted else (0.0, 0.0),
+                    receive_tilt=None if tilted else receive,
                     fixed_tilt=fixed if tilted else None,
                     banking_scale=float(banking_scale),
                     catch_open_abs_s=0.0)]

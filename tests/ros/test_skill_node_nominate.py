@@ -742,3 +742,33 @@ def test_an_unconfirmed_release_shape_is_warned_once_and_a_fresh_one_is_silent()
     for wire in ('true', 'false'):
         node._on_traj_status(_shape_status(wire))
         assert _warn_check(node) == []
+
+
+def test_nominate_human_catch_takes_the_colinear_cup_key_for_that_call_only():
+    """IDEA-34: ``human_catch,colinear_cup=1`` rehearses the colinear Cup
+    without ``ros2 param set``; the parameter defaults to False and a
+    PRESENT 0 is off; a held Tilt with it is a COMPILE refusal."""
+    assert sn._HC_DEFAULTS['colinear_cup'] is False
+    assert jr.parse_juggle_request(
+        'human_catch,colinear_cup=1',
+        extra_keys=jr.NOMINATE_EXTRA_FIELDS)[1] == {'colinear_cup': 1.0}
+    node, _ = _node_with_client()
+    assert node._params['human_catch_colinear_cup'] is False
+    seen = _hc_configs(node)
+    resp = _nominate_req(node, 'human_catch,colinear_cup=1')
+    assert seen[-1].hc_colinear_cup is True
+    assert 'colinear Cup' in resp.message
+    # The 12 deg rehearsal is REFUSED at the Sitting limits (logbook
+    # 2026-12-10-human-catch-colinear-cup: the in-window level -> pin ->
+    # level excursion is over the jerk / Hand limits), so a colinear goal is
+    # refused before motion. Pinned so a change here is seen.
+    assert resp.success is False, resp.message
+    assert node._params['human_catch_colinear_cup'] is False
+    node._params['human_catch_colinear_cup'] = True
+    _nominate_req(node, 'human_catch,colinear_cup=0')
+    assert seen[-1].hc_colinear_cup is False
+    resp = _nominate_req(node, 'human_catch,colinear_cup=1,tilt_deg=8')
+    assert resp.success is False
+    assert 'colinear_cup' in resp.message
+    resp = _nominate_req(node, 'columns,colinear_cup=1')
+    assert resp.success is False and 'only for human_catch' in resp.message
