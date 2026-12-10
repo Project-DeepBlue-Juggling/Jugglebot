@@ -868,6 +868,8 @@ class HumanCatchPolicy:
             v = np.asarray([float(x) for x in vel_mm_s[:3]], dtype=float)
         except (TypeError, ValueError):
             return False
+        if v.shape != (3,):          # fewer than 3 components: not a velocity
+            return False
         n = float(np.linalg.norm(v))
         if not (np.all(np.isfinite(v)) and n > 0.0 and v[2] < 0.0):
             return False

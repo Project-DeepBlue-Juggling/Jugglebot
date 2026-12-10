@@ -94,11 +94,12 @@ def _start(node, clock, n=0):
 
 
 def _event(node, clock, *, lead, x=-50.0, y=0.0, track=7, seq=0, rev=0,
-           fit_age=0.0):
+           fit_age=0.0, vel=(0.0, 0.0, -4580.0)):
     m = HumanThrowEvent()
     m.track_id, m.flight_seq, m.revision = track, seq, rev
     m.landing_position = Point(x=float(x), y=float(y), z=830.0)
-    m.landing_velocity = Vector3(x=0.0, y=0.0, z=-4580.0)
+    m.landing_velocity = Vector3(x=float(vel[0]), y=float(vel[1]),
+                                 z=float(vel[2]))
     t = clock.t + lead
     m.landing_time.sec = int(math.floor(t))
     m.landing_time.nanosec = int(round((t - math.floor(t)) * 1e9))

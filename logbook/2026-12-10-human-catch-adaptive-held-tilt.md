@@ -71,12 +71,14 @@ enters WAITING once the REST is at rest. A revision-0 event that arrives
 during RETURNING is declined as BUSY (a test pins this). So a Catch is never
 planned from a moving attitude. The planner cannot do that today anyway: a
 `fixed_tilt` window needs its seed at the attitude ("dynamic tilt" refused).
-*A refused RETURN REST* (nothing moved) leaves the Platform at the old
-attitude while the policy holds the new one. The next CATCH then refuses
-`TILT_PIN`, nothing moves, and the existing in-place re-seat restores the
-identity at the new attitude. A rollback hook was considered and not built:
-the case has never been seen on a RETURN, and the net already exists and is
-flown.
+*A refused RETURN REST* (nothing moves) ENDS the Attempt: either the
+compile refuses (`HC_RETURN_UNSCHEDULABLE`) or the planner refuses at the
+executor, where `_hc_on_retire`'s `elif code:` branch calls `_hc_close` and
+HC-LEVEL-ON-END levels from the previous terminal. Neither reaches WAITING, so
+no CATCH follows and `TILT_PIN` cannot occur. (This entry first claimed the
+next CATCH would refuse `TILT_PIN` and re-seat; the audit showed the code does
+not do that, and a node test now pins the real behaviour.) A rollback hook was
+not built: the Attempt cannot loop, and the sweep plans every RETURN REST.
 
 **2. The estimator.** A running mean of arrival DIRECTION: unit vectors of
 each Throw's final Fit velocity, or of the planned Fit when the Throw ended
@@ -172,7 +174,7 @@ needed.
 - `tools/probes/human_catch_colinear_sweep.py`: the arms `adaptive8` and
   `adaptive0` and a convergence table replace `colinear*`.
 - `INVARIANTS.md`: new row I-LEVEL-5 (one change point, the seam identity,
-  BUSY during RETURNING, the refused-RETURN net).
+  BUSY during RETURNING, a refused RETURN REST ends the Attempt).
 
 ## Outcome: the sweep
 

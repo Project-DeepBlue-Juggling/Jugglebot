@@ -238,6 +238,7 @@ class HumanCatchGate:
         #: ``--adaptive``: the seed the last RETURN REST left (None = the
         #: opening REST's, :meth:`seed`)
         self._seq_seed = None
+        self._attempt_ended = False
 
     def wait_rest_mm(self) -> np.ndarray:
         site = st.Site('W', np.array([self.wait_xy[0], self.wait_xy[1],
@@ -381,9 +382,11 @@ class HumanCatchGate:
                 if full[3] is not None and full[0] == 'OK':
                     self._seq_seed = full[3]
                 else:
-                    # a refused RETURN moved nothing: the policy's attitude
-                    # stays where the node's would (the TILT_PIN re-seat net
-                    # restores it on hardware); the sim re-seats at once
+                    # a refused RETURN REST moved nothing and the node ENDS
+                    # the Attempt (`_hc_on_retire`'s `elif code:` -> HC-LEVEL-ON-END
+                    # from the old terminal); `run` stops the sequence here.
+                    # The reseed below only keeps `check` callable on its own.
+                    self._attempt_ended = True
                     self._seq_seed = self._rest(
                         nom.rest_state(self.wait_rest_mm()),
                         self.wait_rest_mm(), sc.PRETILT_S, ret_tilt)[3]
@@ -395,7 +398,13 @@ class HumanCatchGate:
                          solve_s=tuple(walls), att=att, step_deg=step)
 
     def run(self, lobs) -> List[LobResult]:
-        return [self.check(lob) for lob in lobs]
+        out: List[LobResult] = []
+        self._attempt_ended = False
+        for lob in lobs:
+            out.append(self.check(lob))
+            if self._attempt_ended:
+                break  # a refused RETURN REST ends the Attempt (node rule E)
+        return out
 
 
 def summarise(results: List[LobResult]) -> dict:

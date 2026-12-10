@@ -138,7 +138,7 @@ def test_the_attitude_is_clamped_at_max_tilt():
 def test_bad_arrivals_are_ignored_and_parameters_validated():
     p = _pol(adaptive_tilt=True)
     for v in ((0.0, 0.0, 0.0), (1.0, 0.0, 500.0), (float('nan'), 0, -1),
-              None):
+              None, (0.0, -500.0), (), [-500.0]):
         assert p.observe_arrival(v) is False
     assert p.arrivals_seen == 0
     for kw in (dict(adaptive_prior_n=-1.0), dict(adaptive_max_step_deg=0.0),
