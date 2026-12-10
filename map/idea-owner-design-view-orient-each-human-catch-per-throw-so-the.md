@@ -4,7 +4,7 @@ kind: idea
 title: 'Owner design view: orient each human Catch per Throw so the Cup axis is colinear with the ball velocity at the Catch'
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-09T23:28:33Z'
+updated: '2026-12-09T23:54:00Z'
 owners: []
 priority: medium
 effort: l
@@ -55,8 +55,23 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`.
   - Read the Cup-axis residual the Context says is missing: the angle between the held Cup axis and the Fit velocity at each 2026-12-06 Catch.
   - That gives the gain to expect before any planner work.
 
+## Sitting
+
+- setup: level, armed
+- why: Measure whether a Cup closer to colinear with the arrival catches more human Throws than a Level Cup, with the learned Landing correction ON (the default since 2026-12-10), by alternating a Level block and a held 8 deg block (residual about 8 deg against about 1.7 deg on the 2026-12-09 lobs) so order and warm-up cannot pass for a Tilt effect.
+- do:
+  - Turn human Throw detection on: ros2 param set /ball_tracker_node detect_human_throws true
+  - Warm-up, not scored: ros2 param set /skill_node human_catch_tilt_deg 0.0, then ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_catch, num_cycles: 5}" --feedback and lob 5 from your usual spot.
+  - Block A1 (Level): ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_catch, num_cycles: 12}" --feedback and lob 12 from the same spot.
+  - Block B1 (8 deg): ros2 param set /skill_node human_catch_tilt_deg 8.0, then the same 12-lob goal.
+  - Block A2 (Level): ros2 param set /skill_node human_catch_tilt_deg 0.0, then the same 12-lob goal.
+  - Block B2 (8 deg): ros2 param set /skill_node human_catch_tilt_deg 8.0, then the same 12-lob goal; afterwards ros2 param set /skill_node human_catch_tilt_deg 0.0 and ros2 param set /ball_tracker_node detect_human_throws false.
+- pass: a data row: the debrief compares the two 8 deg blocks against the two Level blocks on Catches of planned Throws (result lines, which count NOT LIVE seats since BUG-205), rim strikes (tools/probes/cup_frame_ball_track.py) and the Cup-axis residual at each Catch; every block ends by itself.
+- record: each block's result line word for word, the lobs thrown, any Ball that hit the rim and stayed out, the start and end clock times of each block.
+- minutes: 14
+
 ## Progress
 
 - 2026-12-07: Unchanged. The learned human Catch landing correction on the held branch offline/fixes-2026-12-06-int (BUG-188) is a first learned element on the Catch side.
 - 2026-12-10: Bag read of 2026-12-09 (launch 2): a Level human Catch commands Level (schedule.py passes receive_tilt=(0,0)), so the Cup axis misses the arrival by the full arrival angle, median 7.9 deg (4-10.5, 92 Throws). Held 8 deg left 1.5 deg and was the best goal (14/15). Rim strikes vs residual: p=0.55 Level, too few failures to tell.
-- 2026-12-10: Built behind human_catch_colinear_cup (default off, held branch offline/idea34-colinear-cup); offline sweep: the per-Throw receive pin from a level wait plans 1 of 103 Throws of 2026-12-09 (LIMIT_JERK/HAND_LIMIT_C2/LIMIT_ACC) vs 93 held 8 deg, so not flyable as built; next design is an adaptive held Tilt
+- 2026-12-10: Offline 2026-12-10: per-Throw colinear pin built on offline/idea34-colinear-cup (switch human_catch_colinear_cup, default off) but not flyable as built: the sweep plans 1 of 103 lobs (LIMIT_JERK, HAND_LIMIT_C2, LIMIT_ACC) against 93 of 103 for a held 8 deg Tilt (1.7 deg residual). Sitting section: Level against 8 deg in alternating blocks.

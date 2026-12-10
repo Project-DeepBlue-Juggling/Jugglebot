@@ -2,9 +2,9 @@
 id: BUG-186
 kind: bug
 title: The hop (first Throw of Ball 1) lands about 44 mm and 47 mm off every Attempt and writes no Memory row, so it never learns
-status: in_progress
+status: complete
 created: '2026-12-06'
-updated: '2026-12-07T01:17:37Z'
+updated: '2026-12-09T23:41:01Z'
 owners: []
 priority: high
 effort: m
@@ -17,10 +17,8 @@ blocked_by: []
 links:
 - logbook/2026-12-06-sitting-debrief-2.md
 - logbook/2026-12-06-hop-learns-its-offset.md
+- logbook/2026-12-10-hop-branch-lands.md
 filed_by: claude
-night_skip: owner-session
-night_skip_on: '2026-12-10'
-night_skip_note: Passed at the Sitting of 2026-12-07; lands when a day Session merges the held branch offline/fixes-2026-12-07-hop.
 ---
 
 The hop (the first Throw of Ball 1 of every Attempt) lands on a fixed offset, scatter small, and writes no Memory row, so the Learner can never correct it. It is the dominant early killer of fed Columns.
@@ -65,3 +63,4 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related: BUG-178.
 - 2026-12-07: Fix built and gated on the held branch offline/fixes-2026-12-06-int; awaits a robot Sitting (entry logbook/2026-12-06-hop-learns-its-offset.md). Hop-only lateral authority 70 mm (owner); the first one or two Hops stay uncorrected, accepted.
 - 2026-12-07: Open owner question: setting learner_lateral_authority_mm to 0 also turns the Hop's 70 mm off (it is the setting that skips the Mocap frame check). Owner wants to discuss.
 - 2026-12-07: Passed at the Sitting of 2026-12-07 (owner flip from a derived fail): median first-Throw error 21.5 mm over Attempts 4 to 25 (baseline 64). The code is on the held branch offline/fixes-2026-12-06-int and lands with it. The 5 Hop plus Ball 2 double losses are BUG-198. (detail in logbook/2026-12-07-sitting-debrief.md)
+- 2026-12-10: Landed on main 2026-12-10 with offline/hc-land-2026-12-10 (the Hop branch plus BUG-205 and the owner's human Catch defaults), after its Sitting pass; --full gate PASS.

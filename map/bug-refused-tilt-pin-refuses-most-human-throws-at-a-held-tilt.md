@@ -2,9 +2,9 @@
 id: BUG-176
 kind: bug
 title: 'REFUSED_TILT_PIN refuses most human Throws at a held Tilt: the seed attitude is 0.06 to 0.09 deg off the receive attitude against a 0.057 deg tolerance'
-status: in_progress
+status: complete
 created: '2026-12-03'
-updated: '2026-12-09T21:58:55Z'
+updated: '2026-12-09T23:41:21Z'
 owners: []
 priority: high
 effort: m
@@ -19,10 +19,8 @@ links:
 - logbook/2026-12-03-tilt-pin-seed-mismatch.md
 - logbook/2026-12-06-sitting-debrief-2.md
 - logbook/2026-12-06-tilt-pin-frame-identity.md
+- logbook/2026-12-10-hop-branch-lands.md
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-10'
-night_skip_note: 'Fix rides offline/fixes-2026-12-07-hop. 2026-12-09: 22 lobs at 4 deg, 0 TILT_PIN; the 8 deg goal was skipped, so it flies again.'
 ---
 
 Sitting of 2026-12-02, launch 3: in three tilted human_catch goals the Catch was refused REFUSED_TILT_PIN (seed attitude off the held receive attitude, unified_cycle.py near line 2583) on 7 of 10, 6 of 6 and 9 of 15 Throws, gap 0.061 to 0.087 deg over a 0.0573 deg (0.001 rad) tolerance. It began before the Leg 0 fault of that launch. This is why the owner saw no attempt to catch in the 8 deg goal (0 of 15). Why the seed gap varies per goal is not known.
@@ -74,3 +72,4 @@ Sitting of 2026-12-02, launch 3: in three tilted human_catch goals the Catch was
 - 2026-12-07: Not flown at the Sitting of 2026-12-07 (stopped at step 14 of 28 on the core CAN bus fault, BUG-193); verdict inconclusive. No TILT_PIN refusal in the 17 human lobs of the level goals.
 - 2026-12-09: Flown at the Sitting of 2026-12-09, verdict unresolved: the 8 deg goal was skipped. The 4 deg goals (22 lobs) had 0 TILT_PIN and 0 RESEAT lines; all 13 refusals were SETTLE_SITE (Fit Landings well outside the reach box).
 - 2026-12-10: Passed at the Sitting of 2026-12-09 (sheet 2, step 13): 0 TILT_PIN refusals in 34 lobs at 4 and 8 deg (29 of 53 on 2026-12-06). Lands with offline/fixes-2026-12-07-hop, still held.
+- 2026-12-10: Landed on main 2026-12-10 with offline/hc-land-2026-12-10 (the Hop branch plus BUG-205 and the owner's human Catch defaults), after its Sitting pass; --full gate PASS.

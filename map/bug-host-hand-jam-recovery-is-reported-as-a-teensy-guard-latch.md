@@ -4,7 +4,7 @@ kind: bug
 title: Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-09T21:59:53Z'
+updated: '2026-12-09T23:43:30Z'
 owners: []
 priority: medium
 effort: m
@@ -17,6 +17,7 @@ blocked_by: []
 links:
 - logbook/2026-12-06-sitting-debrief-2.md
 - logbook/2026-12-06-fault-wording.md
+- logbook/2026-12-10-hop-branch-lands.md
 filed_by: claude
 night_skip: owner-session
 night_skip_on: '2026-12-07'
@@ -39,7 +40,6 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related: BUG-183.
 ## Sitting
 
 - setup: level
-- branch: offline/fixes-2026-12-06-int
 - why: text-only fix (RECOVERING is a host word, a wild release says so); it needs no flight of its own, so this is a low-priority check that rides along if a Hand jam or a wild release happens during another Item's flight.
 - do:
   - Nothing to fly. If a Hand jam or a wild release happens in any flight of the Sitting, read the end line: `grep -E "RECOVERING|left the hand wild|never left the hand" launch.log`.
@@ -71,3 +71,4 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related: BUG-183.
 - 2026-12-07: Not flown at the Sitting of 2026-12-07 (neither a Hand jam recovery nor a wild release happened); verdict inconclusive.
 - 2026-12-09: Not flown at the Sitting of 2026-12-09: no Hand jam recovery and no wild-release refusal happened. Two ABORTED_NO_RELEASE ends (Attempts 11 and 14) read the old 'never left the hand' wording; their release in the bag is unread (see BUG-183).
 - 2026-12-10: Flown at the Sitting of 2026-12-09, verdict unresolved: neither a Hand jam recovery nor a wild release happened, so the new wording was not shown.
+- 2026-12-10: Landed on main 2026-12-10 with the Hop branch, still unshown: no Hand jam recovery or wild release has happened since. The Sitting section now flies main.

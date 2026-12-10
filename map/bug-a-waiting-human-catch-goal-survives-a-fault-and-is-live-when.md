@@ -4,7 +4,7 @@ kind: bug
 title: A waiting human_catch goal survives a FAULT and is live when the operator re-arms
 status: in_progress
 created: '2026-12-07'
-updated: '2026-12-09T09:31:54Z'
+updated: '2026-12-09T23:42:52Z'
 owners: []
 priority: medium
 effort: xs
@@ -16,6 +16,7 @@ area: skill-stack
 blocked_by: []
 links:
 - logbook/2026-12-07-sitting-debrief.md
+- logbook/2026-12-10-hop-branch-lands.md
 filed_by: claude
 night_skip: owner-session
 night_skip_on: '2026-12-10'
@@ -45,9 +46,9 @@ At the top of _hc_service, after the closing and live-executor checks, end the A
 - pass: the goal ends at the Fault with an END ABORTED_FAULT line naming the cause, nothing is planned or installed after it, and no goal is live at the re-arm.
 - record: the END line and its time against the Fault's time.
 - minutes: 10
-- branch: offline/fixes-2026-12-07-hop
 
 ## Progress
 
 - 2026-12-07: Fixed on offline/fixes-2026-12-07-hop: _hc_service ends a goal between executors ABORTED_FAULT on a Fault or Guard latch (ABORTED_MODE_CHANGED out of TRAJECTORY), before any plan; unflown
 - 2026-12-09: its fix (7ddf372a) deadlocked skill_node twice at the Sitting when the Robot frame went unsettled between lobs: BUG-201, fixed on the same branch at a54bd386. No Fault happened during a waiting goal, so BUG-197 itself is still unshown.
+- 2026-12-10: Landed on main 2026-12-10 with the Hop branch, still unflown: no Fault has happened during a waiting human_catch goal. The Sitting section now flies main.

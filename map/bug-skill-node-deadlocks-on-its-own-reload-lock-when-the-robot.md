@@ -2,9 +2,9 @@
 id: BUG-201
 kind: bug
 title: skill_node deadlocks on its own lock when the Robot frame goes unsettled between human Catch lobs
-status: in_progress
+status: complete
 created: '2026-12-09'
-updated: '2026-12-09T21:59:24Z'
+updated: '2026-12-09T23:42:24Z'
 owners: []
 priority: high
 effort: s
@@ -18,10 +18,8 @@ links:
 - bug-a-waiting-human-catch-goal-survives-a-fault-and-is-live-when
 - logbook/2026-12-09-sitting-debrief.md
 - logbook/2026-12-09-human-catch-reload-lock-deadlock.md
+- logbook/2026-12-10-hop-branch-lands.md
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-10'
-night_skip_note: Fixed at a54bd386 on the held branch offline/fixes-2026-12-07-hop; its Sitting section is the check.
 ---
 
 Sitting 2026-12-09, steps 14 and 18: during a human_catch goal skill_node stopped catching and stopped answering ros2 param get/set and the action cancel, twice. Launch 1 hung at 19:28:55 (HOLDING after a Catch), launch 2 at 19:41:23 (RETURNING after the REST retired). Mocap reported robot_frame_settled=0 0.08 s and 0.57 s after each hang's last skill_node line (the operator saw the Base measured to have moved).
@@ -57,3 +55,4 @@ Fix on offline/fixes-2026-12-07-hop: the snapshot is taken before the lock and p
 
 - 2026-12-09: Fixed on offline/fixes-2026-12-07-hop at a54bd386 (snapshot before the lock, three regression tests; gate 2026-12-09 ./run_tests.sh PASS, 13067 + 9 passed). Unflown: the next human Catch goal on that branch is its check.
 - 2026-12-10: Passed at the Sitting of 2026-12-09 (sheet 2, step 17), owner flip: robot_frame_settled=0 fired 13 times inside goals 6-7 and all 7 goals ended by themselves. Lands with the hop branch, still held.
+- 2026-12-10: Landed on main 2026-12-10 with offline/hc-land-2026-12-10 (the Hop branch plus BUG-205 and the owner's human Catch defaults), after its Sitting pass; --full gate PASS.

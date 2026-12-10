@@ -2,9 +2,9 @@
 id: FEAT-74
 kind: feature
 title: A Cup solver in the tilted frame, so a human Throw can be Caught with the Platform tilted toward the thrower
-status: in_progress
+status: complete
 created: '2026-12-01'
-updated: '2026-12-09T21:59:14Z'
+updated: '2026-12-09T23:42:04Z'
 owners: []
 priority: medium
 effort: l
@@ -18,10 +18,8 @@ links:
 - logbook/2026-11-30-human-catch-fit-and-pretilt.md
 - logbook/2026-12-02-sitting-debrief.md
 - logbook/2026-12-06-sitting-debrief-2.md
+- logbook/2026-12-10-hop-branch-lands.md
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-10'
-night_skip_note: '2026-12-09: 4 deg flown, 0 TILT_NOT_HONOURED; the 8 deg goal was skipped after the skill_node hang (BUG-201). Flies again.'
 ---
 
 From IDEA-16 (owner, Sitting of 2026-11-30: 'when the Platform starts tilting to receive the balls, this will be really good').
@@ -105,3 +103,4 @@ Before any tilt is wired to the node, six goal exits must level the Platform bef
 - 2026-12-07: Not flown at the Sitting of 2026-12-07 (stopped at step 14 of 28 on the core CAN bus fault, BUG-193); verdict inconclusive. The held branch is unflown for this.
 - 2026-12-09: Flown at the Sitting of 2026-12-09, verdict unresolved: the 8 deg goal (step 19) was skipped after the second skill_node hang. At 4 deg: 0 TILT_NOT_HONOURED; the two-lob goal ended Level through HC-LEVEL-ON-END; the 15-lob goal (7 of 20, 7 refused) hung before its end.
 - 2026-12-10: Passed at the Sitting of 2026-12-09 (sheet 2, step 13), owner flip: every tilted goal ended Level by the log; Mocap 0.54-0.63 deg is the Level floor of this bag (0.4-0.6). 4 deg 12/15 and 8 deg 14/15 by the Cup sensor against Level 7/15. Lands with the hop branch, still held.
+- 2026-12-10: Landed on main 2026-12-10 with offline/hc-land-2026-12-10 (the Hop branch plus BUG-205 and the owner's human Catch defaults), after its Sitting pass; --full gate PASS.
