@@ -742,10 +742,10 @@ _HC_PARAM_NAMES = ('first_lead_s', 'plan_lead_s', 'max_fit_age_s',
                    # (`banking_ladder`) is deliberately NOT a parameter: it
                    # stays sim only.
                    'tilt_deg', 'tilt_az_deg', 'banking_scale',
-                   # IDEA-34 (2026-12-10): the colinear Cup, a per-Throw
-                   # receive pin from the plan-instant Fit; default False
-                   # (the level pin). Refused with a held Tilt (the policy).
-                   'colinear_cup')
+                   # IDEA-34 (2026-12-10): the adaptive held Tilt (I-LEVEL-5),
+                   # default False = the constant held Tilt or Level above.
+                   'adaptive_tilt', 'adaptive_prior_n',
+                   'adaptive_max_step_deg', 'adaptive_deadband_deg')
 _HC_DEFAULTS = {name: p.default for name, p in
                 inspect.signature(hcp.HumanCatchPolicy).parameters.items()}
 #: The code a `human_catch` Attempt ends with when its RETURNING REST cannot
@@ -5268,7 +5268,7 @@ class SkillNode(Node):
 
     def _hc_nomination_fields(self, overrides=None) -> dict:
         """``NominationConfig`` ``hc_tilt_deg`` / ``hc_tilt_az_deg`` /
-        ``hc_banking_scale`` / ``hc_colinear_cup`` (IDEA-34): the ``human_catch_*`` parameters, each replaced
+        ``hc_banking_scale``: the ``human_catch_*`` parameters, each replaced
         by ``overrides[tilt_deg|tilt_az_deg|banking_scale]`` when that key is
         present (``skills/nominate``; present, so 0 means 0 there: a level or
         Banking-off rehearsal, never "the default")."""
@@ -5281,11 +5281,6 @@ class SkillNode(Node):
             else:
                 out[key] = float(
                     self.get_parameter('human_catch_' + name).value)
-        if overrides and 'colinear_cup' in overrides:
-            out['hc_colinear_cup'] = bool(float(overrides['colinear_cup']))
-        else:
-            out['hc_colinear_cup'] = bool(
-                self.get_parameter('human_catch_colinear_cup').value)
         return out
 
     def _turned_feed_site_name(self, separation_mm, angle_deg):
@@ -7144,7 +7139,7 @@ class SkillNode(Node):
         kw['resend_max'] = int(kw['resend_max'])
         kw['mean_n'] = int(kw['mean_n'])
         kw['max_reaims_per_throw'] = int(kw['max_reaims_per_throw'])
-        kw['colinear_cup'] = bool(kw['colinear_cup'])
+        kw['adaptive_tilt'] = bool(kw['adaptive_tilt'])
         home = (float(self.get_parameter('human_catch_home_x_mm').value),
                 float(self.get_parameter('human_catch_home_y_mm').value))
         kw['landing_law'] = None if learn is None else learn.law
@@ -7645,8 +7640,7 @@ class SkillNode(Node):
                                             ctx.policy.held_tilt_rad()
                                             if ctx.policy.tilted else None),
                                         banking_scale=(
-                                            ctx.policy.banking_scale),
-                                        colinear_cup=ctx.policy.colinear_cup)
+                                            ctx.policy.banking_scale))
             executor = self._build_hc_executor(sched, ctx.policy)
         except ValueError as exc:
             ctx.policy.on_executor_done(ex.WINDOW_TOO_SHORT, moved=False)
@@ -7679,7 +7673,7 @@ class SkillNode(Node):
         ctx.last_fit = None
         ctx.plan_lead_s = lead
         # IDEA-34: the commanded Cup attitude at the Catch knot (the held
-        # Tilt, or the touch-down pin: level, or colinear), for the LOB line
+        # Tilt, or the level touch-down pin), for the LOB line
         sk0 = sched.skills[0]
         ctx.cup_tilt = (sk0.fixed_tilt if sk0.fixed_tilt is not None
                         else sk0.receive_tilt)
@@ -7813,7 +7807,12 @@ class SkillNode(Node):
                 if reseat:
                     xy, moved = pol.wait_xy_mm.copy(), False
                 else:
+                    # I-LEVEL-5: begin_return is the ONE place the adaptive
+                    # held Tilt changes; the REST below ends at it and every
+                    # CATCH until the next RETURN holds it (fixed_tilt).
                     xy, moved = pol.begin_return()
+                    if pol.retilt_log:
+                        lines.append(pol.retilt_log)
                 lift_s, lift_err = self._opening_rest_period()
                 why = lift_err
                 if not why:
@@ -8276,6 +8275,17 @@ class SkillNode(Node):
                 lob_line = self._hc_lob_line(ctx, executor, outcome, final_aim)
                 if lob_line:
                     lines.append(lob_line)
+                # IDEA-34 (I-LEVEL-5): the Throw's arrival direction joins the
+                # adaptive held Tilt's running mean (its final Fit, else the
+                # planned one); a no-op unless human_catch_adaptive_tilt. The
+                # attitude itself changes only at the next RETURN REST.
+                arr = getattr(ctx, 'last_fit', None)
+                if arr is None:
+                    arr = final_aim
+                if arr is None:
+                    arr = getattr(getattr(ctx, 'decision', None), 'evt', None)
+                if arr is not None:
+                    pol.observe_arrival(arr.landing_vel_mm_s)
                 learn = getattr(ctx, 'learn', None)
                 d = getattr(ctx, 'decision', None)
                 if (learn is not None and learn.recording and d is not None
@@ -9626,8 +9636,7 @@ class SkillNode(Node):
                                 % (pattern, self._PATTERNS))
             return response
         hc_keys = sorted(k for k in ('tilt_deg', 'tilt_az_deg',
-                                     'banking_scale', 'colinear_cup')
-                         if k in vals)
+                                     'banking_scale') if k in vals)
         if hc_keys and pattern != 'human_catch':
             # FEAT-74 P6: accepted and ignored would read as if a Tilt applied
             response.success = False
@@ -9702,8 +9711,7 @@ class SkillNode(Node):
             feed_site=feed_site, polygon_n=polygon_n, orbit_n=orbit_n,
             step_deg=step_deg, n_throws=n_nom,
             hc_overrides={k: vals[k] for k in ('tilt_deg', 'tilt_az_deg',
-                                               'banking_scale',
-                                               'colinear_cup')
+                                               'banking_scale')
                           if k in vals}),
             with_aim=True)
         response.success = res.ok

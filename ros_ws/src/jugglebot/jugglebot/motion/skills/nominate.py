@@ -93,7 +93,6 @@ from jugglebot.motion.trajectory import ballistics_bc as bal
 from jugglebot.motion.trajectory import cup_cycle as cc
 from jugglebot.motion.trajectory import cup_realize as cr
 from jugglebot.motion.trajectory import throw_envelope
-from jugglebot.motion.trajectory import tilt_geometry as tg
 from jugglebot.motion.trajectory.limits import TrajectoryLimits
 from jugglebot.motion.skills import admissible as adm
 from jugglebot.motion.skills import human_catch as hcp
@@ -297,13 +296,6 @@ class NominationConfig:
     #: nomination.  Part of :meth:`key`, so the cache never serves a report
     #: walked at the other shape.  Appended last.
     release_acc_step: Optional[bool] = None
-    #: ``human_catch`` only (IDEA-34): the colinear Cup, the node's
-    #: ``human_catch_colinear_cup``; False = today.  The nomination's CATCH
-    #: then pins the colinear receive tilt of an arrival
-    #: :data:`HC_COLINEAR_NOMINAL_DEG` off vertical toward ``hc_tilt_az_deg``
-    #: (the largest pin the clamp allows), not the vertical nominal arrival,
-    #: so the walk rehearses the tilted Catch.  Appended last.
-    hc_colinear_cup: bool = False
 
     def key(self) -> tuple:
         return dataclasses.astuple(self)
@@ -399,19 +391,10 @@ class HumanCatchPattern:
     #: the CATCH's Banking scale (IDEA-32, the policy's ``banking_scale``;
     #: 1.0 = full Banking, inert at a Tilt)
     banking_scale: float = 1.0
-    #: IDEA-34: the CATCH pins the colinear receive tilt of
-    #: ``arrival_vel_mm_s`` (``compile_human_catch(colinear_cup=True)``)
-    colinear_cup: bool = False
 
     @property
     def tilted(self) -> bool:
         return bool(np.hypot(*self.tilt) > 0.0)
-
-
-#: IDEA-34: the arrival angle off vertical (deg) the colinear-Cup nomination
-#: plans: ``tilt_geometry.MAX_TILT_DEG``, the largest pin the clamp lets a
-#: Throw command (2026-12-09's 92 Throws arrived 4.0-10.5 deg).
-HC_COLINEAR_NOMINAL_DEG = float(tg.MAX_TILT_DEG)
 
 
 def _human_catch_pattern(config: NominationConfig, n: int) -> HumanCatchPattern:
@@ -422,20 +405,8 @@ def _human_catch_pattern(config: NominationConfig, n: int) -> HumanCatchPattern:
                                nominal_apex_m=config.hc_nominal_apex_m,
                                tilt_deg=config.hc_tilt_deg,
                                tilt_az_deg=config.hc_tilt_az_deg,
-                               banking_scale=config.hc_banking_scale,
-                               colinear_cup=config.hc_colinear_cup)
+                               banking_scale=config.hc_banking_scale)
     vel = pol.nominal_arrival_vel_mm_s()
-    if pol.colinear_cup:
-        # IDEA-34: the vertical nominal arrival would pin level and rehearse
-        # nothing; lean it HC_COLINEAR_NOMINAL_DEG toward tilt_az_deg at the
-        # same speed, so the walk plans the largest pin the clamp allows.
-        speed = float(np.linalg.norm(vel))
-        a = math.radians(HC_COLINEAR_NOMINAL_DEG)
-        az = math.radians(float(config.hc_tilt_az_deg))
-        # the Cup axis leans TOWARD az, so the Ball arrives travelling AWAY
-        vel = np.array([-speed * math.sin(a) * math.cos(az),
-                        -speed * math.sin(a) * math.sin(az),
-                        -speed * math.cos(a)])
     w = pol.wait_xy_mm
     return HumanCatchPattern(
         sites=(st.Site('W', np.array([float(w[0]), float(w[1]),
@@ -444,8 +415,7 @@ def _human_catch_pattern(config: NominationConfig, n: int) -> HumanCatchPattern:
         first_lead_s=float(config.hc_first_lead_s),
         arrival_vel_mm_s=(float(vel[0]), float(vel[1]), float(vel[2])), n_throws=n,
         tilt=pol.held_tilt_rad(), return_s=float(pol.return_s),
-        banking_scale=float(pol.banking_scale),
-        colinear_cup=bool(pol.colinear_cup))
+        banking_scale=float(pol.banking_scale))
 
 
 def _hop_bias_m(config: NominationConfig) -> float:
@@ -590,8 +560,7 @@ def compile_schedule(config: NominationConfig, t0: float = DUMMY_T0_S):
             w, np.array(pat.arrival_vel_mm_s), float(t0) + pat.first_lead_s,
             float(t0), HUMAN_CATCH_DISPATCH_LEAD_S,
             fixed_tilt=pat.tilt if pat.tilted else None,
-            banking_scale=pat.banking_scale,
-            colinear_cup=pat.colinear_cup)
+            banking_scale=pat.banking_scale)
     if isinstance(pat, sc.Pattern):
         if config.entry == 'hop' and config.pattern != 'columns_1ball':
             feed_site = pat.sites[1]
@@ -1221,10 +1190,6 @@ class NominationReport:
                     + (', Banking scale %g' % c.hc_banking_scale
                        if c.hc_banking_scale != 1.0 and c.hc_tilt_deg <= 0.0
                        else '')
-                    + (', colinear Cup (pin of a %.0f deg arrival toward az '
-                       '%.0f deg)' % (HC_COLINEAR_NOMINAL_DEG,
-                                      c.hc_tilt_az_deg)
-                       if c.hc_colinear_cup else '')
                     + release_shape_text(c))
         s = '%s apex %.2f' % (c.pattern, c.apex_m)
         if c.pattern == 'columns_highlow' and c.apex_m_ball2 is not None:

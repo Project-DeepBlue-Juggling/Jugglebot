@@ -49,10 +49,12 @@ lets the planner move and bank freely in between, settling level;
 (``CatchTerminal.hold_tilt``, rest on ``segments.hold_axis_site``), which
 refuses ``CATCH_AXIS`` for every recorded lob (2026-12-01: its capture move
 takes at most 46 mm of lateral slide; a lob is 20-200 mm from the wait Site).
-``--colinear`` (IDEA-34, ``HumanCatchPolicy.colinear_cup``) pins each level
-CATCH's touch-down attitude to its own Fit's colinear receive tilt
-(``compile_human_catch(colinear_cup=True)``), from the level wait REST;
-``residual_deg`` is then the pin's, not the level Cup's.  Cost of ACQUIRING the attitude (the 1.0 s pre-tilt REST) is not
+``--adaptive`` (IDEA-34, ``HumanCatchPolicy.adaptive_tilt``, I-LEVEL-5)
+replays the lobs IN ORDER as one Attempt: each CATCH holds the policy's
+current attitude (``fixed_tilt``) from the seed the previous RETURN REST left
+(the seam identity), each Throw's arrival joins the running mean, and each
+planned CATCH's RETURN REST ends at the attitude ``begin_return`` steps to;
+``--pretilt-deg`` / ``--pretilt-az-deg`` are then the prior.  Cost of ACQUIRING the attitude (the 1.0 s pre-tilt REST) is not
 in this per-lob number; it happens once while WAITING.
 """
 from __future__ import annotations
@@ -126,6 +128,10 @@ class LobResult:
     banking_scale: Optional[float] = None
     tried: tuple = ()
     solve_s: tuple = ()
+    #: ``--adaptive``: the attitude the CATCH held (rx, ry) rad and the
+    #: tilt change (deg, (rx, ry) vector) its RETURN REST commanded
+    att: Optional[tuple] = None
+    step_deg: Optional[float] = None
 
     @property
     def ok(self) -> bool:
@@ -201,7 +207,8 @@ class HumanCatchGate:
                  with_return: bool = True,
                  catch_mode: str = 'receive', drag_k: float = 0.0,
                  banking_scale: float = 1.0, banking_ladder: bool = False,
-                 colinear: bool = False):
+                 adaptive: bool = False, adaptive_kw=None,
+                 arrivals=None):
         if catch_mode not in CATCH_MODES:
             raise ValueError('catch_mode is one of %r, got %r'
                              % (CATCH_MODES, catch_mode))
@@ -217,10 +224,20 @@ class HumanCatchGate:
             home_xy_mm=tuple(self.wait_xy), landing_drag_k=drag_k,
             banking_scale=banking_scale, banking_ladder=banking_ladder,
             tilt_deg=min(max(float(pretilt_deg), 0.0), float(tg.MAX_TILT_DEG)),
-            tilt_az_deg=pretilt_az_deg, colinear_cup=colinear)
+            tilt_az_deg=pretilt_az_deg, adaptive_tilt=adaptive,
+            **dict(adaptive_kw or {}))
+        self.adaptive = bool(adaptive)
+        if self.adaptive:
+            self.catch_mode = 'fixed'
+        #: lob id -> the arrival velocity the Throw's end observes (the final
+        #: Fit); a lob not in it observes its plan-instant Fit
+        self.arrivals = dict(arrivals or {})
         self.tilt = self.policy.held_tilt_rad()
         self.held = self.policy.tilted
         self._seed = None
+        #: ``--adaptive``: the seed the last RETURN REST left (None = the
+        #: opening REST's, :meth:`seed`)
+        self._seq_seed = None
 
     def wait_rest_mm(self) -> np.ndarray:
         site = st.Site('W', np.array([self.wait_xy[0], self.wait_xy[1],
@@ -244,6 +261,8 @@ class HumanCatchGate:
                 _terminal(seg))
 
     def seed(self):
+        if self._seq_seed is not None:
+            return self._seq_seed
         state = nom.rest_state(self.wait_rest_mm())
         if not self.held:
             return state
@@ -266,6 +285,10 @@ class HumanCatchGate:
         return {'pretilt': up[:3], 'level': down[:3]}
 
     def check(self, lob: Lob) -> LobResult:
+        if self.adaptive:
+            # the CATCH holds exactly the attitude the last REST ended at
+            self.tilt = self.policy.held_tilt_rad()
+            self.held = self.policy.tilted
         t_land = T_NOW + lob.plan_lead_s
         evt = hc.HumanThrowEvt(
             track_id=lob.id, flight_seq=0, revision=0,
@@ -279,8 +302,7 @@ class HumanCatchGate:
         fixed = self.held and self.catch_mode == 'fixed'
         sched = sc.compile_human_catch(aim, lob.vel_mm_s, t_land, T_NOW,
                                        DISPATCH_LOOKAHEAD_S,
-                                       fixed_tilt=self.tilt if fixed else None,
-                                       colinear_cup=self.policy.colinear_cup)
+                                       fixed_tilt=self.tilt if fixed else None)
         sk = sched.skills[0]
         lp = sk.landing_prior
         rest = sk.site.rest_site_mm()
@@ -328,7 +350,12 @@ class HumanCatchGate:
         else:
             code = str(res.code)
         ret = None
-        if fixed and res.planned and self.with_return:
+        step = None
+        att = self.tilt
+        if self.adaptive:
+            self.policy.observe_arrival(self.arrivals.get(lob.id,
+                                                          lob.vel_mm_s))
+        if (fixed or self.adaptive) and res.planned and self.with_return:
             # The return REST from this Catch's own rest terminal, at the
             # tilt, over return_s (`skill_node._hc_rest_schedule`'s shape).
             # The Catch is re-planned on its own clock (origin = the seed).
@@ -336,16 +363,36 @@ class HumanCatchGate:
             seg = sg.plan_segment(sc.CATCH, self.seed(), dataclasses.replace(
                 term, t_land_s=float(term.t_land_s) - t0), self.cfg,
                 self.limits, self.geom)
-            ret = self._rest(_terminal(seg), self.wait_rest_mm(),
-                             float(self.policy.return_s), self.tilt)[:3]
+            ret_tilt = self.tilt
+            period = float(self.policy.return_s)
+            if self.adaptive:
+                self.policy.begin_return()
+                ret_tilt = self.policy.held_tilt_rad()
+                step = float(np.degrees(np.linalg.norm(
+                    np.subtract(ret_tilt, self.tilt))))
+                if np.hypot(*ret_tilt) > 0.0:
+                    # `skill_node._hc_rest_schedule`: a tilted REST is at
+                    # least PRETILT_S
+                    period = max(period, sc.PRETILT_S)
+            full = self._rest(_terminal(seg), self.wait_rest_mm(), period,
+                              ret_tilt)
+            ret = full[:3]
+            if self.adaptive:
+                if full[3] is not None and full[0] == 'OK':
+                    self._seq_seed = full[3]
+                else:
+                    # a refused RETURN moved nothing: the policy's attitude
+                    # stays where the node's would (the TILT_PIN re-seat net
+                    # restores it on hardware); the sim re-seats at once
+                    self._seq_seed = self._rest(
+                        nom.rest_state(self.wait_rest_mm()),
+                        self.wait_rest_mm(), sc.PRETILT_S, ret_tilt)[3]
         err = (None if lob.truth_xy is None
                else float(np.linalg.norm(aim[:2] - lob.truth_xy)))
         return LobResult(lob.id, code, margin, peaks, aim[:2], bool(edge),
-                         err, residual_deg(
-                             sk.receive_tilt if self.policy.colinear_cup
-                             else self.tilt, lob.vel_mm_s), ret,
+                         err, residual_deg(self.tilt, lob.vel_mm_s), ret,
                          banking_scale=walk.scale, tried=walk.tried,
-                         solve_s=tuple(walls))
+                         solve_s=tuple(walls), att=att, step_deg=step)
 
     def run(self, lobs) -> List[LobResult]:
         return [self.check(lob) for lob in lobs]
@@ -399,9 +446,10 @@ def main(argv=None) -> int:
     ap.add_argument('--banking-ladder', action='store_true',
                     help='HumanCatchPolicy banking_ladder (re-plan a refused '
                          'Catch at 1.0, 0.5, 0.0 of the Banking)')
-    ap.add_argument('--colinear', action='store_true',
-                    help='HumanCatchPolicy colinear_cup (IDEA-34): pin each '
-                         'Catch to its Fit\'s colinear receive tilt')
+    ap.add_argument('--adaptive', action='store_true',
+                    help='HumanCatchPolicy adaptive_tilt (IDEA-34): replay '
+                         'the lobs in order as one Attempt; --pretilt-deg / '
+                         '--pretilt-az-deg are the prior')
     a = ap.parse_args(argv)
     lim = tuple(float(v) for v in a.limits.split(','))
     gate = HumanCatchGate(limits=lim, pretilt_deg=a.pretilt_deg,
@@ -409,7 +457,7 @@ def main(argv=None) -> int:
                           catch_mode=a.catch_mode, drag_k=a.drag_k,
                           banking_scale=a.banking_scale,
                           banking_ladder=a.banking_ladder,
-                          colinear=a.colinear)
+                          adaptive=a.adaptive)
     res = gate.run(load_lobs(a.lobs))
     print('id    code           margin  vel   acc     jerk    aim (x, y)  '
           'edge  aim_err  residual_deg  rung  tried (ms)')
@@ -422,7 +470,7 @@ def main(argv=None) -> int:
                  '-' if r.banking_scale is None else '%g' % r.banking_scale,
                  ' '.join('%g:%s(%.0f)' % (sc_, c, 1e3 * w) for (sc_, c), w
                           in zip(r.tried, r.solve_s))))
-    if gate.catch_mode == 'fixed' and gate.held:
+    if gate.catch_mode == 'fixed' and (gate.held or gate.adaptive):
         rets = [r.ret for r in res if r.ret is not None]
         pks = [r[2] for r in rets if r[2]]
         print('return REST: %s; worst margin %.3f; max peaks %s' % (

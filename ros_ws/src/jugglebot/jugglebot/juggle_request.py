@@ -41,9 +41,6 @@ NOMINATE_EXTRA_FIELDS = {
     'tilt_deg': float,
     'tilt_az_deg': float,
     'banking_scale': float,
-    # IDEA-34: the colinear Cup, 1 = on, 0 = off (present overrides the
-    # node parameter human_catch_colinear_cup for one nomination).
-    'colinear_cup': float,
 }
 
 

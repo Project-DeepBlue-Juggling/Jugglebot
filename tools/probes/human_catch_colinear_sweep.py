@@ -1,4 +1,4 @@
-"""IDEA-34 evidence: is the colinear Cup flyable?  Plan every recorded human
+"""IDEA-34 evidence: which held attitude plans?  Plan every recorded human
 lob the ``human_catch`` sim gate can replay, several ways, through the
 executor's own install gate (``sim/human_catch_gate.py``), and report per arm:
 planned / refused (by code), peak Leg acc and jerk against the Sitting
@@ -9,12 +9,19 @@ and, where the lob file has it, the final Fit).
 Usage (repo root, the project venv)::
 
     python tools/probes/human_catch_colinear_sweep.py
-    python tools/probes/human_catch_colinear_sweep.py --arms level,colinear
+    python tools/probes/human_catch_colinear_sweep.py --arms level,adaptive8
 
 Arms: ``level`` (today, full Banking), ``level_b0`` (Banking off),
 ``held8`` (8 deg held Tilt toward az 36, ``fixed_tilt``, the best goal of
-2026-12-09), ``colinear`` (``compile_human_catch(colinear_cup=True)``, full
-Banking) and ``colinear_b0`` (colinear, Banking off).  Lob sets:
+2026-12-09), ``adaptive8`` (the adaptive held Tilt, IDEA-34 / I-LEVEL-5,
+from the 8 deg / az 36 prior) and ``adaptive0`` (adaptive from a Level
+prior).  The adaptive arms replay each lob file IN ORDER as ONE Attempt:
+every CATCH holds the attitude the previous RETURN REST ended at, from that
+REST's terminal, and each RETURN REST (planned too, at the Sitting limits)
+steps the attitude toward the running mean arrival (the final Fit where the
+file has it).  The per-Throw colinear receive pin (``colinear``, 2026-12-10
+morning, plans 1 of 103) was withdrawn with its switch; its numbers stay in
+``logbook/2026-12-10-human-catch-colinear-cup.md``.  Lob sets:
 ``sim/human_catch_lobs_2026-11-30.json`` (27) and
 ``sim/human_catch_lobs_2026-12-09.json`` (103 planned Throws of the Sitting
 of 2026-12-09, built for IDEA-34).
@@ -22,7 +29,8 @@ of 2026-12-09, built for IDEA-34).
 Outputs ``temp/probes/human_catch_colinear_sweep/<stamp>.json`` (per lob) and
 ``<stamp>.md`` (the per-arm table).  Scores PLANNING admissibility only:
 there is no Cup-rim or bounce-out model, so nothing here says a colinear Cup
-Catches more.  Logbook: ``logbook/2026-12-10-human-catch-colinear-cup.md``.
+Catches more.  Logbooks: ``logbook/2026-12-10-human-catch-colinear-cup.md``,
+``logbook/2026-12-10-human-catch-adaptive-held-tilt.md``.
 """
 from __future__ import annotations
 
@@ -50,8 +58,8 @@ ARMS = {
     'level_b0': dict(banking_scale=0.0),
     'held8': dict(pretilt_deg=8.0, pretilt_az_deg=36.0, catch_mode='fixed',
                   with_return=False),
-    'colinear': dict(colinear=True),
-    'colinear_b0': dict(colinear=True, banking_scale=0.0),
+    'adaptive8': dict(pretilt_deg=8.0, pretilt_az_deg=36.0, adaptive=True),
+    'adaptive0': dict(adaptive=True),
 }
 OUT_DIR = os.path.join(_ROOT, 'temp', 'probes', 'human_catch_colinear_sweep')
 
@@ -78,8 +86,7 @@ def _tilt_rate_peak(gate, lob):
     sched = g.sc.compile_human_catch(
         np.asarray(aimed.landing_mm, float), lob.vel_mm_s, t_land, g.T_NOW,
         g.DISPATCH_LOOKAHEAD_S, fixed_tilt=gate.tilt if fixed else None,
-        banking_scale=gate.policy.banking_scale,
-        colinear_cup=gate.policy.colinear_cup)
+        banking_scale=gate.policy.banking_scale)
     sk = sched.skills[0]
     lp = sk.landing_prior
     t0 = float(sk.dispatch_s()) + float(sk.lead_s)
@@ -106,12 +113,16 @@ def run(arms, lob_files):
         lobs = g.load_lobs(full)
         finals = _final_vels(full)
         for arm in arms:
-            gate = g.HumanCatchGate(limits=g.SITTING_LIMITS, **ARMS[arm])
+            kw = dict(ARMS[arm])
+            if kw.get('adaptive'):
+                kw['arrivals'] = {k: v for k, v in finals.items()
+                                  if v is not None}
+            gate = g.HumanCatchGate(limits=g.SITTING_LIMITS, **kw)
             for lob in lobs:
                 r = gate.check(lob)
                 rate = tmax = None
-                pin = None
-                if r.ok:
+                pin = r.att if gate.adaptive else None
+                if r.ok and not gate.adaptive:
                     try:
                         rate, tmax, pin = _tilt_rate_peak(gate, lob)
                     except Exception as exc:  # noqa: BLE001 -- report it
@@ -119,8 +130,6 @@ def run(arms, lob_files):
                         print('replan %s %d: %s' % (arm, lob.id, exc))
                 if pin is None:
                     pin = gate.tilt if gate.held else (0.0, 0.0)
-                    if gate.policy.colinear_cup:
-                        pin = g.tg.tilt_to_receive(lob.vel_mm_s)
                 fv = finals.get(lob.id)
                 rows.append(dict(
                     lobs=os.path.basename(path), arm=arm, id=lob.id,
@@ -131,7 +140,11 @@ def run(arms, lob_files):
                     arrival_deg=g.hc.arrival_deg_from_vel(lob.vel_mm_s),
                     res_plan_deg=g.residual_deg(pin, lob.vel_mm_s),
                     res_final_deg=(None if fv is None
-                                   else g.residual_deg(pin, fv))))
+                                   else g.residual_deg(pin, fv)),
+                    step_deg=r.step_deg,
+                    ret=None if r.ret is None else [
+                        r.ret[0], r.ret[1],
+                        None if r.ret[2] is None else list(r.ret[2])]))
     return rows
 
 
@@ -175,6 +188,48 @@ def table(rows, limits=g.SITTING_LIMITS):
     return '\n'.join(out)
 
 
+def adaptive_table(rows):
+    """Per adaptive arm: the residual's convergence (median over the first
+    10, middle and last 10 Throws), the attitude steps the RETURN RESTs
+    commanded and their Leg peaks."""
+    out = ['| lobs | arm | residual final (plan) med: first 10 / rest / last '
+           '10 | attitude first -> last (deg) | retilts | step med / max deg '
+           '| RETURN REST codes | RETURN Leg acc / jerk max |',
+           '|---|---|---|---|---|---|---|---|']
+    keys = []
+    for r in rows:
+        k = (r['lobs'], r['arm'])
+        if k not in keys and r.get('step_deg', None) is not None or (
+                k not in keys and r['arm'].startswith('adaptive')):
+            keys.append(k)
+    for k in keys:
+        rs = [r for r in rows if (r['lobs'], r['arm']) == k]
+
+        def res(sub):
+            v = [r['res_final_deg'] if r['res_final_deg'] is not None
+                 else r['res_plan_deg'] for r in sub]
+            return '-' if not v else '%.1f' % np.median(v)
+        steps = [r['step_deg'] for r in rs if r['step_deg'] is not None]
+        moved = [x for x in steps if x > 0.0]
+        rets = [r['ret'] for r in rs if r['ret'] is not None]
+        codes = {}
+        for x in rets:
+            codes[x[0]] = codes.get(x[0], 0) + 1
+        pk = [x[2] for x in rets if x[2] is not None]
+        out.append('| %s | %s | %s / %s / %s | %.1f -> %.1f | %d | %s | %s | '
+                   '%s |' % (
+                       k[0].replace('human_catch_lobs_', '').replace(
+                           '.json', ''), k[1], res(rs[:10]), res(rs[10:-10]),
+                       res(rs[-10:]), rs[0]['pin_deg'] or 0.0,
+                       rs[-1]['pin_deg'] or 0.0, len(moved),
+                       '-' if not moved else '%.2f / %.2f' % (
+                           np.median(moved), max(moved)),
+                       ', '.join('%s %d' % kv for kv in sorted(codes.items())),
+                       '-' if not pk else '%.0f / %.0f' % (
+                           max(p[1] for p in pk), max(p[2] for p in pk))))
+    return '\n'.join(out)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--arms', default=','.join(ARMS))
@@ -186,6 +241,8 @@ def main(argv=None) -> int:
     with open(os.path.join(OUT_DIR, stamp + '.json'), 'w') as fh:
         json.dump(rows, fh, indent=0)
     md = table(rows)
+    if any(r['arm'].startswith('adaptive') for r in rows):
+        md += '\n\n' + adaptive_table(rows)
     with open(os.path.join(OUT_DIR, stamp + '.md'), 'w') as fh:
         fh.write(md + '\n')
     print(md)

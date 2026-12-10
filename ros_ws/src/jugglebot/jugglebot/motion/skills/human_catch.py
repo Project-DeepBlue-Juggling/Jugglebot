@@ -411,6 +411,19 @@ class Outcome:
     log: Optional[str] = None
 
 
+def _deg_az(axis) -> Tuple[float, float]:
+    """(angle off vertical, azimuth) in degrees of an upward axis."""
+    a = np.asarray(axis, dtype=float)
+    return (math.degrees(math.acos(max(-1.0, min(1.0, float(
+        a[2] / np.linalg.norm(a)))))),
+        math.degrees(math.atan2(float(a[1]), float(a[0]))) % 360.0)
+
+
+def _att_text(tilt) -> str:
+    """'<deg> deg toward az <deg>' of an (rx, ry) attitude."""
+    return '%.1f deg toward az %.0f' % _deg_az(tg.cup_axis(*tilt))
+
+
 def held_tilt_rad(tilt_deg: float, az_deg: float) -> Tuple[float, float]:
     """(rx, ry) rad of a held Tilt of ``tilt_deg`` off vertical whose Cup axis
     leans TOWARD the azimuth ``az_deg`` (degrees, schedule frame, measured
@@ -551,15 +564,24 @@ class HumanCatchPolicy:
     :param tilt_az_deg: the azimuth (degrees, schedule frame, from +x toward
         +y) the Cup axis leans TOWARD (default 36.0, the 2026-11-30 mean
         arrival).  :meth:`held_tilt_rad` is the (rx, ry) the pair yields.
-    :param colinear_cup: IDEA-34 (node parameter
-        ``human_catch_colinear_cup``, default False = the level pin, today's
-        Catch bit for bit): pin each CATCH's touch-down attitude to the
-        colinear receive tilt of its plan-instant Fit
-        (``schedule.compile_human_catch(colinear_cup=True)``, the Cup axis
-        anti-parallel to the arrival, clamped at ``MAX_TILT_DEG``), Banking
-        carrying the Platform from and back to level.  Refused (ValueError)
-        with ``tilt_deg > 0``: the held Tilt is the other answer to the same
-        question and a held window cannot change its attitude per Throw.
+    :param adaptive_tilt: IDEA-34, the adaptive held Tilt (node parameter
+        ``human_catch_adaptive_tilt``, default False = the attitude above,
+        constant for the Attempt, bit for bit).  True: ``tilt_deg`` /
+        ``tilt_az_deg`` become the PRIOR of one held juggling attitude that
+        follows the running mean of the human Throws' arrival DIRECTION
+        (:meth:`observe_arrival`, unit vectors, the prior counted as
+        ``adaptive_prior_n`` Throws) and changes ONLY in
+        :meth:`begin_return`, i.e. only by a RETURN REST (I-LEVEL-5): every
+        CATCH until the next RETURN holds exactly the attitude that REST was
+        commanded to end at.  Clamped at ``MAX_TILT_DEG``.
+    :param adaptive_prior_n: the prior's weight in Throws (default 4.0: the
+        2026-12-09 arrivals scatter 1.95 deg rms about their mean, so four
+        Throws average to about 1 deg, the per-goal spread of the means).
+    :param adaptive_max_step_deg: the most one RETURN REST changes the
+        attitude, as the (rx, ry) tilt vector's change in degrees (default
+        2.0).
+    :param adaptive_deadband_deg: no change when the target is closer than
+        this to the held attitude (default 0.5): quiet once converged.
     :param landing_law: the learned Landing correction (I-LEARN-3), an
         object with ``correction(lg_s, span_s, vel_xy) -> (dx, dy, scale)``
         (``human_catch_learner.HumanCatchLaw``), or None (default) = the
@@ -604,7 +626,10 @@ class HumanCatchPolicy:
                  banking_ladder: bool = False,
                  tilt_deg: float = 0.0,
                  tilt_az_deg: float = 36.0,
-                 colinear_cup: bool = False,
+                 adaptive_tilt: bool = False,
+                 adaptive_prior_n: float = 4.0,
+                 adaptive_max_step_deg: float = 2.0,
+                 adaptive_deadband_deg: float = 0.5,
                  landing_law=None):
         self.home_xy_mm = np.asarray(home_xy_mm, dtype=float)[:2].copy()
         self.first_lead_s = float(first_lead_s)
@@ -655,13 +680,34 @@ class HumanCatchPolicy:
         if not math.isfinite(self.tilt_az_deg):
             raise ValueError('tilt_az_deg must be finite, got %r'
                              % (tilt_az_deg,))
-        self.colinear_cup = bool(colinear_cup)
-        if self.colinear_cup and self.tilt_deg > 0.0:
-            raise ValueError('colinear_cup is refused with a held Tilt '
-                             '(tilt_deg %g > 0): the held Tilt holds one '
-                             'attitude for the whole Attempt, the colinear '
-                             'Cup pins a new one per Throw; set one of them'
-                             % self.tilt_deg)
+        self.adaptive_tilt = bool(adaptive_tilt)
+        self.adaptive_prior_n = float(adaptive_prior_n)
+        self.adaptive_max_step_deg = float(adaptive_max_step_deg)
+        self.adaptive_deadband_deg = float(adaptive_deadband_deg)
+        for name in ('adaptive_prior_n', 'adaptive_deadband_deg'):
+            v = getattr(self, name)
+            if not (math.isfinite(v) and v >= 0.0):
+                raise ValueError('%s must be finite and >= 0, got %r'
+                                 % (name, v))
+        if not (math.isfinite(self.adaptive_max_step_deg)
+                and self.adaptive_max_step_deg > 0.0):
+            raise ValueError('adaptive_max_step_deg must be finite and > 0, '
+                             'got %r' % (adaptive_max_step_deg,))
+        #: The held attitude (rx, ry) rad: the one value every REST of the
+        #: Attempt ends at and every CATCH holds (``fixed_tilt``).  Constant
+        #: unless ``adaptive_tilt``; then reassigned only in
+        #: :meth:`begin_return` (I-LEVEL-5).
+        self._attitude: Tuple[float, float] = held_tilt_rad(
+            self.tilt_deg, self.tilt_az_deg)
+        #: the adaptive estimator: the prior's arrival direction (the
+        #: reversed Cup axis at the prior attitude) weighted
+        #: ``adaptive_prior_n``, plus one unit vector per observed Throw
+        self._arrival_sum = (-tg.cup_axis(*self._attitude)
+                             * self.adaptive_prior_n)
+        self.arrivals_seen = 0
+        self._last_arrival: Optional[np.ndarray] = None
+        #: the last attitude change (:meth:`begin_return`), for the log
+        self.retilt_log: Optional[str] = None
         if np.any(np.abs(self.home_xy_mm) > self.workspace_half_mm):
             raise ValueError('home_xy_mm %r is outside the +-%.0f mm cup '
                              'workspace' % (tuple(self.home_xy_mm),
@@ -796,19 +842,109 @@ class HumanCatchPolicy:
     def held_tilt_rad(self) -> Tuple[float, float]:
         """The held Tilt as (rx, ry) rad in the schedule frame
         (:func:`held_tilt_rad`); exactly ``(0.0, 0.0)`` when ``tilt_deg`` is 0."""
+        if self.adaptive_tilt:
+            return self._attitude
         return held_tilt_rad(self.tilt_deg, self.tilt_az_deg)
 
     @property
     def tilted(self) -> bool:
         """True when the Attempt holds a non-level Tilt."""
+        if self.adaptive_tilt:
+            return bool(math.hypot(*self._attitude) > 0.0)
         return self.tilt_deg > 0.0
+
+    # -- the adaptive held Tilt (IDEA-34, I-LEVEL-5) ------------------------
+
+    def observe_arrival(self, vel_mm_s) -> bool:
+        """Count one human Throw's arrival (its final Fit's Landing
+        velocity, else its plan-instant one) into the running mean of arrival
+        DIRECTIONS.  Unit vectors, so a fast lob weighs no more than a slow
+        one; a velocity that is not finite, zero or not descending is
+        ignored (returns False).  Changes no attitude: only
+        :meth:`begin_return` does.  A no-op unless ``adaptive_tilt``."""
+        if not self.adaptive_tilt:
+            return False
+        try:
+            v = np.asarray([float(x) for x in vel_mm_s[:3]], dtype=float)
+        except (TypeError, ValueError):
+            return False
+        n = float(np.linalg.norm(v))
+        if not (np.all(np.isfinite(v)) and n > 0.0 and v[2] < 0.0):
+            return False
+        self._arrival_sum = self._arrival_sum + v / n
+        self.arrivals_seen += 1
+        self._last_arrival = v / n
+        return True
+
+    def mean_arrival_dir(self) -> np.ndarray:
+        """The running mean arrival direction (unit, descending): the prior
+        and every observed Throw.  With a prior weight of 0 and no Throw yet,
+        the prior's direction itself."""
+        s = np.asarray(self._arrival_sum, dtype=float)
+        n = float(np.linalg.norm(s))
+        if not n > 0.0:
+            return -tg.cup_axis(*held_tilt_rad(self.tilt_deg,
+                                               self.tilt_az_deg))
+        return s / n
+
+    def adaptive_target_rad(self) -> Tuple[float, float]:
+        """The attitude the estimator asks for: ``tilt_to_receive`` of the
+        mean arrival, clamped at ``MAX_TILT_DEG`` (no limit is changed)."""
+        rx, ry = tg.tilt_to_receive(self.mean_arrival_dir(),
+                                    max_tilt_deg=tg.MAX_TILT_DEG)
+        return (float(rx), float(ry))
+
+    def _retilt(self) -> None:
+        """The ONE place the adaptive attitude changes (I-LEVEL-5), called
+        by :meth:`begin_return` only: step the held attitude toward
+        :meth:`adaptive_target_rad`, by at most ``adaptive_max_step_deg``
+        and not at all inside ``adaptive_deadband_deg`` (both on the (rx, ry)
+        tilt vector).  A step between two attitudes inside the clamp stays
+        inside it (the clamp disk is convex).  Sets ``retilt_log``."""
+        self.retilt_log = None
+        if not self.adaptive_tilt:
+            return
+        cur = np.asarray(self._attitude, dtype=float)
+        tgt = np.asarray(self.adaptive_target_rad(), dtype=float)
+        d = tgt - cur
+        dist = math.degrees(float(np.linalg.norm(d)))
+        if not dist >= self.adaptive_deadband_deg or not dist > 0.0:
+            return
+        frac = min(1.0, self.adaptive_max_step_deg / dist)
+        new = cur + d * frac
+        if not math.hypot(*new) > 0.0 and math.hypot(*cur) > 0.0:
+            return       # never back to exactly level mid-Attempt
+        old = self._attitude
+        self._attitude = (float(new[0]), float(new[1]))
+        mean = self.mean_arrival_dir()
+        res = (None if self._last_arrival is None
+               else cup_residual_deg(old, self._last_arrival))
+        self.retilt_log = (
+            'HUMAN-CATCH-ATTITUDE throws=%d mean_arrival=%.1f deg az %.0f: '
+            '%s -> %s (step %.2f deg%s)%s'
+            % (self.arrivals_seen, *_deg_az(-mean),
+               _att_text(old), _att_text(self._attitude),
+               math.degrees(float(np.linalg.norm(new - cur))),
+               ', step-bounded' if frac < 1.0 else '',
+               '' if res is None else ', last Catch residual %.1f deg' % res))
 
     def attitude_text(self) -> str:
         """The goal-start line's attitude (FEAT-74 P6): the held Tilt, its
         azimuth and the EFFECTIVE Banking, so a launch log proves what flew.
         At a Tilt the Banking is off whatever ``banking_scale`` says
         (``fixed_tilt`` holds the attitude; ``unified_cycle`` plans no
-        Banking under it)."""
+        Banking under it).  ``adaptive_tilt`` names the adaptive held Tilt,
+        its prior and its step / deadband / prior weight."""
+        if self.adaptive_tilt:
+            return ('Adaptive held Tilt (IDEA-34, I-LEVEL-5): prior %.1f deg '
+                    'toward az %.0f deg weighted %g Throws, follows the mean '
+                    'arrival at each RETURN REST by at most %g deg, deadband '
+                    '%g deg, clamp %g deg; Banking off while tilted '
+                    '(banking_scale %g applies only while level)'
+                    % (self.tilt_deg, self.tilt_az_deg,
+                       self.adaptive_prior_n, self.adaptive_max_step_deg,
+                       self.adaptive_deadband_deg, tg.MAX_TILT_DEG,
+                       self.banking_scale))
         if self.tilted:
             rx, ry = self.held_tilt_rad()
             return ('Tilt %.1f deg toward az %.0f deg (rx %+.4f, ry %+.4f '
@@ -816,19 +952,13 @@ class HumanCatchPolicy:
                     'Tilt has none; banking_scale %g not used)'
                     % (self.tilt_deg, self.tilt_az_deg, rx, ry,
                        self.banking_scale))
-        if self.colinear_cup:
-            lead = ('Level wait; colinear Cup at each Catch (receive tilt '
-                    'from the plan-instant Fit, clamp %g deg)'
-                    % tg.MAX_TILT_DEG)
-        else:
-            lead = 'Level (Tilt 0)'
         if self.banking_scale == 1.0:
             banking = 'full Banking (scale 1)'
         elif self.banking_scale == 0.0:
             banking = 'Banking off (scale 0)'
         else:
             banking = 'Banking scale %g' % self.banking_scale
-        return '%s; %s' % (lead, banking)
+        return 'Level (Tilt 0); %s' % banking
 
     def banking_rungs(self) -> Tuple[float, ...]:
         """The Banking scales a Catch plan tries, in order: just
@@ -1186,5 +1316,7 @@ class HumanCatchPolicy:
         tgt = self.target_wait_xy_mm()
         if float(np.linalg.norm(tgt - self.wait_xy_mm)) >= self.wait_deadband_mm:
             self.wait_xy_mm = tgt
+            self._retilt()
             return tgt.copy(), True
+        self._retilt()
         return self.wait_xy_mm.copy(), False

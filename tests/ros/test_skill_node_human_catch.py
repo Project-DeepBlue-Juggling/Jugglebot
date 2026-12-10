@@ -693,7 +693,10 @@ def test_the_tilt_parameter_defaults_to_level_and_runs_level():
     node, _client, _clock, _cup = _hc_node()
     assert sorted(k for k in node._params
                   if 'tilt' in k and 'human_catch' in k) == [
-        'human_catch_tilt_az_deg', 'human_catch_tilt_deg']
+        'human_catch_adaptive_tilt', 'human_catch_tilt_az_deg',
+        'human_catch_tilt_deg']
+    # IDEA-34 (2026-12-10): the adaptive held Tilt is off by default
+    assert node._params['human_catch_adaptive_tilt'] is False
     assert node._params['human_catch_tilt_deg'] == 0.0
     pol = node._hc_policy(1)
     assert pol.tilt_deg == 0.0 and pol.tilted is False
