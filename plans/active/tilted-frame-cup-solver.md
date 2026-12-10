@@ -3,7 +3,7 @@ title: Tilted-frame Cup solver - a held Tilt toward the thrower that the Legs do
 created: 2026-12-01
 status: active
 owner: Harrison
-last_updated: 2026-12-01
+last_updated: 2026-12-10
 pathway: human-partner-juggling
 branch: main
 scope: >-
@@ -162,7 +162,7 @@ Each step is one agent of under 80 tool calls. Gate tiers per CLAUDE.md: anythin
 
 ## 7. Owner decisions
 
-**Decided by the owner, 2026-12-01.** D1: first Rung 4 deg toward the thrower (az +36), then 8. D4: Stow from a Tilt is allowed, no new refusal and no firmware change (Stow from odd poses has long worked; Legs arriving at different times is not a problem). D5: Banking is a fixed scale chosen up front (`human_catch_banking_scale`), flown as an A/B of full against off; the ladder stays sim only, and a per-move jerk budget waits for that A/B. D6: no adaptive Tilt. D7: the Platform stays tilted while holding a caught Ball.
+**Decided by the owner, 2026-12-01.** D1: first Rung 4 deg toward the thrower (az +36), then 8. D4: Stow from a Tilt is allowed, no new refusal and no firmware change (Stow from odd poses has long worked; Legs arriving at different times is not a problem). D5: Banking is a fixed scale chosen up front (`human_catch_banking_scale`), flown as an A/B of full against off; the ladder stays sim only, and a per-move jerk budget waits for that A/B. D6: no adaptive Tilt (**reversed by the owner 2026-12-10**, see the D6 entry below). D7: the Platform stays tilted while holding a caught Ball.
 
 Also decided: the goal ends when the level REST is installed; a stale Hand reading at the end falls back to a 1 s level REST; a Stop mid-Catch may hold the Tilt about 0.5 s before levelling. D2 and D3 as written below.
 
@@ -172,6 +172,7 @@ Also decided: the goal ends when the level REST is installed; a stale Hand readi
 - **D4 Stow from a Tilt.** After P5: allow DEACTIVATE from a Tilt up to the tested angle if the offline descent stays inside the measured envelope, else refuse above 1 deg with the remedy `go_home`. Recommend allow-if-benign: a refusal at shutdown leaves the Platform standing when the launch dies.
 - **D5 IDEA-32.** Fold its Banking-off switch into P3 as `human_catch_banking` (default on), A/B at the P7 Sitting. Recommend fold (one Sitting, one parameter).
 - **D6 Adaptive Tilt** (running-mean azimuth, step down after K refusals). Recommend not in v1: a fixed pair is nominated before motion and its failures have one cause.
+  **Reversed by the owner, 2026-12-10 (IDEA-34):** "the Platform should tilt during the return move to match the average arrival so far" -- in three-ball juggling with a human partner the human's Throws arrive at similar angles and the robot's Throws should depart at about the same angle, so the Platform should hold ONE juggling attitude nearly all the time, not swing level -> colinear -> level per Throw. Built behind `human_catch_adaptive_tilt` (default off): the held attitude starts at the `tilt_deg` / `tilt_az_deg` prior and follows the running mean arrival direction, changed only by the RETURN REST (step <= 2 deg, deadband 0.5 deg, prior weight 4 Throws, clamp 12 deg), held through every Catch with `fixed_tilt` (I-LEVEL-5). Why the 2026-12-01 reason no longer holds: a changing attitude is still never changed inside a window, so each Catch's failures keep one cause; each RETURN REST and Catch is gated at install as before; the nomination rehearses the prior only (an open item). The per-Throw colinear receive pin tried the same morning planned 1 of 103 lobs and was withdrawn. Logbook `2026-12-10-human-catch-adaptive-held-tilt`.
 - **D7 HOLDING at the Tilt.** Recommend hold (no extra motion while the owner reaches in); the alternative levels and re-tilts every lob (two more 1 s moves).
 
 ## 8. Risks and open questions

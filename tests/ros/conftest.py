@@ -390,6 +390,27 @@ class HumanThrowEvent:
 
 
 @dataclass
+class HumanThrowTruth:
+    """Stand-in for jugglebot_interfaces/msg/HumanThrowTruth (I-LEARN-3, the
+    learned human Catch's live truth). Field set mirrors the .msg; a typo in
+    the publisher fails here, not on hardware (BUG-116 class)."""
+    header: object = field(default_factory=lambda: MockHeader())
+    track_id: int = 0
+    flight_seq: int = 0
+    crossing: object = field(default_factory=lambda: Point())
+    crossing_time: object = field(default_factory=lambda: MsgTime())
+    extrap_s: float = 0.0
+    n_window: int = 0
+    n_samples: int = 0
+    reason: str = ''
+
+    def __setattr__(self, name, value):
+        if name not in self.__dataclass_fields__:
+            raise AttributeError(f"HumanThrowTruth has no field {name!r}")
+        object.__setattr__(self, name, value)
+
+
+@dataclass
 class RigidBodyPose:
     name: str = ""
     # A full PoseStamped (defined further down; the lambda defers the lookup),
@@ -694,6 +715,8 @@ class InstallSegment:
             self.receive_tilt_rad = [0.0, 0.0]
             self.rest_tilt_set = False
             self.rest_tilt_rad = [0.0, 0.0]
+            # I-LEVEL-4 (2026-12-06): REST only, level at the rest Site.
+            self.rest_frame_at_site = False
             # KIND_BUMP (I-CATCH-5, 2026-10-16).
             self.bump_delta_xy_mm = [0.0, 0.0]
             self.t_dispatch_s = 0.0
@@ -1172,6 +1195,7 @@ _create_mock_module('jugglebot_interfaces.msg', {
     'BallState': BallState,
     'BallStateArray': BallStateArray,
     'HumanThrowEvent': HumanThrowEvent,
+    'HumanThrowTruth': HumanThrowTruth,
 })
 _create_mock_module('jugglebot_interfaces.srv', {
     'ActivateOrDeactivate': ActivateOrDeactivate,

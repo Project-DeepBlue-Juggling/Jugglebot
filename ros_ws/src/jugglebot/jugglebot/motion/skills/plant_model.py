@@ -14,7 +14,8 @@ centre pull per metre of release-Site x (axis 0 ONLY until P2(b) says it is radi
 **K is shared; the lateral law is per release kind** (BUG-138, owner's option 3 in TKT-93,
 2026-11-26). One apex filter (K) takes every accepted row; the lateral law (b_x, s, b_y and the
 per-ball Deltas) is one filter pair PER release kind (:data:`RELEASE_KINDS`: ``free_cup`` for a
-Columns Throw from rest, ``carried`` for the oval's Throw out of a carry) and never pools across
+Columns Throw from rest, ``carried`` for the oval's Throw out of a carry, ``holding_start`` for
+the Hop that opens a Holding start, 2026-12-06) and never pools across
 kinds: a row updates K and its own kind's lateral pair only, and a query reads K and its own kind's
 lateral pair only. Why: one K has held across Sittings and Sites, while the oval's lateral fit
 (b_x +179 mm, s +1.23 per m on its own rows) differs from Columns in offset AND slope, and pooled
@@ -104,7 +105,7 @@ __all__ = ['RELEASE_KINDS', 'LATERAL_RECOVERY_RUN', 'LATERAL_RECOVERY_AGREE_M',
 #: The categorical release kinds (the same tuple as ``learner.RELEASE_KINDS``, which re-exports
 #: this one, and ``memory.RELEASE_KINDS``). The first is the reference kind whose lateral
 #: parameters keep the unsuffixed names in :attr:`PlantModel.param_names`.
-RELEASE_KINDS = ('free_cup', 'carried')
+RELEASE_KINDS = ('free_cup', 'carried', 'holding_start')
 
 #: Run-length recovery of the lateral gate (BUG-153, owner's option 1 in TKT-102, 2026-11-29):
 #: the number of consecutive agreeing lateral rejections of ONE release kind after which the row

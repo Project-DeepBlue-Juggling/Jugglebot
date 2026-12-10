@@ -432,3 +432,33 @@ def test_an_empty_seed_is_not_rewritten_at_every_goal_start(repo):
     again = repo.seed_memory()
     assert again.action == rtp.SEEDED_EMPTY and again.rows == 0
     assert os.stat(rtp.seed_path(repo.rm)).st_mtime_ns == stamp
+
+
+# ── the learned human Catch's rows (I-LEARN-3, Unit 2) ──────────────────────
+
+def test_the_human_catch_rows_merge_like_the_memory(repo, capsys):
+    t = rtp.tracked_human_catch_path(repo.root, "jugglebot")
+    r = rtp.runtime_human_catch_path(repo.root, "jugglebot")
+    assert t.endswith(os.path.join("temp", "learn", "jugglebot", "human_catch_v1.csv"))
+    assert r.endswith(os.path.join("temp", "runtime", "learn", "jugglebot", "human_catch_v1.csv"))
+    _w(t, _memory("a"))
+    path, tracked, _s = rtp.live_human_catch_path(repo.root, "jugglebot")
+    assert (path, tracked) == (r, t) and _r(r) == _memory("a")
+    _append_like_memory(r, _row("h1") + _row("h2"))
+    assert rr.main(["--repo", repo.root, "status"]) == 0
+    line = [ln for ln in capsys.readouterr().out.splitlines()
+            if ln.startswith("human_catch jugglebot")]
+    assert line and "runtime ahead by 2 rows" in line[0], line
+    _append_like_memory(t, _row("elsewhere"))       # an auto-pull meanwhile
+    assert repo.merge() == 0
+    assert _r(t) == _memory("a", "elsewhere", "h1", "h2") == _r(r)
+
+
+def test_another_plants_human_catch_rows_are_listed_only_when_present(repo):
+    labels = [e.label for e in rr.entries(repo.root)]
+    assert "human_catch jugglebot" in labels
+    other_m = rtp.runtime_memory_path(repo.root, "bench2")
+    _w(other_m, _memory("a"))
+    assert "human_catch bench2" not in [e.label for e in rr.entries(repo.root)]
+    _w(rtp.runtime_human_catch_path(repo.root, "bench2"), _memory("b"))
+    assert "human_catch bench2" in [e.label for e in rr.entries(repo.root)]

@@ -2,9 +2,9 @@
 id: FEAT-74
 kind: feature
 title: A Cup solver in the tilted frame, so a human Throw can be Caught with the Platform tilted toward the thrower
-status: in_progress
+status: complete
 created: '2026-12-01'
-updated: '2026-12-09T09:32:31Z'
+updated: '2026-12-09T23:42:04Z'
 owners: []
 priority: medium
 effort: l
@@ -18,10 +18,8 @@ links:
 - logbook/2026-11-30-human-catch-fit-and-pretilt.md
 - logbook/2026-12-02-sitting-debrief.md
 - logbook/2026-12-06-sitting-debrief-2.md
+- logbook/2026-12-10-hop-branch-lands.md
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-07'
-night_skip_note: 2026-12-06 failure was BUG-176's TILT_PIN refusals, fixed on the held branch offline/fixes-2026-12-06-int; flies with BUG-176.
 ---
 
 From IDEA-16 (owner, Sitting of 2026-11-30: 'when the Platform starts tilting to receive the balls, this will be really good').
@@ -84,6 +82,13 @@ Before any tilt is wired to the node, six goal exits must level the Platform bef
   - Earlier flown 4 deg goals partly decide: step 17 (goal at ~/.ros/log/2026-12-09-19-34-38-456411-jetson-932546/launch.log 1702, 1/2 caught) ended COMPLETED and HC-LEVEL-ON-END line 1815 dispatched a level REST in place (level at 1796805530.081, 1.7 s after the end), Mocap tilt not read; step 18 (goal 1985, 4 deg, 15 lobs: 7 of 20 caught, 3 missed, 3 not confirmed,
   - 7 refused SETTLE_SITE) never ended by itself (hang, Ctrl-C, deactivate line 3748 'platform stowed') and has no HC-LEVEL-ON-END line, so 'every tilted goal ends Level' is not shown; TILT_NOT_HONOURED count 0 in both launches. Catch comparison: level goal 7 of 13 (launch 1) against 4 deg 7 of 20 (7 refused); the 8 deg goal not flown.]
 
+## Sitting result (2026-12-09)
+
+- verdict: pass
+- notes (split into bullets):
+  - (sheet 2026-12-09-robot-2, step 13) [derived: HC-LEVEL-ON-END launch.log :2852, :3723, :4630 with level REST installs :2856, :3727, :4634; TILT_NOT_HONOURED 0. Mocap Platform tilt min within 2 s of the end line 0.54 / 0.61 / 0.63 deg, but a Level Platform reads 0.4-0.6 deg in the same bag (the 0.5 deg threshold is at the Mocap floor). 4 deg goal 9 of 17 (corrected 12/15) vs level goal 1 7 of 17.
+  - Owner flipped inconclusive -> pass (2026-12-10): the 0.5 deg limit is below the Mocap reading of a Level Platform (0.4-0.6 deg).]
+
 ## Progress
 
 - 2026-12-01: Design landed: plans/active/tilted-frame-cup-solver.md. P1 built (sim only): at 4 and 8 deg the tilted frame plans 13 of 17 lobs at a median Leg jerk of 66k and 63k mm/s^3 (level 15 at 99k). It loses the two long lobs 469 and 532 on Leg acceleration when leaning toward the thrower.
@@ -97,3 +102,5 @@ Before any tilt is wired to the node, six goal exits must level the Platform bef
 - 2026-12-07: Its 2026-12-06 failure was the TILT_PIN refusals of BUG-176, fixed on the held branch offline/fixes-2026-12-06-int; fly this with BUG-176 after the Sitting build.
 - 2026-12-07: Not flown at the Sitting of 2026-12-07 (stopped at step 14 of 28 on the core CAN bus fault, BUG-193); verdict inconclusive. The held branch is unflown for this.
 - 2026-12-09: Flown at the Sitting of 2026-12-09, verdict unresolved: the 8 deg goal (step 19) was skipped after the second skill_node hang. At 4 deg: 0 TILT_NOT_HONOURED; the two-lob goal ended Level through HC-LEVEL-ON-END; the 15-lob goal (7 of 20, 7 refused) hung before its end.
+- 2026-12-10: Passed at the Sitting of 2026-12-09 (sheet 2, step 13), owner flip: every tilted goal ended Level by the log; Mocap 0.54-0.63 deg is the Level floor of this bag (0.4-0.6). 4 deg 12/15 and 8 deg 14/15 by the Cup sensor against Level 7/15. Lands with the hop branch, still held.
+- 2026-12-10: Landed on main 2026-12-10 with offline/hc-land-2026-12-10 (the Hop branch plus BUG-205 and the owner's human Catch defaults), after its Sitting pass; --full gate PASS.

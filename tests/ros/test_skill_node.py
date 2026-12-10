@@ -23,7 +23,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from tests.ros.conftest import _MockParameter
+from tests.ros.conftest import MsgTime, _MockParameter
 
 import rclpy
 from rclpy.callback_groups import (MutuallyExclusiveCallbackGroup,
@@ -450,7 +450,12 @@ def test_stop_keeps_ticking_until_a_pending_flight_finalises_then_appends_its_ro
     rather than writing into the repo's own ``temp/learn/`` — a fixed shared
     path would accumulate rows across repeated runs (CLAUDE.md: "write files
     via tmp_path, never a fixed shared path")."""
-    node, _client = _node_with_client(response=_response(t_release_mono=50.0))
+    # The release is the response's `t_event_mono`; `_response()`'s literal 100.4
+    # is still in the FUTURE on a box up < 100 s (the nightly right after a
+    # boot), where `flight_in_progress` correctly serves no landing. Put the
+    # release a few seconds in the past on the node's own clock instead.
+    node, _client = _node_with_client(response=_response(
+        t_event_mono=time.perf_counter() - 5.0, t_release_mono=50.0))
     node._on_traj_status(_status())
     _prelevel_ready(node)
     plant_id = 'test_stop_mid_flight'
@@ -712,6 +717,29 @@ def test_the_executor_gets_the_inward_authority_and_a_forward_model():
     np.testing.assert_allclose(y_hat, [0.001, 0.0, 0.9])   # cold: identity
     # and its lateral cap is the node's learner_lateral_authority_mm
     assert node._executor.learner.config.c_max_xy_m == pytest.approx(0.030)
+
+
+def test_the_hop_lateral_authority_reaches_the_executor_and_the_learner():
+    """Owner 2026-12-06: the Hop's own lateral authority, 70 mm by default,
+    reaches BOTH places the Hop's lateral command is bounded (the executor's
+    clip about y_d and the Learner's cap about its model command); every
+    other Throw keeps learner_lateral_authority_mm (30). A ``:=0`` re-pin of
+    learner_lateral_authority_mm pins the Hop too (it is what skips the
+    frame check)."""
+    node, _client = _node_with_client()
+    assert node.get_parameter('learner_hop_lateral_authority_mm').value == 70.0
+    node._on_traj_status(_status())
+    _prelevel_ready(node)
+    node._params['plant_id'] = 'test_hop_authority_plumbs'
+    node._params['learner_hop_lateral_authority_mm'] = 55.0
+    resp = node._start_pattern(_self_toss_goal())
+    assert resp.success is True, resp.message
+    assert node._executor.hop_lateral_authority_m == pytest.approx(0.055)
+    assert node._executor.lateral_authority_m == pytest.approx(0.030)
+    assert node._executor.learner.config.c_max_xy_hop_m == pytest.approx(0.055)
+    assert node._executor.learner.config.c_max_xy_m == pytest.approx(0.030)
+    node._params['learner_lateral_authority_mm'] = 0.0
+    assert node._hop_lateral_authority_m() == 0.0
 
 
 def test_the_hold_tilt_max_deg_parameter_defaults_to_the_planner_ceiling():
@@ -3224,7 +3252,8 @@ def test_reload_installs_the_bridge_rest_then_calls_bb_reload_and_throw(tmp_path
     assert prelevel_client.calls == [] or len(prelevel_client.calls) == 1
 
 
-def test_reload_with_a_ball_already_in_hand_skips_bb_reload(tmp_path):
+def test_reload_with_a_ball_already_in_hand_skips_bb_reload(tmp_path,
+                                                            monkeypatch):
     """Owner, 2026-09-28 21:41 sitting: Ball Butler's RELOAD_CMD runs its ~1 s
     ball check, which a ball already in hand does not need. A FRESH heartbeat
     reporting IDLE + ball in hand + connected at goal time means `bb/reload`
@@ -3238,6 +3267,12 @@ def test_reload_with_a_ball_already_in_hand_skips_bb_reload(tmp_path):
     _prelevel_ready(node)
     reload_client, throw_client = _reload_ready(node)
     _bb_ready(node, after_check=False)          # BB idle, ball in hand, fresh
+    # Freshness is a wall-clock window (0.5 s, perf_counter) and the goal start
+    # plans the bridge REST before it reads the heartbeat: on a loaded box that
+    # takes longer than the window and the heartbeat reads stale (2026-12-06:
+    # age 116 s at load 25). This test is about the ball-in-hand branch, not the
+    # window, so widen it here.
+    monkeypatch.setattr(sn, "_BB_HEARTBEAT_FRESH_S", 1.0e9)
     with patch.object(sn, '_REPO_ROOT', str(tmp_path)):
         resp = node._start_pattern(_self_toss_goal())
     assert resp.success is True, resp.message
@@ -7712,6 +7747,49 @@ def test_the_contact_probe_finds_the_hand_velocity_kick_in_its_window():
     # before the kick: none; a window the history does not cover: None.
     assert node._contact_time(100.0, 100.02) is None
     assert node._contact_time(100.0, 105.0) is None
+
+
+def test_the_seat_window_counts_the_cup_sensors_distinct_reads():
+    """BUG-183: the Cup sensor is read every 20 ms and the 100 Hz telemetry
+    repeats each read, so the window reports the DISTINCT reads (by
+    `ball_held_stamp`) and their largest gap beside the message count. The
+    2026-12-10 18:06:32 shape: 47 messages over a 0.6 s window (under 80 % of
+    a 100 Hz feed: NOT LIVE on messages), 29 of 30 reads, one lost poll
+    (40 ms), every one EMPTY -- LIVE on the reads."""
+    node, _client = _node_with_client(response=_response())
+    node._hand_telemetry_hist.clear()
+    node._hand_telemetry_hist.append((99.9, True, True, True, 0.0, 0.0, 99.9))
+    n_msgs = 0
+    for k in range(30):
+        if k == 12:
+            continue                                        # a lost poll
+        r = round(100.0 + 0.02 * k, 6)
+        reps = 1 if (k % 3 == 0 or k in (1, 2)) else 2      # 47 messages
+        for rep in range(reps):
+            node._hand_telemetry_hist.append(
+                (r + 0.005 + 0.01 * rep, True, False, False, 0.0, 0.0, r))
+            n_msgs += 1
+    node._hand_telemetry_hist.append((100.7, True, True, True, 0.0, 0.0, 100.7))
+    w = node._seat_window(100.0, 100.6)
+    assert (w.n_valid, w.n_seated) == (n_msgs, 0) and n_msgs == 47
+    assert w.n_valid / 60.0 < ex.MISSED_CATCH_MIN_VALID_FRAC
+    assert (w.n_reads, w.max_read_gap_s) == (29, pytest.approx(0.04))
+    assert ex.seat_window_live(w, 0.6) is True
+
+
+def test_the_seat_window_reads_are_unknown_without_a_read_stamp():
+    """A sample with no read stamp (a zero `ball_held_stamp`, or a 6-field
+    history entry) leaves the read count unknown: the executor then judges
+    the window on the message count alone, exactly as before BUG-183."""
+    node, _client = _node_with_client(response=_response())
+    node._hand_telemetry_hist.clear()
+    for i in range(40):
+        node._hand_telemetry_hist.append(
+            (100.0 + 0.01 * i, True, False, False, 0.0, 0.0))
+    w = node._seat_window(100.0, 100.3)
+    assert w.n_reads is None and w.max_read_gap_s is None
+    assert sn._read_stamp_s(MsgTime()) is None
+    assert sn._read_stamp_s(MsgTime(sec=5, nanosec=20_000_000)) == 5.02
 
 
 # ── planner_mode on the install wire (two-ball-oval P3, 2026-10-23) ────────

@@ -2,9 +2,9 @@
 id: BUG-188
 kind: bug
 title: Human lob aim is a mean 22 mm lower in y than the latest Fit landing
-status: in_progress
+status: complete
 created: '2026-12-06'
-updated: '2026-12-09T10:56:52Z'
+updated: '2026-12-09T23:41:39Z'
 owners: []
 priority: medium
 effort: m
@@ -17,10 +17,8 @@ blocked_by: []
 links:
 - logbook/2026-12-06-sitting-debrief-2.md
 - logbook/2026-12-06-learned-human-catch.md
+- logbook/2026-12-10-hop-branch-lands.md
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-07'
-night_skip_note: Learned human Catch built on the held branch offline/fixes-2026-12-06-int (record-only by default); waits on its robot Sitting.
 ---
 
 The owner saw at the robot that the Platform aims too far negative y for human lobs. The log confirms it in sign and size.
@@ -64,10 +62,18 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`.
   - Record-only data exist: HUMAN-CATCH-LAW lines ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log 21208 rows=240, ~/.ros/log/2026-12-09-19-34-38-456411-jetson-932546/launch.log 470 rows=406, 1689 rows=829, 1972 rows=868 (record=on, correction=off); ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log 14 HUMAN-CATCH-TRUTH lines,
   - ~/.ros/log/2026-12-09-19-34-38-456411-jetson-932546/launch.log 44; no ROWS-NOT-WRITTEN and no 'truth disabled' line in either launch. Median aim error with learning on was not measured.]
 
+## Sitting result (2026-12-09)
+
+- verdict: pass
+- notes: (sheet 2026-12-09-robot-2, step 17) [derived: HUMAN-CATCH-TRUTH median aim error 23 mm (n=8) with learning on (goal 7) vs 54 mm (n=9) record-only goal 1, p=0.0007; Catches 7 vs 7 logged (12/15 vs 7/15 by the Cup sensor); SETTLE_SITE refusals 1 vs 2; 107 TRUTH lines for 107 lobs, 0 ROWS-NOT-WRITTEN, 0 truth disabled.]
+
 ## Progress
 
 - 2026-12-07: Learned human Catch built and gated on the held branch offline/fixes-2026-12-06-int; awaits a robot Sitting (entry logbook/2026-12-06-learned-human-catch.md). Six limits accepted as launch parameters; default is record-only (human_catch_learned_landing false).
 - 2026-12-07: Not flown at the Sitting of 2026-12-07 (stopped at step 14); verdict inconclusive. Record-only rows written: 240 data rows, all live, none before the goal started.
 - 2026-12-09: Flown at the Sitting of 2026-12-09, verdict unresolved: the learned block (step 23) was skipped. Record-only rows grew 240 to 868 with no write failures; the aim error is biased -y (launch 1 mean y -42.6 mm, n=10; launch 2 x -31.7, y -18.1 mm, n=31).
+- 2026-12-10: Owner adopted the correction ON by default 2026-12-10, on offline/hc-land-2026-12-10.
 - 2026-12-09: Offline walk-forward replay of the branch's learner over 37 lobs of 2026-12-09: correction ON predicts a median aim error of about 33-38 mm against about 51 mm record-only (better in 26 of 37 lobs); the 60 mm cap does not bind; the per-lob scatter floor is about 33 mm. No code defect found.
 - 2026-12-09: Risk: the law has no heading term, so steep-heading lobs (as late in launch 2) are over-corrected by about +15-20 mm in y; lobs from the opposite side are untested. The aim moves about 30 mm toward +y, so watch SETTLE_SITE refusals in the flight.
+- 2026-12-10: Passed at the Sitting of 2026-12-09 (sheet 2, step 17): learned correction ON, median aim error 23 mm (n=8) against 54 mm record-only (p=0.0007); Cup-sensor Catches 12/15 against 7/15. Default still record-only; the owner decides the default. Lands with the hop branch, still held.
+- 2026-12-10: Landed on main 2026-12-10 with offline/hc-land-2026-12-10 (the Hop branch plus BUG-205 and the owner's human Catch defaults), after its Sitting pass; --full gate PASS.

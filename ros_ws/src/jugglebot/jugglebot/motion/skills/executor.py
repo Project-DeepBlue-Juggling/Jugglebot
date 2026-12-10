@@ -65,7 +65,9 @@ from jugglebot.motion.skills.segments import (CATCH, REST, THROW, CatchTerminal,
 from jugglebot.motion.trajectory import ballistics_bc
 from jugglebot.motion.trajectory import throw_envelope
 from jugglebot.motion.trajectory.feasibility import STALE_STATE
+from jugglebot.motion.trajectory import cup_cycle
 from jugglebot.motion.trajectory import cup_realize as cr
+from jugglebot.motion.trajectory import tilt_geometry as tg
 from jugglebot.motion.trajectory.cycle_plan import CyclePlan
 
 # ── I-PLAN-12: the REBASE continuity bar (2026-10-23) ─────────────────────────
@@ -444,6 +446,7 @@ AIM_SCHEDULE_LEARNED = 'schedule:learned'
 #: drift from it (``skill_node`` imports rclpy, so it cannot import this).
 LAUNCH_LATERAL_AUTHORITY_MM = {
     'learner_lateral_authority_mm': 30.0,
+    'learner_hop_lateral_authority_mm': 70.0,
     'catch_outward_authority_mm': 15.0,
     'catch_inward_authority_mm': 35.0,
 }
@@ -841,6 +844,30 @@ MISSED_CATCH_MIN_VALID_FRAC = 0.8
 #: family already used elsewhere in this plan arc (0.05 s).
 MISSED_CATCH_MAX_GAP_S = 0.05
 
+#: The Cup sensor's own read rate (Hz): the bridge polls the Hand's
+#: ball-in-cup sensor every 20 ms, and ``/hand_telemetry`` (100 Hz) carries
+#: each read about twice (``ball_held_stamp`` names the read).  BUG-183: the
+#: telemetry-count liveness above compares MESSAGES against a 100 Hz feed, so
+#: a lossy or bunched telemetry stream read NOT LIVE over a window the sensor
+#: itself had read at 90 % of its polls -- the lost Ball 1 Catch of
+#: 2026-12-10 18:06:32 (47 messages of ~60 expected, 27 distinct reads of 30,
+#: every one EMPTY) got no verdict and the next Throw left an empty Cup.
+#: :func:`seat_window_live` therefore also accepts a window on the sensor's
+#: OWN reads, against this rate and the same :data:`MISSED_CATCH_MIN_VALID_FRAC`.
+CUP_SENSOR_READ_HZ = 50.0
+
+#: The largest gap (s) between consecutive DISTINCT Cup-sensor reads
+#: (``ball_held_stamp``) a window may contain and still be LIVE on the read
+#: count (BUG-183).  Reads come every 20 ms, so 0.05 s admits one lost poll
+#: in a row (a 40 ms gap) and refuses two (60 ms): a raw-SEATED run of two
+#: or more consecutive polls cannot then fall entirely inside a gap.
+#: OWNER DECISION (2026-12-10, default as recommended): 0.07 would admit two
+#: lost polls and give a verdict on 3 more of the 12 empty, NOT-LIVE windows
+#: of the 2026-12-09/10 bags, at the price of a two-poll SEATED run becoming
+#: hideable (9 held windows of the 18:58 bag of 2026-12-09 had two or fewer
+#: SEATED reads).
+MISSED_CATCH_MAX_READ_GAP_S = 0.05
+
 #: A :data:`MISSED_CATCH` end is PROVISIONAL for this long (BUG-68): a fault
 #: that reaches the executor just after the verdict re-labels the end
 #: :data:`ABORTED_FAULT`.  The fault is seen only through ``trajectory/status``
@@ -1065,6 +1092,11 @@ class Observations:
       checked LAST in :meth:`SkillExecutor.tick`, after ``hand_lane_refused``:
       a latch must never pre-empt :data:`LANE_REFUSED`, whose forced hold is
       what stops the plan walking into the guard.  Defaults False.
+    * ``guard_fault`` -- the ``/link_status`` ``fault_state`` word behind
+      ``guard_latched`` ('' when the caller does not pass it).  Wording only
+      (:func:`guard_latch_text`): ``RECOVERING`` is the HOST's word for a
+      Hand-jam recovery or a guard-recovery park
+      (``teensy_bridge_node._published_fault_state``), not a firmware latch.
     * ``plan_superseded`` -- the streaming plan is no longer a skill plan:
       ``go_home`` / ``go_to_pose`` / ``hold`` install a NON-cycle plan and,
       unlike a disarm, leave the control mode at TRAJECTORY, so
@@ -1084,17 +1116,34 @@ class Observations:
     hand_lane_refused: bool = False
     machine_fault: bool = False
     guard_latched: bool = False
+    guard_fault: str = ''
     robot_frame_known: bool = True
     robot_frame_settled: bool = True
     plan_superseded: bool = False
 
 
+_HOST_RECOVERY_TEXT = ('a host recovery is in progress (Hand jam or '
+                       'guard-recovery park, fault_state RECOVERING), no '
+                       'firmware Guard latch')
+
+
+def guard_latch_text(obs: Observations) -> str:
+    """Words for the ``guard_latched`` signal.  Text only: ``RECOVERING`` is
+    the bridge's host word (a Hand jam or a guard-recovery park on a firmware
+    that reads NONE), so it is never called a Guard latch."""
+    if obs.guard_fault == 'RECOVERING':
+        return _HOST_RECOVERY_TEXT
+    return 'the Teensy guard latched (fault_state)'
+
+
 def fault_cause(obs: Observations) -> str:
     """Which signal says the machine faulted (BUG-68), for the log lines."""
     if obs.machine_fault and obs.guard_latched:
+        if obs.guard_fault == 'RECOVERING':
+            return 'control mode ERROR and ' + _HOST_RECOVERY_TEXT
         return 'control mode ERROR and the Teensy guard latched'
     if obs.guard_latched:
-        return 'the Teensy guard latched (fault_state)'
+        return guard_latch_text(obs)
     return 'control mode ERROR'
 
 
@@ -1341,6 +1390,12 @@ class _PendingOutcome:
     #: :meth:`SkillExecutor._outcome_window` stays a pure function of the row.
     t_seat_close_s: Optional[float] = None
     release_confirmed: bool = False
+    #: Wording only (2026-12-06, INVARIANTS.md § 8 ``ABORTED_NO_RELEASE``):
+    #: the largest-axis offset (mm) of the latest CONVERGED fit the identity
+    #: bound refused at the release evidence, whose landing instant was inside
+    #: the release band -- a ball that left the Hand wild.  Confirms nothing;
+    #: read only by the end text of :meth:`_advance_release_evidence`.
+    wild_off_mm: Optional[float] = None
     seated_seen: bool = False
     #: Latched True by :meth:`SkillExecutor._advance_outcomes` on the first
     #: SEATED reading inside this row's verdict window -- the ``caught`` field
@@ -1396,12 +1451,11 @@ class _PendingOutcome:
     #: A fed columns schedule's Holding start throw (owner decision, 2026-10-05,
     #: R5 sitting-6 prep — read straight off
     #: :attr:`~jugglebot.motion.skills.schedule.Skill.entry_hop` at
-    #: registration, THROW only). Shares ``shadow_landing``'s command bypass
-    #: in :meth:`SkillExecutor._command_u` (``u = y_d`` exactly, no learner)
-    #: and its NO-MEMORY-ROW treatment in
-    #: :meth:`_finalise_outcome` — a cross-site throw from the feed site
-    #: would pool with that site's vertical column throws in the learner's
-    #: memory (same release-site ``x``) and corrupt both. UNLIKE
+    #: registration, THROW only). Its command is :meth:`SkillExecutor._hop_command`
+    #: and, since 2026-12-06, it WRITES its memory row in its own release
+    #: kind ``holding_start`` (:func:`_release_kind`; until then it wrote
+    #: none, because a cross-site throw keyed by the feed site's xy alone
+    #: would have pooled with that site's vertical column throws). UNLIKE
     #: ``shadow_landing`` it does NOT override the possession latch: this
     #: ball is caught in the ordinary way (it is not landing on a ball
     #: already held), so ``caught`` is read normally and the OUTCOME line is
@@ -1456,6 +1510,45 @@ class SeatWindow:
     #: ``seat`` phase when the sample-complete count, not the per-tick
     #: latch, is what carried the ``caught`` verdict (R5 sitting 6).
     t_first_seated_s: Optional[float] = None
+    #: BUG-183: the number of DISTINCT Cup-sensor reads (by the read's own
+    #: ``ball_held_stamp``) among the valid samples, and the largest gap
+    #: between consecutive ones.  ``None`` when the source does not record
+    #: the read stamp: the window is then judged on ``n_valid`` /
+    #: ``max_gap_s`` alone, exactly as before (:func:`seat_window_live`).
+    n_reads: Optional[int] = None
+    max_read_gap_s: Optional[float] = None
+
+
+def seat_window_live(window: SeatWindow, span_s: float) -> bool:
+    """True when ``window``'s evidence is LIVE enough for an EMPTY verdict
+    over a span of ``span_s`` -- the ONE liveness rule every Cup-evidence
+    verdict uses (the Catch verdict in
+    :meth:`SkillExecutor._advance_catch_evidence`, BUG-33's empty-Cup relabel
+    in :meth:`SkillExecutor._empty_cup_before_release`).
+
+    LIVE on either count (BUG-183, 2026-12-10):
+
+    * the telemetry MESSAGES: at least :data:`MISSED_CATCH_MIN_VALID_FRAC`
+      of a 100 Hz feed's count and no arrival gap over
+      :data:`MISSED_CATCH_MAX_GAP_S` (the rule since R5 sitting 4);
+    * the Cup sensor's own READS, when the source records them: at least
+      :data:`MISSED_CATCH_MIN_VALID_FRAC` of :data:`CUP_SENSOR_READ_HZ`'s
+      count and no gap between reads over :data:`MISSED_CATCH_MAX_READ_GAP_S`.
+
+    The second count only ever ADDS liveness, so no window that judged
+    before judges differently; and a SEATED sample is still a veto whatever
+    this says (the caller checks ``n_seated``)."""
+    span_s = float(span_s)
+    if span_s <= 0.0:
+        return True
+    if (float(window.n_valid) / (100.0 * span_s) >= MISSED_CATCH_MIN_VALID_FRAC
+            and float(window.max_gap_s) <= MISSED_CATCH_MAX_GAP_S):
+        return True
+    if window.n_reads is None or window.max_read_gap_s is None:
+        return False
+    return (float(window.n_reads) / (CUP_SENSOR_READ_HZ * span_s)
+            >= MISSED_CATCH_MIN_VALID_FRAC
+            and float(window.max_read_gap_s) <= MISSED_CATCH_MAX_READ_GAP_S)
 
 
 @dataclasses.dataclass
@@ -1586,6 +1679,52 @@ class InstallResult:
     seeded_post_release: bool = False
 
 
+def catch_rest_choice(skill: Skill, landing_pos_mm):
+    """``(rest_mm, fell_back)``: the rest site a CATCH ``skill`` settles at
+    after touching down at ``landing_pos_mm`` (the clamped / re-aimed Landing
+    of THIS install), and whether the axis-rest edge fallback chose it.
+
+    ``skill.rest_site_mm`` unset (every CATCH but the two below): the release
+    Site's own rest, ``release_site_of(skill).rest_site_mm()``, bit for bit as
+    before.  Set: the rest is re-derived ON THE HELD AXIS LINE through
+    ``landing_pos_mm`` (``segments.hold_axis_site``), at the held attitude and
+    the z the Schedule chose (``skill.rest_site_mm[2]``), so a re-aim moves
+    the rest with the touch-down.  The held attitude is ``hold_tilt`` (the
+    reload / Feed CATCH, R4) or ``fixed_tilt`` (the tilted human CATCH with
+    ``human_catch_axis_rest``, I-LEVEL-6, BUG-207).
+
+    EDGE FALLBACK (I-LEVEL-6, human CATCH only, i.e. ``fixed_tilt`` with no
+    ``hold_tilt``): the axis rest sits ``tan(tilt) x 144.5 mm`` beyond the
+    Landing, away from the thrower, so a lob aimed near the +-150 mm box edge
+    on that side would put the rest OUTSIDE the box and
+    ``cup_cycle._gate_settle_site`` would refuse it SETTLE_SITE where the
+    Landing-xy rest plans.  The SAME test the gate applies (``|x|`` or ``|y|``
+    of the rest, in m, above ``CupCycleConfig.workspace_xy_m``) therefore
+    decides here, in the one place every install, re-aim, stand-in and the
+    sim gate read: outside it, this Catch rests at the Site's own (Landing-xy)
+    rest, exactly as with the switch off.  No limit is added or changed.
+    """
+    if skill.rest_site_mm is None:
+        return release_site_of(skill).rest_site_mm(), False
+    held = skill.hold_tilt if skill.hold_tilt is not None else skill.fixed_tilt
+    if held is None:
+        raise ValueError('a CATCH rest_site_mm override needs a held attitude '
+                         '(hold_tilt or fixed_tilt)')
+    rest = sg.hold_axis_site(landing_pos_mm, held, float(skill.rest_site_mm[2]))
+    if skill.hold_tilt is None:
+        box_m = float(cup_cycle.CupCycleConfig().workspace_xy_m)
+        if abs(rest[0] / 1000.0) > box_m or abs(rest[1] / 1000.0) > box_m:
+            return release_site_of(skill).rest_site_mm(), True
+    return rest, False
+
+
+def catch_rest_site_mm(skill: Skill, landing_pos_mm) -> np.ndarray:
+    """The rest site of a CATCH install: :func:`catch_rest_choice` [0], the
+    one enforcement point of I-LEVEL-6's rest site (the executor's install,
+    re-aim and P3a stand-in, and the sim gate, all read it)."""
+    return catch_rest_choice(skill, landing_pos_mm)[0]
+
+
 def release_site_of(skill: Skill):
     """The site the cup is at when ``skill`` releases (or, for a non-releasing
     skill, rests): a CATCH carrying a cross-site throw releases at
@@ -1596,6 +1735,18 @@ def release_site_of(skill: Skill):
     if skill.kind == CATCH and tt is not None:
         return tt.release_site_or(skill.site)
     return skill.site
+
+
+def _release_kind(skill: Skill) -> str:
+    """The Learner's release kind of the Throw ``skill`` releases
+    (I-LEARN-1): ``'holding_start'`` for the Hop that opens a Holding start
+    (``skill.entry_hop``, 2026-12-06: a cross-Site Throw of a ball seated
+    since before the Attempt, whose landing offset is its own; it learns it
+    from its own rows and never pools with the release Site's vertical
+    Throws), ``'carried'`` iff :func:`_is_carried`, else ``'free_cup'``."""
+    if getattr(skill, 'entry_hop', False):
+        return 'holding_start'
+    return 'carried' if _is_carried(skill) else 'free_cup'
 
 
 def _is_carried(skill: Skill) -> bool:
@@ -1753,7 +1904,8 @@ def _rest_seed(record: PlanRecord) -> uc.CycleState:
     """The at-rest state a plan that has ENDED leaves the machine in."""
     return uc.CycleState.at_rest(
         record.plan.pose[-1], float(record.plan.hand_rev[-1]),
-        levelling_correction=record.meta.levelling_correction)
+        levelling_correction=record.meta.levelling_correction,
+        levelling_source=record.meta.levelling_source)
 
 
 #: How close a fresh seed's pose must be to the record's terminal knot to be
@@ -1764,13 +1916,31 @@ def _rest_seed(record: PlanRecord) -> uc.CycleState:
 SEED_ON_TERMINAL_TOL = 1e-9
 
 
-#: How far the live levelling frame may sit from the record's and still be
-#: read as the SAME levelling, differing only by the tilt map's gradient over
-#: the previous window's travel (about 1.4e-3 rad at the 0.09 deg seen in
-#: BUG-176).  A re-level or a ``level_trim_deg`` change moves the frame by
-#: 3e-3 to 12e-3 rad, and C-LEVEL-1 says the NEXT install takes it, so a
-#: larger difference keeps the live frame (and the pin refuses, as before).
-FRAME_INHERIT_TOL = 2e-3
+def _same_levelling(record: PlanRecord, seed: uc.CycleState) -> bool:
+    """Were the record's frame and the seed's built from ONE levelling source?
+
+    I-LEVEL-3's identity test (2026-12-06).  Two frames built from the same
+    effective offset and the same tilt map differ only by where the map was
+    read; a re-level, a ``level_trim_deg`` change or a map reload changes the
+    source token (``CycleState.levelling_source``, built by
+    ``trajectory_node._cycle_start_state``), and C-LEVEL-1 says the NEXT
+    install takes the new frame.  An unknown source (``None``) on either side
+    with a frame present is never read as the same.  Two absent frames are
+    trivially the same frame.
+
+    It replaces a magnitude bound (``FRAME_INHERIT_TOL = 2e-3`` rad per
+    element, 2026-12-03): the map's own change across a window's travel
+    reaches 5.2e-3 rad over the +-200 mm box, the size of a re-level, so the
+    bound read map travel as a re-level and stood aside (Sitting 2026-12-06,
+    29 of 53 tilted human Throws refused ``TILT_PIN`` at 0.126-0.239 deg).
+    """
+    rec_c, live_c = record.meta.levelling_correction, seed.levelling_correction
+    if rec_c is None and live_c is None:
+        return True
+    if rec_c is None or live_c is None:
+        return False
+    rec_s, live_s = record.meta.levelling_source, seed.levelling_source
+    return rec_s is not None and live_s is not None and rec_s == live_s
 
 
 def _holds_attitude(kind: str, terminal) -> bool:
@@ -1806,8 +1976,11 @@ def _held_seed_frame(seed: uc.CycleState, record: Optional[PlanRecord],
     Only a fixed-Tilt window gets the fix: it holds ONE attitude from its
     seed, so a frame step at the seam has nowhere to go, while every other
     window re-pins knot 0 to the seed's float and slews its schedule from
-    there.  Every other window, and any seed that is not on the record's
-    terminal (the machine was moved by something else), is returned as is.
+    there.  Every other window, any seed that is not on the record's
+    terminal (the machine was moved by something else), and any seed whose
+    frame was built from a different levelling source than the record's
+    (:func:`_same_levelling`: a re-level, a trim or a map reload since) is
+    returned as is.
     """
     if record is None or not _holds_attitude(kind, terminal):
         return seed
@@ -1815,15 +1988,58 @@ def _held_seed_frame(seed: uc.CycleState, record: Optional[PlanRecord],
     pose = np.asarray(seed.pose, dtype=float).reshape(6)
     if not np.allclose(pose, term, rtol=0.0, atol=SEED_ON_TERMINAL_TOL):
         return seed
-    rec_c, live_c = record.meta.levelling_correction, seed.levelling_correction
-    if (rec_c is None) != (live_c is None):
-        return seed
-    if rec_c is not None and not np.allclose(
-            np.asarray(live_c, dtype=float), np.asarray(rec_c, dtype=float),
-            rtol=0.0, atol=FRAME_INHERIT_TOL):
+    if not _same_levelling(record, seed):
         return seed                      # re-levelled since: C-LEVEL-1
     return dataclasses.replace(
-        seed, levelling_correction=record.meta.levelling_correction)
+        seed, levelling_correction=record.meta.levelling_correction,
+        levelling_source=record.meta.levelling_source)
+
+
+def rest_site_key_xy(terminal: RestTerminal, correction=None) -> np.ndarray:
+    """The platform x/y (mm) a REST ends at, from its rest Site (I-LEVEL-4).
+
+    ``cup_realize.decompose``'s own lever, read at the REST's terminal: the
+    centroid sits ``arm * cup_axis_xy`` from the Cup opening, with ``arm =
+    cup_z - CUP_TILT_CENTER_Z_MM`` and the Cup axis at the END attitude in the
+    plan frame (``terminal.tilt``, level when ``None``, through
+    ``correction``).  This is the C-LEVEL-2 lookup key the node's live read
+    of the REST's terminal rest would use, so a frame keyed here is the frame
+    a fresh lookup at the wait Site returns.  The key depends on the frame
+    only through the lever (``arm`` x the frame: under a millimetre), so the
+    node iterates key and lookup from the mechanical frame
+    (``trajectory_node._rest_site_frame``).
+    """
+    site = np.asarray(terminal.rest_site_mm, dtype=float).reshape(3)
+    tilt = (np.zeros(2) if terminal.tilt is None
+            else np.asarray(terminal.tilt, dtype=float).reshape(2))
+    plan_tilt = uc._tilts_to_plan(tilt.reshape(1, 2), correction)[0]
+    axis = np.asarray(tg.cup_axis(float(plan_tilt[0]), float(plan_tilt[1])),
+                      dtype=float)
+    arm = float(site[2]) - float(tg.CUP_TILT_CENTER_Z_MM)
+    return site[:2] - arm * axis[:2]
+
+
+def _site_frame_seed(seed: uc.CycleState, kind: str,
+                     terminal) -> uc.CycleState:
+    """``seed`` in the frame its REST's rest Site asks for (I-LEVEL-4).
+
+    Only a REST whose terminal carries ``frame_at_site`` AND a built
+    ``site_frame`` (``trajectory_node._rest_site_frame``) is re-framed, and
+    only on a FRESH origin from a seed that is not post-release (the caller
+    decides fresh; a splice keeps the head's frame, I-LEVEL-2).  Knot 0 stays
+    the seed's float exactly (``unified_cycle._realize`` writes it back), so
+    the difference between the seed's frame and the Site's is slewed inside
+    the REST's own schedule and gated with it.  Every other seed is returned
+    as is.
+    """
+    if kind != REST or not getattr(terminal, 'frame_at_site', False):
+        return seed
+    frame = getattr(terminal, 'site_frame', None)
+    if frame is None or seed.post_release:
+        return seed
+    correction, source = frame
+    return dataclasses.replace(seed, levelling_correction=correction,
+                               levelling_source=source)
 
 
 def _snap_to_release(meta: uc.CycleMeta, k_s: int,
@@ -2295,8 +2511,9 @@ def _segment_origin(record: Optional[PlanRecord],
         # `t0` (< 1 knot) the wire holds the record's terminal rest, which
         # is this plan's knot 0 exactly (I-INSTALL-1), so the snap is no step.
         t0 = _ceil_to_knot_grid(float(record.end_s))
-        return _Origin(True, False, _rest_seed(record), t0, 0, t0, False,
-                       None, True)
+        return _Origin(True, False,
+                       _site_frame_seed(_rest_seed(record), kind, terminal),
+                       t0, 0, t0, False, None, True)
     if fresh:
         if seed_rest is not None:
             # I-LEVEL-3: a held Catch reads its seed in the frame the record
@@ -2308,6 +2525,8 @@ def _segment_origin(record: Optional[PlanRecord],
             raise ValueError(
                 'no record and no seed_rest — a fresh origin needs the '
                 'machine state to plan from, and nothing here can invent it')
+        # I-LEVEL-4: a human_catch REST is levelled at its rest Site.
+        seed = _site_frame_seed(seed, kind, terminal)
         # `reserve_fresh_lead` (see install_segment's docstring): an
         # event-bearing fresh origin sits `lead_s` after dispatch, exactly
         # where a splice's `k_s` would, so the solve has the schedule's own
@@ -2932,6 +3151,7 @@ class SkillExecutor:
                  checker: Optional[Callable[..., 'adm.CommandVerdict']] = None,
                  early_command: bool = True,
                  lateral_authority_m: Optional[float] = None,
+                 hop_lateral_authority_m: Optional[float] = None,
                  catch_outward_authority_m: Optional[float] = None,
                  catch_inward_authority_m: Optional[float] = None,
                  observer: Optional[Callable[[int, float], str]] = None,
@@ -3082,6 +3302,20 @@ class SkillExecutor:
         #: banking budget either way.
         self.lateral_authority_m = (None if lateral_authority_m is None
                                     else float(lateral_authority_m))
+        #: The Hop's OWN lateral authority (m, per axis, about its ``y_d``):
+        #: the clip :meth:`_hop_command` and the Hop's envelope fallback in
+        #: :meth:`_command_u` apply instead of :attr:`lateral_authority_m`
+        #: (node parameter ``learner_hop_lateral_authority_mm``, 70 mm; owner
+        #: 2026-12-06: the Hop lands about (+64, -17) mm off its command, so
+        #: at 30 mm it would settle about 34 mm off in x). ``None`` =
+        #: :attr:`lateral_authority_m` (the pre-2026-12-06 behaviour). Every
+        #: other Throw and every Catch clamp keep :attr:`lateral_authority_m`
+        #: (I-LEARN-1). Feasibility at 70 mm (2026-12-06, the Hop THROW from
+        #: rest and the Feed Catch seeded from its release, fixed and rotating
+        #: Columns): every corner of the +-70 mm box planned.
+        self.hop_lateral_authority_m = (
+            self.lateral_authority_m if hop_lateral_authority_m is None
+            else float(hop_lateral_authority_m))
         #: How far (m) a tracker CATCH aim may move the landing OUTWARD --
         #: away from the pattern's other site -- about the schedule's landing
         #: (:meth:`_clamp_lateral_to_schedule` only; the learner's THROW
@@ -3131,6 +3365,15 @@ class SkillExecutor:
 
         self.dispatched = set()          #: indices of ``schedule.skills``
         self.results = []                #: (index, Skill, InstallResult)
+        #: position in :attr:`results` -> the rest site (mm) of that ACCEPTED
+        #: CATCH install's terminal (I-LEVEL-6: a tilted human CATCH under
+        #: ``human_catch_axis_rest`` rests on the axis line through the
+        #: Landing it was installed at, not at its Site; the node's goal-end
+        #: level REST reads where the Cup actually rests from here).
+        self.installed_rest_mm = {}
+        #: Skill indices of human CATCHes that fell back from the axis rest to
+        #: their Landing-xy rest (I-LEVEL-6 edge fallback); one log line each.
+        self.axis_rest_fallback_idx = set()
         self.attempt_ended = False
         #: Skill index of the final CATCH booked unverifiable because the
         #: goal ended on a Stop (BUG-67), else ``None``. Not an END: it sets
@@ -3142,11 +3385,16 @@ class SkillExecutor:
         #: the executor reads it.
         self.missed_feed_catches = 0
         #: PWAY-11 P2 U5b: a ``human_catch`` Schedule's CATCH, booked on its
-        #: own (never in the Feed figures above): confirmed seats (a LIVE
-        #: window with a raw-SEATED sample) and MISSED_CATCH verdicts.  A
-        #: blind or gappy window abstains and counts in neither.  Recorded
+        #: own (never in the Feed figures above): confirmed seats (any
+        #: raw-SEATED sample in the window, live or not since BUG-205) and
+        #: MISSED_CATCH verdicts (a live window only).  A blind window, or a
+        #: gappy one with no SEATED sample, abstains and counts in neither.  Recorded
         #: facts only, read by ``skill_node``; nothing here reads them.
         self.human_caught = 0
+        #: BUG-205: how many of ``human_caught`` came from a window that was
+        #: NOT LIVE (a gap over MISSED_CATCH_MAX_GAP_S) but held a SEATED
+        #: sample. Logged on the ABSTAIN line so the debrief can still see them.
+        self.human_caught_not_live = 0
         self.missed_human_catches = 0
         #: FEAT-47: Throws lost to an EMPTY Cup, i.e. the inbound flight of a
         #: ball whose Catch ended :data:`MISSED_CATCH` while that flight's
@@ -3219,6 +3467,13 @@ class SkillExecutor:
         #: (:class:`_PendingCatch`) -- empty, and never appended to, when
         #: :attr:`seat_window` is ``None``.
         self._pending_catches: List[_PendingCatch] = []
+        #: BUG-204: ball id -> the CATCH index whose MISSED_CATCH verdict
+        #: declared it lost; that Ball's later pending Catches are resolved
+        #: by it, never judged again (:meth:`_advance_catch_evidence`).
+        self._lost_ball_catch: Dict[int, int] = {}
+        #: BUG-183: ball id -> the first CATCH index of that Ball whose window
+        #: abstained NOT LIVE with no SEATED sample (cleared by a SEATED one).
+        self._abstained_empty_catch: Dict[int, int] = {}
         #: BUG-68: wall-clock instant until which a :data:`MISSED_CATCH` end
         #: is provisional (:data:`MISSED_CATCH_FAULT_SETTLE_S`), else ``None``.
         #: :attr:`done` waits on it.
@@ -3373,8 +3628,10 @@ class SkillExecutor:
         throws fly 0.94-0.97 (u_apex ~0.871 for y_d 0.95). So the hop now
         does a READ-ONLY learner query at the release site's column context
         (see :meth:`_hop_command`): the correction ``u - y_d`` a P1 column
-        throw would get is added to the hop's own ``y_d``. It still writes NO
-        memory row (the pooling argument above stands). Until 2026-11-06 its
+        throw would get is added to the hop's own ``y_d``. Since 2026-12-06
+        it is a Learner Throw of its own release kind ``holding_start``
+        (:meth:`_hop_command`, I-LEARN-1) and writes its row; the pooling
+        argument above is why that kind exists. Until 2026-11-06 its
         apex was also clipped to the same-site box's range; with a checker the
         envelope resolution below replaces that, without one the apex is
         unclipped.
@@ -3420,6 +3677,14 @@ class SkillExecutor:
             (dy, apex), off, never_refuse=entry_hop)
         if ctx is not None:
             self._ctx_cache[idx] = ctx
+        if entry_hop and self.hop_lateral_authority_m is not None:
+            # The hop's fallback (the envelope's model command) obeys the
+            # hop's lateral clip about ``dy`` too: since 2026-12-06 its model
+            # command is the holding_start law's, which may sit further than
+            # the clip from ``dy`` (I-LEARN-1).
+            a = abs(self.hop_lateral_authority_m)
+            u_model = (dy + np.clip(np.asarray(u_model[0], dtype=float)
+                                    - dy, -a, a), float(u_model[1]))
         if self.checker is not None:
             if entry_hop:
                 u_cand = self._hop_command(idx, site, dy, apex, x, ctx=ctx)
@@ -3518,8 +3783,10 @@ class SkillExecutor:
         over ``flight_s(model apex)`` -- the closed form the envelope check
         uses); ``dwell_s`` = :meth:`_context_dwell_s` (``skill``'s index
         ``idx``; ``schedule.dwell_for(ball_id)`` for an unchanged stream,
-        NaN when the Schedule cannot say); ``ball_id``; ``release_kind`` = ``'carried'``
-        iff :func:`_is_carried`, else ``'free_cup'``; ``seat_offset_m``.
+        NaN when the Schedule cannot say); ``ball_id``; ``release_kind`` =
+        :func:`_release_kind` (``'holding_start'`` for the Hop that opens a
+        Holding start, ``'carried'`` iff :func:`_is_carried`, else
+        ``'free_cup'``); ``seat_offset_m``.
 
         The circle (the model command needs the context, the context needs
         the model command's velocity) is broken ONCE, never iterated: the
@@ -3547,7 +3814,7 @@ class SkillExecutor:
             release_m=release_mm / 1000.0,
             release_vel_mps=_vel_mps(y_dd),
             dwell_s=dwell, ball_id=skill.ball_id,
-            release_kind='carried' if _is_carried(skill) else 'free_cup',
+            release_kind=_release_kind(skill),
             seat_offset_m=np.asarray(seat_offset_m, dtype=float).reshape(2))
         if not self._takes_context:
             return ctx, (dy.copy(), apex)
@@ -3756,13 +4023,25 @@ class SkillExecutor:
                              float(rel_site.throw_site_mm()[2])])
         return np.asarray(rel_site.throw_site_mm(), dtype=float)
 
-    def _catch_rest_mm(self, skill: Skill, landing: Landing) -> np.ndarray:
+    def _catch_rest_mm(self, skill: Skill, landing: Landing,
+                       idx: Optional[int] = None) -> np.ndarray:
         """A CATCH terminal's rest site for the (clamped) ``landing``
-        (:meth:`_catch_terminal`'s held-axis note)."""
-        if skill.rest_site_mm is not None:
-            return sg.hold_axis_site(landing.pos_mm, skill.hold_tilt,
+        (:meth:`_catch_terminal`'s held-axis note): :func:`catch_rest_choice`.
+        With ``idx``, the first edge fallback of that Throw is logged once
+        and counted (:attr:`axis_rest_fallback_idx`)."""
+        rest, fell = catch_rest_choice(skill, landing.pos_mm)
+        if fell and idx is not None and idx not in self.axis_rest_fallback_idx:
+            self.axis_rest_fallback_idx.add(idx)
+            axis = sg.hold_axis_site(landing.pos_mm, skill.fixed_tilt,
                                      float(skill.rest_site_mm[2]))
-        return release_site_of(skill).rest_site_mm()
+            self._pending_notes.append(
+                'HUMAN-CATCH-AXIS-REST-FALLBACK id %s skill %d: axis rest '
+                '(%.1f, %.1f) mm is outside the +-%.0f mm box; this Catch '
+                'rests at its Landing (%.1f, %.1f) mm'
+                % (skill.ball_id, idx, axis[0], axis[1],
+                   float(cup_cycle.CupCycleConfig().workspace_xy_m) * 1000.0,
+                   rest[0], rest[1]))
+        return rest
 
     def _resolve_catch_command(self, idx: int, skill: Skill, landing: Landing,
                                t_abs_s: float) -> Tuple[np.ndarray, float]:
@@ -4195,27 +4474,36 @@ class SkillExecutor:
         the global gain is the correction the hop used to borrow from the
         column's rows.
 
-        Lateral part: clipped to ``lateral_authority_m`` about ``dy`` (the hop's
+        Lateral part: clipped to ``hop_lateral_authority_m`` (the Hop's own,
+        70 mm at launch since 2026-12-06; ``lateral_authority_m`` before) about ``dy`` (the hop's
         cross-site lateral target stays where it is). Apex part: unclipped
         (until 2026-11-06 it was clipped to the SAME-site box's apex range; the
         online envelope resolution replaces that). A learner that
         raises or returns non-finite falls back to ``u = y_d`` -- never a
         refusal.
 
-        A context Learner (P1): the hop commands its MODEL command
-        ``learner.model_command(ctx, y_d)`` -- the plant model's global gain
-        and offsets are the correction it used to borrow from the column
-        context -- with the same lateral clip about ``dy`` and still no row.
-        ``ctx`` None (it could not be built) falls back to ``y_d``."""
+        A context Learner (P1): since 2026-12-06 the hop is a Learner Throw
+        of its OWN release kind, ``'holding_start'`` (:func:`_release_kind`;
+        I-LEARN-1): it commands ``learner.command(ctx, y_d)``, the plant
+        model's shared K and the holding_start lateral law plus the residual
+        of earlier hop rows only, with the same lateral clip about ``dy``,
+        and :meth:`_finalise_outcome` writes its row. Until then it commanded
+        the free_cup MODEL command and wrote no row, so its own offset (+44,
+        -47 mm in fixed Columns, Sitting 2026-12-06-robot-2) was never
+        learned. ``ctx`` None (it could not be built) falls back to ``y_d``."""
         if self.learner is None:
             return dy, apex
         y_d_si = np.array([dy[0], dy[1], apex])
+        rows = None
         try:
             if self._takes_context:
                 if ctx is None:
                     raise ValueError('no throw context')
-                u = np.asarray(self.learner.model_command(ctx, y_d_si),
+                u = np.asarray(self.learner.command(ctx, y_d_si),
                                dtype=float).reshape(3)
+                evidence = getattr(self.learner, 'evidence', None)
+                if evidence is not None:
+                    rows = int(evidence(ctx)[1])
             else:
                 u = np.asarray(self.learner.command(x, y_d_si),
                                dtype=float).reshape(3)
@@ -4227,18 +4515,25 @@ class SkillExecutor:
                 'commanding y_d unchanged' % (idx, exc))
             return dy, apex
         d_dy = u[:2] - dy
-        if self.lateral_authority_m is not None:
-            a = abs(self.lateral_authority_m)
+        if self.hop_lateral_authority_m is not None:
+            a = abs(self.hop_lateral_authority_m)
             d_dy = np.clip(d_dy, -a, a)
         u_dy = dy + d_dy
         u_apex = float(u[2])
         identity = abs(u_apex - apex) < 1e-9 and not np.any(d_dy)
         self._learned_u.add(idx)
+        if rows is None:       # an old-API Learner (test duck type)
+            tail = 'old-API Learner: no holding_start row'
+            what = '%s column correction' % (site.name,)
+        else:
+            tail = 'holding_start rows used %d' % (rows,)
+            what = '%s holding_start correction' % (site.name,)
         self._pending_notes.append(
-            'HOP-COMMAND skill %d: %s column correction%s: apex '
-            '%.3f -> %.3f m, dy (%+.0f, %+.0f) mm (no memory row)'
-            % (idx, site.name, ' (identity -- no rows near)' if identity
-               else '', apex, u_apex, d_dy[0] * 1000.0, d_dy[1] * 1000.0))
+            'HOP-COMMAND skill %d: %s%s: apex '
+            '%.3f -> %.3f m, dy (%+.0f, %+.0f) mm (%s)'
+            % (idx, what, ' (identity -- no rows near)' if identity
+               else '', apex, u_apex, d_dy[0] * 1000.0, d_dy[1] * 1000.0,
+               tail))
         return u_dy, u_apex
 
     # ── terminals ──
@@ -4394,7 +4689,8 @@ class SkillExecutor:
         landing_xy = np.asarray(landing.pos_mm, dtype=float)[:2]
         offset = landing_xy - sched_xy
         out_u = self._outward_unit(skill)
-        clipped, a_mm, out_mm, in_mm = self._lateral_clip_mm(offset, out_u)
+        clipped, a_mm, out_mm, in_mm = self._lateral_clip_mm(
+            offset, out_u, self._hop_bias_mm(idx, skill, out_u))
         clamped_xy = sched_xy + clipped
         bite_mm = np.abs(landing_xy - clamped_xy)
         key = (idx, 'AIM-LATERAL-CLAMPED')
@@ -4426,13 +4722,43 @@ class SkillExecutor:
                       t_land_abs_s=landing.t_land_abs_s,
                       from_fit=landing.from_fit)
 
-    def _lateral_clip_mm(self, offset, out_u):
+    def _hop_bias_mm(self, idx: int, skill: Skill, out_u) -> float:
+        """How far OUTWARD of its Site (mm, along ``out_u``) the schedule's
+        commanded landing sits for CATCH ``idx`` when it is the Hop's Catch
+        (BUG-198: the Hop's ``y_d`` carries ``hop_outward_bias_m`` as its
+        ``land_dy_m``); ``0.0`` for every other Catch, so they are untouched.
+        The Hop's bias is read from that one ``y_d``, no second copy."""
+        if out_u is None:
+            return 0.0
+        prev = _previous_release(self.schedule, idx, skill.ball_id)
+        if prev is None:
+            return 0.0
+        producer = self.schedule.skills[prev[4]]
+        if producer.kind != THROW or not getattr(producer, 'entry_hop', False):
+            return 0.0
+        # The bias scalar (|dy|), not its projection on ``out_u``: for a
+        # rotating pair the Hop's feed-to-target line and the outward unit of
+        # the target Site differ by a few degrees, and the owner's rule is
+        # stated on the bias itself.
+        dy = np.asarray(prev[2][0], dtype=float).reshape(2) * 1000.0
+        return float(np.hypot(dy[0], dy[1]))
+
+    def _lateral_clip_mm(self, offset, out_u, hop_bias_mm: float = 0.0):
         """The catch-aim clamp's arithmetic (:meth:`_clamp_lateral_inner`),
         pure: ``offset`` (mm, about the schedule landing) clipped by the
         lateral authority, split along ``out_u`` (the outward unit, ``None``
         for a one-site pattern). Returns ``(clipped, a_mm, out_mm, in_mm)``
         (the last two ``None`` for a one-site pattern). Requires
-        :attr:`lateral_authority_m` set."""
+        :attr:`lateral_authority_m` set.
+
+        ``hop_bias_mm`` (the Hop's Catch only, owner 2026-12-07): the
+        schedule landing already sits that far outward of the Site, and the
+        outward authority is measured from the SITE, so the Cup is never
+        re-aimed outward of the Site by more than ``max(bias, authority)``:
+        the allowance from the schedule landing is
+        ``max(0, outward - bias)``. The inward allowance is unchanged (the
+        distance back through the Site grows by the bias, by design); ``0``
+        is bit for bit the old clamp."""
         a_mm = abs(self.lateral_authority_m) * 1000.0
         out_mm = in_mm = None
         if out_u is None:
@@ -4446,6 +4772,8 @@ class SkillExecutor:
             # == lateral this is exactly the old per-axis box.
             out_mm = (a_mm if self.catch_outward_authority_m is None
                       else min(self.catch_outward_authority_m * 1000.0, a_mm))
+            if hop_bias_mm > 0.0:
+                out_mm = max(0.0, out_mm - float(hop_bias_mm))
             in_mm = (a_mm if self.catch_inward_authority_m is None
                      else self.catch_inward_authority_m * 1000.0)
             along = float(np.dot(offset, out_u))
@@ -4661,7 +4989,7 @@ class SkillExecutor:
             # 17 and 18, 2026-10-19). A dispatch with no re-aim (`landing`
             # still the skill's own compile-time value) recomputes to the SAME
             # point, so this is a no-op there.
-        rest_mm = self._catch_rest_mm(skill, landing)
+        rest_mm = self._catch_rest_mm(skill, landing, idx)
         return CatchTerminal(landing_mm=landing.pos_mm,
                              landing_vel_mm_s=landing.vel_mm_s,
                              t_land_s=float(landing.t_land_abs_s),
@@ -4680,7 +5008,9 @@ class SkillExecutor:
         rest_mm = (skill.rest_site_mm if skill.rest_site_mm is not None
                   else skill.site.rest_site_mm())
         return RestTerminal(rest_site_mm=rest_mm, t_rest_s=float(skill.t_abs_s),
-                            tilt=skill.rest_tilt, holds_ball=skill.holds_ball)
+                            tilt=skill.rest_tilt, holds_ball=skill.holds_ball,
+                            frame_at_site=bool(getattr(
+                                skill, 'rest_frame_at_site', False)))
 
     def _release_pos_mm(self, release_idx: int) -> np.ndarray:
         """Where the ball released by ``schedule.skills[release_idx]`` actually
@@ -5164,6 +5494,13 @@ class SkillExecutor:
             landing, pend.t_land_scheduled_s, sched_xy, band_s)
         if refusal is None:
             return landing, None
+        if (band_cap_s is not None and 'identity bound' in refusal
+                and bool(getattr(landing, 'from_fit', False))):
+            # The release evidence's own caller only: the time band passed
+            # (that check comes first in tracked_landing_refusal), so this is
+            # a flight at this release's instant landing wild. Wording only.
+            off = (np.asarray(landing.pos_mm, dtype=float)[:2] - sched_xy)
+            pend.wild_off_mm = float(np.max(np.abs(off)))
         self._note_identity_refused(
             ('throw', pend.throw_no),
             'TRACKER-IDENTITY-REFUSED throw %d (%s): %s -- not this '
@@ -5401,12 +5738,16 @@ class SkillExecutor:
                 # LAST on purpose (see Observations.guard_latched).
                 self.attempt_ended = True
                 self.end_code = ABORTED_FAULT
-                self.end_message = ('the Teensy guard latched (/link_status '
-                                    'fault_state) mid-attempt')
+                if obs.guard_fault == 'RECOVERING':
+                    latch_txt = _HOST_RECOVERY_TEXT
+                else:
+                    latch_txt = ('the Teensy guard latched (/link_status '
+                                 'fault_state)')
+                self.end_message = '%s mid-attempt' % latch_txt
                 lines.append(
-                    '%.3f END %s: the Teensy guard latched (/link_status '
-                    'fault_state) mid-attempt — the rest tail already '
-                    'streaming is the safe end' % (t_abs_s, ABORTED_FAULT))
+                    '%.3f END %s: %s mid-attempt — the rest tail already '
+                    'streaming is the safe end' % (t_abs_s, ABORTED_FAULT,
+                                                   latch_txt))
             else:
                 # P3a early command: BEFORE the dispatch loop, so it only ever
                 # sees a skill the loop will NOT dispatch this tick (its rule
@@ -5935,6 +6276,9 @@ class SkillExecutor:
                     fallback_aim = True
         self.dispatched.add(idx)
         self.results.append((idx, skill, res))
+        if res.accepted and skill.kind == CATCH:
+            self.installed_rest_mm[len(self.results) - 1] = np.asarray(
+                terminal.rest_site_mm, dtype=float).copy()
         if not res.accepted:
             self.attempt_ended = True
             self.end_code = res.code
@@ -6824,6 +7168,19 @@ class SkillExecutor:
         lines = []
         remaining = []
         for pend in self._pending_catches:
+            lost_at = self._lost_ball_catch.get(pend.ball_id)
+            if lost_at is not None and lost_at != pend.catch_idx:
+                # BUG-204: this Ball already has its MISSED_CATCH verdict (at
+                # an earlier Catch); a dispatched later Catch of the same Ball
+                # is the same loss, never a second verdict (a second one used
+                # to overwrite the end line with its own skill number).
+                lines.append(
+                    '%.3f CATCH-EVIDENCE-RESOLVED the CATCH of %s (skill %d): '
+                    '%s was already lost at the CATCH of skill %d -- no second '
+                    'verdict, row dropped'
+                    % (t_abs_s, ball_label(pend.ball_id), pend.catch_idx,
+                       ball_label(pend.ball_id), lost_at))
+                continue
             if t_abs_s < pend.t_close_s + MISSED_CATCH_DECIDE_LAG_S:
                 remaining.append(pend)
                 continue
@@ -6867,6 +7224,17 @@ class SkillExecutor:
             window = self.seat_window(pend.t_open_s, pend.t_close_s)
             t_open_rel = pend.t_open_s - pend.t_land_scheduled_s
             t_close_rel = pend.t_close_s - pend.t_land_scheduled_s
+            if (window is None and pend.is_human
+                    and t_abs_s < pend.t_close_s + MISSED_CATCH_DECIDE_LAG_S
+                    + MISSED_CATCH_MAX_GAP_S):
+                # Human Catch verdict (2026-12-11, "not confirmed" fix): the history can trail the close by one sample (the
+                # window's own last sample not yet delivered at this tick,
+                # sitting 2026-12-10 id 61: SEATED for 37 samples, booked
+                # BLIND and so "not confirmed"). Ask again next tick for at
+                # most one live-gap's width; a window still uncovered after
+                # that is genuinely blind and drops as before.
+                remaining.append(pend)
+                continue
             if window is None:
                 # Blind: no verdict, row dropped -- but never silently (a
                 # missed catch that does not end the pattern, sitting 7b
@@ -6880,15 +7248,30 @@ class SkillExecutor:
                 continue
             span_s = pend.t_close_s - pend.t_open_s
             expected = 100.0 * span_s
-            live = (expected <= 0.0
-                   or (float(window.n_valid) / expected)
-                      >= MISSED_CATCH_MIN_VALID_FRAC)
-            live = live and float(window.max_gap_s) <= MISSED_CATCH_MAX_GAP_S
+            live = seat_window_live(window, span_s)
+            if (not live and pend.is_human and window.n_seated == 0
+                    and (expected <= 0.0
+                         or float(window.n_valid) / expected
+                         >= MISSED_CATCH_MIN_VALID_FRAC)):
+                # Human Catch verdict (2026-12-11, "not confirmed" fix): a human window that is well covered (valid fraction
+                # as above) and holds NOT ONE raw-SEATED sample is a MISS
+                # even with a gap over MISSED_CATCH_MAX_GAP_S: a seated Ball
+                # reads SEATED for 29-43 consecutive samples, so a gap cannot
+                # hide it (sitting 2026-12-10 ids 52/109/151: 51/68/65 ms
+                # gaps, 0 SEATED, floor misses booked "not confirmed"). Only
+                # the gap clause is waived; thin coverage still abstains.
+                live = True
             if (live and window.n_seated > 0 and pend.is_feed
                     and window.t_first_seated_s is not None):
                 self._report_feed(pend, float(window.t_first_seated_s))
-            if live and window.n_seated > 0 and pend.is_human:
+            # BUG-205: a SEATED sample is a safe positive whatever `live`
+            # says (the gap guard protects only the MISSED/EMPTY verdict).
+            counted_not_live = (not live and window.n_seated > 0
+                                and pend.is_human)
+            if window.n_seated > 0 and pend.is_human:
                 self.human_caught += 1
+                if counted_not_live:
+                    self.human_caught_not_live += 1
             if not live or window.n_seated > 0:
                 # Confirmed (a raw-SEATED sample vetoes), or not trustworthy
                 # (under-covered / gappy): no verdict, row dropped -- logged
@@ -6901,14 +7284,29 @@ class SkillExecutor:
                     '%.3f CATCH-EVIDENCE-ABSTAIN the CATCH of %s (skill %d): '
                     '%s over [%+.2f, %+.2f] s of its scheduled landing -- '
                     '%d valid of ~%.0f expected, %d SEATED, max gap %.0f ms'
-                    '%s -- no verdict, row dropped'
+                    '%s%s -- no verdict, row dropped%s'
                     % (t_abs_s, ball_label(pend.ball_id), pend.catch_idx,
                        'window NOT LIVE' if not live
                        else 'cup read SEATED (a catch, or a late-stamped '
                             'sample of the previous ball)',
                        t_open_rel, t_close_rel, window.n_valid, expected,
                        window.n_seated, 1000.0 * float(window.max_gap_s),
-                       first))
+                       '' if window.n_reads is None
+                       else ', %d sensor reads of ~%.0f, max read gap %.0f ms'
+                       % (window.n_reads, CUP_SENSOR_READ_HZ * span_s,
+                          1000.0 * float(window.max_read_gap_s or 0.0)),
+                       first,
+                       ' (counted as a human Catch: SEATED sample in a '
+                       'window that was not live)' if counted_not_live
+                       else ''))
+                if not live and window.n_seated == 0:
+                    # BUG-183/BUG-204: an abstention that saw the Cup EMPTY
+                    # is remembered, so a later verdict on this Ball can name
+                    # the Catch that most likely lost it.
+                    self._abstained_empty_catch.setdefault(
+                        pend.ball_id, pend.catch_idx)
+                elif window.n_seated > 0:
+                    self._abstained_empty_catch.pop(pend.ball_id, None)
                 continue
             if (pend.ends_on_stop and not self.attempt_ended
                     and self._ends_on_stop_final_catch(
@@ -6963,15 +7361,31 @@ class SkillExecutor:
                 self.missed_human_catches += 1
             elif pend.is_feed:
                 self.missed_feed_catches += 1
+            self._lost_ball_catch[pend.ball_id] = pend.catch_idx
+            earlier = self._abstained_empty_catch.pop(pend.ball_id, None)
+            earlier_note = ''
+            if earlier is not None and earlier < pend.catch_idx:
+                earlier_note = (' (its previous CATCH, skill %d, abstained with '
+                                'the Cup EMPTY: the Ball was most likely lost '
+                                'there)' % earlier)
+                # The window of this Ball's previous Catch abstained with the
+                # Cup EMPTY on every sample it had: the Ball was most likely
+                # lost there, and this Catch's carried Throw left empty.
+                lines.append(
+                    '%.3f CATCH-EVIDENCE-EARLIER the CATCH of %s (skill %d): '
+                    'its previous CATCH (skill %d) abstained with the Cup '
+                    'EMPTY on every sample -- %s was most likely lost there'
+                    % (t_abs_s, ball_label(pend.ball_id), pend.catch_idx,
+                       earlier, ball_label(pend.ball_id)))
             survivor = self._survivor_catch(pend.ball_id)
             if survivor is not None and not self.attempt_ended:
                 self._install_survivor_tail(*survivor, pend.ball_id)
                 self.end_code = MISSED_CATCH
                 self.end_kind = CATCH
                 self.end_message = (
-                    'the CATCH of %s (skill %d) produced no ball -- '
+                    'the CATCH of %s (skill %d) produced no ball%s -- '
                     '%s caught, no further throws'
-                    % (ball_label(pend.ball_id), pend.catch_idx,
+                    % (ball_label(pend.ball_id), pend.catch_idx, earlier_note,
                        ball_label(survivor[1].ball_id)))
                 lines.append(
                     '%.3f END %s: the CATCH of %s (skill %d) produced '
@@ -6990,8 +7404,8 @@ class SkillExecutor:
                 self._fault_settle_until_s = (
                     t_abs_s + MISSED_CATCH_FAULT_SETTLE_S)
                 self.end_message = (
-                    'the CATCH of %s (skill %d) produced no ball'
-                    % (ball_label(pend.ball_id), pend.catch_idx))
+                    'the CATCH of %s (skill %d) produced no ball%s'
+                    % (ball_label(pend.ball_id), pend.catch_idx, earlier_note))
                 lines.append(
                     '%.3f END %s: the CATCH of %s (skill %d) produced '
                     'no ball -- cup EMPTY on all %d valid samples over '
@@ -7152,6 +7566,27 @@ class SkillExecutor:
                         # the real cause.
                         lines.extend(self._end_empty_cup_throw(
                             pend, empty, t_abs_s))
+                    elif pend.wild_off_mm is not None:
+                        # Wording only (2026-12-06): the Tracker fitted a
+                        # flight at this release's instant, the identity
+                        # bound refused its landing. Same end code, same
+                        # dropped row, same stop path.
+                        self.end_code = ABORTED_NO_RELEASE
+                        self.end_message = (
+                            'throw %d/%d left the hand wild: landed %.0f mm '
+                            'from the Site (identity bound %.0f mm)'
+                            % (pend.throw_no, self.n_throws,
+                               pend.wild_off_mm,
+                               TRACKED_LANDING_LATERAL_IDENTITY_MM))
+                        lines.append(
+                            '%.3f END %s: %s left the hand wild (landed '
+                            '%.0f mm from the Site, identity bound %.0f mm); '
+                            'no release evidence by t_release + %.1f s -- no '
+                            'learner row'
+                            % (t_abs_s, ABORTED_NO_RELEASE,
+                               ball_label(pend.ball_id), pend.wild_off_mm,
+                               TRACKED_LANDING_LATERAL_IDENTITY_MM,
+                               RELEASE_GRACE_S))
                     else:
                         self.end_code = ABORTED_NO_RELEASE
                         self.end_message = (
@@ -7199,9 +7634,7 @@ class SkillExecutor:
         window = self.seat_window(t0, t1)
         if window is None:
             return None
-        live = (float(window.n_valid) / (100.0 * (t1 - t0))
-                >= MISSED_CATCH_MIN_VALID_FRAC)
-        live = live and float(window.max_gap_s) <= MISSED_CATCH_MAX_GAP_S
+        live = seat_window_live(window, t1 - t0)
         if not live or window.n_seated > 0 or window.n_valid <= 0:
             return None
         return window, t0, t1
@@ -7798,14 +8231,15 @@ class SkillExecutor:
         # (`row=True`): only the memory row is skipped, not the account of
         # what happened.
         #
-        # `entry_hop` (owner decision, 2026-10-05, R5 sitting-6 prep): the
-        # SAME no-memory-row treatment, for the SAME reason -- `u = y_d`
-        # exactly (`_command_u`'s bypass) and a cross-site throw from the
-        # feed site would pool with that site's vertical column throws in
-        # the memory (same release-site `x`) and corrupt both. UNLIKE
-        # `shadow_landing` the possession latch is NOT overridden here --
-        # this ball is caught in the ordinary way, so `caught` (above) is
-        # already read normally for it.
+        # `entry_hop` WRITES its row since 2026-12-06 (owner: "let the hop
+        # learn its own offset in the Memory"). From 2026-10-05 it wrote
+        # none: its command was `u = y_d` (then a borrowed column
+        # correction), and a cross-site Throw from the feed Site keyed by
+        # release-Site xy alone would have pooled with that Site's vertical
+        # Throws and corrupted both. Its context now carries its own release
+        # kind, `holding_start` (`_release_kind`; I-LEARN-1), so it pools
+        # only with other Holding start Hops. Its possession latch is never
+        # overridden: the ball is caught in the ordinary way.
         #
         # `catch_time_offset_s` != 0 (debug A/B, 2026-10-22): the catch plan
         # was deliberately shifted, so a miss may be the offset's doing, not
@@ -7818,7 +8252,7 @@ class SkillExecutor:
         # A release with no context (one that could not be built for an
         # old-API Learner) writes no row and says so.
         no_ctx = pend.ctx is None
-        if (not pend.shadow_landing and not pend.entry_hop
+        if (not pend.shadow_landing
                 and not offset_in_force and not no_ctx):
             c = pend.ctx
             exp = Experience(
@@ -7831,7 +8265,7 @@ class SkillExecutor:
         if offset_in_force:
             self._report(pend, row=False, apex_m=apex_obs_m,
                          no_row_reason='catch_time_offset in force')
-        elif no_ctx and not pend.shadow_landing and not pend.entry_hop:
+        elif no_ctx and not pend.shadow_landing:
             self._report(pend, row=False, apex_m=apex_obs_m,
                          no_row_reason='no learner context for this release')
         else:
@@ -7841,7 +8275,7 @@ class SkillExecutor:
                  % (pend.t_seat_s - float(pend.t_land_scheduled_s)))
         shadow = (' (Stop: landed on the held ball, by design; not counted)'
                   if pend.shadow_landing else '')
-        hop = ' (Holding start, no learner row)' if pend.entry_hop else ''
+        hop = ' (Holding start)' if pend.entry_hop else ''
         if self._row_unverified(pend):
             caught = 'unverifiable'
             shadow = (' (the goal ended on a Stop; final Catch unverifiable, '
@@ -8055,6 +8489,9 @@ class SkillExecutor:
         res = self.installer(skill.kind, new_terminal, t_abs_s,
                              ball_id=skill.ball_id)
         self.results.append((idx, skill, res))
+        if res.accepted:
+            self.installed_rest_mm[len(self.results) - 1] = np.asarray(
+                new_terminal.rest_site_mm, dtype=float).copy()
         self._resend_counts[idx] = self._resend_counts.get(idx, 0) + 1
         if not res.accepted:
             # The installed plan still flies the earlier release (BUG-81).

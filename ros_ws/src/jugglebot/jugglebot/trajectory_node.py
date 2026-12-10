@@ -22,8 +22,10 @@ Design (mirrors the discipline of the earlier validated 40 Hz command path):
   * **All motion flows through ``planner`` → ``feasibility.validate``** — the
     ``trajectory/hold`` and ``trajectory/go_home`` services construct plans only
     through the planner, so nothing bypasses the gate.
-  * **Defence-in-depth step bound** in the emitter: if a per-knot ``|Δu0|`` ever
-    exceeds the motor step bound, the node freezes to a hold at the last good pose
+  * **Defence-in-depth step bound** in the emitter: if ``|Δu0|`` since the last
+    shipped frame ever exceeds the per-knot motor step bound times the Knots
+    elapsed between the two frames (``_emit_step_knots``, capped at
+    ``_emit_step_cap``), the node freezes to a hold at the last good pose
     and logs ERROR (the gate should already prevent this; it is a backstop).
 
 Phase 2 adds the profiled point-to-point move surface: ``trajectory/go_to_pose``
@@ -465,6 +467,55 @@ def _ceil_to_grid(t: float, dt: float) -> float:
     """
     k = math.ceil(t / dt - 1e-9)
     return k * dt
+
+
+# ── Emitter step backstop time base (2026-12-06, Event B) ───────────────────
+# The `_emit_once` step backstops (Leg `max_step_rev`, Hand
+# `hand_vel_limit_rps x knot_dt_s`) are per-Knot VELOCITY bounds. They compare
+# this frame's u0 with the last SHIPPED frame's u0, and those two frames are
+# one Knot apart only on an on-time tick: an overrun skips forward
+# (`_emitter_loop`) and a backstop freeze ships nothing on its tick, so the gap
+# can be 2 or more Knots. Judging a 2-Knot gap against a 1-Knot bound tripped
+# falsely at a Throw release on 2026-12-06 15:53:49 (Hand 5.780 rev in 50 ms,
+# 116 rev/s, against 5.000 rev) and ended the Attempt LANE_REFUSED. The bound
+# is therefore scaled by the Knots elapsed between the two frames' grid knots,
+# never widened in rate (the pump's 2026-09-17 rate gate is the precedent).
+#
+# The multiplier is capped at the Setpoint frame depth minus 1 (owner decision
+# 2026-12-06; `_emit_step_cap(frame_knots)`, 2 at the shipped 3-Knot frames, 6
+# at 7, never below 1; the depth is the emitter's own `frame_knots`). The
+# firmware's cover is that many Knots plus a grace: a gap beyond it means the
+# firmware has already run out of the last frame's Knots and stopped the lane
+# itself, so the host check need not tolerate more, and uncapped a long pause
+# would widen the check out of existence. ACCEPTED COST: a legitimate
+# plan that moves faster than the per-Knot limits allow across a gap beyond
+# the cap (for example a Throw above about 133 rev/s after two skipped ticks at
+# depth 3, or a Leg above 8 rev/s) still trips falsely and freezes to a hold.
+# That is accepted because the firmware has stopped the lane by then anyway, so
+# the freeze costs no continuity the lane still had.
+
+
+def _emit_step_cap(frame_knots: int) -> int:
+    """Largest Knot multiplier of the step backstops: frame depth minus 1, at
+    least 1."""
+    return max(1, int(frame_knots) - 1)
+
+
+def _emit_step_knots(t_k: float, last_t_k: Optional[float], dt: float,
+                     max_knots: int) -> int:
+    """Knots elapsed from the last shipped frame's grid knot to this one.
+
+    Both arguments are ``_emitter_loop`` grid instants (exact multiples of
+    ``dt`` up to float noise), so the ratio is an integer up to that noise and
+    rounding to nearest recovers it exactly. The result is at least 1 (no prior,
+    or a repeated or backward knot from a direct test caller, is judged as one
+    Knot: the pre-2026-12-06 bound) and at most ``max_knots``. The step
+    backstop's bound is the one-Knot bound times this count.
+    """
+    if last_t_k is None:
+        return 1
+    n = int(math.floor((float(t_k) - float(last_t_k)) / float(dt) + 0.5))
+    return max(1, min(int(max_knots), n))
 
 
 def _solve_cpu_suffix(reply) -> str:
@@ -949,6 +1000,10 @@ class TrajectoryNode(Node):
         self._seq = 0
         self._last_motor_rev = None       # prior emitted u0 (step-bound defence)
         self._last_hand_rev = None        # prior emitted hand_rev (7th-channel step defence)
+        # Grid knot t_k of the last SHIPPED frame, the time base of both step
+        # backstops (`_emit_step_knots`). Written with the two priors above on
+        # every send and read only while a prior is set, so it needs no reset.
+        self._last_ship_t_k = None
         self._last_pose = self._neutral_pose.copy()
         # Latest emitted frame's gravity-FF torque vector (TRUE Nm, extension-
         # positive) — stashed by the 40 Hz emitter, republished at 5 Hz on
@@ -1734,17 +1789,28 @@ class TrajectoryNode(Node):
                     self._handoff = None
         motor_rev = np.asarray(frame['motor_rev'], dtype=float)
 
-        # Defence-in-depth per-knot step bound (the gate should already prevent
-        # this; this is the last line before the wire). On violation: freeze to a
-        # hold at the last good pose and skip this frame. The next tick emits the
-        # hold (u0 == last good ⇒ zero step) so streaming resumes within one 25 ms
-        # knot — far inside the 250 ms staleness window.
+        # Defence-in-depth step bound, per elapsed Knot (the gate should already
+        # prevent this; this is the last line before the wire). On violation:
+        # freeze to a hold at the last good pose and skip this frame. The next
+        # tick (2 Knots after the last shipped frame) emits the hold (u0 == last
+        # good, zero step) so streaming resumes within about 50 ms, far inside
+        # the 250 ms staleness window.
+        #
+        # Both bounds are one-Knot velocity bounds times the Knots elapsed since
+        # the last SHIPPED frame (`_emit_step_knots`, capped at
+        # `_emit_step_cap`: frame depth minus 1): a skipped tick or a freeze tick puts 2 Knots
+        # between the frames compared, and a 1-Knot bound then trips on a
+        # continuous plan (2026-12-06 Event B). The rates never change.
+        step_knots = _emit_step_knots(
+            now, self._last_ship_t_k, self._limits.knot_dt_s,
+            _emit_step_cap(self._emitter.frame_knots))
         if self._last_motor_rev is not None:
             step = float(np.max(np.abs(motor_rev - self._last_motor_rev)))
-            if step > self._limits.max_step_rev:
+            leg_bound = self._limits.max_step_rev * step_knots
+            if step > leg_bound:
                 self._last_rejection = (
-                    f"emitter step {step:.3f} rev > {self._limits.max_step_rev} "
-                    "bound — froze to hold")
+                    f"emitter step {step:.3f} rev > {leg_bound:.3f} "
+                    f"bound ({step_knots} knot): froze to hold")
                 self.get_logger().error(
                     self._last_rejection, throttle_duration_sec=1.0)
                 # Exempt from the planner gate on purpose: this backstop must
@@ -1765,12 +1831,12 @@ class TrajectoryNode(Node):
         hand_rev = frame.get('hand_rev')
         if hand_rev is not None and self._last_hand_rev is not None:
             hand_bound = (self._limits.hand_vel_limit_rps
-                          * self._limits.knot_dt_s)
+                          * self._limits.knot_dt_s * step_knots)
             hand_step = abs(float(hand_rev) - self._last_hand_rev)
             if hand_step > hand_bound:
                 self._last_rejection = (
                     f"emitter hand step {hand_step:.3f} rev > {hand_bound:.3f} "
-                    "bound — froze to hold")
+                    f"bound ({step_knots} knot): froze to hold")
                 self.get_logger().error(
                     self._last_rejection, throttle_duration_sec=1.0)
                 with self._plan_lock:
@@ -1781,6 +1847,7 @@ class TrajectoryNode(Node):
         self._pub.send(frame)
         self._last_motor_rev = motor_rev
         self._last_hand_rev = float(hand_rev) if hand_rev is not None else None
+        self._last_ship_t_k = now
         self._last_pose = np.asarray(frame['pose_6dof'], dtype=float)
         # Stash (only) the FF torque vector this frame shipped, for the 5 Hz
         # leg_torques_diagnostic republish (_publish_status). This is the ONLY
@@ -2387,11 +2454,21 @@ class TrajectoryNode(Node):
             # _install_guard_descent freezes u0 in place (its own loud ERROR) if it
             # cannot build the descent (stale telemetry / gate-rejected).
             self._guard_frozen = True
-            self.get_logger().error(
-                f"Teensy guard LATCHED ({fault}) while streaming — collapsing the "
-                "command onto the measured encoder via a profiled descent; target "
-                "advancement suspended until CLEAR_ERRORS (recover with: ros2 "
-                "service call /recover std_srvs/srv/Trigger)")
+            if fault == 'RECOVERING':
+                # The bridge's host word (Hand jam or guard-recovery park on a
+                # firmware reading NONE): not a firmware latch. Same freeze.
+                self.get_logger().error(
+                    "Host recovery in progress (fault_state=RECOVERING: Hand jam "
+                    "or guard-recovery park, no firmware Guard latch) while "
+                    "streaming — collapsing the command onto the measured "
+                    "encoder via a profiled descent; target advancement "
+                    "suspended until the recovery ends")
+            else:
+                self.get_logger().error(
+                    f"Teensy guard LATCHED ({fault}) while streaming — collapsing the "
+                    "command onto the measured encoder via a profiled descent; target "
+                    "advancement suspended until CLEAR_ERRORS (recover with: ros2 "
+                    "service call /recover std_srvs/srv/Trigger)")
             self._install_guard_descent()
         elif self._guard_frozen and not should_freeze:
             # CLEAR edge — drop the freeze. If the descent has CONVERGED (commanded u0
@@ -2453,6 +2530,11 @@ class TrajectoryNode(Node):
         """Uniform reject text for an advancing command refused during a guard latch."""
         fault = getattr(self, '_guard_fault', '') or ''
         why = f' [fault_state={fault}]' if fault not in ('', 'NONE', 'UNKNOWN') else ''
+        if fault == 'RECOVERING':
+            return ("host recovery in progress (fault_state=RECOVERING: Hand jam "
+                    "or guard-recovery park, no firmware Guard latch) — command "
+                    "advancement is frozen at the measured hold until it ends; "
+                    "wait, or /recover (or /clear_errors) if it does not end")
         return (f"Teensy guard latched (E-STOP){why} — command advancement is frozen at "
                 "the measured hold; recover with /recover (or /clear_errors) before "
                 "commanding motion")
@@ -2483,6 +2565,12 @@ class TrajectoryNode(Node):
                 "(holding)", throttle_duration_sec=1.0)
             return
         if self._guard_frozen:
+            if getattr(self, '_guard_fault', '') == 'RECOVERING':
+                self.get_logger().warning(
+                    "host recovery in progress (RECOVERING, no firmware Guard "
+                    "latch) — ignoring SpaceMouse target (holding at measured)",
+                    throttle_duration_sec=1.0)
+                return
             self.get_logger().warning(
                 "Teensy guard latched — ignoring SpaceMouse target (holding at "
                 "measured); recover with /recover or /clear_errors",
@@ -4651,11 +4739,21 @@ class TrajectoryNode(Node):
         # unlevelled node composes no residual, and passing the raw map here
         # would re-create the unlevelled residual-only composition at exactly
         # this new surface.
+        # I-LEVEL-3: the frame's SOURCE, built beside it from the same reads
+        # and carried wherever the matrix is copied, so a held Catch can tell
+        # map travel (same source, inherit the record's frame) from a
+        # re-level, a `level_trim_deg` change or a map reload (a new source,
+        # keep this frame) by equality, never by size.
+        active_map = self._active_tilt_map()
         try:
             correction = levelling.correction_for_pose(
-                self._gravity_offset, self._active_tilt_map(), pose)
+                self._gravity_offset, active_map, pose)
         except tilt_map.TiltMapError as exc:
             correction = self._tilt_map_degraded('E8 cycle seed pose', exc)
+            active_map = None            # the fallback is offset-only
+        source = (float(self._gravity_offset[0]),
+                  float(self._gravity_offset[1]),
+                  '' if active_map is None else str(active_map.version))
         # The RATE half of the same commanded-else-measured rule, and it is the
         # load-bearing half of the rest check below: a unified LAUNCH moves the
         # SLIDER ALONE under the z = 170 pin, so mid-launch the platform twist is
@@ -4796,7 +4894,8 @@ class TrajectoryNode(Node):
                     % (kind, lin, rest_bound, ang, ang_bound,
                        abs(hand_vel), hand_bound))
             return uc.CycleState.at_rest(
-                pose, hand_rev, levelling_correction=correction), '', ''
+                pose, hand_rev, levelling_correction=correction,
+                levelling_source=source), '', ''
         # ── THE FREE-FALL FALLBACK IS A LIE EVERYWHERE MODE_NEW REACHES ─────
         # `to_cup_state` defaults a post-release window's cup acceleration to
         # `g` — right for the case it was written for (a CHAIN from a release,
@@ -4873,7 +4972,8 @@ class TrajectoryNode(Node):
             hand_rev=hand_rev, hand_vel_rps=hand_vel,
             detach_axis=None, post_release=False,
             cup_accel_mm_s2=cup_accel,
-            levelling_correction=correction), '', ''
+            levelling_correction=correction,
+            levelling_source=source), '', ''
 
     def _hold_superseded(self, epoch0) -> bool:
         """True when a ``trajectory/hold`` has landed since ``epoch0`` was taken.
@@ -5046,10 +5146,48 @@ class TrajectoryNode(Node):
                     getattr(request, 'fixed_tilt_rad', (0.0, 0.0)),
                     getattr(request, 'fixed_tilt_set', False)),
                 banking_scale=_wire_banking_scale(request))
-        return sk_seg.RestTerminal(
+        terminal = sk_seg.RestTerminal(
             rest_site_mm=np.asarray(request.rest_site_mm, dtype=float),
             t_rest_s=float(t_event_perf),
             tilt=_wire_tilt(request.rest_tilt_rad, request.rest_tilt_set))
+        if not bool(getattr(request, 'rest_frame_at_site', False)):
+            return terminal
+        # I-LEVEL-4: a human_catch REST is levelled at the Site it ends at.
+        return dataclasses.replace(terminal, frame_at_site=True,
+                                   site_frame=self._rest_site_frame(terminal))
+
+    def _rest_site_frame(self, terminal):
+        """``(levelling_correction, levelling_source)`` looked up at the
+        platform x/y ``terminal`` (a REST) ends at: I-LEVEL-4, built beside
+        row E8 from the SAME reads as :meth:`_cycle_start_state` (the
+        effective gravity offset, ``_active_tilt_map()``, the same source
+        token), so a held Catch seeded on this REST's terminal inherits a
+        frame equal to a fresh lookup there.
+
+        The key is ``executor.rest_site_key_xy`` (the rest Site through the
+        Cup lever at the end attitude), and it depends on the frame only
+        through that lever (``arm`` x the frame: under a millimetre), so the
+        key and the lookup are iterated from the mechanical frame three times;
+        each pass shrinks the key's error by the map gradient times ``arm``
+        (about 1e-3), far below the map's resolution after the third.  A map
+        lookup that raises degrades to the offset-only frame and names no
+        map, as row E8 does.
+        """
+        active_map = self._active_tilt_map()
+        offset = self._gravity_offset
+        try:
+            correction = None
+            pose = np.zeros(6)
+            for _ in range(3):
+                pose[:2] = sk_exec.rest_site_key_xy(terminal, correction)
+                correction = levelling.correction_for_pose(
+                    offset, active_map, pose)
+        except tilt_map.TiltMapError as exc:
+            correction = self._tilt_map_degraded('I-LEVEL-4 rest Site', exc)
+            active_map = None            # the fallback is offset-only
+        source = (float(offset[0]), float(offset[1]),
+                  '' if active_map is None else str(active_map.version))
+        return correction, source
 
     def _svc_install_segment(self, request, response):
         """``trajectory/install_segment`` (the registered callback). A thin

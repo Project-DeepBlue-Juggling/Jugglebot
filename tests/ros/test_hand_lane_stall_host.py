@@ -75,3 +75,14 @@ def test_operator_resume_and_other_latches_still_clear():
 def test_reason_line_tolerates_missing_diagnostic():
     line = activate_mod.hand_lane_stall_line(float('nan'), float('nan'))
     assert line.startswith('HAND_STALL:') and 'nan' in line
+
+
+def test_a_recovering_word_is_a_host_recovery_not_a_guard_latch():
+    """Wording only: the bridge publishes RECOVERING for a Hand jam or a
+    guard-recovery park on a firmware reading NONE; the refusal is the same
+    freeze but must not call it a firmware latch."""
+    msg = tn.TrajectoryNode._guard_frozen_msg(
+        types.SimpleNamespace(_guard_fault='RECOVERING'))
+    assert msg.startswith('host recovery in progress (fault_state=RECOVERING')
+    assert 'no firmware Guard latch' in msg
+    assert 'guard latched' not in msg

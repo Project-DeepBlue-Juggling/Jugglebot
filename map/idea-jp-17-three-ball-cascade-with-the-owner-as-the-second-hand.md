@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-09T09:32:21Z'
+updated: '2026-12-10T07:43:16Z'
 owners: []
 priority: medium
 effort: xl
@@ -27,8 +27,8 @@ links:
 - logbook/2026-12-06-sitting-debrief-2.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 night_skip: sitting
-night_skip_on: '2026-12-07'
-night_skip_note: 2026-12-06 human Catch failure was BUG-176's TILT_PIN refusals, fixed on the held branch offline/fixes-2026-12-06-int; flies with BUG-176.
+night_skip_on: '2026-12-10'
+night_skip_note: '2026-12-09: 7 of 13 caught when skill_node hung (BUG-201), so the 15-lob gate is undecided. Flies again.'
 ---
 
 Owner 2026-10-30: a plain three-ball cascade, every throw at an equal Apex and timing, the Platform held tilted toward the owner the whole Attempt, catch and throw sites free.
@@ -122,7 +122,7 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
   - Later re-aim trial (owner, 2026-12-04). `ros2 param set /skill_node human_catch_reaim_min_lead_s 0.43`, then send the same goal again and lob 15 more, the same way. Afterwards `ros2 param set /skill_node human_catch_reaim_min_lead_s 0.49`.
   - Spin trial (owner, 2026-12-04). Send the same goal once more. Lob 8 Balls with as little spin as you can, then 8 with heavy backspin, and say or note the clock time where you change over. If you have a Ball without sand, add 4 lobs with it at the end.
   - `ros2 param set /ball_tracker_node detect_human_throws false`
-- pass: the goal's result line reads "human_catch result: C of 15 human Throws caught" with C at least 10, and the debrief's replay of the bag finds no Catch planned on a phantom.
+- pass: the result line of a goal of 15 planned Throws reads "human_catch result: C of N human Throws caught" with C at least 10 (N counts refused lobs too, so it can be above 15), and the debrief's replay of the bag finds no Catch planned on a phantom.
 - record: the result line word for word, the number of lobs you threw, where you stood, the start and end clock times, and the bag directory. For the re-aim trial, its result line (the debrief counts the re-aims installed and refused between 0.43 and 0.49 s of lead from the log). For the spin trial, the clock time of each change of throw and which Ball had no sand (the debrief compares the sideways acceleration of the flights between the groups).
 - minutes: 40
 
@@ -184,6 +184,21 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
   - (sheet 2026-12-09-robot, step 14) [derived: ~/.ros/log/2026-12-09-18-58-43-338908-jetson-199488/launch.log line 21222 goal accepted 19:27:46 (Level, full Banking: HC-ATTITUDE line 21221); skill_node hung, goal result printed only at shutdown, line 22988 (19:34:13): 'human_catch result: 7 of 13 human Throws caught, 4 missed, 2 not confirmed, 0 refused by the planner'.
   - The line does not read 'C of 15' and C=7 (at most 11 if the 2 not-confirmed were Catches and the 2 unflown ones were too); no phantom replay run. The skill_node hang cut the goal short, so the gate (C >= 10 of 15) is not decided, though the counted C is 7. No Catch planned on a phantom is visible in the log (planned ids 662 onward all follow a real lob, but no bag replay).]
 
+## Sitting result (2026-12-09)
+
+- verdict: fail
+- notes (split into bullets):
+  - Result: success: true outcome: COMPLETED throws: 17 caught: 7 per_throw: - 'human_catch result: 7 of 17 human Throws caught, 4 missed, 4 not confirmed (cup history blind or the Attempt ended first), 2 refused by the planner (nothing moved); not counted as Feeds' Goal finished with status: SUCCEEDED (sheet 2026-12-09-robot-2,
+  - step 8) [derived: launch.log (~/.ros/log/2026-12-09-22-35-56-166917-jetson-1433073) :1451 goal 1 'human_catch result: 7 of 17 human Throws caught, 4 missed, 4 not confirmed, 2 refused'; bag shows no hidden Catch in goal 1 (corrected 7 of 15 planned); phantom replay not run. Later goals reached 14 of 15 planned by the Cup sensor (goals 5, 6).]
+
+## Sitting result (2026-12-10 18:42)
+
+- verdict: pass
+- notes (split into bullets):
+  - Looks good to me! " Result: success: true outcome: COMPLETED throws: 19 caught: 14 per_throw: - 'human_catch result: 14 of 19 human Throws caught, 0 missed, 1 not confirmed (cup history blind or the Attempt ended first), 4 refused by the planner (nothing moved);
+  - not counted as Feeds' Goal finished with status: SUCCEEDED " There was one ball that I threw and then caught myself because I realised that the Platform hadn't settled yet. (sheet 2026-12-10-robot, step 11) [derived: temp/logs/launch_2026-12-10_1.log L905: 14 of 19 human Throws caught, 0 missed, 1 not confirmed, 4 refused (15 flown; the not-confirmed lob id 151 was not caught by the Cup sensor).
+  - 14 is at least 10. No phantom: all 14 Catches seated the Cup sensor and the bag shows lob 151 falling to the floor.]
+
 ## Progress
 
 - 2026-11-03: Human-throw bench landed: two human-only Sittings scored, owner decisions recorded, data Sitting section written (detail below)
@@ -222,3 +237,6 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-07: Its 2026-12-06 human_catch failure was the TILT_PIN refusals of BUG-176, fixed on the held branch offline/fixes-2026-12-06-int; fly this with BUG-176 after the Sitting build.
 - 2026-12-07: Flown at the Sitting of 2026-12-07, verdict inconclusive: launch 1 goal 4 of 8 (3 refused SETTLE_SITE, stopped by the operator), launch 2 goal 1 of 9 (ABORTED_FAULT on the CAN bus fault). Re-aim declined again at 0.42 to 0.46 s against 0.49 s. Phantom replay not run. (detail in logbook/2026-12-07-sitting-debrief.md)
 - 2026-12-09: Flown at the Sitting of 2026-12-09, verdict unresolved: the goal reached 7 of 13 caught when skill_node hung (BUG-201), so C of 15 is undecided; no phantom replay run.
+- 2026-12-10: Owner adopted the 0.43 s re-aim floor as the default 2026-12-10, on offline/hc-land-2026-12-10 (after the Sitting of 2026-12-09).
+- 2026-12-10: Failed at the Sitting of 2026-12-09 (sheet 2, step 8): goal 1 7 of 17. Later goals reached 14 of 15 planned by the Cup sensor (8 deg; Level with re-aim floor 0.43 s); the result line undercounts Catches when the Cup window is NOT LIVE (new Bug filed today).
+- 2026-12-10: Sitting 2026-12-10: the 10-of-15 gate passed at the defaults (learned correction on, re-aim floor 0.43 s), 14 of 15 flown lobs caught, 4 more refused SETTLE_SITE. Over the Sitting 12 of 92 lobs were refused, every one aimed outside the 150 mm box; 3 of 4 not-confirmed lobs were real misses. Next: the cascade steps.

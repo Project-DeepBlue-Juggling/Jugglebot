@@ -980,6 +980,7 @@ def generate_launch_description():
             '/leg_torques_diagnostic',
             '/balls',
             '/human_throws',   # PWAY-11 P1: Human Throw event (idle unless detect_human_throws)
+            '/human_throw_truth',   # I-LEARN-3: each human Throw's true Catch-plane crossing
             '/throw_announcements',
             '/cone/catch_event',
             '/cone/heartbeat',

@@ -342,3 +342,27 @@ def test_test_process_never_resolves_a_runtime_path_in_a_real_checkout(
 def test_other_roots_are_never_redirected(tmp_path):
     assert rtp.runtime_base(str(tmp_path)) == os.path.join(
         str(tmp_path), 'temp', 'runtime')
+
+
+def test_the_human_catch_rows_are_written_untracked_and_mergeable(repo):
+    """I-LEARN-3 Unit 2: the robot appends human Catch rows to the runtime
+    copy only (git status stays empty); the tracked path is NOT ignored, so
+    the debrief can commit what it merges."""
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    root = str(repo)
+    path, tracked, _s = rtp.live_human_catch_path(root, 'jugglebot')
+    row = hcl.HumanCatchRow(t_abs_s=1.0, track_id=1, flight_seq=0, revision=0,
+                            lg_s=0.5, span_s=0.3, head_x=1.0, head_y=0.0,
+                            err_along_mm=-20.0, err_across_mm=-30.0,
+                            truth_extrap_ms=6.0)
+    hcl.HumanCatchMemory(path).append([row])
+    assert _git(repo, 'status', '--porcelain', '--untracked-files=all') == ''
+    assert len(hcl.HumanCatchMemory(path)) == 1
+    assert not os.path.exists(tracked)
+    # the debrief's merged file shows up to git (committable), unlike the
+    # runtime copy
+    rel = os.path.relpath(tracked, root)
+    os.makedirs(os.path.dirname(tracked), exist_ok=True)
+    shutil.copy(path, tracked)
+    assert _git(repo, 'status', '--porcelain', '--untracked-files=all'
+                ).split() == ['??', rel]

@@ -248,6 +248,11 @@ class NominationConfig:
     #: BUG-80: the commanded landing offset (x, y) mm, Robot frame; ``self_toss``
     #: only (:func:`landing_offset_refusal`, :func:`build_pattern`).
     landing_offset_mm: Tuple[float, float] = (0.0, 0.0)
+    #: BUG-198: the Hop's outward landing bias (mm; skill_node param
+    #: ``hop_outward_bias_mm``), fed two-ball Columns and rotating Columns
+    #: only (:func:`build_pattern` -> ``Pattern.hop_outward_bias_m``); 0 =
+    #: the Hop aimed at its Site.
+    hop_outward_bias_mm: float = 0.0
     #: 't0': compile with a dummy t0 (the design).  'hop': what skill_node
     #: dispatches for a FED Columns (``compile_columns(feed=..., holding_start=
     #: True)``) with a VERTICAL identity feed at the fed Site.
@@ -413,6 +418,20 @@ def _human_catch_pattern(config: NominationConfig, n: int) -> HumanCatchPattern:
         banking_scale=float(pol.banking_scale))
 
 
+def _hop_bias_m(config: NominationConfig) -> float:
+    """BUG-198: the Hop's outward bias (m) for this nomination.  Only a
+    Pattern whose two balls share one Apex is biased: the collision that
+    motivated it was observed there.  Unequal Apexes (``columns_highlow``,
+    or any ``apex_m_ball2`` differing from ``apex_m``) have a collision
+    geometry nobody analysed, and the bias refused them, so they stay 0."""
+    if (config.pattern == 'columns_highlow'
+            or (config.apex_m_ball2 is not None
+                and abs(float(config.apex_m_ball2) - float(config.apex_m))
+                > 1e-9)):
+        return 0.0
+    return float(config.hop_outward_bias_mm) / 1000.0
+
+
 def build_pattern(config: NominationConfig, n_throws: Optional[int] = None):
     """THE ``Pattern`` / ``OneBallPattern`` for ``config`` -- the one builder
     skill_node and a nomination share.  ``n_throws`` = the operator's count
@@ -479,7 +498,8 @@ def build_pattern(config: NominationConfig, n_throws: Optional[int] = None):
         return sc.Pattern(sites=(a_site, feed_site), apex_m=config.apex_m,
                           dwell_s=config.dwell_s, n_throws=n,
                           apex_m_ball_b=config.apex_m_ball2,
-                          step_deg=float(config.step_deg))
+                          step_deg=float(config.step_deg),
+                          hop_outward_bias_m=_hop_bias_m(config))
     if p in COLUMNS_FED:
         sites = st.columns_sites(config.separation_mm,
                                  config.angle_deg if p == 'columns_turned' else 0.0)
@@ -489,7 +509,10 @@ def build_pattern(config: NominationConfig, n_throws: Optional[int] = None):
                           dwell_s=config.dwell_s, n_throws=n,
                           phantom_balls=((0,) if p == 'columns_1ball_fed' else ()),
                           apex_m_ball_b=(config.apex_m_ball2
-                                         if p == 'columns_highlow' else None))
+                                         if p == 'columns_highlow' else None),
+                          hop_outward_bias_m=(
+                              _hop_bias_m(config)
+                              if config.entry == 'hop' else 0.0))
     if p == 'columns_1ball':
         sites = st.columns_sites(config.separation_mm)
         fi = _feed_index(sites, config.feed_site)
@@ -784,14 +807,15 @@ class _AimShifts:
         perp = np.array([-u[1], u[0]])
         return u, (u + self.across_sign * perp) * 1.0e6
 
-    def catch_mm(self, site) -> np.ndarray:
+    def catch_mm(self, site, hop_bias_mm: float = 0.0) -> np.ndarray:
         """The Catch aim's displacement at ``site`` (the executor's clamp
-        applied to the corner ask), xyz mm."""
+        applied to the corner ask), xyz mm. ``hop_bias_mm``: the Hop's Catch
+        (see :meth:`SkillExecutor._lateral_clip_mm`)."""
         u, ask = self._corner(site)
         out = np.zeros(3)
         if u is not None:
             clipped, _a, _o, _i = SkillExecutor._lateral_clip_mm(
-                self.stub, ask, u)
+                self.stub, ask, u, hop_bias_mm)
             out[:2] = clipped
         return out
 
@@ -1065,7 +1089,13 @@ def _landing(schedule, idx, sk, shifts: Optional[_AimShifts] = None):
     ball_pos = pos + _learner_shift(shifts, target, bypass)
     lv = bal.launch_velocity(rel_mm, ball_pos, flight)
     if shifts is not None:
-        pos = pos + shifts.catch_mm(sk.site)
+        hop_bias = 0.0
+        if producer.kind == THROW and producer.entry_hop:
+            if SkillExecutor._outward_unit_at(shifts.stub,
+                                              sk.site) is not None:
+                hop_bias = float(np.hypot(
+                    *(np.asarray(y_d[0], dtype=float).reshape(2) * 1000.0)))
+        pos = pos + shifts.catch_mm(sk.site, hop_bias)
     return pos, bal.arrival_velocity(lv, flight), t_release + flight, ''
 
 
@@ -1414,7 +1444,8 @@ def _chain_seed(seg) -> uc.CycleState:
     return uc.CycleState.at_rest(
         np.asarray(seg.plan.pose[-1], dtype=float),
         float(seg.plan.hand_rev[-1]),
-        levelling_correction=getattr(seg.meta, 'levelling_correction', None))
+        levelling_correction=getattr(seg.meta, 'levelling_correction', None),
+        levelling_source=getattr(seg.meta, 'levelling_source', None))
 
 
 def walk_held_tilt_chain(pat: HumanCatchPattern, schedule, limits, geom, cfg,
