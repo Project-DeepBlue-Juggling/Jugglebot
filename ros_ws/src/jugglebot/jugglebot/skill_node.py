@@ -217,6 +217,22 @@ _CHECK_NOT_EVALUATED_CODES = frozenset((
 _TICK_HZ = 40.0
 
 
+def _read_stamp_s(stamp) -> Optional[float]:
+    """BUG-183: a Cup-sensor read's ``ball_held_stamp`` in seconds, rounded to
+    the microsecond so the repeats of one read compare equal; ``None`` for a
+    missing or zero stamp (no read recorded)."""
+    if stamp is None:
+        return None
+    try:
+        s = (float(getattr(stamp, 'sec', 0))
+             + 1e-9 * float(getattr(stamp, 'nanosec', 0)))
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(s) or s <= 0.0:
+        return None
+    return round(s, 6)
+
+
 def _tick_line_is_evidence(line: str) -> bool:
     """An executor tick line the operator log must carry (INFO, so it reaches
     the tee): the MISSED-BALL evidence line that follows a MISSED_CATCH end.
@@ -745,7 +761,11 @@ _HC_PARAM_NAMES = ('first_lead_s', 'plan_lead_s', 'max_fit_age_s',
                    # IDEA-34 (2026-12-10): the adaptive held Tilt (I-LEVEL-5),
                    # default False = the constant held Tilt or Level above.
                    'adaptive_tilt', 'adaptive_prior_n',
-                   'adaptive_max_step_deg', 'adaptive_deadband_deg')
+                   'adaptive_max_step_deg', 'adaptive_deadband_deg',
+                   # BUG-207 (2026-12-10): a tilted CATCH rests on the Cup
+                   # axis line through its touch-down (I-LEVEL-6), default
+                   # False = the Landing-xy rest, bit for bit.
+                   'axis_rest')
 _HC_DEFAULTS = {name: p.default for name, p in
                 inspect.signature(hcp.HumanCatchPolicy).parameters.items()}
 #: The code a `human_catch` Attempt ends with when its RETURNING REST cannot
@@ -2822,7 +2842,12 @@ class SkillNode(Node):
                 (bool(raw) if (valid and raw is not None) else None),
                 (bool(held) if (valid and held is not None) else None),
                 float(getattr(msg, 'vel_ff_cmd', 0.0)),
-                float(getattr(msg, 'vel_meas', 0.0))))
+                float(getattr(msg, 'vel_meas', 0.0)),
+                # BUG-183: the Cup sensor READ this sample carries (the
+                # bridge polls it every 20 ms; the 100 Hz telemetry repeats
+                # each read), so `_seat_window` can count distinct reads.
+                (_read_stamp_s(getattr(msg, 'ball_held_stamp', None))
+                 if valid else None)))
             while (self._hand_telemetry_hist
                   and self._hand_telemetry_hist[0][0]
                      < t_wall - _SEAT_WINDOW_HIST_S):
@@ -2958,7 +2983,8 @@ class SkillNode(Node):
             hist = list(self._hand_telemetry_hist)
         if not hist or hist[0][0] > float(t0_s) or hist[-1][0] < float(t1_s):
             return None
-        for t, valid, _raw, _held, vff, vmeas in hist:
+        for entry in hist:
+            t, valid, _raw, _held, vff, vmeas = entry[:6]
             if (valid and float(t0_s) <= t <= float(t1_s)
                     and vmeas - vff < -_CONTACT_KICK_REV_S and vff < 1.0):
                 return float(t)
@@ -2998,7 +3024,10 @@ class SkillNode(Node):
         max_gap_s = 0.0
         t_prev = None
         t_first_seated = None
-        for t, valid, raw, held, _vff, _vmeas in hist:
+        reads = set()
+        reads_known = True
+        for entry in hist:
+            t, valid, raw, _held = entry[:4]
             if t < float(t0_s) or t > float(t1_s):
                 continue
             if t_prev is not None:
@@ -3006,13 +3035,29 @@ class SkillNode(Node):
             t_prev = t
             if valid:
                 n_valid += 1
+                stamp = entry[6] if len(entry) > 6 else None
+                if stamp is None:
+                    reads_known = False
+                else:
+                    reads.add(stamp)
                 if bool(raw):
                     n_seated += 1
                     if t_first_seated is None:
                         t_first_seated = float(t)
+        # BUG-183: the sensor's own reads, distinct by their stamp. Unknown
+        # (None) when any valid sample lacks one: the executor then judges on
+        # the telemetry count alone, as before.
+        n_reads = None
+        max_read_gap_s = None
+        if reads_known and reads:
+            ordered = sorted(reads)
+            n_reads = len(ordered)
+            max_read_gap_s = max(
+                (b - a for a, b in zip(ordered, ordered[1:])), default=0.0)
         return SeatWindow(n_valid=n_valid, n_seated=n_seated,
                           max_gap_s=max_gap_s,
-                          t_first_seated_s=t_first_seated)
+                          t_first_seated_s=t_first_seated,
+                          n_reads=n_reads, max_read_gap_s=max_read_gap_s)
 
     # ── the installer callable SkillExecutor dispatches through ────────────
 
@@ -7140,6 +7185,7 @@ class SkillNode(Node):
         kw['mean_n'] = int(kw['mean_n'])
         kw['max_reaims_per_throw'] = int(kw['max_reaims_per_throw'])
         kw['adaptive_tilt'] = bool(kw['adaptive_tilt'])
+        kw['axis_rest'] = bool(kw['axis_rest'])
         home = (float(self.get_parameter('human_catch_home_x_mm').value),
                 float(self.get_parameter('human_catch_home_y_mm').value))
         kw['landing_law'] = None if learn is None else learn.law
@@ -7641,7 +7687,9 @@ class SkillNode(Node):
                                             ctx.policy.held_tilt_rad()
                                             if ctx.policy.tilted else None),
                                         banking_scale=(
-                                            ctx.policy.banking_scale))
+                                            ctx.policy.banking_scale),
+                                        # I-LEVEL-6: inert while Level
+                                        axis_rest=ctx.policy.axis_rest)
             executor = self._build_hc_executor(sched, ctx.policy)
         except ValueError as exc:
             ctx.policy.on_executor_done(ex.WINDOW_TOO_SHORT, moved=False)
@@ -8054,7 +8102,9 @@ class SkillNode(Node):
         """Record ``executor``'s last ACCEPTED install as the Attempt's
         terminal (caller holds `_reload_lock`): its xy (the Skill's Site: a
         CATCH rests at its first Landing's xy whatever the re-aims,
-        `compile_human_catch`), its attitude, and the earliest instant a
+        `compile_human_catch`; under ``human_catch_axis_rest`` a tilted
+        CATCH rests on the axis line of its last installed Landing,
+        `executor.installed_rest_mm`, I-LEVEL-6), its attitude, and the earliest instant a
         level REST may be dispatched from it (``floor_s``): a REST's arrival;
         a CATCH's I-PLAN-9 decay instant, touch-down + REST_TAIL_S +
         REST_FRESH_MARGIN_S - LEAD_S, from the latest of its planned Landing
@@ -8065,11 +8115,13 @@ class SkillNode(Node):
         if not ctx.policy.tilted:
             return
         last = None
-        for _i, sk, res in executor.results:
+        pos = -1
+        for k, (_i, sk, res) in enumerate(executor.results):
             if res.accepted:
-                last = sk
+                last, pos = sk, k
         if last is None:
             return
+        xy = (float(last.site.cup_mm[0]), float(last.site.cup_mm[1]))
         if last.kind == REST:
             tilt = last.rest_tilt
             floor = float(last.t_abs_s)
@@ -8083,11 +8135,18 @@ class SkillNode(Node):
                 if evt is not None:
                     land = max(land, float(evt.landing_time_s))
             floor = land + sk_seg.REST_TAIL_S + REST_FRESH_MARGIN_S - LEAD_S
+            if last.rest_site_mm is not None:
+                # I-LEVEL-6 (human_catch_axis_rest): the CATCH rests on the
+                # axis line through the Landing it was last INSTALLED at
+                # (re-aims included), not at its Site; the level REST then
+                # levels in place where the Cup is.
+                rest = getattr(executor, 'installed_rest_mm', {}).get(pos)
+                if rest is not None:
+                    xy = (float(rest[0]), float(rest[1]))
         else:
             return
-        ctx.terminal = SimpleNamespace(
-            xy=(float(last.site.cup_mm[0]), float(last.site.cup_mm[1])),
-            tilt=tilt, floor_s=floor, kind=last.kind)
+        ctx.terminal = SimpleNamespace(xy=xy, tilt=tilt, floor_s=floor,
+                                       kind=last.kind)
 
     def _hc_install_closing(self, ctx, now: float):
         """Swap in the level REST of a closing ctx (`_hc_service`, under

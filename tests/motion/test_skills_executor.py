@@ -9045,6 +9045,150 @@ def test_a_real_columns_final_window_that_is_not_live_abstains_as_before(
     assert x.final_catch_unverifiable is None and x.end_code == ''
 
 
+# ── BUG-183 / BUG-204: a lost Catch gets ONE verdict, on the right Catch ───
+#
+# 2026-12-10 18:06:32 (launch_2026-12-10_1.log L1476-1481, bag 17-47-13): Ball
+# 1's Catch lost its Ball; its window held 47 telemetry messages of ~60 (NOT
+# LIVE on the 100 Hz count) but 27 of 30 Cup-sensor reads, max read gap 40 ms,
+# every one EMPTY.  No verdict; the next Catch of Ball 1 carried an empty Throw
+# and the END named it.  2026-12-09: a second LIVE verdict on the same lost
+# Ball overwrote the end line with the later Catch (BUG-204).
+
+def _bug183_case(empty_kind, seated_n_at_lost=0):
+    """``(sched, k, ball, seat_window)``: a real 20-Throw Columns goal whose
+    mid Catch ``k`` (and, for ``empty_kind`` 'lost_*', every later Catch of
+    the same Ball) sees the windows below; every other window is LIVE with
+    5 SEATED samples."""
+    sched = _real_columns(20)
+    catches = [i for i, sk in enumerate(sched.skills) if sk.kind == sg.CATCH]
+    k = catches[8]
+    ball = sched.skills[k].ball_id
+    later = [float(sched.skills[i].t_abs_s) for i in catches
+             if i >= k and sched.skills[i].ball_id == ball]
+    first = float(sched.skills[k].t_abs_s)
+
+    def seat_window(t0, t1):
+        span = t1 - t0
+        n = int(round(span * 100))
+        hit_first = t0 < first < t1
+        hit_later = any(t0 < lnd < t1 for lnd in later)
+        if empty_kind == 'lost_reads_live' and hit_later:
+            # NOT LIVE on messages (78 %), LIVE on the sensor's reads.
+            return ex.SeatWindow(
+                n_valid=int(0.78 * n), n_seated=0, max_gap_s=0.047,
+                n_reads=int(round(0.9 * 50 * span)), max_read_gap_s=0.04)
+        if empty_kind == 'lost_messages_live' and hit_later:
+            return ex.SeatWindow(n_valid=n, n_seated=0, max_gap_s=0.01)
+        if empty_kind == 'lost_first_blind' and hit_later:
+            if hit_first:          # two lost polls in a row: still abstains
+                return ex.SeatWindow(
+                    n_valid=int(0.78 * n), n_seated=0, max_gap_s=0.047,
+                    n_reads=int(round(0.9 * 50 * span)), max_read_gap_s=0.06)
+            return ex.SeatWindow(n_valid=n, n_seated=0, max_gap_s=0.01)
+        if empty_kind == 'held_not_live' and hit_first:
+            return ex.SeatWindow(
+                n_valid=int(0.78 * n), n_seated=seated_n_at_lost,
+                max_gap_s=0.047, n_reads=int(round(0.9 * 50 * span)),
+                max_read_gap_s=0.06 if seated_n_at_lost == 0 else 0.04,
+                t_first_seated_s=(t0 + 0.2) if seated_n_at_lost else None)
+        return ex.SeatWindow(n_valid=n, n_seated=5, max_gap_s=0.01,
+                             t_first_seated_s=t0 + 0.05)
+    return sched, k, ball, seat_window
+
+
+def _one_verdict_naming(x, lines, sched, k, ball):
+    text = '\n'.join(lines)
+    assert x.end_code == ex.MISSED_CATCH, text
+    assert x.end_kind == sg.CATCH
+    assert '(skill %d) produced no ball' % k in x.end_message, x.end_message
+    ends = [ln for ln in lines if ' END %s' % ex.MISSED_CATCH in ln]
+    assert len(ends) == 1 and '(skill %d)' % k in ends[0], ends
+    lost = [ln for ln in lines if 'MISSED-BALL' in ln]
+    assert len(lost) == 1 and '(the CATCH of skill %d)' % k in lost[0], lost
+    # Nothing of the lost Ball is dispatched after the verdict: the survivor
+    # tail keeps only the dispatched prefix of its skills (the one Catch the
+    # stream had already installed), and the tail's last Catch throws nothing.
+    tail_catches = [i for i, sk in enumerate(x.schedule.skills)
+                    if sk.kind == sg.CATCH and sk.ball_id == ball and i > k]
+    assert len(tail_catches) <= 1, tail_catches
+    assert x.schedule.skills[-1].kind == sg.REST
+    assert x.schedule.skills[-2].kind == sg.CATCH
+    assert x.schedule.skills[-2].then_throw is None
+    assert x.schedule.skills[-2].ball_id != ball
+    return text
+
+
+def test_bug183_a_lost_catch_not_live_on_messages_but_live_on_reads_ends(
+        limits_r5, geom):
+    sched, k, ball, seat_window = _bug183_case('lost_reads_live')
+    x, lines, _v = _run_real_goal(sched, limits_r5, geom, seat_window,
+                                  _seated_but(1e18))
+    text = _one_verdict_naming(x, lines, sched, k, ball)
+    assert 'CATCH-EVIDENCE-ABSTAIN the CATCH of %s (skill %d)' % (
+        ex.ball_label(ball), k) not in text
+
+
+def test_bug204_a_second_live_verdict_on_the_same_lost_ball_is_resolved(
+        limits_r5, geom):
+    sched, k, ball, seat_window = _bug183_case('lost_messages_live')
+    x, lines, _v = _run_real_goal(sched, limits_r5, geom, seat_window,
+                                  _seated_but(1e18))
+    text = _one_verdict_naming(x, lines, sched, k, ball)
+    # The same Ball's next Catch was already dispatched at the verdict
+    # (dispatch ~0.8 s before its landing, verdict at R + 0.15 s).
+    assert ('CATCH-EVIDENCE-RESOLVED the CATCH of %s (skill %d)'
+            % (ex.ball_label(ball), k + 2)) in text
+    assert 'already lost at the CATCH of skill %d' % k in text
+
+
+def test_bug183_an_abstained_empty_catch_is_named_by_the_later_verdict(
+        limits_r5, geom):
+    """Two lost polls in a row keep the first window abstaining; the verdict
+    then comes at the Ball's next Catch, and its end line says the earlier
+    Catch most likely lost the Ball."""
+    sched, k, ball, seat_window = _bug183_case('lost_first_blind')
+    x, lines, _v = _run_real_goal(sched, limits_r5, geom, seat_window,
+                                  _seated_but(1e18))
+    text = '\n'.join(lines)
+    assert x.end_code == ex.MISSED_CATCH, text
+    assert 'max read gap 60 ms' in text
+    assert '(skill %d) produced no ball' % (k + 2) in x.end_message
+    assert 'its previous CATCH, skill %d, abstained' % k in x.end_message
+    assert len([ln for ln in lines if 'MISSED-BALL' in ln]) == 1
+
+
+@pytest.mark.parametrize('seated_n', [0, 2], ids=['abstaining', 'gappy_seated'])
+def test_bug183_a_held_ball_with_a_thin_window_is_never_declared_lost(
+        limits_r5, geom, seated_n):
+    """A held Ball whose window is NOT LIVE on both counts (two lost polls)
+    abstains as before; one whose window is gappy but SEATED is vetoed by the
+    SEATED samples whatever the liveness says. Either way the Throws go on."""
+    sched, k, _ball, seat_window = _bug183_case('held_not_live', seated_n)
+    x, lines, _v = _run_real_goal(sched, limits_r5, geom, seat_window,
+                                  _seated_but(1e18))
+    text = '\n'.join(lines)
+    assert ex.MISSED_CATCH not in text and 'MISSED-BALL' not in text
+    assert x.end_code != ex.MISSED_CATCH
+    assert 'CATCH-EVIDENCE-ABSTAIN the CATCH of' in text
+    assert '(skill %d)' % k in text
+
+
+def test_seat_window_live_adds_the_read_count_and_never_removes_liveness():
+    span = 0.6
+    msg_live = ex.SeatWindow(n_valid=60, n_seated=0, max_gap_s=0.01)
+    assert ex.seat_window_live(msg_live, span)
+    assert ex.seat_window_live(dataclasses.replace(
+        msg_live, n_reads=1, max_read_gap_s=0.5), span)
+    thin = ex.SeatWindow(n_valid=47, n_seated=0, max_gap_s=0.047)
+    assert not ex.seat_window_live(thin, span)                  # unknown reads
+    assert ex.seat_window_live(dataclasses.replace(
+        thin, n_reads=27, max_read_gap_s=0.04), span)           # 18:06:32
+    assert not ex.seat_window_live(dataclasses.replace(
+        thin, n_reads=27, max_read_gap_s=0.06), span)           # 2 lost polls
+    assert not ex.seat_window_live(dataclasses.replace(
+        thin, n_reads=23, max_read_gap_s=0.04), span)           # under 80 %
+
+
 # ── BUG-68: a fault inside a Catch's judging window is a fault, not a miss ──
 #
 # 2026-11-05 (launch.log L2589-2615): a Hand SPINOUT disarm fell 0.03 s before

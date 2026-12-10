@@ -4,9 +4,10 @@ kind: bug
 title: Columns ends on a missed Catch with the aim clamped at the 15 mm outward authority, Throws 50-104 mm outboard (BUG-78 class, still live)
 status: complete
 created: '2026-12-10'
-updated: '2026-12-10T12:20:09Z'
+updated: '2026-12-10T13:42:15Z'
 owners: []
 priority: medium
+effort: xs
 hardware: robot
 owner: decision
 radius: subsystem

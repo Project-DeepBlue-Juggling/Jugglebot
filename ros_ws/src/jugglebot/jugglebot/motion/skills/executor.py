@@ -65,6 +65,7 @@ from jugglebot.motion.skills.segments import (CATCH, REST, THROW, CatchTerminal,
 from jugglebot.motion.trajectory import ballistics_bc
 from jugglebot.motion.trajectory import throw_envelope
 from jugglebot.motion.trajectory.feasibility import STALE_STATE
+from jugglebot.motion.trajectory import cup_cycle
 from jugglebot.motion.trajectory import cup_realize as cr
 from jugglebot.motion.trajectory import tilt_geometry as tg
 from jugglebot.motion.trajectory.cycle_plan import CyclePlan
@@ -843,6 +844,30 @@ MISSED_CATCH_MIN_VALID_FRAC = 0.8
 #: family already used elsewhere in this plan arc (0.05 s).
 MISSED_CATCH_MAX_GAP_S = 0.05
 
+#: The Cup sensor's own read rate (Hz): the bridge polls the Hand's
+#: ball-in-cup sensor every 20 ms, and ``/hand_telemetry`` (100 Hz) carries
+#: each read about twice (``ball_held_stamp`` names the read).  BUG-183: the
+#: telemetry-count liveness above compares MESSAGES against a 100 Hz feed, so
+#: a lossy or bunched telemetry stream read NOT LIVE over a window the sensor
+#: itself had read at 90 % of its polls -- the lost Ball 1 Catch of
+#: 2026-12-10 18:06:32 (47 messages of ~60 expected, 27 distinct reads of 30,
+#: every one EMPTY) got no verdict and the next Throw left an empty Cup.
+#: :func:`seat_window_live` therefore also accepts a window on the sensor's
+#: OWN reads, against this rate and the same :data:`MISSED_CATCH_MIN_VALID_FRAC`.
+CUP_SENSOR_READ_HZ = 50.0
+
+#: The largest gap (s) between consecutive DISTINCT Cup-sensor reads
+#: (``ball_held_stamp``) a window may contain and still be LIVE on the read
+#: count (BUG-183).  Reads come every 20 ms, so 0.05 s admits one lost poll
+#: in a row (a 40 ms gap) and refuses two (60 ms): a raw-SEATED run of two
+#: or more consecutive polls cannot then fall entirely inside a gap.
+#: OWNER DECISION (2026-12-10, default as recommended): 0.07 would admit two
+#: lost polls and give a verdict on 3 more of the 12 empty, NOT-LIVE windows
+#: of the 2026-12-09/10 bags, at the price of a two-poll SEATED run becoming
+#: hideable (9 held windows of the 18:58 bag of 2026-12-09 had two or fewer
+#: SEATED reads).
+MISSED_CATCH_MAX_READ_GAP_S = 0.05
+
 #: A :data:`MISSED_CATCH` end is PROVISIONAL for this long (BUG-68): a fault
 #: that reaches the executor just after the verdict re-labels the end
 #: :data:`ABORTED_FAULT`.  The fault is seen only through ``trajectory/status``
@@ -1485,6 +1510,45 @@ class SeatWindow:
     #: ``seat`` phase when the sample-complete count, not the per-tick
     #: latch, is what carried the ``caught`` verdict (R5 sitting 6).
     t_first_seated_s: Optional[float] = None
+    #: BUG-183: the number of DISTINCT Cup-sensor reads (by the read's own
+    #: ``ball_held_stamp``) among the valid samples, and the largest gap
+    #: between consecutive ones.  ``None`` when the source does not record
+    #: the read stamp: the window is then judged on ``n_valid`` /
+    #: ``max_gap_s`` alone, exactly as before (:func:`seat_window_live`).
+    n_reads: Optional[int] = None
+    max_read_gap_s: Optional[float] = None
+
+
+def seat_window_live(window: SeatWindow, span_s: float) -> bool:
+    """True when ``window``'s evidence is LIVE enough for an EMPTY verdict
+    over a span of ``span_s`` -- the ONE liveness rule every Cup-evidence
+    verdict uses (the Catch verdict in
+    :meth:`SkillExecutor._advance_catch_evidence`, BUG-33's empty-Cup relabel
+    in :meth:`SkillExecutor._empty_cup_before_release`).
+
+    LIVE on either count (BUG-183, 2026-12-10):
+
+    * the telemetry MESSAGES: at least :data:`MISSED_CATCH_MIN_VALID_FRAC`
+      of a 100 Hz feed's count and no arrival gap over
+      :data:`MISSED_CATCH_MAX_GAP_S` (the rule since R5 sitting 4);
+    * the Cup sensor's own READS, when the source records them: at least
+      :data:`MISSED_CATCH_MIN_VALID_FRAC` of :data:`CUP_SENSOR_READ_HZ`'s
+      count and no gap between reads over :data:`MISSED_CATCH_MAX_READ_GAP_S`.
+
+    The second count only ever ADDS liveness, so no window that judged
+    before judges differently; and a SEATED sample is still a veto whatever
+    this says (the caller checks ``n_seated``)."""
+    span_s = float(span_s)
+    if span_s <= 0.0:
+        return True
+    if (float(window.n_valid) / (100.0 * span_s) >= MISSED_CATCH_MIN_VALID_FRAC
+            and float(window.max_gap_s) <= MISSED_CATCH_MAX_GAP_S):
+        return True
+    if window.n_reads is None or window.max_read_gap_s is None:
+        return False
+    return (float(window.n_reads) / (CUP_SENSOR_READ_HZ * span_s)
+            >= MISSED_CATCH_MIN_VALID_FRAC
+            and float(window.max_read_gap_s) <= MISSED_CATCH_MAX_READ_GAP_S)
 
 
 @dataclasses.dataclass
@@ -1613,6 +1677,52 @@ class InstallResult:
     #: rather than mid-carry — the ring's own handoff, with the ball that just
     #: left the cup keeping its detach cone.
     seeded_post_release: bool = False
+
+
+def catch_rest_choice(skill: Skill, landing_pos_mm):
+    """``(rest_mm, fell_back)``: the rest site a CATCH ``skill`` settles at
+    after touching down at ``landing_pos_mm`` (the clamped / re-aimed Landing
+    of THIS install), and whether the axis-rest edge fallback chose it.
+
+    ``skill.rest_site_mm`` unset (every CATCH but the two below): the release
+    Site's own rest, ``release_site_of(skill).rest_site_mm()``, bit for bit as
+    before.  Set: the rest is re-derived ON THE HELD AXIS LINE through
+    ``landing_pos_mm`` (``segments.hold_axis_site``), at the held attitude and
+    the z the Schedule chose (``skill.rest_site_mm[2]``), so a re-aim moves
+    the rest with the touch-down.  The held attitude is ``hold_tilt`` (the
+    reload / Feed CATCH, R4) or ``fixed_tilt`` (the tilted human CATCH with
+    ``human_catch_axis_rest``, I-LEVEL-6, BUG-207).
+
+    EDGE FALLBACK (I-LEVEL-6, human CATCH only, i.e. ``fixed_tilt`` with no
+    ``hold_tilt``): the axis rest sits ``tan(tilt) x 144.5 mm`` beyond the
+    Landing, away from the thrower, so a lob aimed near the +-150 mm box edge
+    on that side would put the rest OUTSIDE the box and
+    ``cup_cycle._gate_settle_site`` would refuse it SETTLE_SITE where the
+    Landing-xy rest plans.  The SAME test the gate applies (``|x|`` or ``|y|``
+    of the rest, in m, above ``CupCycleConfig.workspace_xy_m``) therefore
+    decides here, in the one place every install, re-aim, stand-in and the
+    sim gate read: outside it, this Catch rests at the Site's own (Landing-xy)
+    rest, exactly as with the switch off.  No limit is added or changed.
+    """
+    if skill.rest_site_mm is None:
+        return release_site_of(skill).rest_site_mm(), False
+    held = skill.hold_tilt if skill.hold_tilt is not None else skill.fixed_tilt
+    if held is None:
+        raise ValueError('a CATCH rest_site_mm override needs a held attitude '
+                         '(hold_tilt or fixed_tilt)')
+    rest = sg.hold_axis_site(landing_pos_mm, held, float(skill.rest_site_mm[2]))
+    if skill.hold_tilt is None:
+        box_m = float(cup_cycle.CupCycleConfig().workspace_xy_m)
+        if abs(rest[0] / 1000.0) > box_m or abs(rest[1] / 1000.0) > box_m:
+            return release_site_of(skill).rest_site_mm(), True
+    return rest, False
+
+
+def catch_rest_site_mm(skill: Skill, landing_pos_mm) -> np.ndarray:
+    """The rest site of a CATCH install: :func:`catch_rest_choice` [0], the
+    one enforcement point of I-LEVEL-6's rest site (the executor's install,
+    re-aim and P3a stand-in, and the sim gate, all read it)."""
+    return catch_rest_choice(skill, landing_pos_mm)[0]
 
 
 def release_site_of(skill: Skill):
@@ -3255,6 +3365,15 @@ class SkillExecutor:
 
         self.dispatched = set()          #: indices of ``schedule.skills``
         self.results = []                #: (index, Skill, InstallResult)
+        #: position in :attr:`results` -> the rest site (mm) of that ACCEPTED
+        #: CATCH install's terminal (I-LEVEL-6: a tilted human CATCH under
+        #: ``human_catch_axis_rest`` rests on the axis line through the
+        #: Landing it was installed at, not at its Site; the node's goal-end
+        #: level REST reads where the Cup actually rests from here).
+        self.installed_rest_mm = {}
+        #: Skill indices of human CATCHes that fell back from the axis rest to
+        #: their Landing-xy rest (I-LEVEL-6 edge fallback); one log line each.
+        self.axis_rest_fallback_idx = set()
         self.attempt_ended = False
         #: Skill index of the final CATCH booked unverifiable because the
         #: goal ended on a Stop (BUG-67), else ``None``. Not an END: it sets
@@ -3348,6 +3467,13 @@ class SkillExecutor:
         #: (:class:`_PendingCatch`) -- empty, and never appended to, when
         #: :attr:`seat_window` is ``None``.
         self._pending_catches: List[_PendingCatch] = []
+        #: BUG-204: ball id -> the CATCH index whose MISSED_CATCH verdict
+        #: declared it lost; that Ball's later pending Catches are resolved
+        #: by it, never judged again (:meth:`_advance_catch_evidence`).
+        self._lost_ball_catch: Dict[int, int] = {}
+        #: BUG-183: ball id -> the first CATCH index of that Ball whose window
+        #: abstained NOT LIVE with no SEATED sample (cleared by a SEATED one).
+        self._abstained_empty_catch: Dict[int, int] = {}
         #: BUG-68: wall-clock instant until which a :data:`MISSED_CATCH` end
         #: is provisional (:data:`MISSED_CATCH_FAULT_SETTLE_S`), else ``None``.
         #: :attr:`done` waits on it.
@@ -3897,13 +4023,25 @@ class SkillExecutor:
                              float(rel_site.throw_site_mm()[2])])
         return np.asarray(rel_site.throw_site_mm(), dtype=float)
 
-    def _catch_rest_mm(self, skill: Skill, landing: Landing) -> np.ndarray:
+    def _catch_rest_mm(self, skill: Skill, landing: Landing,
+                       idx: Optional[int] = None) -> np.ndarray:
         """A CATCH terminal's rest site for the (clamped) ``landing``
-        (:meth:`_catch_terminal`'s held-axis note)."""
-        if skill.rest_site_mm is not None:
-            return sg.hold_axis_site(landing.pos_mm, skill.hold_tilt,
+        (:meth:`_catch_terminal`'s held-axis note): :func:`catch_rest_choice`.
+        With ``idx``, the first edge fallback of that Throw is logged once
+        and counted (:attr:`axis_rest_fallback_idx`)."""
+        rest, fell = catch_rest_choice(skill, landing.pos_mm)
+        if fell and idx is not None and idx not in self.axis_rest_fallback_idx:
+            self.axis_rest_fallback_idx.add(idx)
+            axis = sg.hold_axis_site(landing.pos_mm, skill.fixed_tilt,
                                      float(skill.rest_site_mm[2]))
-        return release_site_of(skill).rest_site_mm()
+            self._pending_notes.append(
+                'HUMAN-CATCH-AXIS-REST-FALLBACK id %s skill %d: axis rest '
+                '(%.1f, %.1f) mm is outside the +-%.0f mm box; this Catch '
+                'rests at its Landing (%.1f, %.1f) mm'
+                % (skill.ball_id, idx, axis[0], axis[1],
+                   float(cup_cycle.CupCycleConfig().workspace_xy_m) * 1000.0,
+                   rest[0], rest[1]))
+        return rest
 
     def _resolve_catch_command(self, idx: int, skill: Skill, landing: Landing,
                                t_abs_s: float) -> Tuple[np.ndarray, float]:
@@ -4851,7 +4989,7 @@ class SkillExecutor:
             # 17 and 18, 2026-10-19). A dispatch with no re-aim (`landing`
             # still the skill's own compile-time value) recomputes to the SAME
             # point, so this is a no-op there.
-        rest_mm = self._catch_rest_mm(skill, landing)
+        rest_mm = self._catch_rest_mm(skill, landing, idx)
         return CatchTerminal(landing_mm=landing.pos_mm,
                              landing_vel_mm_s=landing.vel_mm_s,
                              t_land_s=float(landing.t_land_abs_s),
@@ -6138,6 +6276,9 @@ class SkillExecutor:
                     fallback_aim = True
         self.dispatched.add(idx)
         self.results.append((idx, skill, res))
+        if res.accepted and skill.kind == CATCH:
+            self.installed_rest_mm[len(self.results) - 1] = np.asarray(
+                terminal.rest_site_mm, dtype=float).copy()
         if not res.accepted:
             self.attempt_ended = True
             self.end_code = res.code
@@ -7027,6 +7168,19 @@ class SkillExecutor:
         lines = []
         remaining = []
         for pend in self._pending_catches:
+            lost_at = self._lost_ball_catch.get(pend.ball_id)
+            if lost_at is not None and lost_at != pend.catch_idx:
+                # BUG-204: this Ball already has its MISSED_CATCH verdict (at
+                # an earlier Catch); a dispatched later Catch of the same Ball
+                # is the same loss, never a second verdict (a second one used
+                # to overwrite the end line with its own skill number).
+                lines.append(
+                    '%.3f CATCH-EVIDENCE-RESOLVED the CATCH of %s (skill %d): '
+                    '%s was already lost at the CATCH of skill %d -- no second '
+                    'verdict, row dropped'
+                    % (t_abs_s, ball_label(pend.ball_id), pend.catch_idx,
+                       ball_label(pend.ball_id), lost_at))
+                continue
             if t_abs_s < pend.t_close_s + MISSED_CATCH_DECIDE_LAG_S:
                 remaining.append(pend)
                 continue
@@ -7070,6 +7224,17 @@ class SkillExecutor:
             window = self.seat_window(pend.t_open_s, pend.t_close_s)
             t_open_rel = pend.t_open_s - pend.t_land_scheduled_s
             t_close_rel = pend.t_close_s - pend.t_land_scheduled_s
+            if (window is None and pend.is_human
+                    and t_abs_s < pend.t_close_s + MISSED_CATCH_DECIDE_LAG_S
+                    + MISSED_CATCH_MAX_GAP_S):
+                # Human Catch verdict (2026-12-11, "not confirmed" fix): the history can trail the close by one sample (the
+                # window's own last sample not yet delivered at this tick,
+                # sitting 2026-12-10 id 61: SEATED for 37 samples, booked
+                # BLIND and so "not confirmed"). Ask again next tick for at
+                # most one live-gap's width; a window still uncovered after
+                # that is genuinely blind and drops as before.
+                remaining.append(pend)
+                continue
             if window is None:
                 # Blind: no verdict, row dropped -- but never silently (a
                 # missed catch that does not end the pattern, sitting 7b
@@ -7083,10 +7248,19 @@ class SkillExecutor:
                 continue
             span_s = pend.t_close_s - pend.t_open_s
             expected = 100.0 * span_s
-            live = (expected <= 0.0
-                   or (float(window.n_valid) / expected)
-                      >= MISSED_CATCH_MIN_VALID_FRAC)
-            live = live and float(window.max_gap_s) <= MISSED_CATCH_MAX_GAP_S
+            live = seat_window_live(window, span_s)
+            if (not live and pend.is_human and window.n_seated == 0
+                    and (expected <= 0.0
+                         or float(window.n_valid) / expected
+                         >= MISSED_CATCH_MIN_VALID_FRAC)):
+                # Human Catch verdict (2026-12-11, "not confirmed" fix): a human window that is well covered (valid fraction
+                # as above) and holds NOT ONE raw-SEATED sample is a MISS
+                # even with a gap over MISSED_CATCH_MAX_GAP_S: a seated Ball
+                # reads SEATED for 29-43 consecutive samples, so a gap cannot
+                # hide it (sitting 2026-12-10 ids 52/109/151: 51/68/65 ms
+                # gaps, 0 SEATED, floor misses booked "not confirmed"). Only
+                # the gap clause is waived; thin coverage still abstains.
+                live = True
             if (live and window.n_seated > 0 and pend.is_feed
                     and window.t_first_seated_s is not None):
                 self._report_feed(pend, float(window.t_first_seated_s))
@@ -7110,17 +7284,29 @@ class SkillExecutor:
                     '%.3f CATCH-EVIDENCE-ABSTAIN the CATCH of %s (skill %d): '
                     '%s over [%+.2f, %+.2f] s of its scheduled landing -- '
                     '%d valid of ~%.0f expected, %d SEATED, max gap %.0f ms'
-                    '%s -- no verdict, row dropped%s'
+                    '%s%s -- no verdict, row dropped%s'
                     % (t_abs_s, ball_label(pend.ball_id), pend.catch_idx,
                        'window NOT LIVE' if not live
                        else 'cup read SEATED (a catch, or a late-stamped '
                             'sample of the previous ball)',
                        t_open_rel, t_close_rel, window.n_valid, expected,
                        window.n_seated, 1000.0 * float(window.max_gap_s),
+                       '' if window.n_reads is None
+                       else ', %d sensor reads of ~%.0f, max read gap %.0f ms'
+                       % (window.n_reads, CUP_SENSOR_READ_HZ * span_s,
+                          1000.0 * float(window.max_read_gap_s or 0.0)),
                        first,
                        ' (counted as a human Catch: SEATED sample in a '
                        'window that was not live)' if counted_not_live
                        else ''))
+                if not live and window.n_seated == 0:
+                    # BUG-183/BUG-204: an abstention that saw the Cup EMPTY
+                    # is remembered, so a later verdict on this Ball can name
+                    # the Catch that most likely lost it.
+                    self._abstained_empty_catch.setdefault(
+                        pend.ball_id, pend.catch_idx)
+                elif window.n_seated > 0:
+                    self._abstained_empty_catch.pop(pend.ball_id, None)
                 continue
             if (pend.ends_on_stop and not self.attempt_ended
                     and self._ends_on_stop_final_catch(
@@ -7175,15 +7361,31 @@ class SkillExecutor:
                 self.missed_human_catches += 1
             elif pend.is_feed:
                 self.missed_feed_catches += 1
+            self._lost_ball_catch[pend.ball_id] = pend.catch_idx
+            earlier = self._abstained_empty_catch.pop(pend.ball_id, None)
+            earlier_note = ''
+            if earlier is not None and earlier < pend.catch_idx:
+                earlier_note = (' (its previous CATCH, skill %d, abstained with '
+                                'the Cup EMPTY: the Ball was most likely lost '
+                                'there)' % earlier)
+                # The window of this Ball's previous Catch abstained with the
+                # Cup EMPTY on every sample it had: the Ball was most likely
+                # lost there, and this Catch's carried Throw left empty.
+                lines.append(
+                    '%.3f CATCH-EVIDENCE-EARLIER the CATCH of %s (skill %d): '
+                    'its previous CATCH (skill %d) abstained with the Cup '
+                    'EMPTY on every sample -- %s was most likely lost there'
+                    % (t_abs_s, ball_label(pend.ball_id), pend.catch_idx,
+                       earlier, ball_label(pend.ball_id)))
             survivor = self._survivor_catch(pend.ball_id)
             if survivor is not None and not self.attempt_ended:
                 self._install_survivor_tail(*survivor, pend.ball_id)
                 self.end_code = MISSED_CATCH
                 self.end_kind = CATCH
                 self.end_message = (
-                    'the CATCH of %s (skill %d) produced no ball -- '
+                    'the CATCH of %s (skill %d) produced no ball%s -- '
                     '%s caught, no further throws'
-                    % (ball_label(pend.ball_id), pend.catch_idx,
+                    % (ball_label(pend.ball_id), pend.catch_idx, earlier_note,
                        ball_label(survivor[1].ball_id)))
                 lines.append(
                     '%.3f END %s: the CATCH of %s (skill %d) produced '
@@ -7202,8 +7404,8 @@ class SkillExecutor:
                 self._fault_settle_until_s = (
                     t_abs_s + MISSED_CATCH_FAULT_SETTLE_S)
                 self.end_message = (
-                    'the CATCH of %s (skill %d) produced no ball'
-                    % (ball_label(pend.ball_id), pend.catch_idx))
+                    'the CATCH of %s (skill %d) produced no ball%s'
+                    % (ball_label(pend.ball_id), pend.catch_idx, earlier_note))
                 lines.append(
                     '%.3f END %s: the CATCH of %s (skill %d) produced '
                     'no ball -- cup EMPTY on all %d valid samples over '
@@ -7432,9 +7634,7 @@ class SkillExecutor:
         window = self.seat_window(t0, t1)
         if window is None:
             return None
-        live = (float(window.n_valid) / (100.0 * (t1 - t0))
-                >= MISSED_CATCH_MIN_VALID_FRAC)
-        live = live and float(window.max_gap_s) <= MISSED_CATCH_MAX_GAP_S
+        live = seat_window_live(window, t1 - t0)
         if not live or window.n_seated > 0 or window.n_valid <= 0:
             return None
         return window, t0, t1
@@ -8289,6 +8489,9 @@ class SkillExecutor:
         res = self.installer(skill.kind, new_terminal, t_abs_s,
                              ball_id=skill.ball_id)
         self.results.append((idx, skill, res))
+        if res.accepted:
+            self.installed_rest_mm[len(self.results) - 1] = np.asarray(
+                new_terminal.rest_site_mm, dtype=float).copy()
         self._resend_counts[idx] = self._resend_counts.get(idx, 0) + 1
         if not res.accepted:
             # The installed plan still flies the earlier release (BUG-81).

@@ -591,6 +591,12 @@ class HumanCatchPolicy:
         :meth:`begin_return`, i.e. only by a RETURN REST (I-LEVEL-5): every
         CATCH until the next RETURN holds exactly the attitude that REST was
         commanded to end at.  Clamped at ``MAX_TILT_DEG``.
+    :param axis_rest: BUG-207 (node parameter ``human_catch_axis_rest``,
+        default False = every CATCH rests at its Landing xy, bit for bit).
+        True: a TILTED CATCH rests on the Cup's axis line through its
+        touch-down (``schedule.compile_human_catch(axis_rest=True)``,
+        I-LEVEL-6), so the Platform does not slide ``sin(tilt) x`` the
+        post-touch-down descent; Level it changes nothing.
     :param adaptive_prior_n: the prior's weight in Throws (default 4.0: the
         2026-12-09 arrivals scatter 1.95 deg rms about their mean, so four
         Throws average to about 1 deg, the per-goal spread of the means).
@@ -647,6 +653,7 @@ class HumanCatchPolicy:
                  adaptive_prior_n: float = 4.0,
                  adaptive_max_step_deg: float = 2.0,
                  adaptive_deadband_deg: float = 0.5,
+                 axis_rest: bool = False,
                  landing_law=None):
         self.home_xy_mm = np.asarray(home_xy_mm, dtype=float)[:2].copy()
         self.first_lead_s = float(first_lead_s)
@@ -698,6 +705,7 @@ class HumanCatchPolicy:
             raise ValueError('tilt_az_deg must be finite, got %r'
                              % (tilt_az_deg,))
         self.adaptive_tilt = bool(adaptive_tilt)
+        self.axis_rest = bool(axis_rest)
         self.adaptive_prior_n = float(adaptive_prior_n)
         self.adaptive_max_step_deg = float(adaptive_max_step_deg)
         self.adaptive_deadband_deg = float(adaptive_deadband_deg)
@@ -985,7 +993,15 @@ class HumanCatchPolicy:
         At a Tilt the Banking is off whatever ``banking_scale`` says
         (``fixed_tilt`` holds the attitude; ``unified_cycle`` plans no
         Banking under it).  ``adaptive_tilt`` names the adaptive held Tilt,
-        its prior and its step / deadband / prior weight."""
+        its prior and its step / deadband / prior weight; ``axis_rest``
+        appends "axis rest on" (I-LEVEL-6) whenever it is set."""
+        text = self._attitude_text()
+        if self.axis_rest:
+            text += ('; axis rest on (a tilted CATCH rests on the Cup axis '
+                     'line through its touch-down, I-LEVEL-6)')
+        return text
+
+    def _attitude_text(self) -> str:
         if self.adaptive_tilt:
             return ('Adaptive held Tilt (IDEA-34, I-LEVEL-5): prior %.1f deg '
                     'toward az %.0f deg weighted %g Throws, follows the mean '

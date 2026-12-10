@@ -2,9 +2,9 @@
 id: BUG-207
 kind: bug
 title: 'A held Tilt slides the Platform 17 to 37 mm just after each human Catch: the Cup rest is pinned to the Landing while the tilted frame trades Cup height for sideways travel'
-status: inbox
+status: in_progress
 created: '2026-12-10'
-updated: '2026-12-10T07:43:58Z'
+updated: '2026-12-10T13:19:42Z'
 owners: []
 priority: medium
 effort: m
@@ -16,6 +16,7 @@ area: skill-stack
 blocked_by: []
 links:
 - map/idea-owner-design-view-orient-each-human-catch-per-throw-so-the.md
+- logbook/2026-12-11-offline-fixes-after-the-adaptive-tilt-sitting.md
 filed_by: claude
 ---
 
@@ -39,12 +40,17 @@ The Level goal's return REST undoes Banking at 837 deg/s2 median (1108 max), Leg
 ## Sitting
 
 - setup: level, armed
-- why: Show whether the felt jerk scales with the Tilt (the slide) or belongs to the adaptive switch, before choosing a fix.
+- why: Fly the axis-line rest (human_catch_axis_rest, default off) against today's rest at the same Tilt, and hear whether the jerk after each Catch is gone.
 - do:
   - Turn human Throw detection on: ros2 param set /ball_tracker_node detect_human_throws true
-  - Fixed 5 deg: ros2 param set /skill_node human_catch_tilt_deg 5.0, then ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_catch, num_cycles: 8}" --feedback and lob 8.
-  - Fixed 9.5 deg: ros2 param set /skill_node human_catch_tilt_deg 9.5, then the same 8-lob goal.
-  - Adaptive that cannot move: ros2 param set /skill_node human_catch_adaptive_tilt true and ros2 param set /skill_node human_catch_adaptive_deadband_deg 90.0, then the same 8-lob goal; afterwards set human_catch_adaptive_deadband_deg 0.5, human_catch_adaptive_tilt false, human_catch_tilt_deg 0.0 and detect_human_throws false.
-- pass: data only. The debrief reads the slide after touch-down per goal from the bag (expected near 17 mm at 5 deg and 33 mm at 9.5 deg, the same in the last two goals) beside the owner's note on which goals felt jerky.
-- record: for each goal, whether the Platform jerked after the Catches and how strongly (none, slight, clear), and the result line.
-- minutes: 8
+  - Rest at the Landing (today): ros2 param set /skill_node human_catch_tilt_deg 8.0, then ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_catch, num_cycles: 10}" --feedback and lob 10.
+  - Axis-line rest: ros2 param set /skill_node human_catch_axis_rest true, then the same 10-lob goal.
+  - Axis-line rest with the adaptive held Tilt: ros2 param set /skill_node human_catch_adaptive_tilt true, then the same 10-lob goal.
+  - Restore: set human_catch_adaptive_tilt false, human_catch_axis_rest false, human_catch_tilt_deg 0.0 and detect_human_throws false.
+- pass: in both axis-rest goals the HC-ATTITUDE line says "axis rest on", no Catch is refused for a reason the first goal did not show, each goal ends Level by itself, and the bag shows the Platform's sideways travel after touch-down under 5 mm on Catches without a HUMAN-CATCH-AXIS-REST-FALLBACK line (about 28 mm in the first goal). The owner's note on the jerk is recorded beside it.
+- record: for each goal, whether the Platform jerked after the Catches (none, slight, clear), the result line, and any Catch that looked different from the first goal.
+- minutes: 9
+
+## Progress
+
+- 2026-12-11: Built 2026-12-11 behind human_catch_axis_rest (default off): a tilted human Catch rests on the Cup axis line, slide 20 mm to 0.2 mm in replay, same planned count at fixed 8 deg (edge lobs fall back to the Landing rest). Invariant I-LEVEL-6. Needs a Sitting: switch on against off at the same Tilt.

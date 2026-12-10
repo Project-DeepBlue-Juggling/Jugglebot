@@ -335,13 +335,54 @@ def test_bug205_seated_samples_in_a_not_live_window_count_a_human_catch():
     assert 'window NOT LIVE' in text and 'counted as a human Catch' in text
 
 
-def test_bug205_a_not_live_window_with_no_seated_sample_still_abstains():
+def test_bug205_a_gappy_covered_window_with_no_seated_sample_is_a_miss():
+    """Was `..._still_abstains` (booked "not confirmed"). Sitting 2026-12-10
+    ids 52 / 109 / 151: 99/100/90 valid of ~112/111/110 expected, 0 SEATED,
+    max gap 51/68/65 ms: floor misses. A covered window with no SEATED sample
+    is a miss whatever the gap."""
+    for gap_s in (0.051, 0.068, 0.065):
+        sch = _hc_schedule()
+        x, _inst = _executor(sch, _gappy(0, gap_s=gap_s))
+        _run(x, sch.skills[0].dispatch_s(), _verdict_time() + 1.0)
+        assert x.human_caught == 0 and x.human_caught_not_live == 0
+        assert x.missed_human_catches == 1 and x.end_code == ex.MISSED_CATCH
+
+
+def test_a_gappy_window_with_thin_coverage_still_abstains():
+    """The genuinely-blind case stays "not confirmed": under 80 % valid."""
     sch = _hc_schedule()
-    x, _inst = _executor(sch, _gappy(0))
+
+    def thin(t0, t1):
+        return ex.SeatWindow(n_valid=int((t1 - t0) * 100 * 0.7), n_seated=0,
+                             max_gap_s=0.068, t_first_seated_s=None)
+    x, _inst = _executor(sch, thin)
     lines = _run(x, sch.skills[0].dispatch_s(), _verdict_time() + 1.0)
-    assert x.human_caught == 0 and x.human_caught_not_live == 0
-    assert x.missed_human_catches == 0 and x.end_code != ex.MISSED_CATCH
+    assert x.human_caught == 0 and x.missed_human_catches == 0
+    assert x.end_code != ex.MISSED_CATCH
     assert 'CATCH-EVIDENCE-ABSTAIN' in ''.join(lines)
+
+
+def test_a_history_one_sample_short_of_the_close_is_asked_again():
+    """Sitting 2026-12-10 id 61: the history had not yet reached the window's
+    close at the first verdict tick (BLIND, row dropped) though the Cup was
+    SEATED for 37 samples. The row now waits; the next tick reads SEATED."""
+    sch = _hc_schedule()
+    calls = []
+
+    def late(t0, t1):
+        calls.append(1)
+        return None if len(calls) < 3 else _live(37)(t0, t1)
+    x, _inst = _executor(sch, late)
+    _run(x, sch.skills[0].dispatch_s(), _verdict_time() + 1.0)
+    assert x.human_caught == 1 and x.missed_human_catches == 0
+
+
+def test_a_history_that_never_covers_the_window_is_still_blind():
+    sch = _hc_schedule()
+    x, _inst = _executor(sch, lambda t0, t1: None)
+    lines = _run(x, sch.skills[0].dispatch_s(), _verdict_time() + 1.0)
+    assert x.human_caught == 0 and x.missed_human_catches == 0
+    assert 'CATCH-EVIDENCE-BLIND' in ''.join(lines)
 
 
 def test_bug205_a_live_window_is_unchanged():

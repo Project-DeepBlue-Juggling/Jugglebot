@@ -695,3 +695,43 @@ def test_the_stale_hand_fallback_never_runs_after_an_excluded_end(how):
     assert asked == []
     assert not [t for t in texts if 'fallback PRETILT_S' in t]
     assert [t for t in texts if 'Tilt (4.0 deg' in t]
+
+
+# -- BUG-207 / I-LEVEL-6: the axis-line rest (2026-12-10) ---------------------
+
+@pytest.mark.parametrize('axis_rest', [False, True])
+def test_axis_rest_levels_on_end_where_the_cup_rests(axis_rest):
+    """``human_catch_axis_rest`` on: the tilted CATCH goes on the wire with
+    its rest on the Cup axis line through the Landing (I-LEVEL-6), the
+    goal-start line says "axis rest on", and the goal-end level REST
+    (HC-LEVEL-ON-END) levels in place at THAT rest, not at the Landing. Off:
+    the rest and the level REST are at the Landing xy, as before."""
+    node, client, clock, _cup = _hc_node()
+    node._params['human_catch_axis_rest'] = axis_rest
+    _accept_tilted_catches(node)
+    _tilt_policy(node, _TILT_DEG)
+    log = _lines(node)
+    node._start_pattern(_goal('human_catch', num_cycles=0))
+    att = [t for t in _texts(log) if 'HC-ATTITUDE' in t]
+    assert len(att) == 1 and (('axis rest on' in att[0]) == axis_rest)
+    _rest_to_rest(node, clock)
+    _event(node, clock, lead=0.6, x=-20.0, y=15.0)
+    _tick(node, clock, clock.t + 0.005)
+    catch = node._executor.schedule.skills[0]
+    req = client.calls[-1]
+    assert int(req.kind) == _CATCH
+    landing = [float(v) for v in req.site_mm]
+    rest = [float(v) for v in req.rest_site_mm]
+    if axis_rest:
+        want = sk_seg.hold_axis_site(landing, catch.fixed_tilt,
+                                     sk_seg.uc.SETTLE_CUP_Z_MM)
+        assert rest == pytest.approx(list(want), abs=1e-9)
+        assert math.hypot(rest[0] - landing[0], rest[1] - landing[1]) > 5.0
+    else:
+        assert catch.rest_site_mm is None
+        assert rest[:2] == landing[:2] == [-20.0, 15.0]
+    _retire(node, clock, 'TEST_DEFECT')               # rule E: level in place
+    level = node._executor.schedule.skills[0]
+    assert level.rest_tilt == (0.0, 0.0)
+    assert tuple(level.site.cup_mm[:2]) == pytest.approx(tuple(rest[:2]),
+                                                         abs=1e-9)

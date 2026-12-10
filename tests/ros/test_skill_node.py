@@ -23,7 +23,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from tests.ros.conftest import _MockParameter
+from tests.ros.conftest import MsgTime, _MockParameter
 
 import rclpy
 from rclpy.callback_groups import (MutuallyExclusiveCallbackGroup,
@@ -7747,6 +7747,49 @@ def test_the_contact_probe_finds_the_hand_velocity_kick_in_its_window():
     # before the kick: none; a window the history does not cover: None.
     assert node._contact_time(100.0, 100.02) is None
     assert node._contact_time(100.0, 105.0) is None
+
+
+def test_the_seat_window_counts_the_cup_sensors_distinct_reads():
+    """BUG-183: the Cup sensor is read every 20 ms and the 100 Hz telemetry
+    repeats each read, so the window reports the DISTINCT reads (by
+    `ball_held_stamp`) and their largest gap beside the message count. The
+    2026-12-10 18:06:32 shape: 47 messages over a 0.6 s window (under 80 % of
+    a 100 Hz feed: NOT LIVE on messages), 29 of 30 reads, one lost poll
+    (40 ms), every one EMPTY -- LIVE on the reads."""
+    node, _client = _node_with_client(response=_response())
+    node._hand_telemetry_hist.clear()
+    node._hand_telemetry_hist.append((99.9, True, True, True, 0.0, 0.0, 99.9))
+    n_msgs = 0
+    for k in range(30):
+        if k == 12:
+            continue                                        # a lost poll
+        r = round(100.0 + 0.02 * k, 6)
+        reps = 1 if (k % 3 == 0 or k in (1, 2)) else 2      # 47 messages
+        for rep in range(reps):
+            node._hand_telemetry_hist.append(
+                (r + 0.005 + 0.01 * rep, True, False, False, 0.0, 0.0, r))
+            n_msgs += 1
+    node._hand_telemetry_hist.append((100.7, True, True, True, 0.0, 0.0, 100.7))
+    w = node._seat_window(100.0, 100.6)
+    assert (w.n_valid, w.n_seated) == (n_msgs, 0) and n_msgs == 47
+    assert w.n_valid / 60.0 < ex.MISSED_CATCH_MIN_VALID_FRAC
+    assert (w.n_reads, w.max_read_gap_s) == (29, pytest.approx(0.04))
+    assert ex.seat_window_live(w, 0.6) is True
+
+
+def test_the_seat_window_reads_are_unknown_without_a_read_stamp():
+    """A sample with no read stamp (a zero `ball_held_stamp`, or a 6-field
+    history entry) leaves the read count unknown: the executor then judges
+    the window on the message count alone, exactly as before BUG-183."""
+    node, _client = _node_with_client(response=_response())
+    node._hand_telemetry_hist.clear()
+    for i in range(40):
+        node._hand_telemetry_hist.append(
+            (100.0 + 0.01 * i, True, False, False, 0.0, 0.0))
+    w = node._seat_window(100.0, 100.3)
+    assert w.n_reads is None and w.max_read_gap_s is None
+    assert sn._read_stamp_s(MsgTime()) is None
+    assert sn._read_stamp_s(MsgTime(sec=5, nanosec=20_000_000)) == 5.02
 
 
 # ── planner_mode on the install wire (two-ball-oval P3, 2026-10-23) ────────

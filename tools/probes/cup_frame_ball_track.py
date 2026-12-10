@@ -22,17 +22,32 @@ landing time from the last /human_throws revision of that track id):
      the Hand's own marker,
   5. classify (see :func:`classify_track`).
 
-Frame validation: the config seat centre (8, 23, -25) did NOT match the Balls that rest in the Cup (found
-2026-12-10: they rest at a fixed offset, scatter about 1-2 mm), so the probe fits the offset from the
-resting CAUGHT Balls (log CAUGHT or Cup-sensor SEATED >= 5 samples; median of the last 0.05 s of a track
-reaching landing +0.20 s) and shifts the Cup frame by it. Validation = the fraction of resting caught
-Balls within the trapped_ball seat tolerance (radial 20, axial 22 mm) of that median; exit 2 and no
-trusted classification below ``--min-valid-frac`` (default 0.8). Hand telemetry is shifted by
-HAND_LAG_S (its stamp lags Mocap) because the Hand dives at 1.3 m/s during the Catch.
+Frame validation (revised 2026-12-10). Two findings from the bags of 2026-12-09 and 2026-12-10:
+  * The seated Ball is OCCLUDED: once it is in the Cup the only marker at the seat is the Hand's own marker
+    (within 1-2 mm of its configured point, excluded from the Ball search). A "resting" caught Ball is the last
+    visible position of a Ball that is still rolling and carries its marker on its SURFACE, so its position scatters
+    by up to a Ball radius (24 mm RMS on 2026-12-10) and the old "within radial 20 / axial 22 mm of the median rest"
+    test could not pass; the 1-2 mm scatter seen on 2026-12-09 was five Balls that had settled (last 0.05 s within
+    SETTLED_EXTENT_MM) before their marker disappeared. The Platform Tilt was NOT the cause: the Cup frame is built
+    from the full Platform pose, and the Hand-marker check below passes for tilted goals as well as Level ones.
+  * The linker lost every caught Ball at the Catch (the Hand brakes from 1.3 m/s, so the ballistic prediction fails
+    there): below SEAT_STATIC_Z_MM it now also tries a static Cup-frame prediction.
+Validation is therefore (1) the HAND-MARKER FRAME CHECK: with the Hand parked, the Hand marker's measured offset
+from its configured point in the Platform frame, median and RMS over throws, <= HM_TOL_MM (10 mm), separately for Level
+(< 3 deg) and Tilted (>= 3 deg) Platform; this tests the Platform pose including Tilt, the Hand rev, its lag and the
+Robot frame, with no Ball in the loop; and (2) the seat-rest test (fraction of SETTLED resting caught Balls within the
+trapped_ball seat tolerance, radial 20, axial 22 mm, of their median; >= --min-valid-frac, default 0.8), applied only when
+at least 3 Balls settled (otherwise reported "n/a"). The seat offset applied to the classification is still the median of the
+visible resting Balls, and its RMS scatter (reported) is the seat uncertainty, so a class within that of a boundary is soft.
+Exit 2 and no trusted classification when the check fails. Hand telemetry is shifted by HAND_LAG_S (its stamp lags
+Mocap) because the Hand dives at 1.3 m/s during the Catch.
 
 Not a gate and commands nothing. Outputs: temp/probes/cup_frame_ball_track/<bag>.csv and
 <bag>.md. Run (venv):
-    python tools/probes/cup_frame_ball_track.py BAG_DIR LAUNCH_LOG [--window T0 T1] [--rim-r 35]
+    python tools/probes/cup_frame_ball_track.py BAG_DIR LAUNCH_LOG [--window T0 T1] [--rim-r 35] [--date YYYY-MM-DD] [--utc-offset-h H]
+LAUNCH_LOG is the launch log as written (ANSI colours and wall-clock HH:MM:SS.mmm first column); the date comes from the
+bag directory name and the zone is this box's local zone unless --date / --utc-offset-h say otherwise (a bare epoch first
+column is still accepted; --window is in epoch seconds).
 Logbook entry that motivated it: the orchestrator's 2026-12-10 IDEA-34 unit (see the
 scratchpad report); no test gates a threshold here beyond tests/sim/test_cup_frame_ball_track.py.
 """
@@ -67,8 +82,14 @@ RIM_CONTACT_TOL_MM = 8.0  # rim contact when centre-to-rim-circle distance <= BA
 MIN_SAMPLES = 8
 WIN_PRE_S, WIN_POST_S = 0.3, 0.6
 LINK_GATE_MM = 45.0
+SEAT_STATIC_Z_MM = 80.0   # below this Cup-frame height the linker also tries a static Cup-frame prediction
 HAND_LAG_S = 0.020        # Hand telemetry stamp vs Mocap stamp: the lag that minimises the cup-frame z spread of
                           # seated balls (6 caught Throws of 2026-12-09 22:35, scan -40..+80 ms, minimum 17 mm at +20 ms)
+SETTLED_EXTENT_MM = 8.0   # last 0.05 s of a track spanning less than this = the Ball has stopped rolling
+HM_TOL_MM = 10.0          # Hand-marker frame check: median offset and RMS scatter must be within this, per Tilt group.
+                          # Half the trapped_ball seat radial tolerance (20 mm). Measured: Level 0-2 mm, Tilted (8 deg) 5-7 mm, the
+                          # tilted shift being a +y offset of about sin(tilt) * 45 mm (a Platform-pose pivot lever, not corrected here)
+HM_TILT_SPLIT_DEG = 3.0   # Level vs Tilted groups of the frame check
 SEAT_REST_MIN_T_S = 0.20  # a caught track extending past landing + this is a resting (seated) Ball
 ACC_Z_MMPS2 = -9810.0     # world gravity along the Platform axis (Level Platform; tilt <= 8 deg ignored for the gate)
 
@@ -184,6 +205,7 @@ def link_track(frames: List[Tuple[float, np.ndarray, np.ndarray]], seed_t: float
 
     def walk(idx: range) -> None:
         hist = [(frames[i_seed][0], p_seed)]
+        last_cup = frames[i_seed][2][k_seed]
         miss = 0
         for i in idx:
             t, pts = frames[i][0], frames[i][1]
@@ -203,10 +225,15 @@ def link_track(frames: List[Tuple[float, np.ndarray, np.ndarray]], seed_t: float
             pred = pl + v * dt
             pred[2] += 0.5 * ACC_Z_MMPS2 * dt * dt
             dist = np.linalg.norm(pts - pred, axis=1)
+            if last_cup[2] < SEAT_STATIC_Z_MM and math.hypot(last_cup[0], last_cup[1]) < 150.0:
+                # near the seat the Ball is carried by the Cup (the Hand brakes from 1.3 m/s and the Ball then rolls
+                # and settles): the ballistic prediction is wrong there, a static Cup-frame prediction is right
+                dist = np.minimum(dist, np.linalg.norm(frames[i][2] - last_cup, axis=1))
             k = int(np.argmin(dist))
             if dist[k] <= gate * (1 + 0.5 * miss):
                 chain[i] = k
                 hist.append((t, pts[k]))
+                last_cup = frames[i][2][k]
                 miss = 0
             else:
                 miss += 1
@@ -223,13 +250,50 @@ def link_track(frames: List[Tuple[float, np.ndarray, np.ndarray]], seed_t: float
 LOB_RE = re.compile(r"HUMAN-CATCH-LOB id=(\d+) seq=\d+ outcome=(\S+)(.*)")
 
 
-def parse_log(path: str) -> List[dict]:
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+CLOCK_RE = re.compile(r"^(\d{1,2}):(\d{2}):(\d{2}(?:\.\d+)?)$")
+
+
+def bag_date(bag: str) -> Optional[str]:
+    """``YYYY-MM-DD`` from a bag directory name such as ``2026-12-10_17-47-13`` (its local start time)."""
+    m = re.match(r"(\d{4}-\d{2}-\d{2})_\d{2}-\d{2}-\d{2}", os.path.basename(os.path.normpath(bag)))
+    return m.group(1) if m else None
+
+
+def log_stamp_to_epoch(tok: str, date: Optional[str], utc_offset_h: Optional[float] = None) -> float:
+    """Epoch seconds of a launch-log first column.
+
+    Accepts a bare epoch float (the old input format) or the launch log's own wall-clock ``HH:MM:SS.mmm``
+    (ANSI colour codes stripped by the caller). The clock needs ``date`` (``YYYY-MM-DD``) and a zone:
+    ``utc_offset_h`` hours east of UTC (e.g. 11 for AEDT), or None for this machine's local zone (the
+    launch log is written in the zone of the box that ran it, which is also the bag directory's zone).
+    A launch past local midnight is not handled (the date would roll over); split the log or pass --window.
+    """
+    m = CLOCK_RE.match(tok)
+    if not m:
+        return float(tok)
+    if not date:
+        raise SystemExit("log timestamps are wall-clock (%s): pass --date YYYY-MM-DD (default: from the bag name)" % tok)
+    import calendar
+    import time
+    y, mo, d = (int(x) for x in date.split("-"))
+    sec = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    if utc_offset_h is None:
+        base = time.mktime((y, mo, d, 0, 0, 0, 0, 0, -1))  # local midnight (DST-aware)
+    else:
+        base = calendar.timegm((y, mo, d, 0, 0, 0)) - utc_offset_h * 3600.0
+    return base + sec
+
+
+def parse_log(path: str, date: Optional[str] = None, utc_offset_h: Optional[float] = None) -> List[dict]:
     rows = []
     for line in open(os.path.expanduser(path), errors="replace"):
         m = LOB_RE.search(line)
         if m:
             aim = re.search(r"arrival_deg=([\d.]+)", m.group(3))
-            rows.append({"id": int(m.group(1)), "outcome": m.group(2), "log_t": float(line.split()[0]),
+            first = ANSI_RE.sub("", line).split()[0]
+            rows.append({"id": int(m.group(1)), "outcome": m.group(2),
+                         "log_t": log_stamp_to_epoch(first, date, utc_offset_h),
                          "arrival_deg": float(aim.group(1)) if aim else float("nan")})
     return rows
 
@@ -296,6 +360,38 @@ def read_throw(bag: str, tl: float):
     return np.array(hand, float), [f for f in frames if tl - WIN_PRE_S - 0.05 <= f[0] <= tl + WIN_POST_S + 0.02]
 
 
+def tilt_deg(pose: Sequence[float]) -> float:
+    """Platform tilt from its quaternion (x, y, z, w at pose[3:7]): angle between the Platform z axis and world z."""
+    x, y = pose[3], pose[4]
+    return math.degrees(math.acos(max(-1.0, min(1.0, 1.0 - 2.0 * (x * x + y * y)))))
+
+
+def hand_marker_residuals(seg, revs: np.ndarray, hand: np.ndarray, tl: float) -> List[Tuple[float, np.ndarray]]:
+    """[(platform tilt deg, measured - configured Hand marker, Platform frame mm)] over a settled stretch.
+
+    The Hand's own marker is a rigid point the config places at (0, -5, -47 + 32.567 rev). While the Hand is
+    parked (|vel| < 0.5 rev/s) after the Catch (landing +0.30 s on) the nearest unlabelled marker within 25 mm
+    of that point is it; its offset tests the whole chain that builds the Cup frame (Platform pose including Tilt,
+    Hand rev, time alignment, Robot frame) without depending on the Ball, whose marker sits on the surface of a
+    Ball that is occluded once seated. Returns [] when the Hand is not parked in the window.
+    """
+    out = []
+    if not len(hand):
+        return out
+    for (t, w, pose), rev in zip(seg, revs):
+        if t < tl + 0.30 or not len(w):
+            continue
+        if abs(float(np.interp(t, hand[:, 0], hand[:, 2]))) > 0.5:
+            continue
+        plat = to_platform_frame(w, pose)
+        hm = np.array([HAND_MARKER_XY_MM[0], HAND_MARKER_XY_MM[1], hand_marker_local_z(rev)])
+        d = plat - hm
+        k = int(np.argmin(np.linalg.norm(d, axis=1)))
+        if np.linalg.norm(d[k]) <= 25.0:
+            out.append((tilt_deg(pose), d[k]))
+    return out
+
+
 def median_rest(tt: np.ndarray, P: np.ndarray, tl: float, min_t: float = SEAT_REST_MIN_T_S) -> Optional[np.ndarray]:
     """Resting (seated) Ball position: median of the last 0.05 s of a track that runs to landing + SEAT_REST_MIN_T_S."""
     if len(tt) < 10 or tt[-1] < tl + min_t:
@@ -304,9 +400,16 @@ def median_rest(tt: np.ndarray, P: np.ndarray, tl: float, min_t: float = SEAT_RE
     return np.median(P[m], axis=0)
 
 
+def is_settled(tt: np.ndarray, P: np.ndarray, max_extent_mm: float = SETTLED_EXTENT_MM) -> bool:
+    """True when the last 0.05 s of a track spans at most ``max_extent_mm`` (the Ball has stopped rolling)."""
+    m = tt >= tt[-1] - 0.05
+    return bool(m.sum() >= 5 and np.linalg.norm(P[m].max(axis=0) - P[m].min(axis=0)) <= max_extent_mm)
+
+
 def analyse(bag: str, log: str, window: Optional[Tuple[float, float]], rim_r: float,
-            hand_lag_s: float = HAND_LAG_S, rest_min_t: float = SEAT_REST_MIN_T_S) -> Tuple[List[dict], dict]:
-    lobs = [r for r in parse_log(log) if not r["outcome"].startswith("REFUSED")]
+            hand_lag_s: float = HAND_LAG_S, rest_min_t: float = SEAT_REST_MIN_T_S,
+            date: Optional[str] = None, utc_offset_h: Optional[float] = None) -> Tuple[List[dict], dict]:
+    lobs = [r for r in parse_log(log, date or bag_date(bag), utc_offset_h) if not r["outcome"].startswith("REFUSED")]
     if window:
         lobs = [r for r in lobs if window[0] <= r["log_t"] <= window[1]]
     if not lobs:
@@ -328,6 +431,7 @@ def analyse(bag: str, log: str, window: Optional[Tuple[float, float]], rim_r: fl
                 hm = np.array([HAND_MARKER_XY_MM[0], HAND_MARKER_XY_MM[1], hand_marker_local_z(rev)])
                 plat = plat[np.linalg.norm(plat - hm, axis=1) > 25.0]
             cf.append((t, plat, to_cup_frame(plat, rev) if len(plat) else plat))
+        hmr = hand_marker_residuals(seg, revs, hand, tl)
         tt, P = link_track(cf, tl - 0.12)
         keep = (tt >= tl - WIN_PRE_S) & (tt <= tl + WIN_POST_S) if len(tt) else np.zeros(0, bool)
         tt, P = tt[keep], P[keep]
@@ -339,7 +443,7 @@ def analyse(bag: str, log: str, window: Optional[Tuple[float, float]], rim_r: fl
         rows.append(dict(r, t_land=tl, caught=(r["outcome"] == "CAUGHT" or seated >= 5), seated_samples=seated,
                          frame_dt_ms=float(np.median(fr) * 1e3), speed_mmps=speed,
                          step_mm=speed * float(np.median(fr)), hand_rev_unc_mm=hv * 0.01 * HAND_MM_PER_REV,
-                         _tt=tt, _P=P))
+                         hm_res=hmr, _tt=tt, _P=P))
     # calibrate the seat centre from caught, resting Balls (translation of the Cup frame only)
     rests = [(r, median_rest(r["_tt"], r["_P"], r["t_land"], rest_min_t)) for r in rows if r.get("caught") and "_tt" in r]
     rests = [(r, x) for r, x in rests if x is not None]
@@ -350,16 +454,39 @@ def analyse(bag: str, log: str, window: Optional[Tuple[float, float]], rim_r: fl
         d = R - off
         cal.update(offset=off, scatter_mm=float(np.sqrt((d ** 2).sum(axis=1).mean())),
                    frac_in_tol=float(np.mean((np.hypot(d[:, 0], d[:, 1]) <= CUP_SEAT_RADIAL_TOL_MM) & (abs(d[:, 2]) <= CUP_SEAT_AXIAL_TOL_MM))))
+    settled = [(r, x) for r, x in rests if is_settled(r["_tt"], r["_P"])]
+    cal["n_settled"] = len(settled)
+    cal["frac_settled_in_tol"] = float("nan")
+    if len(settled) >= 3:
+        Rs = np.array([x for _, x in settled])
+        ds = Rs - np.median(Rs, axis=0)
+        cal["frac_settled_in_tol"] = float(np.mean((np.hypot(ds[:, 0], ds[:, 1]) <= CUP_SEAT_RADIAL_TOL_MM) & (abs(ds[:, 2]) <= CUP_SEAT_AXIAL_TOL_MM)))
+    # Frame check on the Hand's own marker, split by Platform tilt (does the Cup frame follow the Tilt?)
+    frame = {}
+    for name, sel in (("level", lambda tl_: tl_ < HM_TILT_SPLIT_DEG), ("tilted", lambda tl_: tl_ >= HM_TILT_SPLIT_DEG)):
+        per = [np.median(np.array([d for tlt, d in r["hm_res"] if sel(tlt)]), axis=0) for r in rows
+               if any(sel(tlt) for tlt, _ in r.get("hm_res", []))]
+        if len(per) >= 3:
+            A = np.array(per)
+            med = np.median(A, axis=0)
+            frame[name] = dict(n=len(per), median=med, rms=float(np.sqrt(((A - med) ** 2).sum(axis=1).mean())),
+                               ok=bool(np.linalg.norm(med) <= HM_TOL_MM and np.sqrt(((A - med) ** 2).sum(axis=1).mean()) <= HM_TOL_MM))
+    cal["frame"] = frame
+    cal["frame_ok"] = bool(frame) and all(v["ok"] for v in frame.values())
     for r in rows:
         if "_tt" not in r:
             continue
         tt, P = r.pop("_tt"), r.pop("_P") - cal["offset"]
         res = classify_track(tt, P, rim_r, r["t_land"])
         res.update({k: v for k, v in r.items()})
-        res["cls"] = res["cls"]
+        res["geom_cls"] = res["cls"]
+        if r.get("caught"):
+            # a caught Ball's marker is occluded by the Cup as it seats, so its track ends at the rim and the
+            # geometry alone calls it a RIM_STRIKE (ids 32, 143, 216 of 2026-12-10): the log/Cup sensor decides
+            res["cls"] = "CAUGHT"
         res["t_end_s"] = float(tt[-1] - r["t_land"]) if len(tt) else float("nan")
         r.clear()
-        r.update(res)
+        r.update({k: v for k, v in res.items() if k != "hm_res"})
     return rows, cal
 
 
@@ -368,7 +495,7 @@ def write_outputs(rows: List[dict], cal: dict, bag: str, outdir: str, min_frac: 
     name = os.path.basename(os.path.normpath(bag))
     cols = ["id", "outcome", "caught", "seated_samples", "t_land", "cls", "n", "min_d_rim_mm", "r_cross_mm",
             "t_cross_s", "z_min_mm", "r_at_zmin_mm", "max_gap_mm", "frame_dt_ms", "step_mm", "hand_rev_unc_mm",
-            "t_end_s", "arrival_deg", "reason"]
+            "t_end_s", "arrival_deg", "geom_cls", "reason"]
     with open(os.path.join(outdir, name + ".csv"), "w", newline="") as fh:
         w = csv.DictWriter(fh, cols, extrasaction="ignore")
         w.writeheader()
@@ -376,7 +503,9 @@ def write_outputs(rows: List[dict], cal: dict, bag: str, outdir: str, min_frac: 
             w.writerow({k: (round(r[k], 3) if isinstance(r.get(k), float) else r.get(k, "")) for k in cols})
     c = [r for r in rows if r.get("caught")]
     frac = cal["frac_in_tol"]
-    valid = cal["n_rest"] >= 3 and frac >= min_frac
+    fs = cal["frac_settled_in_tol"]
+    seat_ok = fs != fs or fs >= min_frac  # unmeasurable (fewer than 3 settled Balls) does not fail; see header
+    valid = cal["frame_ok"] and seat_ok and cal["n_rest"] >= 3
     fails = [r for r in rows if not r.get("caught")]
     counts: Dict[str, int] = {}
     for r in fails:
@@ -386,7 +515,15 @@ def write_outputs(rows: List[dict], cal: dict, bag: str, outdir: str, min_frac: 
                  cal["n_rest"], cal["offset"][0], cal["offset"][1], cal["offset"][2], cal["scatter_mm"]),
              "Frame validation: %.0f %% of resting caught Balls within radial %.0f / axial %.0f mm of the median rest (need %.0f %%): %s" % (
                  100 * frac, CUP_SEAT_RADIAL_TOL_MM, CUP_SEAT_AXIAL_TOL_MM, 100 * min_frac,
-                 "VALID" if valid else "FAILED, no classification trusted"),
+                 "VALID" if valid else "FAILED, no classification trusted") + " (all visible resting Balls, informational)",
+             "Hand-marker frame check (measured - configured, Platform frame, parked Hand; tolerance %.0f mm median and RMS): %s" % (
+                 HM_TOL_MM, "; ".join("%s: %d throws, median (%.1f, %.1f, %.1f) mm, RMS %.1f mm %s" % (
+                     k, v["n"], v["median"][0], v["median"][1], v["median"][2], v["rms"], "OK" if v["ok"] else "FAIL")
+                     for k, v in cal["frame"].items()) or "no parked-Hand samples: FAIL"),
+             "Resting Balls: %d visible to landing +%.2f s, %d of them settled (last 0.05 s within %.0f mm); settled within tolerance: %s. "
+             "The seated Ball is occluded, so the seat offset is the last visible marker position and its scatter is the seat uncertainty." % (
+                 cal["n_rest"], SEAT_REST_MIN_T_S, cal["n_settled"], SETTLED_EXTENT_MM,
+                 "n/a" if fs != fs else "%.0f %%" % (100 * fs)),
              "Throws: %d caught (log CAUGHT or Cup sensor SEATED), %d failed. Failed by class: %s" % (len(c), len(fails), counts or "none"), "",
              "| id | log | cls | n | min d_rim | r at z=0 | z min | step mm | rev unc mm | end t | reason |", "|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in fails:
@@ -405,6 +542,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("bag")
     ap.add_argument("log")
     ap.add_argument("--window", nargs=2, type=float, metavar=("T0", "T1"), help="epoch seconds of the LOB log lines")
+    ap.add_argument("--date", help="YYYY-MM-DD of the launch log's wall-clock stamps (default: from the bag directory name)")
+    ap.add_argument("--utc-offset-h", type=float, help="zone of the log stamps, hours east of UTC (default: this box's local zone)")
     ap.add_argument("--rim-r", type=float, default=RIM_R_MM)
     ap.add_argument("--rest-min-t", type=float, default=SEAT_REST_MIN_T_S,
                     help="a caught track must reach landing + this (s) to count as a resting Ball for the seat fit")
@@ -412,7 +551,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--min-valid-frac", type=float, default=0.8)
     ap.add_argument("--outdir", default=os.path.join(REPO, "temp", "probes", "cup_frame_ball_track"))
     a = ap.parse_args(argv)
-    rows, cal = analyse(a.bag, a.log, tuple(a.window) if a.window else None, a.rim_r, a.hand_lag_ms * 1e-3, a.rest_min_t)
+    rows, cal = analyse(a.bag, a.log, tuple(a.window) if a.window else None, a.rim_r, a.hand_lag_ms * 1e-3, a.rest_min_t,
+                        a.date, a.utc_offset_h)
     return write_outputs(rows, cal, a.bag, a.outdir, a.min_valid_frac, a.rim_r)[1]
 
 

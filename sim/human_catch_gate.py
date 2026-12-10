@@ -56,7 +56,12 @@ current attitude (``fixed_tilt``) from the seed the previous RETURN REST left
 planned CATCH's RETURN REST ends at the attitude ``begin_return`` steps to
 (refused, it is rolled back and re-planned once at the previous attitude, as
 the node does: I-LEVEL-5 Rollback);
-``--pretilt-deg`` / ``--pretilt-az-deg`` are then the prior.  Cost of ACQUIRING the attitude (the 1.0 s pre-tilt REST) is not
+``--pretilt-deg`` / ``--pretilt-az-deg`` are then the prior.
+``--axis-rest`` (BUG-207, I-LEVEL-6) rests each tilted CATCH on the Cup
+axis line through its touch-down (``compile_human_catch(axis_rest=True)``,
+``executor.catch_rest_site_mm``) instead of at the Landing xy; each planned
+CATCH reports its Platform centroid slide after touch-down
+(:func:`centroid_slide`).  Cost of ACQUIRING the attitude (the 1.0 s pre-tilt REST) is not
 in this per-lob number; it happens once while WAITING.
 """
 from __future__ import annotations
@@ -134,6 +139,13 @@ class LobResult:
     #: tilt change (deg, (rx, ry) vector) its RETURN REST commanded
     att: Optional[tuple] = None
     step_deg: Optional[float] = None
+    #: ``--catch-mode fixed`` (BUG-207): :func:`centroid_slide` of the
+    #: planned CATCH (excursion and end mm, peak speed mm/s, peak acc
+    #: mm/s^2 after touch-down); and the Cup's rest xy (mm).
+    slide: Optional[Tuple[float, float, float, float]] = None
+    rest_xy: Optional[np.ndarray] = None
+    #: the axis rest fell back to the Landing-xy rest (I-LEVEL-6 edge fallback)
+    rest_fallback: bool = False
 
     @property
     def ok(self) -> bool:
@@ -153,6 +165,29 @@ def _terminal(seg):
     plan = seg.plan
     return uc.CycleState.at_rest(np.asarray(plan.pose[-1], dtype=float),
                                  float(plan.hand_rev[-1]))
+
+
+def centroid_slide(seg, step_s: float = 0.002
+                   ) -> Tuple[float, float, float, float]:
+    """``(max, end, peak_speed, peak_acc)`` of the planned Platform
+    centroid's lateral motion AFTER touch-down in a standalone CATCH ``seg``
+    (BUG-207), sampled every ``step_s`` on the streamed (Hermite) plan,
+    ``CyclePlan.state_at``, from the touch-down instant ``seg.event_t_s`` to
+    the end: the largest and the final distance (mm) of the centroid xy from
+    its value AT touch-down, the peak lateral speed (mm/s) and the peak
+    lateral acceleration (mm/s^2) over that span."""
+    plan = seg.plan
+    t_td = float(seg.event_t_s)
+    ts = np.append(np.arange(t_td, float(plan.total_duration), step_s),
+                   float(plan.total_duration) - 1e-9)
+    st_ = [plan.state_at(t) for t in ts]
+    xy = np.array([p[:2] for p, _v, _a in st_])
+    v = np.array([vv[:2] for _p, vv, _a in st_])
+    acc = np.array([aa[:2] for _p, _v, aa in st_])
+    d = np.linalg.norm(xy - xy[0], axis=1)
+    return (float(d.max()), float(d[-1]),
+            float(np.linalg.norm(v, axis=1).max()),
+            float(np.linalg.norm(acc, axis=1).max()))
 
 
 def load_lobs(path: str = LOBS_PATH, wait_xy=WAIT_XY) -> List[Lob]:
@@ -210,7 +245,7 @@ class HumanCatchGate:
                  catch_mode: str = 'receive', drag_k: float = 0.0,
                  banking_scale: float = 1.0, banking_ladder: bool = False,
                  adaptive: bool = False, adaptive_kw=None,
-                 arrivals=None):
+                 arrivals=None, axis_rest: bool = False):
         if catch_mode not in CATCH_MODES:
             raise ValueError('catch_mode is one of %r, got %r'
                              % (CATCH_MODES, catch_mode))
@@ -227,7 +262,7 @@ class HumanCatchGate:
             banking_scale=banking_scale, banking_ladder=banking_ladder,
             tilt_deg=min(max(float(pretilt_deg), 0.0), float(tg.MAX_TILT_DEG)),
             tilt_az_deg=pretilt_az_deg, adaptive_tilt=adaptive,
-            **dict(adaptive_kw or {}))
+            axis_rest=axis_rest, **dict(adaptive_kw or {}))
         self.adaptive = bool(adaptive)
         if self.adaptive:
             self.catch_mode = 'fixed'
@@ -308,10 +343,13 @@ class HumanCatchGate:
         fixed = self.held and self.catch_mode == 'fixed'
         sched = sc.compile_human_catch(aim, lob.vel_mm_s, t_land, T_NOW,
                                        DISPATCH_LOOKAHEAD_S,
-                                       fixed_tilt=self.tilt if fixed else None)
+                                       fixed_tilt=self.tilt if fixed else None,
+                                       axis_rest=self.policy.axis_rest)
         sk = sched.skills[0]
         lp = sk.landing_prior
-        rest = sk.site.rest_site_mm()
+        # the executor's own rest rule (I-LEVEL-6): the Site's rest, or the
+        # axis line through the Landing under ``axis_rest``
+        rest, fell_back = ex.catch_rest_choice(sk, lp.pos_mm)
         hold, receive = None, sk.receive_tilt
         if self.held and self.catch_mode == 'held':
             rest = sg.hold_axis_site(lp.pos_mm, self.tilt, float(rest[2]))
@@ -357,6 +395,7 @@ class HumanCatchGate:
             code = str(res.code)
         ret = None
         step = None
+        slide = None
         att = self.tilt
         if self.adaptive:
             self.policy.observe_arrival(self.arrivals.get(lob.id,
@@ -369,6 +408,7 @@ class HumanCatchGate:
             seg = sg.plan_segment(sc.CATCH, self.seed(), dataclasses.replace(
                 term, t_land_s=float(term.t_land_s) - t0), self.cfg,
                 self.limits, self.geom)
+            slide = centroid_slide(seg)
             ret_tilt = self.tilt
             period = float(self.policy.return_s)
             if self.adaptive:
@@ -416,7 +456,9 @@ class HumanCatchGate:
         return LobResult(lob.id, code, margin, peaks, aim[:2], bool(edge),
                          err, residual_deg(self.tilt, lob.vel_mm_s), ret,
                          banking_scale=walk.scale, tried=walk.tried,
-                         solve_s=tuple(walls), att=att, step_deg=step)
+                         solve_s=tuple(walls), att=att, step_deg=step,
+                         slide=slide, rest_xy=np.asarray(rest[:2]),
+                         rest_fallback=bool(fell_back))
 
     def run(self, lobs) -> List[LobResult]:
         out: List[LobResult] = []
@@ -458,7 +500,25 @@ def summarise(results: List[LobResult]) -> dict:
                      if len(pk) else None),
         aim_in35=(float(np.mean(np.array(errs) < 35.0)) if errs else None),
         aim_err_median=float(np.median(errs)) if errs else None,
-        residual_median=float(np.median([r.residual_deg for r in results])))
+        residual_median=float(np.median([r.residual_deg for r in results])),
+        slide=_slide_summary([r.slide for r in results
+                              if r.slide and not r.rest_fallback]),
+        rest_fallbacks=sum(1 for r in results if r.rest_fallback))
+
+
+def _slide_summary(slides) -> Optional[dict]:
+    """Median / max of :func:`centroid_slide` over the planned lobs."""
+    if not slides:
+        return None
+    a = np.array(slides)
+    return dict(n=len(a), max_median=float(np.median(a[:, 0])),
+                max_max=float(a[:, 0].max()),
+                end_median=float(np.median(a[:, 1])),
+                end_max=float(a[:, 1].max()),
+                speed_median=float(np.median(a[:, 2])),
+                speed_max=float(a[:, 2].max()),
+                acc_median=float(np.median(a[:, 3])),
+                acc_max=float(a[:, 3].max()))
 
 
 def main(argv=None) -> int:
@@ -481,6 +541,10 @@ def main(argv=None) -> int:
                     help='HumanCatchPolicy adaptive_tilt (IDEA-34): replay '
                          'the lobs in order as one Attempt; --pretilt-deg / '
                          '--pretilt-az-deg are the prior')
+    ap.add_argument('--axis-rest', action='store_true',
+                    help='HumanCatchPolicy axis_rest (BUG-207, I-LEVEL-6): '
+                         'a tilted CATCH rests on the Cup axis line through '
+                         'its touch-down (--catch-mode fixed / --adaptive)')
     a = ap.parse_args(argv)
     lim = tuple(float(v) for v in a.limits.split(','))
     gate = HumanCatchGate(limits=lim, pretilt_deg=a.pretilt_deg,
@@ -488,7 +552,7 @@ def main(argv=None) -> int:
                           catch_mode=a.catch_mode, drag_k=a.drag_k,
                           banking_scale=a.banking_scale,
                           banking_ladder=a.banking_ladder,
-                          adaptive=a.adaptive)
+                          adaptive=a.adaptive, axis_rest=a.axis_rest)
     res = gate.run(load_lobs(a.lobs))
     print('id    code           margin  vel   acc     jerk    aim (x, y)  '
           'edge  aim_err  residual_deg  rung  tried (ms)')

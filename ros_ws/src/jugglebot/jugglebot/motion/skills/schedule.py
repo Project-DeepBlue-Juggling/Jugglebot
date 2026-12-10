@@ -3001,8 +3001,8 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
 
 def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
                         t_now_s: float, dispatch_lead_s: float,
-                        fixed_tilt=None, banking_scale: float = 1.0
-                        ) -> Schedule:
+                        fixed_tilt=None, banking_scale: float = 1.0,
+                        axis_rest: bool = False) -> Schedule:
     """The per-Throw Schedule of the ``human_catch`` Pattern (PWAY-11 P2,
     ``design-human-catch.md`` section 2.1): ONE level CATCH at a human
     Throw's predicted Landing, planned from the REST the machine is holding at
@@ -3050,6 +3050,19 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
     is the Catch above bit for bit, ``0.0`` Banking off. Inert under a
     non-level ``fixed_tilt`` (the held attitude has no Banking).
 
+    ``axis_rest`` (I-LEVEL-6, BUG-207, node parameter
+    ``human_catch_axis_rest``, default False): under a non-level
+    ``fixed_tilt`` the CATCH rests ON THE CUP'S AXIS LINE through the
+    touch-down, ``segments.hold_axis_site(landing, fixed_tilt,
+    REST_CUP_Z_MM)`` (``Skill.rest_site_mm``; the executor re-derives it from
+    each install's Landing, ``executor.catch_rest_site_mm``), so the Cup
+    sinks along its own axis after touch-down and the Platform centroid does
+    not slide ``sin(tilt) x`` the descent; the rest is then ``tan(tilt) x``
+    the descent (about 145 mm) from the Landing xy, away from the thrower.
+    Level (or ``fixed_tilt`` None) it changes nothing: the axis is vertical
+    and the rest stays the Landing xy, bit for bit.  False is the
+    Landing-xy rest above, bit for bit.
+
     **The CATCH's verdict window opens at ``t_now_s``**
     (``Skill.catch_open_abs_s``, schedule clock 0.0 before the shift): this
     Schedule holds no release, so the MISSED_CATCH rule's usual anchor (the
@@ -3093,6 +3106,9 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
                     receive_tilt=None if tilted else (0.0, 0.0),
                     fixed_tilt=fixed if tilted else None,
                     banking_scale=float(banking_scale),
+                    rest_site_mm=(sg.hold_axis_site(landing, fixed,
+                                                    REST_CUP_Z_MM)
+                                  if tilted and axis_rest else None),
                     catch_open_abs_s=0.0)]
     skills = _assign_leads(skills)
     skills = [_shifted(s, t_now) for s in skills]
