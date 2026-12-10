@@ -301,6 +301,11 @@ _LEVELLING_MANIFEST = (
     # what keeps the build↔apply obligation enforceable across that boundary.
     ('trajectory_node.py', 'TrajectoryNode._cycle_start_state',
      'levelling.correction_for_pose', 'build:E8'),
+    # I-LEVEL-4 (2026-12-06): a human_catch REST's frame, built at the
+    # platform x/y the REST ends at (its rest Site) instead of at its seed,
+    # carried on `RestTerminal.site_frame` to the same `_realize` apply.
+    ('trajectory_node.py', 'TrajectoryNode._rest_site_frame',
+     'levelling.correction_for_pose', 'build:E8'),
     ('motion/unified_cycle.py', '_tilt_to_gravity',
      'levelling.uncorrect_pose', 'egress:E8'),
     ('motion/unified_cycle.py', '_tilts_to_plan',

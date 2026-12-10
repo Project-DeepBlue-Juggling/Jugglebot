@@ -867,12 +867,22 @@ class CycleState:
     #: about the frame would put the whole correction (11.7 mrad ⇒ ~1.8 mm of
     #: cup lever) into one 25 ms seam, and :func:`_seam_check` would refuse it.
     levelling_correction: Optional[np.ndarray] = None
+    #: WHERE :attr:`levelling_correction` came from, as an exact token: the
+    #: node builds ``(offset_x, offset_y, tilt_map_version)`` (the effective
+    #: gravity offset after ``level_trim_deg``, and the active map's content
+    #: hash or ``''``) at the same E8 site that builds the matrix, and every
+    #: copy of the matrix copies this beside it.  Two frames with the same
+    #: source differ only by where the map was read, never by a re-level, a
+    #: trim or a map reload; I-LEVEL-3 compares it by equality.  ``None`` =
+    #: unknown (every pure/sim caller): never read as "the same source".
+    levelling_source: Optional[tuple] = None
 
     # ── constructors ──
 
     @classmethod
     def at_rest(cls, pose, hand_rev, cfg=None, *,
-                levelling_correction=None) -> 'CycleState':
+                levelling_correction=None,
+                levelling_source=None) -> 'CycleState':
         """A stationary platform + slider: the LAUNCH boundary condition."""
         pose = np.asarray(pose, dtype=float).reshape(6)
         return cls(pose=pose, pose_vel=np.zeros(6), pose_accel=np.zeros(6),
@@ -880,7 +890,8 @@ class CycleState:
                    detach_axis=None, post_release=False,
                    cup_pos_mm=cup_state_from_platform(pose, hand_rev, cfg),
                    cup_vel_mm_s=np.zeros(3), cup_accel_mm_s2=np.zeros(3),
-                   levelling_correction=levelling_correction)
+                   levelling_correction=levelling_correction,
+                   levelling_source=levelling_source)
 
     # ── conversion ──
 
@@ -1026,6 +1037,9 @@ class CycleMeta:
     #: would step the commanded tilt by the whole delta on one 25 ms knot, at a
     #: seam whose two halves would then disagree by ~1.8 mm of cup lever.
     levelling_correction: Optional[np.ndarray] = None
+    #: :attr:`CycleState.levelling_source` of the state that carried
+    #: :attr:`levelling_correction` in, copied wherever the matrix is (I-LEVEL-3).
+    levelling_source: Optional[tuple] = None
     #: Worst per-channel velocity disagreement at a splice seam (mm/s and rev/s).
     #: Zero for a single window.  Recorded rather than gated: ``validate_cycle``
     #: on the spliced whole is the authority on whether the seam is executable,
@@ -1284,6 +1298,7 @@ def release_state_at_knot(plan: CyclePlan, meta: CycleMeta, k: int,
                          else np.asarray(mark.brake_accel_mm_s2,
                                          dtype=float).copy()),
         levelling_correction=meta.levelling_correction,
+        levelling_source=meta.levelling_source,
         mode_state=_seed_mode_state(plan, meta, k),
     )
 
@@ -2708,14 +2723,15 @@ def _realize(kind, cup, goals, state, limits, geom, rcfg, *, t_wall,
     meta = _meta_for(kind, plan, cup, goals, tilts, recv, throw_tilt,
                      limits, geom, t_wall=t_wall, stages=stages,
                      correction=correction, planner_mode=planner_mode,
-                     cup_cfg=cup_cfg)
+                     cup_cfg=cup_cfg,
+                     correction_source=state.levelling_source)
     return plan, meta
 
 
 def _meta_for(kind, plan, cup, goals, tilts, recv, throw_tilt, limits, geom, *,
               t_wall, stages: Optional[Dict[str, float]] = None,
               correction=None, planner_mode: str = PLANNER_LEVEL,
-              cup_cfg=None):
+              cup_cfg=None, correction_source=None):
     t_stage = time.perf_counter()
     report = fz.validate_cycle(plan, limits, geom)
     if stages is not None:
@@ -2778,6 +2794,7 @@ def _meta_for(kind, plan, cup, goals, tilts, recv, throw_tilt, limits, geom, *,
         takeoff_vel_mps=np.asarray(cup.takeoff_vel, dtype=float),
         warm_start=getattr(cup, 'warm_start', None),
         cup_plan=cup, goals=goals, levelling_correction=correction,
+        levelling_source=correction_source,
         planner_mode=str(planner_mode))
 
 
@@ -3467,6 +3484,11 @@ def extend(plan_a: CyclePlan, meta_a: CycleMeta,
         cup_plan=cup_joined,
         goals=meta_b.goals, seam_vel_mismatch=seam,
         levelling_correction=correction,
+        # The frames are equal (`_joined_correction`); the source is known
+        # only when both halves name the same one (I-LEVEL-3).
+        levelling_source=(meta_a.levelling_source
+                          if meta_a.levelling_source == meta_b.levelling_source
+                          else None),
         # `None` (whole plan) unless the head ALREADY carried a range — see
         # `_gate_joined`. A ring re-plans and extends once per beat, so a joined
         # meta inheriting a re-planned head is the ordinary case, not an edge one.
@@ -3526,6 +3548,7 @@ def state_at_knot(plan: CyclePlan, meta: CycleMeta, k: int) -> CycleState:
         cup_vel_mm_s=cup0.vel[k] * 1000.0,
         cup_accel_mm_s2=cup0.acc[k] * 1000.0,
         levelling_correction=meta.levelling_correction,
+        levelling_source=meta.levelling_source,
         mode_state=_seed_mode_state(plan, meta, k))
 
 
@@ -3686,6 +3709,7 @@ def _head_view(plan: CyclePlan, meta: CycleMeta,
         takeoff_vel_mps=meta.takeoff_vel_mps, warm_start=meta.warm_start,
         cup_plan=cup_head, goals=meta.goals,
         levelling_correction=meta.levelling_correction,
+        levelling_source=meta.levelling_source,
         seam_vel_mismatch=meta.seam_vel_mismatch,
         report_range_knots=meta.report_range_knots, stage_wall_s=None,
         planner_mode=meta.planner_mode, pose_cfg=meta.pose_cfg)

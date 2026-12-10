@@ -518,7 +518,8 @@ def plan_magazine(seed: uc.CycleState, terminal: MagazineTerminal, cfg,
         tilts=np.asarray(d.plan.pose[:, 3:5], float),
         receive_tilt=np.zeros(2), throw_tilt=d.throw_tilt,
         takeoff_vel_mps=np.zeros(3),          # rest-terminal, like a SETTLE
-        levelling_correction=seed.levelling_correction)
+        levelling_correction=seed.levelling_correction,
+        levelling_source=seed.levelling_source)
     # release_state stays None: the release is mid-span, so no QP window may
     # chain from it — the next skill plans from this segment's terminal REST.
     return sg.Segment(kind=MAGAZINE, plan=d.plan, meta=meta, splice_k=0,

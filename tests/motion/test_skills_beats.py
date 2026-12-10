@@ -527,3 +527,19 @@ def test_a_field_omitted_when_none_is_still_a_difference_once_set():
 
     assert 'catch_open_abs_s' not in golden.ser(Skill())
     assert golden.ser(Skill(catch_open_abs_s=1.5))['catch_open_abs_s'] == (1.5).hex()
+
+
+def test_a_field_omitted_at_its_default_is_still_a_difference_once_set():
+    """TILT_PIN (2026-12-06): ``Skill.rest_frame_at_site`` postdates the golden
+    and is omitted from the serialisation only while it is False, the value of
+    every Columns REST.  A REST carrying True must serialise it, so a Columns
+    compile that started levelling a REST at its Site would fail the golden."""
+    assert cg._OMITTED_AT_DEFAULT[('Skill', 'rest_frame_at_site')] is False
+
+    @dataclasses.dataclass
+    class Skill:                      # same class name as the real one, on purpose
+        rest_frame_at_site: bool = False
+        t0: float = 0.0
+
+    assert 'rest_frame_at_site' not in cg.ser(Skill())
+    assert cg.ser(Skill(rest_frame_at_site=True))['rest_frame_at_site'] is True

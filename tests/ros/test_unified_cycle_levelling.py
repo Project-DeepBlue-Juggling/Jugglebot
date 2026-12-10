@@ -608,3 +608,34 @@ def test_a_pure_planner_call_without_a_node_is_unchanged():
     assert state.levelling_correction is None
     assert uc._start_tilt_for(state) is not None
     assert np.array_equal(uc._start_tilt_for(state), pose[3:5])
+
+
+def test_a_human_catch_rest_frame_is_built_at_its_rest_site(monkeypatch,
+                                                             tmp_path):
+    """I-LEVEL-4 (2026-12-06): a REST whose request sets
+    `rest_frame_at_site` carries a frame looked up at the platform x/y it
+    will END at (its rest Site through the Cup lever), with the same source
+    token row E8 builds; a REST without the flag carries none (its frame is
+    the seed's, as before)."""
+    from jugglebot.motion.skills import executor as sk_exec
+    from jugglebot.motion.skills import segments as sk_seg
+    node = _mapped_node(monkeypatch, tmp_path)
+    req = InstallSegment.Request()
+    req.kind = InstallSegment.Request.KIND_REST
+    req.rest_site_mm = [90.0, -60.0, 685.5]
+    req.rest_tilt_set, req.rest_tilt_rad = True, [0.04, 0.05]
+    plain = node._segment_terminal_from_request(sk_seg.REST, req, 5.0)
+    assert plain.frame_at_site is False and plain.site_frame is None
+    req.rest_frame_at_site = True
+    term = node._segment_terminal_from_request(sk_seg.REST, req, 5.0)
+    assert term.frame_at_site is True
+    correction, source = term.site_frame
+    key = sk_exec.rest_site_key_xy(term, correction)
+    residual = tm.lookup(node._tilt_map, float(key[0]), float(key[1]))
+    assert not np.allclose(residual, 0.0), 'fixture Site has no residual'
+    expected = levelling.correction_from_offset(_OFFSET[0] + residual[0],
+                                                _OFFSET[1] + residual[1])
+    assert np.allclose(correction, expected, atol=1e-12)
+    off = node._gravity_offset
+    assert source == (float(off[0]), float(off[1]),
+                      str(node._active_tilt_map().version))

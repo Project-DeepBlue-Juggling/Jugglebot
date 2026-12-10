@@ -259,6 +259,17 @@ class RestTerminal:
     #: and cannot seat anything (that seed is refused
     #: ``CUP_CONTACT_ACC`` at knot 0 rather than silently planned as a carry).
     holds_ball: bool = True
+    #: I-LEVEL-4 (2026-12-06): level this REST at the Site it ENDS at, not at
+    #: its seed.  Set only by ``human_catch``'s opening, return and re-seat
+    #: RESTs (``Skill.rest_frame_at_site``, on the wire as
+    #: ``rest_frame_at_site``).  False is every other REST, bit for bit.
+    frame_at_site: bool = False
+    #: The frame ``frame_at_site`` asks for, as ``(levelling_correction,
+    #: levelling_source)``: built by the node that owns the tilt map
+    #: (``trajectory_node._rest_site_frame``), never by a caller.  ``None``
+    #: (no levelling here, or the flag unset) leaves the seed's frame alone;
+    #: :func:`executor._site_frame_seed` applies it.
+    site_frame: Optional[tuple] = None
 
     def __post_init__(self):
         object.__setattr__(self, 'rest_site_mm',

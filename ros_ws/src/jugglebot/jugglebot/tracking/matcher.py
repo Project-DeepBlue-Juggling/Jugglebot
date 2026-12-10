@@ -576,6 +576,7 @@ class BallTracker:
                 ball.frames_tracked += 1
                 ball.frames_without_measurement = 0
                 ball.last_seen = current_time
+                ball.last_marker_mm = markers[best_idx]
                 # Feed the RAW matched marker (not the KF state) to this
                 # ball's gravity-fixed flight fit.
                 ffit = self._get_or_create_flight_fit(ball_id, ball)
@@ -796,6 +797,7 @@ class BallTracker:
                 ball.frames_tracked += 1
                 ball.frames_without_measurement = 0
                 ball.last_seen = current_time
+                ball.last_marker_mm = markers[best_idx]
                 ball.position = kf.position
                 ball.velocity = kf.velocity
                 ball.timestamp = current_time

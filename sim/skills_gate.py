@@ -823,6 +823,7 @@ def _launch_authority_kwargs() -> dict:
     a = LAUNCH_LATERAL_AUTHORITY_MM
     return dict(
         lateral_authority_m=a['learner_lateral_authority_mm'] / 1000.0,
+        hop_lateral_authority_m=a['learner_hop_lateral_authority_mm'] / 1000.0,
         catch_outward_authority_m=a['catch_outward_authority_mm'] / 1000.0,
         catch_inward_authority_m=a['catch_inward_authority_mm'] / 1000.0)
 
@@ -979,13 +980,29 @@ def _make_learner(memory_obj: mem.Memory, cfg: lr.LearnerConfig) -> lr.Learner:
     return learner
 
 
-def _on_row(memory_obj: mem.Memory, learner: lr.Learner, throws_out: list):
+def _on_row(memory_obj: mem.Memory, learner: lr.Learner, throws_out: list,
+            hop_rows_out: list = None):
     """``on_experience`` for one attempt: append to the memory first (a row
-    it refuses raises, as before), then the Learner observes it."""
+    it refuses raises, as before), then the Learner observes it.
+
+    A Hop's row (release kind ``holding_start``, 2026-12-06,
+    ``logbook/2026-12-06-hop-learns-its-offset.md``) trains the Memory and
+    the Learner like any row, but it is not a steady Throw's row: it goes to
+    ``hop_rows_out`` (when given) and never to ``throws_out``.  The seeds'
+    row count, their ``target_throws`` stopping rule and their band,
+    monotone and streak verdicts are defined over the steady Throws (every
+    attempt sizes its Throws with the Hop as a rowless Throw), so a Hop row
+    counted there would end a multi-attempt seed one steady Throw short per
+    attempt that flew its Hop, and would put a different law's error at the
+    head of every attempt's rows."""
     def _cb(exp):
         memory_obj.append(exp)
         learner.observe(exp)
-        throws_out.append(exp)
+        if exp.release_kind == lr.HOLDING_START_KIND:
+            if hop_rows_out is not None:
+                hop_rows_out.append(exp)
+        else:
+            throws_out.append(exp)
     return _cb
 
 
@@ -2468,7 +2485,8 @@ class SkillsGate:
     def run_columns_attempt(self, *, n_throws: int, memory: mem.Memory,
                             learner_cfg: lr.LearnerConfig, noise: JuggleNoise,
                             throws_out: list, reports_out: list = None,
-                            phantom_a: bool = False
+                            phantom_a: bool = False,
+                            hop_rows_out: list = None
                             ) -> Tuple[str, dict, '_InstallCtx']:
         """One columns learner attempt, cold from a level rest holding ball
         A with ball B already airborne toward the FEED site (the SAME
@@ -2770,7 +2788,7 @@ class SkillsGate:
             learner=learner, resend_max_per_catch=0,
             **_online_kwargs(self.cfg, ictx, self.seg_cfg, self.limits, geom),
             observer=observer,
-            on_experience=_on_row(memory, learner, throws_out),
+            on_experience=_on_row(memory, learner, throws_out, hop_rows_out),
             dispatch_lookahead_s=_DISPATCH_LOOKAHEAD_S)
 
         # A generous, bounded timeout -- the real exit is ``executor.done``
@@ -2821,6 +2839,7 @@ class SkillsGate:
         assert len(memory) == 0, 'a fresh tmp path must be a cold memory'
 
         throws: list = []
+        hop_rows: list = []         # the Hop's own Memory rows (`_on_row`)
         reports: list = []
         attempts_stats: list = []
         attempts = 0
@@ -2832,9 +2851,11 @@ class SkillsGate:
         plan_wall_s_all: list = []
         t_wall0 = time.time()
 
-        # Throws per attempt that carry no experience row: the Stop
+        # Throws per attempt that carry no steady-Throw row: the Stop
         # (`shadow_landing`) always, plus the Holding start's THROW 0 (`entry_hop`,
         # `run_columns_attempt`'s own `holding_start` condition) on a fed trial.
+        # Since 2026-12-06 the Hop writes a Memory row (release kind
+        # `holding_start`); `_on_row` routes it to `hop_rows`, not `throws`.
         # Sized `remaining + 1` with the Holding start, an attempt nets one row
         # short and every later attempt (2 throws: hop + Stop) nets zero --
         # 60 attempts, longest 29, MEASURED 2026-10-05 on the first hop runs.
@@ -2848,7 +2869,8 @@ class SkillsGate:
             throws_before = len(throws)
             end_code, loop, ictx = self.run_columns_attempt(
                 n_throws=n_throws, memory=memory, learner_cfg=cfg.learner_cfg,
-                noise=noise, throws_out=throws, reports_out=reports)
+                noise=noise, throws_out=throws, reports_out=reports,
+                hop_rows_out=hop_rows)
             end_codes.append(end_code)
             if end_code:
                 refusals += 1
@@ -2909,6 +2931,7 @@ class SkillsGate:
             feed_angle_deg=cfg.feed_angle_deg,
             feed_speed_mmps=cfg.feed_speed_mmps,
             throws=rows, n_throws_collected=len(rows), attempts=attempts,
+            n_hop_rows=len(hop_rows),
             attempts_stats=attempts_stats, end_codes=end_codes,
             refusals=refusals, drops=drops_total, makes=makes_total,
             installs_total=installs_total,

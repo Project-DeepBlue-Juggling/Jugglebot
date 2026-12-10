@@ -145,3 +145,41 @@ def test_params_default_from_the_config_dataclass():
             ('human_throw_event_refine_mm', 'refine_mm'),
             ('human_throw_event_refine_ms', 'refine_ms')):
         assert float(node.get_parameter(name).value) == getattr(cfg, attr)
+
+
+def test_a_served_flight_publishes_its_true_crossing_once():
+    """I-LEARN-3 Unit 2: the node feeds the RAW matched markers of each
+    served flight to its truth and publishes one `human_throw_truth` when
+    the samples end (here the cut above the Catch plane)."""
+    from jugglebot_interfaces.msg import HumanThrowTruth
+    node = _node(True)
+    node._human_truth_pub = MagicMock()
+    _fly(node, 0.0, 0.95)
+    truths = [c.args[0] for c in node._human_truth_pub.publish.call_args_list]
+    assert len(truths) == 1 and isinstance(truths[0], HumanThrowTruth)
+    tr = truths[0]
+    ev = _events(node)[0]
+    assert (tr.track_id, tr.flight_seq) == (ev.track_id, ev.flight_seq)
+    assert tr.reason == '' and tr.n_window >= 20
+    plane = ev.landing_z_mm
+    assert tr.crossing.z == plane
+    # the analytic crossing of the test flight with that plane
+    a, b, c = -0.5 * GRAVITY_MMPS2, V0[2], P0[2] - plane
+    tc = (-b - (b * b - 4 * a * c) ** 0.5) / (2 * a)
+    assert (tr.crossing.x, tr.crossing.y) == (
+        __import__('pytest').approx((P0[0] + V0[0] * tc, P0[1] + V0[1] * tc), abs=2.0))
+    t = tr.crossing_time.sec + tr.crossing_time.nanosec * 1e-9
+    assert abs(t - (T0 + tc)) < 2e-3
+    assert 0.0 <= tr.extrap_s * 1000.0 < 30.0
+
+
+def test_a_truth_failure_never_stops_the_tracker():
+    node = _node(True)
+    node._human_truth_pub = MagicMock()
+    node._human_truth = MagicMock()
+    node._human_truth.step.side_effect = RuntimeError('boom')
+    node.get_logger = MagicMock()
+    _fly(node, 0.0, 0.9)
+    assert _events(node), '/human_throws must go on'
+    assert node._human_truth_failed is True
+    node._human_truth_pub.publish.assert_not_called()

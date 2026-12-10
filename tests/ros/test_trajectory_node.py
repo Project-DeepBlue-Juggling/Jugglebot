@@ -2493,21 +2493,26 @@ def test_hand_backstop_bound_derives_from_the_pump_gate_chain():
 
 def test_hand_step_backstop_freezes_to_hold():
     node, pub = _seeded_stream_node()
-    bound = node._limits.hand_vel_limit_rps * node._limits.knot_dt_s
-    # Hand steps by 1.5× the bound between the two frames; legs hold still.
-    hand_fn = lambda t: (0.0, 0.0) if t < 0.1 else (1.5 * bound, 0.0)
+    dt = node._limits.knot_dt_s
+    bound = node._limits.hand_vel_limit_rps * dt
+    lead = float(sk_exec_mod.EMIT_LEAD_KNOTS) * dt
+    # Hand steps by 1.5× the bound between two frames ONE Knot apart (the
+    # bound is per elapsed Knot since 2026-12-06); legs hold still.
+    split = 1.5 * dt + lead                            # between the two taus
+    hand_fn = lambda t: (0.0, 0.0) if t < split else (1.5 * bound, 0.0)
     with node._plan_lock:
         node._active_plan = _HandHoldPlan(node._last_pose.copy(), hand_fn)
-        node._plan_t0 = time.perf_counter() - 0.01     # first frames at t<0.1
-    node._emit_once(node._plan_t0 + 0.01)              # hand ≈ 0 — streams
+        node._plan_t0 = time.perf_counter()
+    t0 = node._plan_t0
+    node._emit_once(t0 + dt)                           # hand = 0: streams
     assert len(pub.frames) == 1 and 'hand_rev' in pub.frames[0]
-    node._emit_once(node._plan_t0 + 0.2)               # hand jumps 1.5×bound
+    node._emit_once(t0 + 2 * dt)                       # hand jumps 1.5×bound
     assert len(pub.frames) == 1                        # frame NOT sent
     assert 'hand step' in node._last_rejection
     assert node._active_plan.kind == 'hold'            # froze to a HoldPlan
     # The installed hold carries no hand track, so the recovery stream is
     # hand-less by construction and re-streams within one knot.
-    node._emit_once(node._plan_t0 + 0.25)
+    node._emit_once(t0 + 3 * dt)
     assert len(pub.frames) == 2
     assert 'hand_rev' not in pub.frames[-1]
 
@@ -2539,6 +2544,214 @@ def test_hand_prior_clears_on_handless_frame():
         node._plan_t0 = time.perf_counter()
     node._emit_once(node._plan_t0 + 0.025)
     assert node._last_hand_rev is None                 # gap cleared the prior
+
+
+# ── The step backstops' time base: Knots elapsed since the last SHIPPED frame
+# (2026-12-06 Event B, logbook/2026-12-06-emitter-backstop-time-base.md) ──────
+#
+# Both backstops compare this frame with the last frame SHIPPED, which is two
+# or more Knots back after an overrun skip-forward or a freeze tick. Their
+# one-Knot bounds are scaled by the elapsed Knots (`_emit_step_knots`), capped
+# at the frame depth minus 1 (`_emit_step_cap`); the velocity limits themselves do not change.
+# Event B: a Throw release at about 116 rev/s across one skipped tick moved
+# the Hand 5.780 rev between shipped frames and tripped the 5.000 rev bound.
+
+_EVENT_B_HAND_RPS = 116.0
+
+
+def test_the_step_backstop_cap_is_the_frame_depth_minus_one():
+    """Owner decision 2026-12-06: past depth - 1 Knots the firmware's cover
+    has lapsed and it has stopped the lane, so the host need not tolerate more."""
+    assert _tn._emit_step_cap(3) == 2
+    assert _tn._emit_step_cap(7) == 6
+    assert _tn._emit_step_cap(1) == 1                  # never below 1
+    dt = 0.025
+    assert _tn._emit_step_knots(60.0, 10.0, dt, _tn._emit_step_cap(7)) == 6
+    assert _tn._emit_step_knots(60.0, 10.0, dt, _tn._emit_step_cap(3)) == 2
+    node = _node()                                     # the node uses its own depth
+    depth = node._emitter.frame_knots
+    assert depth == hw.JB_TRAJ_FRAME_KNOTS             # 3 shipped, 7 in the depth tier
+    assert _tn._emit_step_cap(depth) == hw.JB_TRAJ_FRAME_KNOTS - 1
+    if hw.JB_TRAJ_FRAME_KNOTS == 3:
+        assert _tn._emit_step_cap(depth) == 2          # the shipped value, literally
+
+
+def test_emit_step_knots_counts_grid_knots_with_floor_and_cap():
+    dt = 0.025
+    cap = 2
+    k = lambda t, last, dt_, max_knots=cap: _tn._emit_step_knots(
+        t, last, dt_, max_knots)
+    assert k(10.0, None, dt) == 1                      # no prior: one Knot
+    assert k(10.0, 10.0, dt) == 1                      # same knot (direct caller)
+    assert k(10.0, 10.05, dt) == 1                     # backward: floored at 1
+    assert k(10.025, 10.0, dt) == 1
+    assert k(10.05, 10.0, dt) == 2                     # one skipped tick
+    assert k(10.075, 10.0, dt) == 2                     # capped
+    assert k(60.0, 10.0, dt) == 2                      # a long pause stays capped
+    assert k(10.05, 10.0, dt, max_knots=4) == 2
+    # Accumulated float noise on an hours-old perf_counter grid (the loop's
+    # `next_deadline += period`) still reads as the exact Knot count.
+    t = 36000.0
+    for _ in range(4000):
+        t += dt
+    assert k(t + 2 * dt, t, dt) == 2
+    assert k(t + dt * (1 + 1e-6), t, dt) == 1
+
+
+def _hand_ramp_node(hand_fn):
+    """A seeded streaming node on a legs-still plan with a scripted Hand.
+
+    Returns ``(node, pub, t0, dt, lead)``; emit at ``t0 + k*dt`` (grid knots of
+    the plan clock), whose frame samples plan time ``k*dt + lead``.
+    """
+    node, pub = _seeded_stream_node()
+    dt = node._limits.knot_dt_s
+    lead = float(sk_exec_mod.EMIT_LEAD_KNOTS) * dt
+    with node._plan_lock:
+        node._active_plan = _HandHoldPlan(node._last_pose.copy(), hand_fn)
+        node._plan_t0 = time.perf_counter()
+    return node, pub, node._plan_t0, dt, lead
+
+
+def test_a_skipped_tick_mid_throw_does_not_trip_the_hand_backstop():
+    """Event B reproduced: tick k ships, k+1 is skipped, k+2 is 2 Knots on."""
+    node, pub, t0, dt, _ = _hand_ramp_node(
+        lambda t: (1.0 + _EVENT_B_HAND_RPS * t, _EVENT_B_HAND_RPS))
+    one_knot = node._limits.hand_vel_limit_rps * dt    # 5.0 rev, unchanged
+    node._emit_once(t0 + dt)                           # tick k
+    node._emit_once(t0 + 3 * dt)                       # tick k+2 (k+1 skipped)
+    assert len(pub.frames) == 2                        # both shipped, no freeze
+    step = pub.frames[1]['hand_rev'] - pub.frames[0]['hand_rev']
+    assert step == pytest.approx(_EVENT_B_HAND_RPS * 2 * dt)    # 5.8 rev
+    assert step > one_knot                             # the old bound tripped here
+    assert node._active_plan.kind != 'hold'
+    # ...and the next on-time tick is judged against one Knot again.
+    node._emit_once(t0 + 4 * dt)
+    assert len(pub.frames) == 3
+
+
+@pytest.mark.parametrize('knots, jump_rev', [(1, 2.5), (2, 4.5)])
+def test_a_hand_discontinuity_above_the_scaled_bound_still_trips(knots, jump_rev):
+    """A real plan step on top of the 116 rev/s stroke: 2.9 + 2.5 = 5.4 rev in
+    one Knot (> 5.0) and 5.8 + 4.5 = 10.3 rev across a skipped tick (> 10.0)."""
+    node, pub, t0, dt, lead = _hand_ramp_node(lambda t: (0.0, 0.0))
+    split = (1 + knots - 0.5) * dt + lead              # between the two taus
+    hand_fn = lambda t: (1.0 + _EVENT_B_HAND_RPS * t
+                         + (jump_rev if t >= split else 0.0),
+                         _EVENT_B_HAND_RPS)
+    node._active_plan._hand_fn = hand_fn
+    node._emit_once(t0 + dt)
+    assert len(pub.frames) == 1
+    node._emit_once(t0 + (1 + knots) * dt)
+    assert len(pub.frames) == 1                        # NOT sent
+    assert 'hand step' in node._last_rejection
+    assert f'({knots} knot)' in node._last_rejection
+    assert node._active_plan.kind == 'hold'
+
+
+def _pause_knots(node):
+    """``(cap, pause)``: the node's step cap (frame depth - 1) and a pause of
+    2 cap + 1 Knots, past the cap at any depth (5 Knots at the shipped depth 3,
+    13 at depth 7)."""
+    cap = _tn._emit_step_cap(node._emitter.frame_knots)
+    return cap, 2 * cap + 1
+
+
+def test_a_long_pause_keeps_the_hand_backstop_at_its_cap():
+    """2 cap + 1 Knots between shipped frames at 116 rev/s (2.9 rev a Knot) is
+    5.8 cap + 2.9 rev, over the capped bound of 5.0 cap rev at any cap: a pause
+    never disables the check.  At depth 3: 5 Knots, 14.5 rev over 10.0 rev."""
+    node, pub, t0, dt, _ = _hand_ramp_node(
+        lambda t: (1.0 + _EVENT_B_HAND_RPS * t, _EVENT_B_HAND_RPS))
+    cap, pause = _pause_knots(node)
+    node._emit_once(t0 + dt)
+    node._emit_once(t0 + (1 + pause) * dt)
+    assert len(pub.frames) == 1
+    assert f'({cap} knot)' in node._last_rejection
+    assert node._active_plan.kind == 'hold'
+
+
+def _leg_prior_case(knots, offset_rev):
+    """Ship one still-Leg frame, then move that frame's Leg 0 prior back by
+    ``offset_rev`` (as if the prior frame were that far behind) and emit the
+    same still plan ``knots`` Knots later. Returns ``(node, pub)``."""
+    node, pub = _seeded_stream_node()
+    dt = node._limits.knot_dt_s
+    t1 = node._plan_t0 + dt
+    node._emit_once(t1)
+    assert len(pub.frames) == 1
+    prior = node._last_motor_rev.copy()
+    prior[0] -= offset_rev
+    node._last_motor_rev = prior
+    node._emit_once(t1 + knots * dt)
+    return node, pub
+
+
+def test_leg_backstop_scales_with_the_knots_since_the_last_shipped_frame():
+    # 0.5 rev in 2 Knots is 10 rev/s, under the 12 rev/s Leg limit: ships
+    # (the one-Knot 0.3 rev bound tripped on it before 2026-12-06).
+    node, pub = _leg_prior_case(2, 0.5)
+    assert 0.5 > node._limits.max_step_rev
+    assert len(pub.frames) == 2
+    assert 'emitter step' not in (node._last_rejection or '')
+
+
+@pytest.mark.parametrize('knots, offset_rev', [(1, 0.35), (2, 0.65)])
+def test_leg_discontinuity_above_the_scaled_bound_still_trips(knots, offset_rev):
+    """Above 0.3 rev in one Knot and above 0.6 rev in two (both under every
+    cap: the cap is at least 2 at any shipped depth)."""
+    node, pub = _leg_prior_case(knots, offset_rev)
+    assert len(pub.frames) == 1                        # NOT sent
+    assert node._last_rejection.startswith('emitter step')
+    assert f'({knots} knot)' in node._last_rejection
+    assert node._active_plan.kind == 'hold'
+
+
+def test_leg_discontinuity_after_a_long_pause_trips_at_the_capped_bound():
+    """After a pause of 2 cap + 1 Knots, (cap + 1) x 0.3 rev trips the capped
+    bound of cap x 0.3 rev though it is well under the 12 rev/s Leg limit
+    over the pause.  At depth 3: 0.9 rev after 5 Knots (7.2 rev/s) over the
+    capped 0.6 rev."""
+    probe, _ = _seeded_stream_node()
+    cap, pause = _pause_knots(probe)
+    one_knot = probe._limits.max_step_rev
+    offset = (cap + 1) * one_knot
+    assert offset / pause < one_knot                   # a speed under the limit
+    node, pub = _leg_prior_case(pause, offset)
+    assert len(pub.frames) == 1                        # NOT sent
+    assert node._last_rejection.startswith('emitter step')
+    assert f'({cap} knot)' in node._last_rejection
+    assert node._active_plan.kind == 'hold'
+
+
+def test_the_last_shipped_stamp_is_written_only_with_the_priors_and_resets_clear_them():
+    """Why `_last_ship_t_k` needs no reset of its own (audit 2026-12-06): it is
+    read only while a prior exists, so the invariant is that the stamp is
+    written together with the priors and every reset nulls the priors."""
+    import inspect
+    import re
+    src = inspect.getsource(_tn.TrajectoryNode)
+    writes = [m.start() for m in re.finditer(r'self\._last_ship_t_k = (?!None)', src)]
+    assert len(writes) == 1                            # one writer: the ship site
+    ship = src[writes[0] - 200:writes[0]]
+    assert 'self._last_motor_rev = motor_rev' in ship
+    assert 'self._last_hand_rev = ' in ship
+    # Behaviour: a ship sets all three; a reset leaves a stale stamp but no
+    # priors, so the first frame after it runs no step check and ships.
+    node, pub = _seeded_stream_node()
+    dt = node._limits.knot_dt_s
+    t1 = node._plan_t0 + dt
+    node._emit_once(t1)
+    assert node._last_motor_rev is not None and node._last_ship_t_k == t1
+    node._freeze_in_place()
+    assert node._last_motor_rev is None and node._last_hand_rev is None
+    stale = node._last_ship_t_k
+    node._last_pose = node._last_pose + 0.0
+    with node._plan_lock:
+        node._plan_t0 = t1 + dt
+    node._emit_once(t1 + 2 * dt)                       # frame ships, no check
+    assert len(pub.frames) == 2
+    assert node._last_ship_t_k == t1 + 2 * dt != stale
 
 
 # ── `_commanded_hand_state` sources (2)/(3) report REST, not telemetry noise

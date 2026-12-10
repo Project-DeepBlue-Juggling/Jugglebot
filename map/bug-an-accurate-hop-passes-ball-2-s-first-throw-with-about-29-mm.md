@@ -2,9 +2,9 @@
 id: BUG-198
 kind: bug
 title: An accurate Hop passes Ball 2's first Throw with about 29 mm of clearance and 5 of 25 fed Attempts lost both balls at once
-status: in_progress
+status: complete
 created: '2026-12-07'
-updated: '2026-12-09T09:33:22Z'
+updated: '2026-12-09T23:41:11Z'
 owners: []
 priority: high
 effort: s
@@ -16,6 +16,7 @@ area: skill-stack
 blocked_by: []
 links:
 - logbook/2026-12-07-sitting-debrief.md
+- logbook/2026-12-10-hop-branch-lands.md
 filed_by: claude
 ---
 
@@ -71,5 +72,7 @@ Recommendation: D. The bag read is cheap and settles the inference; the outward 
 
 ## Progress
 
+- 2026-12-07: Fixed on offline/fixes-2026-12-07-hop: hop_outward_bias_mm (default 15 since the owner follow-up, 0 disables, max 30; the Hop's Catch measures its outward re-aim authority from the Site) moves the Hop's y_d outward along Feed Site -> target; planner geometry 103 mm on Site, +0.8 mm per mm; unflown
 - 2026-12-09: Passed at the Sitting of 2026-12-09 (owner confirmed): over 16 Holding starts at hop_outward_bias_mm 15 no Hop was lost or refused, and no Attempt ended 0/2 at skill 3. The 4 REJECTED re-aim refusals at skill 1 were Feed Catches of Empty starts. Mid-air collisions fell to 3 in about 550 Throws.
 - 2026-12-09: Stays in progress: its branch offline/fixes-2026-12-07-hop is held because it also carries unflown Items (BUG-176, BUG-187, BUG-188) and now BUG-201's fix (a54bd386).
+- 2026-12-10: Landed on main 2026-12-10 with offline/hc-land-2026-12-10 (the Hop branch plus BUG-205 and the owner's human Catch defaults), after its Sitting pass; --full gate PASS.

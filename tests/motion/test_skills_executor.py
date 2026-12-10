@@ -2551,7 +2551,8 @@ def test_a_shadow_landed_throw_is_never_read_caught(sites):
     assert 'landed on the held ball' not in ordinary_outcome
 
 
-def _hop_setup(sites, learner, lateral_authority_m=None, target_is_p2=True):
+def _hop_setup(sites, learner, lateral_authority_m=None, target_is_p2=True,
+               hop_lateral_authority_m=None):
     """A one-THROW hop schedule (release P1, target P2 -- the sitting-7 shape,
     y_d = (0, APEX_M)) plus an executor wired with ``learner``."""
     p1, p2 = sites
@@ -2561,7 +2562,8 @@ def _hop_setup(sites, learner, lateral_authority_m=None, target_is_p2=True):
     sch = dataclasses.replace(sch, skills=(hop_skill,))
     inst = _FakeInstaller()
     x = ex.SkillExecutor(sch, inst, learner=learner,
-                         lateral_authority_m=lateral_authority_m)
+                         lateral_authority_m=lateral_authority_m,
+                         hop_lateral_authority_m=hop_lateral_authority_m)
     lines = x.tick(sch.skills[0].dispatch_s())
     return sch, inst, x, lines
 
@@ -2588,7 +2590,8 @@ def test_an_entry_hop_throw_borrows_the_p1_column_correction(sites):
     assert terminal.flight_s != pytest.approx(sc.flight_s(APEX_M))
     assert np.allclose(terminal.target_mm,
                        p2.catch_site_mm() + np.array([0.0, -10.0, 0.0]))
-    assert any('HOP-COMMAND skill 0' in ln and 'no memory row' in ln
+    assert any('HOP-COMMAND skill 0' in ln
+               and 'old-API Learner: no holding_start row' in ln
                for ln in lines)
 
 
@@ -2627,6 +2630,203 @@ def test_an_entry_hop_lateral_correction_is_clipped_to_the_authority(sites):
     assert terminal.flight_s == pytest.approx(sc.flight_s(0.871), abs=1e-9)
 
 
+#: The Hop's landing bias relative to its COMMAND [m] measured at Sitting 2026-12-06-robot-2 (fixed
+#: Columns, n 19): it landed (+44, -47) mm off under the borrowed free_cup correction (-20, -30) mm,
+#: so the plant moved it (+64, -17) mm from where it was commanded. Scatter sd (16, 11) mm.
+HOP_BIAS_M = np.array([0.064, -0.017])
+HOP_SD_M = np.array([0.016, 0.011])
+
+
+def _hop_row(ctx, u, y, t):
+    from jugglebot.motion.skills import memory as _mem
+    return _mem.Experience(
+        site_xy_m=np.asarray(ctx.site_xy_m), release_m=np.asarray(ctx.release_m),
+        release_vel_mps=np.asarray(ctx.release_vel_mps), dwell_s=ctx.dwell_s,
+        seat_offset_m=np.asarray(ctx.seat_offset_m), u=u, y=y, t_abs_s=t,
+        ball_id=0, release_kind=ctx.release_kind, caught=True)
+
+
+def test_the_hop_learns_its_own_offset_in_its_own_release_kind(sites):
+    """2026-12-06 (owner: let the hop learn its own offset in the Memory). A
+    REAL Learner whose free_cup law at P1 has learned a (+20, +30) mm offset
+    from P1's vertical Throws, then 12 Hops from P1 that land (+64, -17) mm
+    from their command (Sitting 2026-12-06-robot-2, with its measured
+    scatter). Each Hop is commanded by the executor (lateral clip 30 mm about
+    ``y_d``, and the Learner's Hop cap 30 mm: the authority before the owner's
+    70 mm Hop-only limit of 2026-12-06, kept as the 30 mm case) and its row
+    observed in kind ``holding_start``:
+
+    * the first Hop commands the identity laterally (no holding_start rows),
+      not the free_cup correction it used to borrow;
+    * the Hop's rows never move a P1 vertical Throw's lateral command;
+    * the command moves the right way (x down, y up) and converges: y to
+      +17 mm (inside the clip), x to the clip's -30 mm, so the landing bias
+      falls from |(+64, -17)| = 66 mm to about |(+34, 0)| = 34 mm. The x
+      remainder is the clip's (an owner question, the clip is unchanged)."""
+    from jugglebot.motion.skills import learner as _lr
+    from jugglebot.motion.skills import plant_model as _pm
+    p1, p2 = sites
+    rng = np.random.default_rng(20261206)
+    K_TRUE = 1.075
+    learner = _lr.Learner(_pm.PlantModel(), _lr.LearnerConfig(
+        c_max_xy_m=0.030, c_max_xy_hop_m=0.030))
+    # P1's vertical (free_cup) Throws: 40 rows landing (+20, +30) mm off.
+    col = _single_throw_schedule(p1, ball_id=0, t_release=T0_ABS + LAUNCH_S)
+    probe = ex.SkillExecutor(col, _FakeInstaller(), learner=learner)
+    y_d = np.array([0.0, 0.0, APEX_M])
+    for i in range(40):
+        c, (um_dy, um_apex) = probe._throw_context(
+            col.skills[0], p1, p1.throw_site_mm(), p1, (np.zeros(2), APEX_M),
+            np.zeros(2))
+        u = learner.command(c, y_d)
+        y = np.array([u[0] + 0.020, u[1] + 0.030, K_TRUE * u[2]])
+        y[:2] += rng.normal(0.0, 0.004, 2)
+        assert learner.observe(_hop_row(c, u, y, float(i)))
+    assert c.release_kind == 'free_cup'
+    col_before = learner.command(c, y_d)
+    assert col_before[0] == pytest.approx(-0.020, abs=0.004)
+    assert col_before[1] == pytest.approx(-0.030, abs=0.004)
+
+    d_dys, biases = [], []
+    for n in range(12):
+        sch, inst, x, lines = _hop_setup(sites, learner,
+                                         lateral_authority_m=0.030)
+        _x, u_dy, u_apex = x._u_cache[0]
+        ctx = x._ctx_cache[0]
+        assert ctx.release_kind == 'holding_start'
+        hop_line = [ln for ln in lines if 'HOP-COMMAND skill 0' in ln][0]
+        assert 'holding_start rows used %d' % min(n, 16) in hop_line
+        d_dys.append(np.asarray(u_dy, dtype=float))
+        land = u_dy + HOP_BIAS_M + rng.normal(0.0, HOP_SD_M)
+        biases.append(land)
+        u = np.array([u_dy[0], u_dy[1], u_apex])
+        assert learner.observe(_hop_row(ctx, u, np.array(
+            [land[0], land[1], K_TRUE * u_apex]), 100.0 + n))
+    # the first Hop: the identity laterally (the free_cup (-20, -30) is NOT borrowed)
+    np.testing.assert_allclose(d_dys[0], [0.0, 0.0], atol=1e-12)
+    # no contamination: a P1 vertical Throw's lateral command is bit-identical
+    np.testing.assert_array_equal(learner.command(c, y_d)[:2], col_before[:2])
+    # converged (the last four Hops): x at the clip, y at the bias, inside the clip
+    late = np.array(d_dys[-4:])
+    np.testing.assert_allclose(late[:, 0], -0.030, atol=1e-12)
+    assert np.all(np.abs(late[:, 1] - 0.017) < 0.010), late[:, 1]
+    mean_land = np.mean(biases[-4:], axis=0)
+    assert np.hypot(*mean_land) < 0.045, mean_land     # was |(+64, -17)| = 66 mm
+
+
+def test_the_hop_converges_within_the_scatter_under_its_own_authority(sites):
+    """Owner 2026-12-06: a Hop-only lateral authority of 70 mm (executor clip
+    ``hop_lateral_authority_m`` and the Learner's ``c_max_xy_hop_m``), every
+    other Throw keeping 30 mm. Same plant as the 30 mm case above (P1's free_cup
+    Throws +20, +30 mm off; Hops landing (+64, -17) mm off their command with
+    the Sitting's scatter sd (16, 11) mm), 20 Hops at the node's launch values:
+
+    * the first Hop is the identity laterally (owner accepted: the first one or
+      two Hops of a Memory with no Hop rows fly uncorrected);
+    * no command leaves the 70 mm box about ``y_d``;
+    * the last 8 Hops land within the scatter: |mean| under one sd per axis
+      (the x remainder is the residual memory's trust, alpha <= k / (k + w0) =
+      0.889 of 64 mm, about 7 mm);
+    * a P1 vertical Throw's lateral command is bit-identical before and after."""
+    from jugglebot.motion.skills import learner as _lr
+    from jugglebot.motion.skills import plant_model as _pm
+    p1, p2 = sites
+    rng = np.random.default_rng(20261206)
+    K_TRUE = 1.075
+    learner = _lr.Learner(_pm.PlantModel(), _lr.LearnerConfig(
+        c_max_xy_m=0.030, c_max_xy_hop_m=0.070))
+    col = _single_throw_schedule(p1, ball_id=0, t_release=T0_ABS + LAUNCH_S)
+    probe = ex.SkillExecutor(col, _FakeInstaller(), learner=learner)
+    y_d = np.array([0.0, 0.0, APEX_M])
+    for i in range(40):
+        c, _um = probe._throw_context(
+            col.skills[0], p1, p1.throw_site_mm(), p1, (np.zeros(2), APEX_M),
+            np.zeros(2))
+        u = learner.command(c, y_d)
+        y = np.array([u[0] + 0.020, u[1] + 0.030, K_TRUE * u[2]])
+        y[:2] += rng.normal(0.0, 0.004, 2)
+        assert learner.observe(_hop_row(c, u, y, float(i)))
+    col_before = learner.command(c, y_d)
+
+    d_dys, lands = [], []
+    for n in range(20):
+        sch, inst, x, lines = _hop_setup(sites, learner,
+                                         lateral_authority_m=0.030,
+                                         hop_lateral_authority_m=0.070)
+        _x, u_dy, u_apex = x._u_cache[0]
+        ctx = x._ctx_cache[0]
+        assert ctx.release_kind == 'holding_start'
+        d_dys.append(np.asarray(u_dy, dtype=float))
+        land = u_dy + HOP_BIAS_M + rng.normal(0.0, HOP_SD_M)
+        lands.append(land)
+        u = np.array([u_dy[0], u_dy[1], u_apex])
+        assert learner.observe(_hop_row(ctx, u, np.array(
+            [land[0], land[1], K_TRUE * u_apex]), 100.0 + n))
+    d_dys = np.array(d_dys)
+    np.testing.assert_allclose(d_dys[0], [0.0, 0.0], atol=1e-12)
+    assert np.all(np.abs(d_dys) <= 0.070 + 1e-12)
+    assert np.any(d_dys[:, 0] < -0.045)          # x went past the old 30 mm
+    mean_land = np.mean(lands[-8:], axis=0)
+    assert np.all(np.abs(mean_land) < HOP_SD_M), mean_land
+    # lateral part bit-identical (its apex follows the shared K by design)
+    np.testing.assert_array_equal(learner.command(c, y_d)[:2], col_before[:2])
+
+
+def test_the_hop_authority_reaches_both_clips_and_a_vertical_throw_keeps_30_mm(
+        sites, monkeypatch):
+    """The Hop's own authority (70 mm) is the clip at BOTH places the Hop's
+    lateral command is bounded in the executor: :meth:`_hop_command` and the
+    Hop's envelope fallback (the model command) in :meth:`_command_u`. A
+    vertical Throw with the same over-large Learner answer is still clipped at
+    ``lateral_authority_m`` (30 mm), and an executor built without
+    ``hop_lateral_authority_m`` clips the Hop at ``lateral_authority_m`` as
+    before 2026-12-06."""
+    p1, p2 = sites
+    big = [-0.090, 0.090, APEX_M]
+    # (1) _hop_command's clip
+    _s, inst, x, _l = _hop_setup(sites, _FakeLearner(u=big),
+                                 lateral_authority_m=0.030,
+                                 hop_lateral_authority_m=0.070)
+    assert x.hop_lateral_authority_m == pytest.approx(0.070)
+    np.testing.assert_allclose(inst.calls[0][1].target_mm,
+                               p2.catch_site_mm() + [-70.0, 70.0, 0.0])
+    _s, inst, _x, _l = _hop_setup(sites, _FakeLearner(u=big),
+                                  lateral_authority_m=0.030)
+    np.testing.assert_allclose(inst.calls[0][1].target_mm,
+                               p2.catch_site_mm() + [-30.0, 30.0, 0.0])
+    # (2) a vertical Throw keeps lateral_authority_m
+    col = _single_throw_schedule(p1, ball_id=0, t_release=T0_ABS + LAUNCH_S)
+    inst = _FakeInstaller()
+    xv = ex.SkillExecutor(col, inst, learner=_FakeLearner(u=big),
+                          lateral_authority_m=0.030,
+                          hop_lateral_authority_m=0.070)
+    xv.tick(col.skills[0].dispatch_s())
+    np.testing.assert_allclose(inst.calls[0][1].target_mm,
+                               p1.catch_site_mm() + [-30.0, 30.0, 0.0])
+    # (3) the Hop's envelope fallback: the model command is clipped at 70 mm
+    seen = {}
+    sch = _single_throw_schedule(p1, ball_id=0, t_release=T0_ABS + LAUNCH_S)
+    hop = dataclasses.replace(sch.skills[0], entry_hop=True, target=p2)
+    sch = dataclasses.replace(sch, skills=(hop,))
+    xf = ex.SkillExecutor(sch, _FakeInstaller(), learner=_FakeLearner(u=big),
+                          checker=lambda *a, **k: None,
+                          lateral_authority_m=0.030,
+                          hop_lateral_authority_m=0.070)
+    monkeypatch.setattr(
+        xf, '_context_or_refuse',
+        lambda *a, **k: (None, (np.array([-0.090, 0.090]), APEX_M)))
+
+    def _resolve(idx, release_mm, target, u_cand, u_model):
+        seen['model'] = u_model
+        return u_model
+    monkeypatch.setattr(xf, '_resolve_throw_envelope', _resolve)
+    u_dy, _apex = xf._command_u(0, p1, p2, (np.zeros(2), APEX_M),
+                                entry_hop=True,
+                                online_release_mm=p1.throw_site_mm())
+    np.testing.assert_allclose(seen['model'][0], [-0.070, 0.070])
+    np.testing.assert_allclose(u_dy, [-0.070, 0.070])
+
+
 def test_a_shadow_landing_throw_still_bypasses_the_learner(sites):
     """`shadow_landing` keeps its plain bypass (2026-10-11 change is hop only)."""
     p1, p2 = sites
@@ -2643,14 +2843,16 @@ def test_a_shadow_landing_throw_still_bypasses_the_learner(sites):
     assert terminal.flight_s == pytest.approx(sc.flight_s(APEX_M))
 
 
-def test_an_entry_hop_throw_writes_no_memory_row_but_reports_normally(sites):
-    """The Holding start's THROW 0 shares `shadow_landing`'s NO-MEMORY-ROW
-    treatment (a cross-site throw from the feed site would pool with that
-    site's vertical column throws in the learner's memory and corrupt
-    both) but NONE of its possession-latch override: this ball is caught
-    in the ordinary way, so `caught` reads normally and the OUTCOME line
-    is reported exactly like any other throw's, just tagged so an operator
-    can tell it was the Holding start."""
+def test_an_entry_hop_throw_writes_a_holding_start_row_and_reports_normally(sites):
+    """The Holding start's THROW 0 writes its memory row in its OWN release
+    kind, ``holding_start`` (2026-12-06, owner: let the hop learn its own
+    offset; until then it wrote none, because a cross-site throw from the
+    feed site keyed by that site's xy alone would have pooled with the
+    site's vertical column throws). It has none of ``shadow_landing``'s
+    possession-latch override: this ball is caught in the ordinary way, so
+    `caught` reads normally and the OUTCOME line is reported exactly like
+    any other throw's, just tagged so an operator can tell it was the
+    Holding start."""
     p1, p2 = sites
     t_release = ROS_T0
     t_land = t_release + FLIGHT_S
@@ -2669,8 +2871,7 @@ def test_an_entry_hop_throw_writes_no_memory_row_but_reports_normally(sites):
                         t_land_abs_s=t_land)
     inst = _FakeInstaller()
     experiences = []
-    # a correcting learner is wired (2026-10-11: the hop borrows its P1
-    # column correction read-only) -- it must still yield NO memory row.
+    # a correcting learner is wired: the row is written, in its own kind.
     x = ex.SkillExecutor(hop_sch, inst, tracker=lambda b: land,
                          observer=lambda b, t: ex.CAUGHT_EVIDENCE,
                          learner=_FakeLearner(u=[0.0, 0.0, 0.871]),
@@ -2681,11 +2882,13 @@ def test_an_entry_hop_throw_writes_no_memory_row_but_reports_normally(sites):
     while t < t_end:
         lines.extend(x.tick(t))
         t += 0.02
-    # NO memory row, same as `shadow_landing` -- but `caught` reads NORMALLY
-    # (the observer saw SEATED evidence for THIS ball's own catch, not a
-    # latched-over reading of some other ball).
-    assert experiences == []
+    # ONE row, kind holding_start; `caught` reads NORMALLY (the observer saw
+    # SEATED evidence for THIS ball's own catch, not a latched-over reading).
+    assert len(experiences) == 1
+    assert experiences[0].release_kind == 'holding_start'
+    assert experiences[0].caught is True
     outcome = [ln for ln in lines if 'OUTCOME' in ln][0]
+    assert 'no learner row' not in outcome
     assert 'caught=True' in outcome
     assert 'Holding start' in outcome
 
@@ -3158,6 +3361,56 @@ def test_no_release_evidence_aborts_and_produces_no_row(sites):
     assert ex.ABORTED_NO_RELEASE in lines[0]
     assert experiences == []
     assert x.done
+
+
+def _drive_to_no_release_deadline(sites, tracker_landing):
+    """A single Throw whose release is never confirmed (possession stays
+    SEATED); the tracker serves ``tracker_landing`` throughout. Returns
+    ``(executor, lines, experiences)`` after the grace deadline."""
+    p1, _p2 = sites
+    sch = _single_throw_schedule(p1, ball_id=0, t_release=ROS_T0)
+    experiences = []
+    x = ex.SkillExecutor(
+        sch, _FakeInstaller(), tracker=lambda b: tracker_landing,
+        observer=lambda ball_id, t: bp.EVIDENCE_SEATED,
+        observations=lambda t: _obs(), on_experience=experiences.append)
+    lines = []
+    t = sch.skills[0].dispatch_s() - 0.01
+    t_end = ROS_T0 + ex.RELEASE_GRACE_S + 0.02
+    while t < t_end:
+        lines.extend(x.tick(t))
+        t += 0.02
+    return x, lines, experiences
+
+
+def test_a_confirmed_flight_refused_by_the_identity_bound_says_it_left_the_hand_wild(sites):
+    """2026-12-06 A18 shape (wording only, INVARIANTS.md § 8): the Tracker
+    fitted a flight at this release's instant, 221 mm off the Site (bound
+    200 mm). The code, the dropped row and the stop path are exactly the
+    plain no-release end's; only the text says the Ball left the Hand."""
+    p1, _p2 = sites
+    wild = _land(p1, ROS_T0 + FLIGHT_S, dx_mm=221.0, t_release=ROS_T0)
+    x, lines, experiences = _drive_to_no_release_deadline(sites, wild)
+    assert x.attempt_ended and x.end_code == ex.ABORTED_NO_RELEASE
+    assert x.end_message == ('throw 1/1 left the hand wild: landed 221 mm '
+                             'from the Site (identity bound 200 mm)')
+    assert 'never left the hand' not in x.end_message
+    end = [ln for ln in lines if ' END ' in ln]
+    assert len(end) == 1 and 'left the hand wild' in end[0]
+    assert experiences == [] and x.done
+
+
+def test_a_wild_fit_outside_the_release_band_keeps_never_left_the_hand(sites):
+    """The fit lands a beat late (the other flight's instant): the TIME band
+    refuses it first, so it is no evidence the Ball left THIS release and the
+    plain text stays; so does no fit at all."""
+    p1, _p2 = sites
+    late = _land(p1, ROS_T0 + FLIGHT_S + 0.6, dx_mm=350.0, t_release=ROS_T0)
+    x, _lines, _e = _drive_to_no_release_deadline(sites, late)
+    assert x.end_code == ex.ABORTED_NO_RELEASE
+    assert 'never left the hand' in x.end_message
+    x2, _l2, _e2 = _drive_to_no_release_deadline(sites, None)
+    assert 'never left the hand' in x2.end_message
 
 
 def test_a_drop_with_a_survivor_still_in_flight_keeps_catching_it(sites):
@@ -8792,6 +9045,150 @@ def test_a_real_columns_final_window_that_is_not_live_abstains_as_before(
     assert x.final_catch_unverifiable is None and x.end_code == ''
 
 
+# ── BUG-183 / BUG-204: a lost Catch gets ONE verdict, on the right Catch ───
+#
+# 2026-12-10 18:06:32 (launch_2026-12-10_1.log L1476-1481, bag 17-47-13): Ball
+# 1's Catch lost its Ball; its window held 47 telemetry messages of ~60 (NOT
+# LIVE on the 100 Hz count) but 27 of 30 Cup-sensor reads, max read gap 40 ms,
+# every one EMPTY.  No verdict; the next Catch of Ball 1 carried an empty Throw
+# and the END named it.  2026-12-09: a second LIVE verdict on the same lost
+# Ball overwrote the end line with the later Catch (BUG-204).
+
+def _bug183_case(empty_kind, seated_n_at_lost=0):
+    """``(sched, k, ball, seat_window)``: a real 20-Throw Columns goal whose
+    mid Catch ``k`` (and, for ``empty_kind`` 'lost_*', every later Catch of
+    the same Ball) sees the windows below; every other window is LIVE with
+    5 SEATED samples."""
+    sched = _real_columns(20)
+    catches = [i for i, sk in enumerate(sched.skills) if sk.kind == sg.CATCH]
+    k = catches[8]
+    ball = sched.skills[k].ball_id
+    later = [float(sched.skills[i].t_abs_s) for i in catches
+             if i >= k and sched.skills[i].ball_id == ball]
+    first = float(sched.skills[k].t_abs_s)
+
+    def seat_window(t0, t1):
+        span = t1 - t0
+        n = int(round(span * 100))
+        hit_first = t0 < first < t1
+        hit_later = any(t0 < lnd < t1 for lnd in later)
+        if empty_kind == 'lost_reads_live' and hit_later:
+            # NOT LIVE on messages (78 %), LIVE on the sensor's reads.
+            return ex.SeatWindow(
+                n_valid=int(0.78 * n), n_seated=0, max_gap_s=0.047,
+                n_reads=int(round(0.9 * 50 * span)), max_read_gap_s=0.04)
+        if empty_kind == 'lost_messages_live' and hit_later:
+            return ex.SeatWindow(n_valid=n, n_seated=0, max_gap_s=0.01)
+        if empty_kind == 'lost_first_blind' and hit_later:
+            if hit_first:          # two lost polls in a row: still abstains
+                return ex.SeatWindow(
+                    n_valid=int(0.78 * n), n_seated=0, max_gap_s=0.047,
+                    n_reads=int(round(0.9 * 50 * span)), max_read_gap_s=0.06)
+            return ex.SeatWindow(n_valid=n, n_seated=0, max_gap_s=0.01)
+        if empty_kind == 'held_not_live' and hit_first:
+            return ex.SeatWindow(
+                n_valid=int(0.78 * n), n_seated=seated_n_at_lost,
+                max_gap_s=0.047, n_reads=int(round(0.9 * 50 * span)),
+                max_read_gap_s=0.06 if seated_n_at_lost == 0 else 0.04,
+                t_first_seated_s=(t0 + 0.2) if seated_n_at_lost else None)
+        return ex.SeatWindow(n_valid=n, n_seated=5, max_gap_s=0.01,
+                             t_first_seated_s=t0 + 0.05)
+    return sched, k, ball, seat_window
+
+
+def _one_verdict_naming(x, lines, sched, k, ball):
+    text = '\n'.join(lines)
+    assert x.end_code == ex.MISSED_CATCH, text
+    assert x.end_kind == sg.CATCH
+    assert '(skill %d) produced no ball' % k in x.end_message, x.end_message
+    ends = [ln for ln in lines if ' END %s' % ex.MISSED_CATCH in ln]
+    assert len(ends) == 1 and '(skill %d)' % k in ends[0], ends
+    lost = [ln for ln in lines if 'MISSED-BALL' in ln]
+    assert len(lost) == 1 and '(the CATCH of skill %d)' % k in lost[0], lost
+    # Nothing of the lost Ball is dispatched after the verdict: the survivor
+    # tail keeps only the dispatched prefix of its skills (the one Catch the
+    # stream had already installed), and the tail's last Catch throws nothing.
+    tail_catches = [i for i, sk in enumerate(x.schedule.skills)
+                    if sk.kind == sg.CATCH and sk.ball_id == ball and i > k]
+    assert len(tail_catches) <= 1, tail_catches
+    assert x.schedule.skills[-1].kind == sg.REST
+    assert x.schedule.skills[-2].kind == sg.CATCH
+    assert x.schedule.skills[-2].then_throw is None
+    assert x.schedule.skills[-2].ball_id != ball
+    return text
+
+
+def test_bug183_a_lost_catch_not_live_on_messages_but_live_on_reads_ends(
+        limits_r5, geom):
+    sched, k, ball, seat_window = _bug183_case('lost_reads_live')
+    x, lines, _v = _run_real_goal(sched, limits_r5, geom, seat_window,
+                                  _seated_but(1e18))
+    text = _one_verdict_naming(x, lines, sched, k, ball)
+    assert 'CATCH-EVIDENCE-ABSTAIN the CATCH of %s (skill %d)' % (
+        ex.ball_label(ball), k) not in text
+
+
+def test_bug204_a_second_live_verdict_on_the_same_lost_ball_is_resolved(
+        limits_r5, geom):
+    sched, k, ball, seat_window = _bug183_case('lost_messages_live')
+    x, lines, _v = _run_real_goal(sched, limits_r5, geom, seat_window,
+                                  _seated_but(1e18))
+    text = _one_verdict_naming(x, lines, sched, k, ball)
+    # The same Ball's next Catch was already dispatched at the verdict
+    # (dispatch ~0.8 s before its landing, verdict at R + 0.15 s).
+    assert ('CATCH-EVIDENCE-RESOLVED the CATCH of %s (skill %d)'
+            % (ex.ball_label(ball), k + 2)) in text
+    assert 'already lost at the CATCH of skill %d' % k in text
+
+
+def test_bug183_an_abstained_empty_catch_is_named_by_the_later_verdict(
+        limits_r5, geom):
+    """Two lost polls in a row keep the first window abstaining; the verdict
+    then comes at the Ball's next Catch, and its end line says the earlier
+    Catch most likely lost the Ball."""
+    sched, k, ball, seat_window = _bug183_case('lost_first_blind')
+    x, lines, _v = _run_real_goal(sched, limits_r5, geom, seat_window,
+                                  _seated_but(1e18))
+    text = '\n'.join(lines)
+    assert x.end_code == ex.MISSED_CATCH, text
+    assert 'max read gap 60 ms' in text
+    assert '(skill %d) produced no ball' % (k + 2) in x.end_message
+    assert 'its previous CATCH, skill %d, abstained' % k in x.end_message
+    assert len([ln for ln in lines if 'MISSED-BALL' in ln]) == 1
+
+
+@pytest.mark.parametrize('seated_n', [0, 2], ids=['abstaining', 'gappy_seated'])
+def test_bug183_a_held_ball_with_a_thin_window_is_never_declared_lost(
+        limits_r5, geom, seated_n):
+    """A held Ball whose window is NOT LIVE on both counts (two lost polls)
+    abstains as before; one whose window is gappy but SEATED is vetoed by the
+    SEATED samples whatever the liveness says. Either way the Throws go on."""
+    sched, k, _ball, seat_window = _bug183_case('held_not_live', seated_n)
+    x, lines, _v = _run_real_goal(sched, limits_r5, geom, seat_window,
+                                  _seated_but(1e18))
+    text = '\n'.join(lines)
+    assert ex.MISSED_CATCH not in text and 'MISSED-BALL' not in text
+    assert x.end_code != ex.MISSED_CATCH
+    assert 'CATCH-EVIDENCE-ABSTAIN the CATCH of' in text
+    assert '(skill %d)' % k in text
+
+
+def test_seat_window_live_adds_the_read_count_and_never_removes_liveness():
+    span = 0.6
+    msg_live = ex.SeatWindow(n_valid=60, n_seated=0, max_gap_s=0.01)
+    assert ex.seat_window_live(msg_live, span)
+    assert ex.seat_window_live(dataclasses.replace(
+        msg_live, n_reads=1, max_read_gap_s=0.5), span)
+    thin = ex.SeatWindow(n_valid=47, n_seated=0, max_gap_s=0.047)
+    assert not ex.seat_window_live(thin, span)                  # unknown reads
+    assert ex.seat_window_live(dataclasses.replace(
+        thin, n_reads=27, max_read_gap_s=0.04), span)           # 18:06:32
+    assert not ex.seat_window_live(dataclasses.replace(
+        thin, n_reads=27, max_read_gap_s=0.06), span)           # 2 lost polls
+    assert not ex.seat_window_live(dataclasses.replace(
+        thin, n_reads=23, max_read_gap_s=0.04), span)           # under 80 %
+
+
 # ── BUG-68: a fault inside a Catch's judging window is a fault, not a miss ──
 #
 # 2026-11-05 (launch.log L2589-2615): a Hand SPINOUT disarm fell 0.03 s before
@@ -8813,6 +9210,7 @@ class _FaultDriver:
         self.sch, self.L, self.R = _lone_feed_catch_schedule(sites)
         self.fault_at, self.mode_off_at = fault_at, mode_off_at
         self.guard_at = None            # /link_status fault_state latched
+        self.guard_word = ''            # the fault_state word behind it
         self.lane_at = None             # sched_refused moved
         self.t_decide = (self.R + ex.MISSED_CATCH_CLOSE_AFTER_RELEASE_S
                          + ex.MISSED_CATCH_DECIDE_LAG_S)
@@ -8832,6 +9230,7 @@ class _FaultDriver:
         want = dict(
             machine_fault=fault, in_trajectory_mode=not off,
             guard_latched=self.guard_at is not None and t >= self.guard_at,
+            guard_fault=self.guard_word,
             hand_lane_refused=(self.lane_at is not None
                                and t >= self.lane_at))
         keep = {k: v for k, v in want.items()
@@ -8951,6 +9350,31 @@ def test_guard_only_latch_before_the_verdict_is_aborted_fault(sites):
     assert ex.MISSED_CATCH not in text
     assert 'CATCH-EVIDENCE-UNVERIFIABLE' in text and 'guard latched' in text
     assert any(p.ball_id == 1 for p in d.x._pending_outcomes)
+
+
+def test_the_hosts_recovering_word_is_not_called_a_guard_latch():
+    """Wording only: `RECOVERING` is the bridge's host word (Hand jam or
+    guard-recovery park), the end code is still ABORTED_FAULT."""
+    rec = ex.Observations(True, True, True, bp.EVIDENCE_SEATED, True,
+                          guard_latched=True, guard_fault='RECOVERING')
+    fw = ex.Observations(True, True, True, bp.EVIDENCE_SEATED, True,
+                         guard_latched=True, guard_fault='MAX_DEVIATION')
+    assert 'host recovery' in ex.guard_latch_text(rec)
+    assert 'no firmware Guard latch' in ex.guard_latch_text(rec)
+    assert 'guard latched' not in ex.fault_cause(rec)
+    assert ex.guard_latch_text(fw) == 'the Teensy guard latched (fault_state)'
+    assert 'guard latched' in ex.fault_cause(fw)
+
+
+def test_a_recovering_word_ends_aborted_fault_without_naming_a_guard_latch(sites):
+    d = _FaultDriver(sites)
+    d.guard_at = d.t_decide - 0.1
+    d.guard_word = 'RECOVERING'
+    d.run(d.sch.skills[0].dispatch_s() - 0.01, d.t_decide + 0.1)
+    assert d.x.end_code == ex.ABORTED_FAULT
+    assert 'host recovery is in progress' in d.x.end_message
+    assert 'no firmware Guard latch' in d.x.end_message
+    assert 'guard latched' not in d.x.end_message
 
 
 def test_guard_latch_just_after_the_verdict_rewrites_naming_the_guard(sites):

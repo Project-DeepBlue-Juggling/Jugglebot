@@ -37,7 +37,12 @@ node runs.
   point of the box edge (:meth:`HumanCatchPolicy.edge_aim`); farther out it is
   passed unchanged and the install's gate refuses it ``SETTLE_SITE`` as
   before.  A live re-aim's target gets the same rule
-  (:meth:`HumanCatchPolicy.reaim_target`).  Nothing outside the box is ever
+  (:meth:`HumanCatchPolicy.reaim_target`).  The learned Landing correction and
+  the drag correction come BEFORE the edge aim, but may never turn a Throw the
+  Fit alone could plan into a refusal: when the Fit Landing is within
+  ``edge_aim_mm`` of the box (or inside it) and the corrected Landing is
+  farther out than that, the Catch aims at the box edge nearest the CORRECTED
+  Landing (:meth:`HumanCatchPolicy.corrected_aim`, BUG-208).  Nothing outside the box is ever
   aimed at: the box, the gate and every limit are untouched.
 * G, Memory: this Pattern writes none.  :attr:`HumanCatchPolicy.writes_memory`
   is ``False`` and the node builds no Learner for it.
@@ -125,6 +130,16 @@ CONTINUE_CODES = frozenset((
     'ORIGIN_TOO_LATE', 'SPLICE_TOO_LATE', 'STALE_STATE', 'WINDOW_TOO_SHORT',
 ))
 
+#: The codes a refused RETURN REST may end with and still be rolled back
+#: (I-LEVEL-5 Rollback, owner 2026-12-10): the planner's and the node's own
+#: "this move cannot be flown" refusals, after which nothing was commanded
+#: (``trajectory_node._reject_segment`` leaves the active plan untouched; the
+#: node's compile refusals never reach the wire).  ``CONTINUE_CODES`` less
+#: the two CATCH outcomes.  Every other code ends the Attempt: above all
+#: ``TILT_NOT_HONOURED`` and ``SERVICE_TIMEOUT``, after which the REST may
+#: already be streaming, and STOPPED / ABORTED_* / REJECTED_*.
+ROLLBACK_CODES = CONTINUE_CODES - frozenset(('MISSED_CATCH', 'NO_LANDING'))
+
 #: What a CAUGHT per-Throw executor ends with.
 CAUGHT_CODES = frozenset(('COMPLETED', 'CAUGHT', 'OK'))
 
@@ -143,12 +158,18 @@ REAIM_ASK_TOL_MM = 10.0
 
 def format_lob_line(key, outcome: str, *, lead_first_s=None, lead_plan_s=None,
                     fit_err_plan_mm=None, aim_xy=None, reaims_installed=0,
-                    reaims_asked=0, arrival_deg=None, landing_xy=None) -> str:
+                    reaims_asked=0, arrival_deg=None, landing_xy=None,
+                    cup_tilt_deg=None, cup_res_deg=None) -> str:
     """The one per-lob summary line at a human Throw's end (IDEA-16,
     2026-12-01), ``HUMAN-CATCH-LOB id=<n> seq=<m> outcome=<CAUGHT|MISSED|
     REFUSED_<code>|NOT_CONFIRMED> lead_first_s=.. lead_plan_s=..
     fit_err_plan_mm=.. aim=(x,y) reaims=<installed>/<asked> arrival_deg=..
-    landing=(x,y)``.  A field whose value is None is left out."""
+    landing=(x,y) cup_tilt_deg=.. cup_res_deg=..``.  A field whose value is
+    None is left out.  ``cup_tilt_deg`` (IDEA-34) is the commanded Cup
+    attitude at the Catch knot off vertical (the touch-down pin or the held
+    Tilt), ``cup_res_deg`` the angle between that Cup axis and the final
+    Fit's reversed arrival: a Sitting reads the colinear residual per Throw
+    from the log."""
     parts = ['HUMAN-CATCH-LOB id=%d seq=%d outcome=%s'
              % (key[0], key[1], outcome)]
     for name, val, fmt in (('lead_first_s', lead_first_s, '%.3f'),
@@ -163,7 +184,78 @@ def format_lob_line(key, outcome: str, *, lead_first_s=None, lead_plan_s=None,
         parts.append('arrival_deg=%.1f' % float(arrival_deg))
     if landing_xy is not None:
         parts.append('landing=(%.0f,%.0f)' % (landing_xy[0], landing_xy[1]))
+    for name, val in (('cup_tilt_deg', cup_tilt_deg),
+                      ('cup_res_deg', cup_res_deg)):
+        if val is not None and math.isfinite(float(val)):
+            parts.append('%s=%.1f' % (name, float(val)))
     return ' '.join(parts)
+
+
+def format_learned_line(evt, plan_fit, law, corr) -> str:
+    """The ``HUMAN-CATCH-LEARNED`` line, once per claimed Throw while a law
+    is in force (I-LEARN-3): the correction applied to the planned aim in
+    the schedule frame and along / across the revision's heading (mm), the
+    heading-evidence scale, and the law's size (learned Throws and rows,
+    against ``min_throws``).  ``corr`` is ``(dx, dy, scale)`` or None when
+    nothing was applied (the line then says why: under ``min_throws`` or a
+    zero correction)."""
+    n_thr = getattr(law, 'n_throws', None)
+    n_rows = getattr(law, 'n_rows', None)
+    cfg = getattr(law, 'config', None)
+    min_thr = None if cfg is None else int(getattr(cfg, 'min_throws', 0))
+    size = ''
+    if n_thr is not None:
+        size = '; law from %d Throws (%s rows)' % (
+            int(n_thr), '?' if n_rows is None else '%d' % int(n_rows))
+        if min_thr is not None:
+            size += ', min %d' % min_thr
+    head = ('HUMAN-CATCH-LEARNED id %d seq %d rev %d: Fit Landing (%.0f, '
+            '%.0f) mm' % (evt.key[0], evt.key[1], evt.revision,
+                          plan_fit[0], plan_fit[1]))
+    if corr is None:
+        inactive = (n_thr is not None and min_thr is not None
+                    and (int(n_thr) == 0 or int(n_thr) < min_thr))
+        return head + (' not corrected: %s%s' % (
+            'correction inactive' if inactive else 'zero correction', size))
+    dx, dy, scale = (float(v) for v in corr)
+    along = across = float('nan')
+    v = np.asarray(evt.landing_vel_mm_s, dtype=float)[:2]
+    n = float(np.hypot(v[0], v[1]))
+    if n > 0.0 and math.isfinite(n):
+        h = v / n
+        along = dx * h[0] + dy * h[1]
+        across = -dx * h[1] + dy * h[0]
+    return head + (' corrected by (%+.1f, %+.1f) mm = along %+.1f across '
+                   '%+.1f mm of its heading, heading evidence %.2f%s'
+                   % (dx, dy, along, across, scale, size))
+
+
+def cup_residual_deg(tilt, vel_mm_s) -> Optional[float]:
+    """IDEA-34: the angle (deg) between the Cup axis at ``tilt`` (rx, ry)
+    rad and the reversed arrival ``-vel_mm_s``, or None when either is not
+    finite or the velocity is zero.  0 is a colinear Cup; a level Cup reads
+    the arrival angle (:func:`arrival_deg_from_vel`)."""
+    try:
+        rx, ry = (float(t) for t in tilt[:2])
+        v = np.asarray([float(x) for x in vel_mm_s[:3]], dtype=float)
+    except (TypeError, ValueError):
+        return None
+    speed = float(np.linalg.norm(v))
+    if not (math.isfinite(rx) and math.isfinite(ry) and np.all(np.isfinite(v))
+            and speed > 0.0):
+        return None
+    axis = tg.cup_axis(rx, ry)
+    return math.degrees(math.acos(max(-1.0, min(1.0, float(
+        np.dot(axis, -v / speed))))))
+
+
+def tilt_deg_of(tilt) -> Optional[float]:
+    """The Cup axis' angle off vertical (deg) at ``tilt`` (rx, ry) rad, or
+    None when ``tilt`` is None."""
+    if tilt is None:
+        return None
+    axis = tg.cup_axis(float(tilt[0]), float(tilt[1]))
+    return math.degrees(math.acos(max(-1.0, min(1.0, float(axis[2])))))
 
 
 def arrival_deg_from_vel(vel_mm_s) -> Optional[float]:
@@ -275,7 +367,11 @@ class HumanThrowEvt:
     """One Tracker event, as the policy needs it (``HumanThrowEvent.msg``
     after the node has put the Landing in the schedule frame and the wall
     clock): ``landing_mm`` is the Fit's Landing xyz, ``landing_time_s`` its
-    Catch-plane crossing, ``fit_age_s`` the age of the Fit's last sample."""
+    Catch-plane crossing, ``fit_age_s`` the age of the Fit's last sample.
+    ``span_s`` (the Fit's sample span) and ``t_last_s`` (its last sample's
+    time, header stamp less ``fit_age_s``) feed the learned Landing
+    correction (:meth:`HumanCatchPolicy.landing_corrected`); NaN when not
+    known, and then nothing is corrected."""
 
     track_id: int
     flight_seq: int
@@ -285,6 +381,8 @@ class HumanThrowEvt:
     landing_time_s: float
     fit_age_s: float = 0.0
     final: bool = False
+    span_s: float = float('nan')
+    t_last_s: float = float('nan')
 
     @property
     def key(self) -> Tuple[int, int]:
@@ -310,8 +408,10 @@ class Decision:
     #: On PLAN: the revision to compile from (the LATEST one received), its
     #: Landing already through :meth:`HumanCatchPolicy.edge_aim`.
     evt: Optional['HumanThrowEvt'] = None
-    #: On a PLAN aimed at the box edge: the Fit's own Landing (``evt`` holds
-    #: the clipped aim) and how far outside the box it was (mm); else None/0.
+    #: On a PLAN aimed at the box edge: the Landing that was clipped, i.e.
+    #: after the corrections (``evt`` holds the clipped aim), and how far
+    #: outside the box it was (mm); else None/0.  ``plan_fit_mm`` stays the
+    #: raw Fit, also in the bounded case (BUG-208).
     fit_mm: Optional[Tuple[float, float, float]] = None
     outside_mm: float = 0.0
     #: On PLAN: the raw Fit Landing the plan was made from, before the drag
@@ -326,6 +426,19 @@ class Outcome:
     next: str            # TO_HOLDING | TO_RETURNING | TO_WAITING | END_ATTEMPT
     reason: str
     log: Optional[str] = None
+
+
+def _deg_az(axis) -> Tuple[float, float]:
+    """(angle off vertical, azimuth) in degrees of an upward axis."""
+    a = np.asarray(axis, dtype=float)
+    return (math.degrees(math.acos(max(-1.0, min(1.0, float(
+        a[2] / np.linalg.norm(a)))))),
+        math.degrees(math.atan2(float(a[1]), float(a[0]))) % 360.0)
+
+
+def _att_text(tilt) -> str:
+    """'<deg> deg toward az <deg>' of an (rx, ry) attitude."""
+    return '%.1f deg toward az %.0f' % _deg_az(tg.cup_axis(*tilt))
 
 
 def held_tilt_rad(tilt_deg: float, az_deg: float) -> Tuple[float, float]:
@@ -436,7 +549,7 @@ class HumanCatchPolicy:
         Human Throws only: the Ball Butler and robot-Throw Fits never pass
         through this policy.
     :param reaim_min_lead_s: the shortest lead (landing time less now) at
-        which a re-aim is still ASKED (default 0.49 s; 0 = no lead rule).
+        which a re-aim is still ASKED (default 0.43 s since owner 2026-12-10, was 0.49 s; 0 = no lead rule).
         Below it :meth:`reaim_declined` says LEAD and the node keeps the
         Catch's committed aim.  Evidence (2026-11-30, IDEA-16): 9 re-aims
         refused LIMIT_JERK (244k-437k against 200,000 mm/s^3) and 1
@@ -468,6 +581,41 @@ class HumanCatchPolicy:
     :param tilt_az_deg: the azimuth (degrees, schedule frame, from +x toward
         +y) the Cup axis leans TOWARD (default 36.0, the 2026-11-30 mean
         arrival).  :meth:`held_tilt_rad` is the (rx, ry) the pair yields.
+    :param adaptive_tilt: IDEA-34, the adaptive held Tilt (node parameter
+        ``human_catch_adaptive_tilt``, default False = the attitude above,
+        constant for the Attempt, bit for bit).  True: ``tilt_deg`` /
+        ``tilt_az_deg`` become the PRIOR of one held juggling attitude that
+        follows the running mean of the human Throws' arrival DIRECTION
+        (:meth:`observe_arrival`, unit vectors, the prior counted as
+        ``adaptive_prior_n`` Throws) and changes ONLY in
+        :meth:`begin_return`, i.e. only by a RETURN REST (I-LEVEL-5): every
+        CATCH until the next RETURN holds exactly the attitude that REST was
+        commanded to end at.  Clamped at ``MAX_TILT_DEG``.
+    :param axis_rest: BUG-207 (node parameter ``human_catch_axis_rest``,
+        default False = every CATCH rests at its Landing xy, bit for bit).
+        True: a TILTED CATCH rests on the Cup's axis line through its
+        touch-down (``schedule.compile_human_catch(axis_rest=True)``,
+        I-LEVEL-6), so the Platform does not slide ``sin(tilt) x`` the
+        post-touch-down descent; Level it changes nothing.
+    :param adaptive_prior_n: the prior's weight in Throws (default 4.0: the
+        2026-12-09 arrivals scatter 1.95 deg rms about their mean, so four
+        Throws average to about 1 deg, the per-goal spread of the means).
+    :param adaptive_max_step_deg: the most one RETURN REST changes the
+        attitude, as the (rx, ry) tilt vector's change in degrees (default
+        2.0).
+    :param adaptive_deadband_deg: no change when the target is closer than
+        this to the held attitude (default 0.5): quiet once converged.
+    :param landing_law: the learned Landing correction (I-LEARN-3), an
+        object with ``correction(lg_s, span_s, vel_xy) -> (dx, dy, scale)``
+        (``human_catch_learner.HumanCatchLaw``), or None (default) = the
+        uncorrected Fit, bit for bit.  Applied by :meth:`landing_corrected`
+        BEFORE the edge aim, on the first plan and on every re-aim target,
+        and in place of ``landing_drag_k`` while it is active
+        (:meth:`learned_replaces_drag`).  The node passes one only when
+        ``human_catch_learned_landing`` is true (the node's default since 2026-12-10), and may swap
+        in a refitted law between Throws (:meth:`set_landing_law`); a Throw
+        keeps the law it was claimed with for its aim and every re-aim
+        (:meth:`law_for`).
     :param banking_ladder: on a refused Catch plan, re-plan at the lower
         rungs of :data:`BANKING_LADDER_RUNGS` (times ``banking_scale``) and
         take the first that plans (:meth:`banking_rungs`,
@@ -495,12 +643,18 @@ class HumanCatchPolicy:
                  workspace_half_mm: float = 150.0,
                  edge_aim_mm: float = 35.0,
                  landing_drag_k: float = 0.0,
-                 reaim_min_lead_s: float = 0.49,
+                 reaim_min_lead_s: float = 0.43,
                  max_reaims_per_throw: int = 1,
                  banking_scale: float = 1.0,
                  banking_ladder: bool = False,
                  tilt_deg: float = 0.0,
-                 tilt_az_deg: float = 36.0):
+                 tilt_az_deg: float = 36.0,
+                 adaptive_tilt: bool = False,
+                 adaptive_prior_n: float = 4.0,
+                 adaptive_max_step_deg: float = 2.0,
+                 adaptive_deadband_deg: float = 0.5,
+                 axis_rest: bool = False,
+                 landing_law=None):
         self.home_xy_mm = np.asarray(home_xy_mm, dtype=float)[:2].copy()
         self.first_lead_s = float(first_lead_s)
         self.plan_lead_s = float(plan_lead_s)
@@ -524,6 +678,14 @@ class HumanCatchPolicy:
             raise ValueError('workspace_half_mm must be > 0')
         self.edge_aim_mm = float(edge_aim_mm)
         self.landing_drag_k = float(landing_drag_k)
+        self.landing_law = landing_law
+        #: key -> the law that key's first correction used (bounded): the
+        #: Throw keeps it for its aim and every re-aim (:meth:`law_for`)
+        self._throw_law: 'collections.OrderedDict' = (
+            collections.OrderedDict())
+        #: key -> (dx, dy, scale) of its last learned correction (bounded)
+        self.corrections: 'collections.OrderedDict' = (
+            collections.OrderedDict())
         self.reaim_min_lead_s = float(reaim_min_lead_s)
         self.max_reaims_per_throw = int(max_reaims_per_throw)
         self.banking_scale = float(banking_scale)
@@ -542,6 +704,39 @@ class HumanCatchPolicy:
         if not math.isfinite(self.tilt_az_deg):
             raise ValueError('tilt_az_deg must be finite, got %r'
                              % (tilt_az_deg,))
+        self.adaptive_tilt = bool(adaptive_tilt)
+        self.axis_rest = bool(axis_rest)
+        self.adaptive_prior_n = float(adaptive_prior_n)
+        self.adaptive_max_step_deg = float(adaptive_max_step_deg)
+        self.adaptive_deadband_deg = float(adaptive_deadband_deg)
+        for name in ('adaptive_prior_n', 'adaptive_deadband_deg'):
+            v = getattr(self, name)
+            if not (math.isfinite(v) and v >= 0.0):
+                raise ValueError('%s must be finite and >= 0, got %r'
+                                 % (name, v))
+        if not (math.isfinite(self.adaptive_max_step_deg)
+                and self.adaptive_max_step_deg > 0.0):
+            raise ValueError('adaptive_max_step_deg must be finite and > 0, '
+                             'got %r' % (adaptive_max_step_deg,))
+        #: The held attitude (rx, ry) rad: the one value every REST of the
+        #: Attempt ends at and every CATCH holds (``fixed_tilt``).  Constant
+        #: unless ``adaptive_tilt``; then reassigned only in
+        #: :meth:`begin_return` (I-LEVEL-5).
+        self._attitude: Tuple[float, float] = held_tilt_rad(
+            self.tilt_deg, self.tilt_az_deg)
+        #: the adaptive estimator: the prior's arrival direction (the
+        #: reversed Cup axis at the prior attitude) weighted
+        #: ``adaptive_prior_n``, plus one unit vector per observed Throw
+        self._arrival_sum = (-tg.cup_axis(*self._attitude)
+                             * self.adaptive_prior_n)
+        self.arrivals_seen = 0
+        self._last_arrival: Optional[np.ndarray] = None
+        #: the last attitude change (:meth:`begin_return`), for the log
+        self.retilt_log: Optional[str] = None
+        #: the attitude before this RETURN's retilt, while that RETURN REST
+        #: is not yet at rest (None: no retilt to roll back, or already
+        #: rolled back once): :meth:`rollback_retilt`
+        self._retilt_from: Optional[Tuple[float, float]] = None
         if np.any(np.abs(self.home_xy_mm) > self.workspace_half_mm):
             raise ValueError('home_xy_mm %r is outside the +-%.0f mm cup '
                              'workspace' % (tuple(self.home_xy_mm),
@@ -575,6 +770,9 @@ class HumanCatchPolicy:
         self.claimed = 0
         #: PLANs aimed at the box edge (:meth:`edge_aim`), for the debrief
         self.edge_aims = 0
+        #: of those, PLANs whose corrected Landing was beyond edge reach but
+        #: whose Fit was within it (:meth:`corrected_aim`, BUG-208)
+        self.correction_bounded = 0
         self._empty_since_s: Optional[float] = None
         #: bounded: an until-Stop Attempt must not grow it without limit
         self.declines: 'collections.deque' = collections.deque(maxlen=256)
@@ -676,19 +874,144 @@ class HumanCatchPolicy:
     def held_tilt_rad(self) -> Tuple[float, float]:
         """The held Tilt as (rx, ry) rad in the schedule frame
         (:func:`held_tilt_rad`); exactly ``(0.0, 0.0)`` when ``tilt_deg`` is 0."""
+        if self.adaptive_tilt:
+            return self._attitude
         return held_tilt_rad(self.tilt_deg, self.tilt_az_deg)
 
     @property
     def tilted(self) -> bool:
         """True when the Attempt holds a non-level Tilt."""
+        if self.adaptive_tilt:
+            return bool(math.hypot(*self._attitude) > 0.0)
         return self.tilt_deg > 0.0
+
+    # -- the adaptive held Tilt (IDEA-34, I-LEVEL-5) ------------------------
+
+    def observe_arrival(self, vel_mm_s) -> bool:
+        """Count one human Throw's arrival (its final Fit's Landing
+        velocity, else its plan-instant one) into the running mean of arrival
+        DIRECTIONS.  Unit vectors, so a fast lob weighs no more than a slow
+        one; a velocity that is not finite, zero or not descending is
+        ignored (returns False).  Changes no attitude: only
+        :meth:`begin_return` does.  A no-op unless ``adaptive_tilt``."""
+        if not self.adaptive_tilt:
+            return False
+        try:
+            v = np.asarray([float(x) for x in vel_mm_s[:3]], dtype=float)
+        except (TypeError, ValueError):
+            return False
+        if v.shape != (3,):          # fewer than 3 components: not a velocity
+            return False
+        n = float(np.linalg.norm(v))
+        if not (np.all(np.isfinite(v)) and n > 0.0 and v[2] < 0.0):
+            return False
+        self._arrival_sum = self._arrival_sum + v / n
+        self.arrivals_seen += 1
+        self._last_arrival = v / n
+        return True
+
+    def mean_arrival_dir(self) -> np.ndarray:
+        """The running mean arrival direction (unit, descending): the prior
+        and every observed Throw.  With a prior weight of 0 and no Throw yet,
+        the prior's direction itself."""
+        s = np.asarray(self._arrival_sum, dtype=float)
+        n = float(np.linalg.norm(s))
+        if not n > 0.0:
+            return -tg.cup_axis(*held_tilt_rad(self.tilt_deg,
+                                               self.tilt_az_deg))
+        return s / n
+
+    def adaptive_target_rad(self) -> Tuple[float, float]:
+        """The attitude the estimator asks for: ``tilt_to_receive`` of the
+        mean arrival, clamped at ``MAX_TILT_DEG`` (no limit is changed)."""
+        rx, ry = tg.tilt_to_receive(self.mean_arrival_dir(),
+                                    max_tilt_deg=tg.MAX_TILT_DEG)
+        return (float(rx), float(ry))
+
+    def _retilt(self) -> None:
+        """The ONE place the adaptive attitude changes (I-LEVEL-5), called
+        by :meth:`begin_return` only: step the held attitude toward
+        :meth:`adaptive_target_rad`, by at most ``adaptive_max_step_deg``
+        and not at all inside ``adaptive_deadband_deg`` (both on the (rx, ry)
+        tilt vector).  A step between two attitudes inside the clamp stays
+        inside it (the clamp disk is convex).  Sets ``retilt_log``."""
+        self.retilt_log = None
+        self._retilt_from = None
+        if not self.adaptive_tilt:
+            return
+        cur = np.asarray(self._attitude, dtype=float)
+        tgt = np.asarray(self.adaptive_target_rad(), dtype=float)
+        d = tgt - cur
+        dist = math.degrees(float(np.linalg.norm(d)))
+        if not dist >= self.adaptive_deadband_deg or not dist > 0.0:
+            return
+        frac = min(1.0, self.adaptive_max_step_deg / dist)
+        new = cur + d * frac
+        if not math.hypot(*new) > 0.0 and math.hypot(*cur) > 0.0:
+            return       # never back to exactly level mid-Attempt
+        old = self._attitude
+        self._attitude = (float(new[0]), float(new[1]))
+        self._retilt_from = old
+        mean = self.mean_arrival_dir()
+        res = (None if self._last_arrival is None
+               else cup_residual_deg(old, self._last_arrival))
+        self.retilt_log = (
+            'HUMAN-CATCH-ATTITUDE throws=%d mean_arrival=%.1f deg az %.0f: '
+            '%s -> %s (step %.2f deg%s)%s'
+            % (self.arrivals_seen, *_deg_az(-mean),
+               _att_text(old), _att_text(self._attitude),
+               math.degrees(float(np.linalg.norm(new - cur))),
+               ', step-bounded' if frac < 1.0 else '',
+               '' if res is None else ', last Catch residual %.1f deg' % res))
+
+    def rollback_retilt(self, code: str, site: str) -> Optional[str]:
+        """I-LEVEL-5 Rollback (owner, 2026-12-10): the RETURN REST this
+        :meth:`begin_return` compiled was refused with nothing moved
+        (``code`` at ``site``, 'compile' or 'install').  When that
+        begin_return CHANGED the attitude, restore EXACTLY the previous one
+        (the last installed REST's: where the Platform is) and return the
+        ``HUMAN-CATCH-ATTITUDE-ROLLBACK`` line; the node then re-issues the
+        RETURN REST at it, once.  Returns None (nothing restored: the caller
+        ends the Attempt as before) when that begin_return did not retilt,
+        it was already rolled back (one retry per RETURN), or the REST is
+        past it (:meth:`return_done` and :meth:`begin_reseat` clear the
+        pending undo).  The estimator keeps its Throws: the next RETURN may
+        step again, from the restored attitude."""
+        prev = self._retilt_from
+        if prev is None:
+            return None
+        self._retilt_from = None
+        new = self._attitude
+        self._attitude = prev
+        return ('HUMAN-CATCH-ATTITUDE-ROLLBACK %s at %s: %s -> back to %s; '
+                'the RETURN REST is re-issued once at the old attitude'
+                % (code, site, _att_text(new), _att_text(prev)))
 
     def attitude_text(self) -> str:
         """The goal-start line's attitude (FEAT-74 P6): the held Tilt, its
         azimuth and the EFFECTIVE Banking, so a launch log proves what flew.
         At a Tilt the Banking is off whatever ``banking_scale`` says
         (``fixed_tilt`` holds the attitude; ``unified_cycle`` plans no
-        Banking under it)."""
+        Banking under it).  ``adaptive_tilt`` names the adaptive held Tilt,
+        its prior and its step / deadband / prior weight; ``axis_rest``
+        appends "axis rest on" (I-LEVEL-6) whenever it is set."""
+        text = self._attitude_text()
+        if self.axis_rest:
+            text += ('; axis rest on (a tilted CATCH rests on the Cup axis '
+                     'line through its touch-down, I-LEVEL-6)')
+        return text
+
+    def _attitude_text(self) -> str:
+        if self.adaptive_tilt:
+            return ('Adaptive held Tilt (IDEA-34, I-LEVEL-5): prior %.1f deg '
+                    'toward az %.0f deg weighted %g Throws, follows the mean '
+                    'arrival at each RETURN REST by at most %g deg, deadband '
+                    '%g deg, clamp %g deg; Banking off while tilted '
+                    '(banking_scale %g applies only while level)'
+                    % (self.tilt_deg, self.tilt_az_deg,
+                       self.adaptive_prior_n, self.adaptive_max_step_deg,
+                       self.adaptive_deadband_deg, tg.MAX_TILT_DEG,
+                       self.banking_scale))
         if self.tilted:
             rx, ry = self.held_tilt_rad()
             return ('Tilt %.1f deg toward az %.0f deg (rx %+.4f, ry %+.4f '
@@ -742,6 +1065,60 @@ class HumanCatchPolicy:
             evt, landing_mm=(float(edge[0]), float(edge[1]), z)),
             outside, True)
 
+    def corrected_aim(self, fit_evt: HumanThrowEvt,
+                      corrected_evt: HumanThrowEvt
+                      ) -> Tuple[HumanThrowEvt, float, bool, bool]:
+        """The edge aim of a CORRECTED Landing, bounded by the Fit's own edge
+        reach (BUG-208, 2026-12-10): ``(aimed, outside_mm, clipped, bounded)``.
+        ``fit_evt`` is the event as it arrived (before :meth:`landing_corrected`
+        and :meth:`drag_corrected`), ``corrected_evt`` after them.  It is
+        :meth:`edge_aim` of ``corrected_evt``, except in one case: the Fit
+        Landing is within ``edge_aim_mm`` of the box (inside counts) and the
+        corrected Landing is farther out than that.  The corrections must not
+        turn a Throw the Fit alone could plan into a SETTLE_SITE refusal, so
+        the Catch then aims at the box-edge point nearest the corrected
+        Landing (per-axis clip, as :meth:`edge_aim`), ``clipped`` and
+        ``bounded`` True, ``outside_mm`` the corrected Landing's distance.
+        Everywhere else it equals :meth:`edge_aim` (a Fit itself beyond reach
+        stays passed unchanged and refused).  Pure."""
+        aimed, outside, clipped = self.edge_aim(corrected_evt)
+        if clipped or outside <= self.edge_aim_mm:
+            return aimed, outside, clipped, False
+        fxy = np.asarray(fit_evt.landing_mm, dtype=float)[:2]
+        h = self.workspace_half_mm
+        if float(np.linalg.norm(fxy - np.clip(fxy, -h, h))) > self.edge_aim_mm:
+            return aimed, outside, False, False
+        edge = np.clip(np.asarray(corrected_evt.landing_mm, dtype=float)[:2],
+                       -h, h)
+        z = float(corrected_evt.landing_mm[2])
+        return (dataclasses.replace(
+            corrected_evt, landing_mm=(float(edge[0]), float(edge[1]), z)),
+            outside, True, True)
+
+    def _edge_line(self, tag, fit_evt, evt, aimed, outside, bounded, tail):
+        """The EDGE-AIM / EDGE-REAIM line; the original wording unless
+        ``bounded`` (BUG-208), which says both Landings."""
+        k = evt.key
+        if not bounded:
+            return (
+                'HUMAN-CATCH-EDGE-%s id %d seq %d rev %d: Fit Landing '
+                '(%.0f, %.0f) mm is %.1f mm outside the +-%.0f mm box; the '
+                '%s the box edge (%.0f, %.0f) mm'
+                % (tag, k[0], k[1], evt.revision, evt.landing_mm[0],
+                   evt.landing_mm[1], outside, self.workspace_half_mm,
+                   'Catch aims at' if tag == 'AIM' else 're-aim target is',
+                   aimed.landing_mm[0], aimed.landing_mm[1]) + tail)
+        return (
+            'HUMAN-CATCH-EDGE-%s id %d seq %d rev %d: corrected Landing '
+            '(%.0f, %.0f) mm is %.1f mm outside the +-%.0f mm box but the Fit '
+            'Landing (%.0f, %.0f) mm is within the %.0f mm edge reach; the '
+            '%s the box edge (%.0f, %.0f) mm (correction bounded, BUG-208)'
+            % (tag, k[0], k[1], evt.revision, evt.landing_mm[0],
+               evt.landing_mm[1], outside, self.workspace_half_mm,
+               fit_evt.landing_mm[0], fit_evt.landing_mm[1], self.edge_aim_mm,
+               'Catch aims at' if tag == 'AIM' else 're-aim target is',
+               aimed.landing_mm[0], aimed.landing_mm[1]) + tail)
+
     def drag_corrected(self, evt: HumanThrowEvt, lead_s: float
                        ) -> HumanThrowEvt:
         """``evt`` with its Landing xy moved by ``-landing_drag_k * v_xy *
@@ -755,6 +1132,66 @@ class HumanCatchPolicy:
         vx, vy = (float(v) for v in evt.landing_vel_mm_s[:2])
         f = self.landing_drag_k * lead
         return dataclasses.replace(evt, landing_mm=(x - f * vx, y - f * vy, z))
+
+    def set_landing_law(self, law) -> None:
+        """Swap in a refitted law (I-LEARN-3, Unit 2: the node refits after
+        each Throw's truth).  Only Throws not yet corrected take it: a Throw
+        already claimed keeps the law it started with (:meth:`law_for`), so
+        a refit never moves a committed Catch's aim for a reason that is not
+        the ball's."""
+        self.landing_law = law
+
+    def law_for(self, key):
+        """The law ``key``'s corrections use: :attr:`landing_law` as it
+        was at ``key``'s FIRST correction (its claim), frozen for every
+        later revision of that Throw.  Why: an aim that changes under a
+        committed Catch for a non-physical reason (a refit triggered by
+        ANOTHER Throw's truth) is a step in the plan the re-aim authority and
+        install gate were never asked to judge as such."""
+        key = tuple(key)
+        if key in self._throw_law:
+            return self._throw_law[key]
+        law = self.landing_law
+        self._throw_law[key] = law
+        while len(self._throw_law) > 64:
+            self._throw_law.popitem(last=False)
+        return law
+
+    def learned_replaces_drag(self, key) -> bool:
+        """True when ``key``'s law (:meth:`law_for`, frozen at its claim)
+        is ACTIVE (at least ``min_throws`` learned Throws): its Throw then
+        takes the learned correction and NOT ``landing_drag_k``.  Why: the
+        law's rows are errors of the Fit as published, the drag term not
+        applied (``ThrowRecorder`` keeps the raw revisions; the bag seed
+        refits gravity only), so the law already learns the drag-like part
+        and both together would correct it twice (audit 2026-12-07).  An
+        inactive law corrects nothing and the drag term applies as before."""
+        law = self.law_for(key)
+        return law is not None and bool(getattr(law, 'active', False))
+
+    def landing_corrected(self, evt: HumanThrowEvt) -> HumanThrowEvt:
+        """``evt`` with its Landing xy moved by the learned correction
+        (:attr:`landing_law`, I-LEARN-3); ``evt`` itself when there is no law
+        or the correction is zero.  The correction reads the revision alone:
+        its lead from its last sample (``landing_time_s - t_last_s``, never
+        now), ``span_s`` and the heading of ``landing_vel_mm_s``, so one
+        revision gives the same aim at plan time and at re-aim.  The law caps
+        it and gives zero for NaN inputs.  Pure apart from the bounded
+        :attr:`corrections` record and the per-Throw law (:meth:`law_for`)."""
+        law = self.law_for(evt.key)
+        if law is None:
+            return evt
+        lg = float(evt.landing_time_s) - float(evt.t_last_s)
+        dx, dy, scale = law.correction(lg, float(evt.span_s),
+                                       tuple(evt.landing_vel_mm_s[:2]))
+        if dx == 0.0 and dy == 0.0:
+            return evt
+        self.corrections[evt.key] = (dx, dy, scale)
+        self.corrections.move_to_end(evt.key)
+        while len(self.corrections) > 64:
+            self.corrections.popitem(last=False)
+        x, y, z = (float(v) for v in evt.landing_mm)
+        return dataclasses.replace(evt, landing_mm=(x + dx, y + dy, z))
 
     def lead_at_first_event(self, key) -> Optional[float]:
         """The lead (landing time less now) at ``key``'s first event, or
@@ -805,22 +1242,24 @@ class HumanCatchPolicy:
     def reaim_target(self, evt: HumanThrowEvt, now_s: float
                      ) -> Tuple[HumanThrowEvt, Optional[str]]:
         """A later revision of the CLAIMED key, as the live CATCH's re-aim
-        should see it at ``now_s``: :meth:`drag_corrected` then
-        :meth:`edge_aim` applied (the same rules as the first plan), and a
+        should see it at ``now_s``: :meth:`landing_corrected`, then
+        :meth:`drag_corrected` unless :meth:`learned_replaces_drag`, then
+        :meth:`corrected_aim` (:meth:`edge_aim`, bounded so the corrections
+        never turn a Fit within edge reach into a refusal: the same rules as
+        the first plan; BUG-208), and a
         log line the first time this key's re-aim target is clipped (None
         otherwise; revisions arrive every Mocap frame)."""
-        evt = self.drag_corrected(evt, evt.landing_time_s - float(now_s))
-        aimed, outside, clipped = self.edge_aim(evt)
+        fit_evt = evt
+        learned = self.landing_corrected(evt)
+        evt = (learned if self.learned_replaces_drag(evt.key) else
+               self.drag_corrected(learned, evt.landing_time_s - float(now_s)))
+        aimed, outside, clipped, bounded = self.corrected_aim(fit_evt, evt)
         if not clipped or (evt.key, 'EDGE_REAIM') in self._logged:
             return aimed, None
         self._logged.add((evt.key, 'EDGE_REAIM'))
-        return aimed, (
-            'HUMAN-CATCH-EDGE-REAIM id %d seq %d rev %d: Fit Landing '
-            '(%.0f, %.0f) mm is %.1f mm outside the +-%.0f mm box; the re-aim '
-            'target is the box edge (%.0f, %.0f) mm (logged once per Throw)'
-            % (evt.key[0], evt.key[1], evt.revision, evt.landing_mm[0],
-               evt.landing_mm[1], outside, self.workspace_half_mm,
-               aimed.landing_mm[0], aimed.landing_mm[1]))
+        return aimed, self._edge_line(
+            'REAIM', fit_evt, evt, aimed, outside, bounded,
+            ' (logged once per Throw)')
 
     def _claim(self, evt, lead, dist) -> Decision:
         self._seen[evt.key] = PLAN
@@ -828,20 +1267,28 @@ class HumanCatchPolicy:
         self.claimed += 1
         self.phase = CATCHING
         plan_fit = tuple(float(v) for v in evt.landing_mm)
-        evt = self.drag_corrected(evt, lead)
-        aimed, outside, clipped = self.edge_aim(evt)
+        fit_evt = evt
+        learned = self.landing_corrected(evt)
+        learned_line = None
+        law = self.law_for(evt.key)
+        if law is not None:
+            learned_line = format_learned_line(
+                evt, plan_fit, law,
+                self.corrections.get(evt.key) if learned is not evt else None)
+        evt = (learned if self.learned_replaces_drag(evt.key)
+               else self.drag_corrected(learned, lead))
+        aimed, outside, clipped, bounded = self.corrected_aim(fit_evt, evt)
         if not clipped:
-            return Decision(PLAN, 'OK', evt.key, lead, dist, None, evt=evt,
-                            plan_fit_mm=plan_fit)
+            return Decision(PLAN, 'OK', evt.key, lead, dist, learned_line,
+                            evt=evt, plan_fit_mm=plan_fit)
         self.edge_aims += 1
+        if bounded:
+            self.correction_bounded += 1
         return Decision(
             PLAN, 'OK', evt.key, lead, dist,
-            ('HUMAN-CATCH-EDGE-AIM id %d seq %d rev %d: Fit Landing '
-             '(%.0f, %.0f) mm is %.1f mm outside the +-%.0f mm box; the '
-             'Catch aims at the box edge (%.0f, %.0f) mm'
-             % (evt.key[0], evt.key[1], evt.revision, evt.landing_mm[0],
-                evt.landing_mm[1], outside, self.workspace_half_mm,
-                aimed.landing_mm[0], aimed.landing_mm[1])),
+            self._edge_line(
+                'AIM', fit_evt, evt, aimed, outside, bounded,
+                '' if learned_line is None else '; ' + learned_line),
             evt=aimed, fit_mm=tuple(float(v) for v in evt.landing_mm),
             outside_mm=outside, plan_fit_mm=plan_fit)
 
@@ -886,9 +1333,11 @@ class HumanCatchPolicy:
     def finished(self, planned: Optional[int] = None) -> bool:
         """True once ``n_throws`` events have been counted AND the machine is
         back in WAITING (a bounded Attempt ends between Throws, never in one).
-        ``planned`` is the node's count of COMPILED plans (the same number its
-        result line reports); a claim the compile then refused is not one.
-        Omitted, the policy's own claimed count stands."""
+        ``planned`` is the node's count of plans the planner ACCEPTED: compiled
+        (a claim the compile refused is not one) and not refused at install
+        with nothing moved (2026-12-06: refused Throws leave the cap; the
+        result line still reports them).  Omitted, the policy's own claimed
+        count stands."""
         n = self.claimed if planned is None else int(planned)
         return (self.n_throws > 0 and n >= self.n_throws
                 and self.phase == WAITING)
@@ -898,7 +1347,10 @@ class HumanCatchPolicy:
         the install was refused and nothing was commanded).  CATCHING ->
         HOLDING (caught), RETURNING (missed or refused after a move), WAITING
         (refused, nothing moved), or END_ATTEMPT (rule E: any code outside
-        the allowlist)."""
+        the allowlist).  The refusal itself moves nothing; after a
+        ``TILT_PIN`` at a held Tilt the node then re-seats the Platform in
+        place once the lob has landed (:meth:`begin_reseat`, 2026-12-06), a
+        separate REST it logs as ``HUMAN-CATCH-RESEAT``."""
         if self.phase != CATCHING:
             raise ValueError('on_executor_done in phase %s' % self.phase)
         code = str(code)
@@ -961,6 +1413,21 @@ class HumanCatchPolicy:
         if self.phase != RETURNING:
             raise ValueError('return_done in phase %s' % self.phase)
         self.phase = WAITING
+        self._retilt_from = None     # installed and at rest: nothing to undo
+
+    def begin_reseat(self) -> np.ndarray:
+        """WAITING -> RETURNING for an in-place re-seat REST (2026-12-06):
+        the node's safety net after a ``TILT_PIN`` refusal at a held Tilt.
+        Returns the CURRENT W (never moved here: the Platform is already
+        there, the REST only re-levels it at W, I-LEVEL-4).  Raises in any
+        other phase, or with an event pending (a lob in flight is never
+        re-seated under)."""
+        if self.phase != WAITING or self.pending is not None:
+            raise ValueError('begin_reseat in phase %s (pending %s)'
+                             % (self.phase, self.pending is not None))
+        self._retilt_from = None     # a re-seat never retilts (I-LEVEL-5)
+        self.phase = RETURNING
+        return self.wait_xy_mm.copy()
 
     def begin_return(self) -> Tuple[np.ndarray, bool]:
         """On entering RETURNING: ``(xy the REST should go to, moved)``.  W is
@@ -970,5 +1437,7 @@ class HumanCatchPolicy:
         tgt = self.target_wait_xy_mm()
         if float(np.linalg.norm(tgt - self.wait_xy_mm)) >= self.wait_deadband_mm:
             self.wait_xy_mm = tgt
+            self._retilt()
             return tgt.copy(), True
+        self._retilt()
         return self.wait_xy_mm.copy(), False

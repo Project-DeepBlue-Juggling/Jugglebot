@@ -755,7 +755,7 @@ def test_a_bad_drag_k_is_refused(k):
 
 def test_reaim_rule_defaults_and_validation():
     p = _waiting()
-    assert p.reaim_min_lead_s == 0.49 and p.max_reaims_per_throw == 1
+    assert p.reaim_min_lead_s == 0.43 and p.max_reaims_per_throw == 1
     with pytest.raises(ValueError):
         hc.HumanCatchPolicy(home_xy_mm=HOME, reaim_min_lead_s=-0.1)
     with pytest.raises(ValueError):
@@ -767,10 +767,10 @@ def test_a_reaim_ask_below_the_min_lead_is_declined_once_with_a_line():
     cur = _lob(-20.0, 30.0, 0.6)
     p.on_event(cur, now_s=0.0)
     ask = _lob(-5.0, 30.0, 0.6, rev=1)                      # 15 mm move
-    reason, line = p.reaim_declined(ask, 0.15)              # lead 0.45 s
+    reason, line = p.reaim_declined(ask, 0.20)              # lead 0.40 s
     assert reason == 'LEAD'
-    assert line.startswith('HUMAN-CATCH-REAIM-DECLINED LEAD id 1 seq 0 rev 1: lead 0.450 s')
-    again = p.reaim_declined(_lob(-4.0, 30.0, 0.6, rev=2), 0.16, 0, cur)
+    assert line.startswith('HUMAN-CATCH-REAIM-DECLINED LEAD id 1 seq 0 rev 1: lead 0.400 s')
+    again = p.reaim_declined(_lob(-4.0, 30.0, 0.6, rev=2), 0.21, 0, cur)
     assert again == ('LEAD', None)                          # once per Throw
     assert p.reaims_declined[(1, 0)] == 1
 
@@ -869,3 +869,226 @@ def test_tilt_deg_is_validated_against_the_planner_cap(bad):
 def test_tilt_az_must_be_finite():
     with pytest.raises(ValueError, match='tilt_az_deg'):
         hc.HumanCatchPolicy(tilt_deg=4.0, tilt_az_deg=float('nan'))
+
+
+# -- the learned Landing correction (I-LEARN-3, 2026-12-06) -------------------
+
+class _FakeLaw:
+    """A law that moves every revision by a fixed (dx, dy) and records what
+    it was asked."""
+
+    def __init__(self, dx, dy):
+        self.d = (dx, dy)
+        self.asked = []
+
+    def correction(self, lg_s, span_s, vel_xy):
+        self.asked.append((lg_s, span_s, tuple(vel_xy)))
+        return self.d[0], self.d[1], 0.9
+
+
+def _learned_lob(x, y, t_land, tid=1, rev=0, t_last=0.0, span=0.3):
+    return hc.HumanThrowEvt(track_id=tid, flight_seq=0, revision=rev,
+                            landing_mm=(x, y, 830.0),
+                            landing_vel_mm_s=_LOB_VEL,
+                            landing_time_s=t_land, span_s=span,
+                            t_last_s=t_last)
+
+
+def test_learned_landing_off_or_empty_is_the_fit_bit_for_bit():
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    for law in (None, hcl.HumanCatchLaw.fit([])):
+        p = _waiting(landing_law=law)
+        e = _learned_lob(-20.0, 30.0, 0.6)
+        d = p.on_event(e, now_s=0.0)
+        assert d.kind == hc.PLAN and d.evt is e
+        # no law: no line; an empty law: the one per-Throw line says so
+        assert (d.log is None if law is None else
+                'not corrected: correction inactive' in d.log)
+        r = _learned_lob(-25.0, 31.0, 0.6, rev=1)
+        assert p.reaim_target(r, 0.1)[0] is r
+    assert hc.HumanCatchPolicy().landing_law is None
+
+
+def test_learned_landing_moves_the_aim_and_reads_the_revision_not_now():
+    law = _FakeLaw(-12.0, 25.0)
+    p = _waiting(landing_law=law)
+    d = p.on_event(_learned_lob(-20.0, 30.0, 0.6, t_last=-0.02), now_s=0.0)
+    assert d.evt.landing_mm == (-32.0, 55.0, 830.0)
+    assert d.plan_fit_mm == (-20.0, 30.0, 830.0)
+    assert 'HUMAN-CATCH-LEARNED' in d.log and '(-12.0, +25.0)' in d.log
+    assert law.asked[-1] == (pytest.approx(0.62), 0.3, _LOB_VEL[:2])
+    # the same revision at two different times: the same lead from its
+    # last sample, the same aim
+    r = _learned_lob(-21.0, 30.0, 0.6, rev=1, t_last=0.05)
+    a1 = p.reaim_target(r, 0.10)[0]
+    a2 = p.reaim_target(r, 0.30)[0]
+    assert a1.landing_mm == a2.landing_mm == (-33.0, 55.0, 830.0)
+    assert law.asked[-1][0] == law.asked[-2][0] == pytest.approx(0.55)
+
+
+def test_learned_landing_nan_timing_corrects_nothing():
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    rows = []
+    for k in range(5):
+        for i, lg in enumerate((0.3, 0.5, 0.7)):
+            rows.append(hcl.HumanCatchRow(
+                t_abs_s=10.0 * k, track_id=k, flight_seq=0, revision=i,
+                lg_s=lg, span_s=0.3, head_x=-0.8137977, head_y=-0.5812841,
+                err_along_mm=-20.0, err_across_mm=-30.0,
+                truth_extrap_ms=8.0))
+    law = hcl.HumanCatchLaw.fit(rows)
+    assert law.n_throws == 5
+    p = _waiting(landing_law=law)
+    e = _lob(-20.0, 30.0, 0.6)             # no span_s / t_last_s: NaN
+    assert p.on_event(e, now_s=0.0).evt is e
+
+
+def test_learned_landing_runs_before_the_drag_k_and_the_edge_aim():
+    """A Fit outside the box that the correction brings inside is aimed at
+    the corrected point; one inside that the correction pushes out by under
+    edge_aim_mm is clipped to the edge; farther out it is passed on for the
+    gate to refuse SETTLE_SITE.  The box itself never moves."""
+    p = _waiting(landing_law=_FakeLaw(+20.0, 0.0))
+    d = p.on_event(_learned_lob(-160.0, 0.0, 0.6, tid=1), now_s=0.0)
+    assert d.evt.landing_mm[0] == pytest.approx(-140.0) and d.outside_mm == 0
+    p2 = _waiting(landing_law=_FakeLaw(-20.0, 0.0))
+    d2 = p2.on_event(_learned_lob(-140.0, 0.0, 0.6, tid=2), now_s=0.0)
+    assert d2.evt.landing_mm[0] == -150.0
+    assert d2.outside_mm == pytest.approx(10.0)
+    assert 'EDGE-AIM' in d2.log and 'HUMAN-CATCH-LEARNED' in d2.log
+    p3 = _waiting(landing_law=_FakeLaw(-60.0, 0.0))
+    d3 = p3.on_event(_learned_lob(-140.0, 0.0, 0.6, tid=3), now_s=0.0)
+    # BUG-208: the Fit (-140) was plannable, so the 50 mm push out of the box
+    # is bounded to the box edge instead of being refused as -200
+    assert d3.evt.landing_mm[0] == pytest.approx(-150.0) and p3.correction_bounded == 1
+    k = 0.05
+    p4 = _waiting(landing_law=_FakeLaw(-10.0, 0.0), landing_drag_k=k)
+    d4 = p4.on_event(_learned_lob(-20.0, 30.0, 0.6, tid=4), now_s=0.0)
+    np.testing.assert_allclose(
+        d4.evt.landing_mm, (-30.0 + k * 700.0 * 0.6, 30.0 + k * 500.0 * 0.6,
+                            830.0))
+
+
+def test_a_refit_mid_flight_keeps_the_claimed_throws_law():
+    """Unit 2: a law swapped in while a Throw is claimed (another Throw's
+    truth refitted it) does not move that Throw's aim or re-aims; the next
+    Throw takes the new law."""
+    a, b = _FakeLaw(-12.0, 25.0), _FakeLaw(+40.0, -40.0)
+    p = _waiting(landing_law=a)
+    d = p.on_event(_learned_lob(-20.0, 30.0, 0.6, tid=1), now_s=0.0)
+    assert d.evt.landing_mm[:2] == (-32.0, 55.0)
+    p.set_landing_law(b)
+    assert p.landing_law is b and p.law_for((1, 0)) is a
+    r = _learned_lob(-21.0, 30.0, 0.6, tid=1, rev=1, t_last=0.05)
+    assert p.reaim_target(r, 0.1)[0].landing_mm[:2] == (-33.0, 55.0)
+    assert p.law_for((2, 0)) is b
+
+
+def test_the_learned_line_names_the_correction_along_and_across_and_the_law():
+    from jugglebot.motion.skills import human_catch_learner as hcl
+    rows = []
+    for k in range(5):
+        for i, lg in enumerate((0.3, 0.5, 0.7)):
+            rows.append(hcl.HumanCatchRow(
+                t_abs_s=10.0 * k, track_id=k, flight_seq=0, revision=i,
+                lg_s=lg, span_s=0.3, head_x=1.0, head_y=0.0,
+                err_along_mm=-20.0, err_across_mm=-30.0,
+                truth_extrap_ms=8.0))
+    law = hcl.HumanCatchLaw.fit(rows, hcl.LawConfig(heading_bw_deg=0.0))
+    vel = (700.0, 0.0, -4580.0)
+    e = hc.HumanThrowEvt(track_id=1, flight_seq=0, revision=0,
+                         landing_mm=(-20.0, 30.0, 830.0),
+                         landing_vel_mm_s=vel, landing_time_s=0.6,
+                         span_s=0.3, t_last_s=0.0)
+    d = _waiting(landing_law=law).on_event(e, now_s=0.0)
+    dx, dy, _s = law.correction(0.6, 0.3, vel[:2])
+    assert d.log == (
+        'HUMAN-CATCH-LEARNED id 1 seq 0 rev 0: Fit Landing (-20, 30) mm '
+        'corrected by (%+.1f, %+.1f) mm = along %+.1f across %+.1f mm of its '
+        'heading, heading evidence 1.00; law from 5 Throws (15 rows), min 3'
+        % (dx, dy, dx, dy))
+    few = hcl.HumanCatchLaw.fit(rows[:6], hcl.LawConfig(heading_bw_deg=0.0))
+    d2 = _waiting(landing_law=few).on_event(e, now_s=0.0)
+    assert d2.evt.landing_mm == e.landing_mm
+    assert d2.log.endswith('not corrected: correction inactive; law from 2 '
+                           'Throws (6 rows), min 3')
+
+
+class _ActiveLaw(_FakeLaw):
+    """A fake law past its ``min_throws`` (``HumanCatchLaw.active``)."""
+    active = True
+
+
+def test_an_active_learned_law_replaces_the_drag_k():
+    """Audit 2026-12-07 finding 4: the law's rows are errors of the Fit
+    WITHOUT the drag term, so an ACTIVE law replaces ``landing_drag_k`` on
+    the claim and on every re-aim (never both); an inactive law leaves the
+    drag term on."""
+    k = 0.05
+    p = _waiting(landing_law=_ActiveLaw(-10.0, 0.0), landing_drag_k=k)
+    d = p.on_event(_learned_lob(-20.0, 30.0, 0.6, tid=4), now_s=0.0)
+    assert d.kind == hc.PLAN and p.learned_replaces_drag((4, 0))
+    np.testing.assert_allclose(d.evt.landing_mm, (-30.0, 30.0, 830.0))
+    aimed, _log = p.reaim_target(
+        _learned_lob(-22.0, 31.0, 0.6, tid=4, rev=1), 0.1)
+    np.testing.assert_allclose(aimed.landing_mm, (-32.0, 31.0, 830.0))
+    inactive = _FakeLaw(-10.0, 0.0)
+    inactive.active = False
+    p2 = _waiting(landing_law=inactive, landing_drag_k=k)
+    d2 = p2.on_event(_learned_lob(-20.0, 30.0, 0.6, tid=5), now_s=0.0)
+    assert not p2.learned_replaces_drag((5, 0))
+    np.testing.assert_allclose(
+        d2.evt.landing_mm, (-30.0 + k * 700.0 * 0.6, 30.0 + k * 500.0 * 0.6,
+                            830.0))
+
+
+# -- BUG-208: a correction never turns a plannable Fit into a refusal --------
+
+def _bounded_plan(fit, dxy, tid):
+    p = _waiting(landing_law=_FakeLaw(*dxy))
+    return p, p.on_event(_learned_lob(fit[0], fit[1], 0.6, tid=tid), now_s=0.0)
+
+
+def test_bug208_a_fit_inside_the_box_pushed_39mm_out_aims_at_the_edge():
+    # lob 30 of the Sitting of 2026-12-10: Fit (-68, 150) -> (-37, 189)
+    p, d = _bounded_plan((-68.0, 150.0), (31.0, 39.0), 30)
+    assert d.kind == hc.PLAN and d.evt.landing_mm == (-37.0, 150.0, 830.0)
+    assert d.outside_mm == pytest.approx(39.0) and d.fit_mm == (-37.0, 189.0, 830.0)
+    assert d.plan_fit_mm == (-68.0, 150.0, 830.0)
+    assert 'corrected Landing (-37, 189) mm is 39.0 mm outside' in d.log
+    assert 'Fit Landing (-68, 150) mm is within the 35 mm edge reach' in d.log
+    assert 'box edge (-37, 150) mm (correction bounded, BUG-208)' in d.log
+    assert p.edge_aims == 1 and p.correction_bounded == 1
+
+
+def test_bug208_a_fit_12mm_out_pushed_61mm_out_aims_at_the_edge():
+    # lob 146: Fit (6, 162) -> (26, 211)
+    p, d = _bounded_plan((6.0, 162.0), (20.0, 49.0), 146)
+    assert d.evt.landing_mm == (26.0, 150.0, 830.0)
+    assert d.outside_mm == pytest.approx(61.0)
+    assert d.plan_fit_mm == (6.0, 162.0, 830.0)
+    assert 'correction bounded, BUG-208' in d.log and p.correction_bounded == 1
+
+
+def test_bug208_a_fit_beyond_reach_is_still_passed_on_to_be_refused():
+    p, d = _bounded_plan((6.0, 187.0), (20.0, 20.0), 7)     # Fit 37 mm out
+    assert d.evt.landing_mm == (26.0, 207.0, 830.0)
+    assert d.log is None or 'EDGE-AIM' not in d.log
+    assert p.edge_aims == 0 and p.correction_bounded == 0
+
+
+def test_bug208_a_corrected_landing_within_reach_is_the_old_edge_aim():
+    p, d = _bounded_plan((6.0, 140.0), (0.0, 20.0), 8)      # corrected 10 mm out
+    assert d.evt.landing_mm == (6.0, 150.0, 830.0)
+    assert d.log.startswith('HUMAN-CATCH-EDGE-AIM id 8 seq 0 rev 0: Fit Landing (6, 160) mm is 10.0')
+    assert 'BUG-208' not in d.log and p.correction_bounded == 0 and p.edge_aims == 1
+
+
+def test_bug208_the_reaim_target_gets_the_same_bound_and_logs_it_once():
+    p, d = _bounded_plan((-68.0, 150.0), (31.0, 39.0), 30)
+    a, line = p.reaim_target(_learned_lob(-68.0, 150.0, 0.6, tid=30, rev=1), 0.1)
+    assert a.landing_mm == (-37.0, 150.0, 830.0)
+    assert line.startswith('HUMAN-CATCH-EDGE-REAIM id 30 seq 0 rev 1: corrected Landing')
+    assert 'correction bounded, BUG-208' in line and line.endswith('(logged once per Throw)')
+    a2, line2 = p.reaim_target(_learned_lob(-68.0, 150.0, 0.6, tid=30, rev=2), 0.1)
+    assert a2.landing_mm == a.landing_mm and line2 is None

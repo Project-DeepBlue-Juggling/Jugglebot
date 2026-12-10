@@ -60,6 +60,7 @@ float64 banking_scale          # CATCH only: the fraction of the default Banking
 # parameter is the ONE source of the shape it plans with; a request whose value differs
 # is refused by name (code RELEASE_ACC_STEP, both values in the message) BEFORE any solve.
 string release_acc_step
+bool rest_frame_at_site         # REST only (I-LEVEL-4, 2026-12-06): level this REST at the Site it ends at (human_catch's opening, return and re-seat RESTs); false = the lookup at the seed, every other REST bit for bit
 ---
 bool accepted
 string code                    # OK, or the refusal code: the layer's own (SPLICE_TOO_LATE, WINDOW_TOO_SHORT, STALE_STATE, WRONG_MODE, GUARD_LATCHED, SUPERSEDED_BY_HOLD, IN_MOTION, PLANNER_MODE) or the bare CycleInfeasible subcode (LIMIT_JERK, TILT_PIN, HAND_STROKE, ...); `message` carries the full REJECTED_CYCLE_INFEASIBLE(...) text

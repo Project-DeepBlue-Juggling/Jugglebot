@@ -495,3 +495,46 @@ def test_bug138_carried_rows_never_move_a_free_cup_commands_lateral_part():
     u_c = L.model_command(oval, y_d)
     assert u_c[0] == pytest.approx(y_d[0] - (0.179 + 1.23 * -0.075), abs=0.012)
     assert u_c[1] == pytest.approx(y_d[1] - 0.030, abs=0.008)
+
+
+def test_the_hop_cap_is_its_own_and_every_other_kind_keeps_c_max_xy():
+    """Owner 2026-12-06: the Hop (release kind ``holding_start``) has its own lateral cap,
+    ``c_max_xy_hop_m`` (the node's ``learner_hop_lateral_authority_mm``, 70 mm), and every other
+    kind keeps ``c_max_xy_m`` (30 mm), bit for bit. Two Learners fed the SAME rows, differing only
+    in the Hop cap (30 vs 70 mm): rows at one off-centre Site landing +50 mm in x off their
+    command for free_cup and carried, (+64, -17) mm for holding_start. The free_cup and carried commands are identical between the two; then, with the
+    residual pinned to (+64, -17) mm, the Hop's x command is capped at 30 mm about its model
+    command in one and reaches the full 64 mm in the other, and free_cup and carried stay at 30."""
+    rng = np.random.default_rng(1206)
+    l30 = Learner(config=LearnerConfig(c_max_xy_m=0.030, c_max_xy_hop_m=0.030))
+    l70 = Learner(config=LearnerConfig(c_max_xy_m=0.030, c_max_xy_hop_m=0.070))
+    assert LearnerConfig().c_max_xy_hop_m == 0.070 and LearnerConfig().c_max_xy_m == 0.030
+    bias = {'free_cup': (0.050, 0.0), 'carried': (0.050, 0.0), 'holding_start': (0.064, -0.017)}
+    for i in range(48):
+        kind = ('free_cup', 'carried', 'holding_start')[i % 3]
+        c = _ctx(0.0625, kind=kind)
+        u = np.array([0.0, 0.0, 0.9])
+        y = np.array([u[0] + bias[kind][0], u[1] + bias[kind][1], 1.07 * u[2]])
+        y[:2] += rng.normal(0.0, 0.004, 2)
+        assert l30.observe(_exp(c, u, y)) == l70.observe(_exp(c, u, y))
+    y_d = np.array([0.0, 0.0, 0.95])
+    for kind in ('free_cup', 'carried'):
+        c = _ctx(0.0625, kind=kind)
+        assert l30.command(c, y_d).tolist() == l70.command(c, y_d).tolist()
+    # The cap selection itself, with the residual memory pinned to the Hop's measured offset
+    # (+64, -17) mm at full evidence so the cap is the only thing that differs.
+    corr = (np.array([0.064, -0.017, 0.0]), 50.0, 16)
+    for L in (l30, l70):
+        L._residual = lambda ctx, _c=corr: _c
+    hop = _ctx(0.0625, kind='holding_start')
+    d30 = l30.command(hop, y_d)[:2] - l30.model_command(hop, y_d)[:2]
+    d70 = l70.command(hop, y_d)[:2] - l70.model_command(hop, y_d)[:2]
+    np.testing.assert_allclose(d30, [-0.030, 0.017], atol=1e-9)     # x capped at 30 mm
+    np.testing.assert_allclose(d70, [-0.064, 0.017], atol=1e-9)     # the full correction
+    for kind in ('free_cup', 'carried'):                              # 30 mm in both Learners
+        c = _ctx(0.0625, kind=kind)
+        for L in (l30, l70):
+            d = L.command(c, y_d)[:2] - L.model_command(c, y_d)[:2]
+            np.testing.assert_allclose(d, [-0.030, 0.017], atol=1e-9)
+    with pytest.raises(ValueError):
+        LearnerConfig(c_max_xy_hop_m=-0.001)

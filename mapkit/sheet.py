@@ -101,10 +101,17 @@ def results_path(repo_root: str, name: str) -> str:
     return os.path.join(repo_root, SHEET_DIR, name + ".results.yaml")
 
 
+#: ``yaml.safe_load`` semantics through libyaml when PyYAML has it, as in ``mapkit.frontmatter``.
+#: About 14 times faster on the Jetson (all 53 sheet files: 4.7 s pure Python, 0.34 s libyaml,
+#: identical results, 2026-12-10). The live sheet check, the Runbook and the sheet list parse
+#: every sheet on each read, so the pure-Python scanner made the map app's reads take seconds.
+_Loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def load_sheet(path: str) -> Dict[str, Any]:
     try:
         with open(path, encoding="utf-8") as fh:
-            data = yaml.safe_load(fh)
+            data = yaml.load(fh, Loader=_Loader)  # noqa: S506 - a safe loader
     except (OSError, yaml.YAMLError) as exc:
         raise SheetError("%s: %s" % (path, exc))
     if not isinstance(data, dict):

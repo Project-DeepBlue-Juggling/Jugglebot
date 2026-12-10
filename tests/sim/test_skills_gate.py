@@ -864,6 +864,9 @@ def test_the_fixed_correlator_resolves_fed_columns_releases_correctly():
     assert assoc['release_err_bad'] == 0, assoc
     assert res['n_throws_collected'] == cfg.target_throws
     assert res['attempts'] == 1
+    # The Hop writes its own Memory row (release kind holding_start, 2026-12-06)
+    # and the gate keeps it out of the steady-Throw rows it counts.
+    assert res['n_hop_rows'] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -1122,5 +1125,6 @@ def test_gate_lateral_authorities_match_the_launch():
             '%s is now set in the launch; read it from there' % name)
     kw = sg._launch_authority_kwargs()
     assert kw == dict(lateral_authority_m=0.030,
+                      hop_lateral_authority_m=0.070,
                       catch_outward_authority_m=0.015,
                       catch_inward_authority_m=0.035)

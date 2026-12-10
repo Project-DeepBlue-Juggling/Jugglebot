@@ -4,7 +4,7 @@ kind: bug
 title: Hand stalls at the 70 A clamp mid-dive, probably on a Ball under the Cup, and the next launch comes up slow
 status: in_progress
 created: '2026-11-07'
-updated: '2026-12-09T09:34:00Z'
+updated: '2026-12-09T22:00:03Z'
 owners: []
 priority: medium
 effort: m
@@ -24,8 +24,8 @@ links:
 - logbook/2026-12-06-sitting-debrief-2.md
 filed_by: jugglebot-b1
 night_skip: owner-session
-night_skip_on: '2026-12-07'
-night_skip_note: Confirmed twice on 2026-12-06 and you accepted the upward stroke after a detected jam; closing it or naming what is left is yours.
+night_skip_on: '2026-12-10'
+night_skip_note: Stalled again 2026-12-09 19:24 (70.1 A, ball under the Hand, finder saw no marker). Closing it or naming what is left is yours.
 ---
 
 Four times in the captures, the Hand stopped dead mid-dive and pressed down at the 70 A clamp for about 100 ms, with no fault. The owner believes a Ball was stuck under the Hand at the 2026-11-07 event, though not with certainty. For the three stalls of 2026-11-13 the cause is confirmed (see Progress): a Ball trapped under the Hand, seen in raw mocap markers and in the replay. The four earlier events remain unmeasured.
@@ -70,3 +70,4 @@ Sources: `~/.ros/log/2026-11-07-16-15-21-645789-jetson-2503132/launch.log`, `tem
 - 2026-12-06: Open owner question 2026-12-06: the armed plan played on 83 ms after detection and its upward stroke (up to 50.9 A) freed the Ball; acceptable, or should the detector's fire edge freeze the Hand lane
 - 2026-12-07: Owner 2026-12-06: the upward stroke after a detected jam is accepted; keep as is.
 - 2026-12-09: 2026-12-09 19:24:13: Hand stall 70.1 A for 156 ms (pos 2.42 rev vs cmd 0.40) in rotating Attempt 6, 0.2 s after Ball 1 landed 131 mm off on the Platform; the operator saw a ball jammed under the Hand; the finder cannot see a marker. No Guard, motor 35 C.
+- 2026-12-10: Another instance on 2026-12-09 22:38:20 (launch 2, goal 1): the Catch dive pressed on Ball 13, a low miss under the Cup; peak 67.5 A, pos 1.84 against cmd 0.77 rev; trapped marker coincides. 1 stall in 107 human Throws; no Fault.

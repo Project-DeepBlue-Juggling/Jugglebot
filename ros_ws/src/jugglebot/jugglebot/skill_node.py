@@ -35,6 +35,7 @@ status in one call, for a dress-rehearsal runsheet.
 from __future__ import annotations
 
 import collections
+import concurrent.futures
 import csv
 import dataclasses
 import functools
@@ -66,7 +67,7 @@ from jugglebot_interfaces.action import Juggle
 from jugglebot_interfaces.msg import (BallButlerHeartbeat, BallState,
                                       BallStateArray,
                                       HandTelemetryMessage, HumanThrowEvent,
-                                      RigidBodyPoses,
+                                      HumanThrowTruth, RigidBodyPoses,
                                       ThrowAnnouncement, TrajectoryStatus)
 from jugglebot_interfaces.srv import (BallButlerThrow, GoToPose,
                                       InstallSegment, SetString)
@@ -87,6 +88,7 @@ from jugglebot.motion.skills import nominate as nom
 from jugglebot.motion.skills import bump as sk_bump
 from jugglebot.motion.skills import executor as ex
 from jugglebot.motion.skills import human_catch as hcp
+from jugglebot.motion.skills import human_catch_learner as hcl
 from jugglebot.motion.skills import learner as lr
 from jugglebot.motion.skills import plant_model as pm
 from jugglebot.motion.skills import report as rp
@@ -213,6 +215,22 @@ _CHECK_NOT_EVALUATED_CODES = frozenset((
 #: knot grid, so ticking at the same rate is the only choice that cannot itself
 #: become the reason a dispatch lands late.
 _TICK_HZ = 40.0
+
+
+def _read_stamp_s(stamp) -> Optional[float]:
+    """BUG-183: a Cup-sensor read's ``ball_held_stamp`` in seconds, rounded to
+    the microsecond so the repeats of one read compare equal; ``None`` for a
+    missing or zero stamp (no read recorded)."""
+    if stamp is None:
+        return None
+    try:
+        s = (float(getattr(stamp, 'sec', 0))
+             + 1e-9 * float(getattr(stamp, 'nanosec', 0)))
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(s) or s <= 0.0:
+        return None
+    return round(s, 6)
 
 
 def _tick_line_is_evidence(line: str) -> bool:
@@ -549,7 +567,7 @@ def _request_fields(request_cls) -> frozenset:
     request asks for FEAT-77's ``release_acc_step`` (one cached probe)."""
     probe = request_cls()
     return frozenset(n for n in ('fixed_tilt_set', 'banking_scale_set',
-                                 'release_acc_step')
+                                 'release_acc_step', 'rest_frame_at_site')
                      if hasattr(probe, n))
 
 
@@ -724,6 +742,10 @@ def accept_cup_decision(pattern: str, evidence: str) -> Tuple[Optional[str], boo
 #: keyword default (ONE source; config/ carries none of them). Read at goal
 #: accept only.
 _HC_HOLDING_LOG_S = 5.0     # HOLDING visibility cadence (no timeout)
+#: The in-place re-seat after a TILT_PIN refusal waits this long past the
+#: refused lob's predicted landing (2026-12-06): the Platform never moves
+#: under a Ball still arriving or bouncing off the Cup.
+_HC_RESEAT_AFTER_LAND_S = 0.5
 _HC_PARAM_NAMES = ('first_lead_s', 'plan_lead_s', 'max_fit_age_s',
                    'assoc_radius_mm', 'reaim_authority_mm', 'resend_max',
                    'mean_n', 'wait_radius_mm', 'wait_deadband_mm', 'clear_s',
@@ -735,13 +757,32 @@ _HC_PARAM_NAMES = ('first_lead_s', 'plan_lead_s', 'max_fit_age_s',
                    # starts; the policy validates them. The Banking LADDER
                    # (`banking_ladder`) is deliberately NOT a parameter: it
                    # stays sim only.
-                   'tilt_deg', 'tilt_az_deg', 'banking_scale')
+                   'tilt_deg', 'tilt_az_deg', 'banking_scale',
+                   # IDEA-34 (2026-12-10): the adaptive held Tilt (I-LEVEL-5),
+                   # default False = the constant held Tilt or Level above.
+                   'adaptive_tilt', 'adaptive_prior_n',
+                   'adaptive_max_step_deg', 'adaptive_deadband_deg',
+                   # BUG-207 (2026-12-10): a tilted CATCH rests on the Cup
+                   # axis line through its touch-down (I-LEVEL-6), default
+                   # False = the Landing-xy rest, bit for bit.
+                   'axis_rest')
 _HC_DEFAULTS = {name: p.default for name, p in
                 inspect.signature(hcp.HumanCatchPolicy).parameters.items()}
 #: The code a `human_catch` Attempt ends with when its RETURNING REST cannot
 #: be compiled or sized mid-Attempt (nothing new is sent; the platform rests
 #: where the last Segment left it).
 HC_RETURN_UNSCHEDULABLE = 'REJECTED_HUMAN_CATCH_UNSCHEDULABLE'
+#: The learned Landing correction's limits (I-LEARN-3, owner 2026-12-06),
+#: each a ``human_catch_learn_<name>`` parameter defaulting to
+#: `human_catch_learner.LawConfig` (ONE source). Used only while
+#: ``human_catch_learned_landing`` is true (default true since 2026-12-10). Read at goal
+#: accept only. Rows are recorded (Unit 2) while ``human_catch_learn_record``
+#: is true (default true: passive, moves nothing).
+#: ``human_catch_learn_ridge`` (2) is the prior toward zero on both law
+#: coefficients: on the 2026-12 rows it weighs as much as about 7 learned
+#: Throws on c2 and 25 on c3, not "2 Throws" (`LawConfig`'s docstring).
+_HC_LEARN_NAMES = ('cap_mm', 'min_throws', 'ridge', 'heading_bw_deg',
+                   'truth_max_extrap_ms', 'row_gate_mm')
 #: FEAT-74 P6: an accepted CATCH reply that does not confirm the Tilt / Banking
 #: scale the request carried (a trajectory_node older than the interface).
 TILT_NOT_HONOURED = 'TILT_NOT_HONOURED'
@@ -1377,9 +1418,14 @@ class SkillNode(Node):
         #: the Feed figures: Throws a Catch was planned for, those confirmed
         #: seated (`SkillExecutor.human_caught`) and those the cup history
         #: called MISSED_CATCH (`missed_human_catches`); the rest abstained.
+        #: `_goal_human_refused` (2026-12-06): the claimed Throws whose Catch
+        #: the planner refused with nothing moved (TILT_PIN, SETTLE_SITE, ...);
+        #: they stay in the claimed count and the result line, but the goal's
+        #: Throw cap counts only `claimed - refused` (Throws the planner took).
         self._goal_human_claimed = 0
         self._goal_human_caught = 0
         self._goal_human_missed = 0
+        self._goal_human_refused = 0
         #: Ball Butler Feed Catches that seated (one `FeedCatchReport` each,
         #: counted as `_drain_reports` consumes them); the caught side of
         #: `_goal_feed_missed`, read by `_juggle_execute` for the ledger's
@@ -1423,6 +1469,22 @@ class SkillNode(Node):
                                    _HC_DEFAULTS[_name])
         self.declare_parameter('human_catch_home_x_mm',
                                float(_HC_DEFAULTS['home_xy_mm'][0]))
+        # I-LEARN-3: the learned Landing correction, ON by default (owner,
+        # 2026-12-10, after the Sitting of 2026-12-09: median aim error
+        # 54 -> 23 mm; capped at human_catch_learn_cap_mm = 60 mm).
+        self.declare_parameter('human_catch_learned_landing', True)
+        # I-LEARN-3 Unit 2: append each human Throw's rows (its Fit revisions
+        # against the Tracker's true crossing) to the runtime rows file. On by
+        # default: recording reads /human_throw_truth and writes a file off
+        # the tick, and changes no aim; with the correction off it is the
+        # record-only first flight (the A/B is then one parameter).
+        self.declare_parameter('human_catch_learn_record', True)
+        # One worker thread for the rows file and the refit (`_hc_learn_write`):
+        # neither ever runs on the tick or a subscription thread.
+        self._hc_learn_pool = None
+        for _name in _HC_LEARN_NAMES:
+            self.declare_parameter('human_catch_learn_' + _name,
+                                   getattr(hcl.LawConfig(), _name))
         self.declare_parameter('human_catch_home_y_mm',
                                float(_HC_DEFAULTS['home_xy_mm'][1]))
         # JP-10 (`columns_turned`): the Site pair's angle about the Platform
@@ -1516,6 +1578,37 @@ class SkillNode(Node):
         # (executor._clamp_lateral_to_schedule), hence cup_cycle.
         # CAPTURE_MAX_OFFSET_M = hypot(inward 35, 30).
         self.declare_parameter('learner_lateral_authority_mm', 30.0)
+        # The Hop's OWN lateral authority, mm per axis about its y_d (owner
+        # 2026-12-06): the Hop (the Holding start's Throw 0, release kind
+        # holding_start) lands about (+64, -17) mm off its command, and at
+        # the 30 mm above it would settle about 34 mm off in x. Applied ONLY
+        # to the Hop, at both places the 30 mm is applied to it: the
+        # executor's clip about y_d (SkillExecutor.hop_lateral_authority_m)
+        # and the Learner's cap about the model command
+        # (LearnerConfig.c_max_xy_hop_m, read when the Learner is built).
+        # Every other Throw and every Catch clamp keep
+        # learner_lateral_authority_mm. Offline 2026-12-06: the Hop THROW and
+        # the Feed Catch after it planned at every corner of the +-70 mm box,
+        # fixed and rotating Columns (logbook 2026-12-06-hop-learns-its-offset).
+        self.declare_parameter('learner_hop_lateral_authority_mm', 70.0)
+        # BUG-198 (owner decision 2026-12-07): the Hop's commanded landing
+        # sits this many mm OUTWARD of its target Site, along the line from
+        # the Feed Site (where Ball 2's first Throw rises) through the Hop's
+        # target, so an accurate Hop no longer passes Ball 2's first Throw
+        # with about 29 mm of clearance (5 of 25 fed Attempts lost both
+        # balls on 2026-12-07). Default 15 mm (owner 2026-12-07); range 0 to
+        # 30; 0 disables (the Hop aimed at its Site). The Hop's Catch
+        # measures its outward re-aim authority (catch_outward_authority_mm)
+        # from the SITE, not from this biased point: it is never aimed
+        # outward of the Site by more than max(bias, authority).
+        # Fed two-ball Columns and rotating Columns with EQUAL Apexes only
+        # (never columns_highlow or unequal apex_m_ball2: nominate._hop_bias_m); read once per
+        # goal into the Pattern (nominate.build_pattern), so the executor,
+        # the Learner's desired landing, the Hop's Catch and a nomination
+        # all use the one biased point. Bounded by
+        # schedule.HOP_OUTWARD_BIAS_MAX_M (30 mm): a larger value refuses
+        # the goal at its Pattern build.
+        self.declare_parameter('hop_outward_bias_mm', 15.0)
         # DEBUG catch-time offset (ms), added to every catch's touch-down time
         # AT DISPATCH (executor `_clamp_lateral_to_schedule`).  Default 0 =
         # bit-identical.  The Ball Butler A/B of the catch-learner decision
@@ -1804,6 +1897,13 @@ class SkillNode(Node):
         self.create_subscription(
             HumanThrowEvent, 'human_throws', self._on_human_throw, 10,
             callback_group=self._sub_cbgroup)
+        # I-LEARN-3 Unit 2: the Tracker's true crossing of each human Throw,
+        # read ONLY by a live `human_catch` Attempt that records rows; the
+        # callback makes the rows under `_reload_lock` and hands the file
+        # write to the worker (`_hc_learn_submit`), never blocking.
+        self.create_subscription(
+            HumanThrowTruth, 'human_throw_truth', self._on_human_truth, 10,
+            callback_group=self._sub_cbgroup)
         # R4 reload C1 (2026-09-28): Ball Butler's own state, cached (never
         # blocking, same reason every other subscription here is on its own
         # group) for `_maybe_fire_reload_throw` to read every tick.
@@ -2064,6 +2164,23 @@ class SkillNode(Node):
         if tracker_id is None:
             return None
         return self._balls.get(int(tracker_id))
+
+    def _hop_lateral_authority_m(self) -> float:
+        """`learner_hop_lateral_authority_mm` in metres, read exactly as
+        `learner_lateral_authority_mm` is (no floor, no bound: the executor
+        takes its magnitude and `LearnerConfig` refuses a negative value).
+        Every executor build and the Learner's build read it here.
+
+        ``learner_lateral_authority_mm <= 0`` (the explicit ``:=0`` re-pin)
+        pins the Hop too and returns 0: that re-pin is also what skips the
+        session-start frame check (`_frame_check_error`, `_prelevel`) on
+        the ground that no lateral command is flown, and a 70 mm Hop command
+        against an unverified mocap frame would break that ground."""
+        if float(self.get_parameter(
+                'learner_lateral_authority_mm').value) <= 0.0:
+            return 0.0
+        return float(self.get_parameter(
+            'learner_hop_lateral_authority_mm').value) / 1000.0
 
     def _catch_outward_authority_m(self) -> float:
         """`catch_outward_authority_mm` in metres, floored at 0 (a negative
@@ -2725,7 +2842,12 @@ class SkillNode(Node):
                 (bool(raw) if (valid and raw is not None) else None),
                 (bool(held) if (valid and held is not None) else None),
                 float(getattr(msg, 'vel_ff_cmd', 0.0)),
-                float(getattr(msg, 'vel_meas', 0.0))))
+                float(getattr(msg, 'vel_meas', 0.0)),
+                # BUG-183: the Cup sensor READ this sample carries (the
+                # bridge polls it every 20 ms; the 100 Hz telemetry repeats
+                # each read), so `_seat_window` can count distinct reads.
+                (_read_stamp_s(getattr(msg, 'ball_held_stamp', None))
+                 if valid else None)))
             while (self._hand_telemetry_hist
                   and self._hand_telemetry_hist[0][0]
                      < t_wall - _SEAT_WINDOW_HIST_S):
@@ -2808,6 +2930,7 @@ class SkillNode(Node):
             # perf clock, so its judge reads that clock, not `_obs_clock`.
             hand_lane_refused=self._hand_lane_refused(time.perf_counter()),
             guard_latched=self._guard_latched(time.perf_counter()),
+            guard_fault=self._guard_fault_state,
             robot_frame_known=self._robot_frame is not None,
             # Accept-time only: the per-attempt frame is FROZEN at the snapshot,
             # so a mid-attempt unsettle (a transient marker loss clearing the
@@ -2860,7 +2983,8 @@ class SkillNode(Node):
             hist = list(self._hand_telemetry_hist)
         if not hist or hist[0][0] > float(t0_s) or hist[-1][0] < float(t1_s):
             return None
-        for t, valid, _raw, _held, vff, vmeas in hist:
+        for entry in hist:
+            t, valid, _raw, _held, vff, vmeas = entry[:6]
             if (valid and float(t0_s) <= t <= float(t1_s)
                     and vmeas - vff < -_CONTACT_KICK_REV_S and vff < 1.0):
                 return float(t)
@@ -2900,7 +3024,10 @@ class SkillNode(Node):
         max_gap_s = 0.0
         t_prev = None
         t_first_seated = None
-        for t, valid, raw, held, _vff, _vmeas in hist:
+        reads = set()
+        reads_known = True
+        for entry in hist:
+            t, valid, raw, _held = entry[:4]
             if t < float(t0_s) or t > float(t1_s):
                 continue
             if t_prev is not None:
@@ -2908,13 +3035,29 @@ class SkillNode(Node):
             t_prev = t
             if valid:
                 n_valid += 1
+                stamp = entry[6] if len(entry) > 6 else None
+                if stamp is None:
+                    reads_known = False
+                else:
+                    reads.add(stamp)
                 if bool(raw):
                     n_seated += 1
                     if t_first_seated is None:
                         t_first_seated = float(t)
+        # BUG-183: the sensor's own reads, distinct by their stamp. Unknown
+        # (None) when any valid sample lacks one: the executor then judges on
+        # the telemetry count alone, as before.
+        n_reads = None
+        max_read_gap_s = None
+        if reads_known and reads:
+            ordered = sorted(reads)
+            n_reads = len(ordered)
+            max_read_gap_s = max(
+                (b - a for a, b in zip(ordered, ordered[1:])), default=0.0)
         return SeatWindow(n_valid=n_valid, n_seated=n_seated,
                           max_gap_s=max_gap_s,
-                          t_first_seated_s=t_first_seated)
+                          t_first_seated_s=t_first_seated,
+                          n_reads=n_reads, max_read_gap_s=max_read_gap_s)
 
     # ── the installer callable SkillExecutor dispatches through ────────────
 
@@ -3015,6 +3158,18 @@ class SkillNode(Node):
         a tilted seed, or the full Banking the caller asked to avoid. A
         default-valued terminal (no Tilt, scale 1.0) never touches the new
         fields and is never refused here."""
+        if kind == REST and getattr(terminal, 'frame_at_site', False):
+            # I-LEVEL-4: dropping the flag would level a human_catch REST at
+            # its seed, the frame error this field exists to remove.
+            if 'rest_frame_at_site' not in _request_fields(
+                    InstallSegment.Request):
+                return InstallResult(
+                    False, 'REST_FRAME_NOT_ON_WIRE',
+                    'a REST levelled at its rest Site cannot be installed: '
+                    'the built InstallSegment type has no rest_frame_at_site '
+                    'field (rebuild jugglebot_interfaces and jugglebot, '
+                    'relaunch; nothing was sent)', 0.0)
+            return None
         if kind != CATCH:
             return None
         tilted = getattr(terminal, 'fixed_tilt', None) is not None
@@ -3094,6 +3249,10 @@ class SkillNode(Node):
             req.t_event_s = float(terminal.t_rest_s)
             req.rest_site_mm = [float(v) for v in terminal.rest_site_mm]
             req.rest_tilt_set, req.rest_tilt_rad = _wire_tilt_out(terminal.tilt)
+            # I-LEVEL-4: written ONLY when set, so every other REST leaves the
+            # field at its rosidl default (the request before it existed).
+            if getattr(terminal, 'frame_at_site', False):
+                req.rest_frame_at_site = True
         return req
 
     def _checker(self, kind, terminal, t_abs_s, *, ball_id) -> 'adm.CommandVerdict':
@@ -4340,15 +4499,6 @@ class SkillNode(Node):
             severity, text = notices.pop(0)
             self._log_at(severity, text)
 
-    def _attempt_running(self) -> bool:
-        """True while any goal's work is live: an executor, a reload/feed
-        wait, or a magazine throw (the `_refuse_if_running` predicate without
-        its response)."""
-        with self._reload_lock:
-            reloading = self._reload_ctx is not None
-        return (self._executor is not None or reloading
-                or self._magazine_ctx is not None)
-
     def _on_set_parameters(self, params):
         """Validation hook for the runtime-settable parameters:
         `planner_mode` (accepted only inside `uc.PLANNER_MODES`, refused by
@@ -4991,6 +5141,7 @@ class SkillNode(Node):
         self._goal_human_claimed = 0
         self._goal_human_caught = 0
         self._goal_human_missed = 0
+        self._goal_human_refused = 0
         self._goal_feeds_caught = 0
         self._goal_feed_scores = []
         self._goal_record_params = ()
@@ -5141,6 +5292,8 @@ class SkillNode(Node):
             landing_offset_mm=(self._landing_offset_mm()
                                if pattern in nom.LANDING_OFFSET_PATTERNS
                                else (0.0, 0.0)),
+            hop_outward_bias_mm=float(
+                self.get_parameter('hop_outward_bias_mm').value),
             feed_site=(feed_site if feed_site is not None
                        else self._columns_feed_site_name()),
             self_toss_site_xy_mm=(float(self.get_parameter('site_x_mm').value),
@@ -5825,6 +5978,7 @@ class SkillNode(Node):
             learner=learner,
             lateral_authority_m=float(self.get_parameter(
                 'learner_lateral_authority_mm').value) / 1000.0,
+            hop_lateral_authority_m=self._hop_lateral_authority_m(),
             catch_outward_authority_m=self._catch_outward_authority_m(),
             catch_inward_authority_m=self._catch_inward_authority_m(),
             observer=self._ball_evidence, observations=self._observations,
@@ -6395,6 +6549,7 @@ class SkillNode(Node):
             learner=learner,
             lateral_authority_m=float(self.get_parameter(
                 'learner_lateral_authority_mm').value) / 1000.0,
+            hop_lateral_authority_m=self._hop_lateral_authority_m(),
             catch_outward_authority_m=self._catch_outward_authority_m(),
             catch_inward_authority_m=self._catch_inward_authority_m(),
             observer=self._ball_evidence, observations=self._observations,
@@ -7019,18 +7174,199 @@ class SkillNode(Node):
                     % (ex.REJECTED_NOT_LEVELLED,))
         return None
 
-    def _hc_policy(self, n_throws: int) -> 'hcp.HumanCatchPolicy':
+    def _hc_policy(self, n_throws: int, learn=None) -> 'hcp.HumanCatchPolicy':
         """The Attempt's policy from the ``human_catch_*`` parameters (a bad
-        value raises ``ValueError`` from the policy: the goal is refused)."""
+        value raises ``ValueError`` from the policy: the goal is refused).
+        ``learn`` is `_hc_learn_open`'s state (its ``law`` goes in as the
+        policy's ``landing_law``); None = no learned correction."""
         kw = {name: self.get_parameter('human_catch_' + name).value
               for name in _HC_PARAM_NAMES}
         kw['resend_max'] = int(kw['resend_max'])
         kw['mean_n'] = int(kw['mean_n'])
         kw['max_reaims_per_throw'] = int(kw['max_reaims_per_throw'])
+        kw['adaptive_tilt'] = bool(kw['adaptive_tilt'])
+        kw['axis_rest'] = bool(kw['axis_rest'])
         home = (float(self.get_parameter('human_catch_home_x_mm').value),
                 float(self.get_parameter('human_catch_home_y_mm').value))
-        return hcp.HumanCatchPolicy(home_xy_mm=home, n_throws=int(n_throws),
-                                    **kw)
+        kw['landing_law'] = None if learn is None else learn.law
+        policy = hcp.HumanCatchPolicy(home_xy_mm=home, n_throws=int(n_throws),
+                                      **kw)
+        law = kw['landing_law']
+        if law is not None and policy.landing_drag_k != 0.0:
+            # audit 2026-12-07: the law's rows are errors against the Fit
+            # WITHOUT the drag term, so an active law replaces it (the
+            # policy's `learned_replaces_drag`), never stacks on it
+            self.get_logger().warning(
+                'HUMAN-CATCH-LAW human_catch_landing_drag_k=%g is set with '
+                'the learned Landing correction on: the learned law REPLACES '
+                'the drag term on every Throw claimed while the law is active '
+                '(now %s); the drag term applies only while it is not'
+                % (policy.landing_drag_k,
+                   'active' if bool(getattr(law, 'active', False))
+                   else 'inactive'))
+        return policy
+
+    def _hc_learn_open(self):
+        """I-LEARN-3 at goal accept: the Attempt's learning state, or None
+        when both ``human_catch_learned_landing`` and
+        ``human_catch_learn_record`` are false. Loads the RUNTIME rows file
+        ``temp/runtime/learn/<plant_id>/human_catch_v1.csv``, seeded from the
+        tracked ``temp/learn/<plant_id>/human_catch_v1.csv`` like the Memory
+        (`runtime_paths.live_human_catch_path`), fits the law when learning
+        is on, and logs ONE ``HUMAN-CATCH-LAW`` line (rows, and whether the
+        correction is active: at least ``min_throws`` learned Throws).
+        Learning on: a bad limit or an unreadable file raises ``ValueError``
+        (the goal is refused before anything moves). Record only: the same
+        failure is one WARN and the goal runs without recording (recording
+        is passive and must never stop a Sitting)."""
+        learning = bool(self.get_parameter(
+            'human_catch_learned_landing').value)
+        recording = bool(self.get_parameter('human_catch_learn_record').value)
+        if not (learning or recording):
+            return None
+        try:
+            cfg = hcl.LawConfig(**{
+                name: (int if name == 'min_throws' else float)(
+                    self.get_parameter('human_catch_learn_' + name).value)
+                for name in _HC_LEARN_NAMES})
+            path, tracked, seeding = rtp.live_human_catch_path(
+                _REPO_ROOT, str(self.get_parameter('plant_id').value))
+            self._note_seeding(seeding)
+            mem = hcl.HumanCatchMemory(path)
+            # the fit is inside the try: ANY exception from opening or
+            # fitting the rows (an OverflowError from a hostile row, audit
+            # 2026-12-07) is refused by name, never the action server's
+            # generic failure
+            law = hcl.HumanCatchLaw.fit(mem.rows, cfg) if learning else None
+        except Exception as exc:    # noqa: BLE001 -- refused by name below
+            why = (exc if isinstance(exc, (OSError, csv.Error, ValueError,
+                                           TypeError))
+                   else '%s: %s' % (type(exc).__name__, exc))
+            if learning:
+                raise ValueError('human_catch learned Landing file: %s'
+                                 % (why,))
+            self.get_logger().warning(
+                'HUMAN-CATCH-LAW record-only: not recording this Attempt '
+                '(%s); the aim is the Fit as always' % (why,))
+            return None
+        mode = 'learning' if learning else 'record-only'
+        if not recording:
+            mode = 'frozen'
+        if law is not None:
+            line = law.summary(path, mem.n_dropped) + (
+                ' correction=%s record=%s' % (
+                    'active' if law.active else
+                    'inactive (%d of min %d Throws)' % (
+                        law.n_throws, max(1, cfg.min_throws)),
+                    'on' if recording else 'off (the law stays as loaded)'))
+        else:
+            line = ('HUMAN-CATCH-LAW record-only rows=%d dropped=%d '
+                    'correction=off (human_catch_learned_landing false: the '
+                    'aim is the Fit) record=on file=%s'
+                    % (len(mem), mem.n_dropped, path))
+        self.get_logger().info(line)
+        return SimpleNamespace(
+            learning=learning, recording=recording, mode=mode, cfg=cfg,
+            path=path, tracked=tracked, memory=mem, law=law,
+            recorder=hcl.ThrowRecorder())
+
+    def _hc_learn_submit(self, fn, *args) -> None:
+        """Run ``fn(*args)`` on the one learning worker thread (created on
+        first use). Never on the tick: the rows file's write and the refit
+        must not delay a plan or an emit."""
+        if self._hc_learn_pool is None:
+            self._hc_learn_pool = concurrent.futures.ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix='hc_learn')
+        self._hc_learn_pool.submit(fn, *args)
+
+    def _on_human_truth(self, msg) -> None:
+        """`human_throw_truth` (I-LEARN-3 Unit 2): one human Throw's true
+        crossing. While a ``human_catch`` Attempt records, its revisions kept
+        by `_on_human_throw` become rows (schedule frame, the SAME transform
+        as the Landing) with the aim the Catch held, and the worker appends
+        them and refits (`_hc_learn_write`). A gated truth (no x, y) gives
+        one line and no rows. Nothing here touches an executor or an aim."""
+        with self._reload_lock:
+            ctx = self._reload_ctx
+            if ctx is None or getattr(ctx, 'kind', '') != 'human_catch':
+                return
+            learn = getattr(ctx, 'learn', None)
+        key = (int(msg.track_id), int(msg.flight_seq))
+        if learn is None or not learn.recording:
+            return
+        x, y = float(msg.crossing.x), float(msg.crossing.y)
+        reason = str(msg.reason)
+        usable = math.isfinite(x) and math.isfinite(y)
+        if usable:
+            pos, _v = self._world_to_schedule(
+                (x, y, float(msg.crossing.z)), (0.0, 0.0, 0.0))
+            truth_xy = (float(pos[0]), float(pos[1]))
+        with self._reload_lock:
+            if self._reload_ctx is not ctx or key not in learn.recorder:
+                return          # a flight this Attempt never saw
+            if not usable:
+                learn.recorder.forget(key)
+                line = hcl.format_truth_line(key, reason=reason,
+                                             mode=learn.mode)
+            else:
+                latest = getattr(ctx, 'latest', None)
+                end = learn.recorder.end_of(key)
+                if latest is not None and ctx.key == key:
+                    aim = tuple(latest.landing_mm[:2])
+                    corr = ctx.policy.corrections.get(key)
+                    outcome = 'CATCHING'
+                elif end is not None:
+                    aim, corr, outcome = end.aim_xy, end.corr, end.outcome
+                else:
+                    aim, corr, outcome = None, None, 'UNCLAIMED'
+                t_abs = (float(msg.crossing_time.sec)
+                         + float(msg.crossing_time.nanosec) * 1e-9)
+                extrap_ms = float(msg.extrap_s) * 1000.0
+                rows = learn.recorder.rows(key, truth_xy, t_abs, extrap_ms,
+                                           outcome)
+                line = None
+        if line is not None:
+            self.get_logger().info(line)
+            return
+        self._hc_learn_submit(self._hc_learn_write, ctx, learn, key, rows,
+                              dict(truth_xy=truth_xy, extrap_ms=extrap_ms,
+                                   reason=reason, aim_xy=aim, corr=corr))
+
+    def _hc_learn_write(self, ctx, learn, key, rows, info) -> None:
+        """The worker's half (`_hc_learn_submit`): append ``rows`` to the
+        runtime rows file (re-seeded first if it vanished), then, learning
+        on, refit the law on every row and swap it into the live policy for
+        the NEXT Throw (`HumanCatchPolicy.set_landing_law`: a Throw already
+        claimed keeps its own law). One ``HUMAN-CATCH-TRUTH`` line. A write
+        failure is one WARN and the Sitting carries on with the law
+        unchanged; nothing raised here reaches anything else."""
+        try:
+            try:
+                rtp.ensure_seeded(learn.path, learn.tracked, memory=True)
+                n = learn.memory.append(rows) if rows else 0
+            except Exception as exc:  # noqa: BLE001 - a lost row never stops a Sitting
+                self.get_logger().warning(
+                    'HUMAN-CATCH-ROWS-NOT-WRITTEN id %d seq %d: %d rows to %s '
+                    'lost (%s: %s); the Sitting carries on and the law is '
+                    'unchanged' % (key[0], key[1], len(rows), learn.path,
+                                   type(exc).__name__, exc))
+                self.get_logger().info(hcl.format_truth_line(
+                    key, rows_new=0, rows_total=len(learn.memory),
+                    law=learn.law, mode=learn.mode + ' write-failed', **info))
+                return
+            if learn.learning and n:
+                law = hcl.HumanCatchLaw.fit(learn.memory.rows, learn.cfg)
+                with self._reload_lock:
+                    learn.law = law
+                    if self._reload_ctx is ctx:
+                        ctx.policy.set_landing_law(law)
+            self.get_logger().info(hcl.format_truth_line(
+                key, rows_new=n, rows_total=len(learn.memory), law=learn.law,
+                mode=learn.mode, **info))
+        except Exception as exc:  # noqa: BLE001 - the worker must never die silently
+            self.get_logger().error(
+                'HUMAN-CATCH-LEARN-ERROR id %d seq %d: %s: %s'
+                % (key[0], key[1], type(exc).__name__, exc))
 
     def _build_hc_executor(self, sched, policy) -> SkillExecutor:
         """An executor for one ``human_catch`` Schedule (a REST or the
@@ -7060,7 +7396,8 @@ class SkillNode(Node):
 
     @staticmethod
     def _hc_rest_schedule(xy, period_s: float, now: float, rest_tilt=None,
-                          level_target: bool = False):
+                          level_target: bool = False,
+                          frame_at_site: bool = False):
         """A one-REST Schedule to the wait Site ``xy`` (level, hand home, no
         Ball) with the reload bridge's t0 idiom (`_start_reload`): its
         dispatch lands one tick after ``now``. ``rest_tilt`` (FEAT-74 P3, the
@@ -7071,7 +7408,9 @@ class SkillNode(Node):
         EXPLICIT level attitude (0, 0), over at least ``PRETILT_S``: the
         smooth slew the nomination's closing level REST is planned with
         (`nominate.walk_held_tilt_chain` step 3), on the wire as
-        ``rest_tilt_set`` True with zeros. Raises ``ValueError``."""
+        ``rest_tilt_set`` True with zeros. ``frame_at_site`` (I-LEVEL-4,
+        the opening, return and re-seat RESTs): the REST is levelled at the
+        wait Site it ends at, not at its seed. Raises ``ValueError``."""
         site = Site('W', np.array([float(xy[0]), float(xy[1]),
                                    CATCH_CUP_Z_MM]))
         if rest_tilt is not None and float(np.hypot(*rest_tilt)) > 0.0:
@@ -7082,13 +7421,15 @@ class SkillNode(Node):
             period_s = max(float(period_s), PRETILT_S)
         probe = compile_reload_wait(site, period_s, now, holds_ball=False,
                                     rest_tilt=rest_tilt,
-                                    level_target=level_target)
+                                    level_target=level_target,
+                                    frame_at_site=frame_at_site)
         deficit = now - probe.skills[0].dispatch_s()
         t0 = (now + max(deficit, 0.0) + (1.0 / _TICK_HZ)
               + _DISPATCH_LOOKAHEAD_S)
         return compile_reload_wait(site, period_s, t0, holds_ball=False,
                                    rest_tilt=rest_tilt,
-                                   level_target=level_target)
+                                   level_target=level_target,
+                                   frame_at_site=frame_at_site)
 
     def _run_human_catch(self, n_throws: int, config=None) -> SimpleNamespace:
         """The ``human_catch`` branch of :meth:`_start_pattern`: the policy
@@ -7097,7 +7438,8 @@ class SkillNode(Node):
         Site and the Attempt's ctx. Nothing is dispatched after that REST
         until an event passes the policy."""
         try:
-            policy = self._hc_policy(n_throws)
+            learn = self._hc_learn_open()
+            policy = self._hc_policy(n_throws, learn)
         except (ValueError, TypeError) as exc:
             msg = 'human_catch refused: %s' % (exc,)
             self.get_logger().debug(msg)
@@ -7145,7 +7487,8 @@ class SkillNode(Node):
         try:
             sched = self._hc_rest_schedule(
                 xy, float(lift_s), now,
-                rest_tilt=policy.held_tilt_rad() if policy.tilted else None)
+                rest_tilt=policy.held_tilt_rad() if policy.tilted else None,
+                frame_at_site=True)
         except ValueError as exc:
             return SimpleNamespace(
                 success=False,
@@ -7156,12 +7499,20 @@ class SkillNode(Node):
             deadline_mono=math.inf, policy=policy, executor=executor,
             rest_until_s=float(sched.skills[0].t_abs_s), key=None,
             latest=None, plan_due=None, return_due=False,
+            # 2026-12-06: a TILT_PIN refusal at a held Tilt asks for ONE
+            # in-place re-seat REST, due once the refused lob has landed
+            # (`reseat_after_s`); `reseat` marks the RETURNING REST as it.
+            reseat_after_s=None, reseat=False, lob_land_max_s=-math.inf,
+            return_xy=None, return_retry=None,
             bb_ignored_logged=False, hold_since_s=None, hold_log_s=None,
             plan_error=None,
             # I-PLAN-19 (FEAT-74 P4): the last accepted install's terminal
             # (`_hc_note_terminal`) and the pending level-on-exit
             # (`_hc_close`); both stay None while the policy's Tilt is 0.
-            terminal=None, closing=None)
+            terminal=None, closing=None,
+            # I-LEARN-3: the learned correction's file, law and row recorder
+            # (`_hc_learn_open`); None = neither learning nor recording.
+            learn=learn)
         with self._correlation_lock:
             self._correlation.pop(0, None)
             self._correlation.pop(1, None)
@@ -7224,7 +7575,11 @@ class SkillNode(Node):
             landing_vel_mm_s=tuple(float(v) for v in vel),
             landing_time_s=(float(msg.landing_time.sec)
                             + float(msg.landing_time.nanosec) * 1e-9),
-            fit_age_s=float(msg.fit_age_s), final=bool(msg.final))
+            fit_age_s=float(msg.fit_age_s), final=bool(msg.final),
+            span_s=float(msg.span_s),
+            t_last_s=(float(msg.header.stamp.sec)
+                      + float(msg.header.stamp.nanosec) * 1e-9
+                      - float(msg.fit_age_s)))
         now = self.get_clock().now().nanoseconds / 1e9
         edge_line = None
         with self._reload_lock:
@@ -7233,6 +7588,10 @@ class SkillNode(Node):
                 return
             if evt.key == ctx.key:
                 ctx.last_fit = evt      # the lob summary line's final Fit
+            self._hc_note_lob_landing(ctx, evt.landing_time_s)
+            learn = getattr(ctx, 'learn', None)
+            if learn is not None and learn.recording:
+                learn.recorder.revision(evt)    # raw Fit, for the rows
             if (ctx.latest is not None and evt.key == ctx.key
                     and evt.revision > ctx.latest.revision):
                 # the live CATCH re-aims on it, through the SAME edge-aim
@@ -7253,6 +7612,23 @@ class SkillNode(Node):
             self.get_logger().info(edge_line)
         if d.log:
             self.get_logger().info(d.log)
+
+    @staticmethod
+    def _hc_note_lob_landing(ctx, landing_time_s) -> None:
+        """A human lob was seen landing at ``landing_time_s`` (caller holds
+        `_reload_lock`): keep the latest landing of the Attempt
+        (``lob_land_max_s``) and push a pending re-seat to at least that
+        landing plus `_HC_RESEAT_AFTER_LAND_S`, whatever the lob's outcome
+        (claimed, refused, declined). The Platform never moves under a Ball
+        still arriving (audit 2026-12-07). A non-finite time is ignored."""
+        land = float(landing_time_s)
+        if not math.isfinite(land):
+            return
+        ctx.lob_land_max_s = max(getattr(ctx, 'lob_land_max_s', -math.inf),
+                                 land)
+        if getattr(ctx, 'reseat_after_s', None) is not None:
+            ctx.reseat_after_s = max(ctx.reseat_after_s,
+                                     land + _HC_RESEAT_AFTER_LAND_S)
 
     @staticmethod
     def _hc_reaim_counts(executor) -> Tuple[int, int]:
@@ -7289,7 +7665,12 @@ class SkillNode(Node):
             reaims_installed=installed, reaims_asked=asked,
             arrival_deg=(None if last is None else
                          hcp.arrival_deg_from_vel(last.landing_vel_mm_s)),
-            landing_xy=None if last is None else last.landing_mm[:2])
+            landing_xy=None if last is None else last.landing_mm[:2],
+            cup_tilt_deg=hcp.tilt_deg_of(getattr(ctx, 'cup_tilt', None)),
+            cup_res_deg=(None if last is None
+                         or getattr(ctx, 'cup_tilt', None) is None
+                         else hcp.cup_residual_deg(ctx.cup_tilt,
+                                                   last.landing_vel_mm_s)))
 
     def _hc_plan(self, ctx, d, now: float) -> List[str]:
         """Compile and swap in the per-Throw CATCH for PLAN decision ``d``
@@ -7306,7 +7687,9 @@ class SkillNode(Node):
                                             ctx.policy.held_tilt_rad()
                                             if ctx.policy.tilted else None),
                                         banking_scale=(
-                                            ctx.policy.banking_scale))
+                                            ctx.policy.banking_scale),
+                                        # I-LEVEL-6: inert while Level
+                                        axis_rest=ctx.policy.axis_rest)
             executor = self._build_hc_executor(sched, ctx.policy)
         except ValueError as exc:
             ctx.policy.on_executor_done(ex.WINDOW_TOO_SHORT, moved=False)
@@ -7338,6 +7721,11 @@ class SkillNode(Node):
         ctx.latest = evt
         ctx.last_fit = None
         ctx.plan_lead_s = lead
+        # IDEA-34: the commanded Cup attitude at the Catch knot (the held
+        # Tilt, or the level touch-down pin), for the LOB line
+        sk0 = sched.skills[0]
+        ctx.cup_tilt = (sk0.fixed_tilt if sk0.fixed_tilt is not None
+                        else sk0.receive_tilt)
         ctx.decision = d
         self._executor = executor
         self._goal_human_claimed += 1
@@ -7355,6 +7743,14 @@ class SkillNode(Node):
         lock is released (`_hc_finish`)."""
         lines = []
         end = None
+        # BUG-201: the machine snapshot for BUG-197's check is taken HERE,
+        # before `_reload_lock`. `_observations` reads `_attempt_running()`
+        # whenever the Robot frame is unsettled, and that takes
+        # `_reload_lock`, which is not reentrant: built inside the lock it
+        # deadlocked the tick (and with it every callback of the node) the
+        # first time mocap reported the frame unsettled between lobs
+        # (Sitting 2026-12-09, twice).
+        obs = self._observations(now)
         with self._reload_lock:
             ctx = self._reload_ctx
             if ctx is None or getattr(ctx, 'kind', '') != 'human_catch':
@@ -7371,6 +7767,18 @@ class SkillNode(Node):
                 return self._hc_install_closing(ctx, now)
             if self._executor is not None or self._ended_code_for_swap():
                 return None
+            # BUG-197: between executors nothing else watches the machine
+            # (SkillExecutor.tick does only while an executor is live), so
+            # a goal WAITING between lobs survived a FAULT, the Stow and a
+            # re-arm on 2026-12-07. Read the executor's own Observations
+            # and end exactly as its tick would, before anything is planned
+            # or installed: a Fault or a Guard latch ABORTED_FAULT (its
+            # wording, `ex.fault_cause`), a machine out of TRAJECTORY mode
+            # ABORTED_MODE_CHANGED. Both are CLOSING_EXCLUDED_END_CODES, so
+            # no level REST is swapped in after them.
+            end = self._hc_machine_end(ctx, now, obs)
+            if end is not None:
+                return end
             pol = ctx.policy
             # An event the subscription already claimed (the policy moved to
             # CATCHING on its PLAN): compile and swap it in now.
@@ -7391,11 +7799,31 @@ class SkillNode(Node):
                 lines.append('HUMAN-CATCH-WAITING at (%.0f, %.0f) mm'
                              % (pol.wait_xy_mm[0], pol.wait_xy_mm[1]))
             if pol.phase == hcp.WAITING:
-                if pol.finished(self._goal_human_claimed):
+                # The cap counts Throws the planner ACCEPTED (2026-12-06): a
+                # refused Catch moved nothing and is not one of the goal's
+                # Throws (it stays in the result line's refused count).
+                if pol.finished(self._goal_human_claimed
+                                - self._goal_human_refused):
                     closing, _note = self._hc_close(ctx, '', '',
                                                     report=('done',))
                     end = (self._hc_install_closing(ctx, now) if closing
                            else ('done',))
+                elif (ctx.reseat_after_s is not None
+                      and now >= ctx.reseat_after_s
+                      and now >= (getattr(ctx, 'lob_land_max_s', -math.inf)
+                                  + _HC_RESEAT_AFTER_LAND_S)
+                      and pol.pending is None):
+                    # The TILT_PIN safety net: ONE in-place re-seat, only
+                    # in WAITING (no Throw claimed: a claim moves the policy
+                    # to CATCHING) with no executor live (no Catch committed,
+                    # checked above) and no event pending, and only once
+                    # EVERY human lob seen this Attempt has landed (refused,
+                    # declined or ignored alike). The RETURNING branch below
+                    # compiles it this same tick.
+                    ctx.reseat_after_s = None
+                    pol.begin_reseat()
+                    ctx.reseat = True
+                    ctx.return_due = True
                 else:
                     d = pol.poll(now)
                     if d is not None and d.log:
@@ -7421,17 +7849,49 @@ class SkillNode(Node):
                                  % (cup, now - ctx.hold_since_s))
             if pol.phase == hcp.RETURNING and ctx.return_due:
                 ctx.return_due = False
-                xy, moved = pol.begin_return()
+                # Any REST to W re-levels the Platform there (I-LEVEL-4), so
+                # it also discharges a re-seat still waiting.
+                ctx.reseat_after_s = None
+                reseat, ctx.reseat = bool(ctx.reseat), False
+                retry = getattr(ctx, 'return_retry', None)
+                ctx.return_retry = None
+                if reseat:
+                    xy, moved = pol.wait_xy_mm.copy(), False
+                elif retry is not None:
+                    # I-LEVEL-5 Rollback: the install refused the retilted
+                    # RETURN REST (`_hc_on_retire`); the attitude is already
+                    # restored, so re-issue to the SAME xy, no begin_return.
+                    xy, moved = retry
+                else:
+                    # I-LEVEL-5: begin_return is the ONE place the adaptive
+                    # held Tilt changes; the REST below ends at it and every
+                    # CATCH until the next RETURN holds it (fixed_tilt).
+                    xy, moved = pol.begin_return()
+                    if pol.retilt_log:
+                        lines.append(pol.retilt_log)
+                ctx.return_xy = (xy.copy(), moved)
                 lift_s, lift_err = self._opening_rest_period()
                 why = lift_err
-                if not why:
+                while not why:
                     try:
                         sched = self._hc_rest_schedule(
                             xy, max(float(pol.return_s), float(lift_s)), now,
                             rest_tilt=(pol.held_tilt_rad() if pol.tilted
-                                       else None))
+                                       else None),
+                            frame_at_site=True)
+                        break
                     except ValueError as exc:
                         why = 'the return REST is refused: %s' % (exc,)
+                    # I-LEVEL-5 Rollback (owner, 2026-12-10): a retilted
+                    # RETURN REST refused at compile (nothing sent) restores
+                    # the previous attitude and compiles ONCE more at it;
+                    # None (no retilt, already rolled back, a re-seat) ends.
+                    rb = (None if reseat else pol.rollback_retilt(
+                        HC_RETURN_UNSCHEDULABLE, 'compile'))
+                    if rb is None:
+                        break
+                    lines.append(rb)
+                    why = ''
                 if why:
                     # Decided HERE, under the lock: the ctx is released
                     # before another tick can read the stale `rest_until_s`
@@ -7446,12 +7906,49 @@ class SkillNode(Node):
                     ctx.executor = executor
                     ctx.rest_until_s = float(sched.skills[0].t_abs_s)
                     self._executor = executor
-                    lines.append('HUMAN-CATCH-RETURNING to (%.0f, %.0f) mm%s'
-                                 % (xy[0], xy[1], ' (the wait Site moved)'
-                                    if moved else ''))
+                    if reseat:
+                        lines.append(
+                            'HUMAN-CATCH-RESEAT in place at (%.0f, %.0f) mm: '
+                            'a pre-tilt REST re-levels the Platform at the '
+                            'wait Site after a TILT_PIN refusal'
+                            % (xy[0], xy[1]))
+                    else:
+                        lines.append('HUMAN-CATCH-RETURNING to (%.0f, %.0f) mm%s'
+                                     % (xy[0], xy[1], ' (the wait Site moved)'
+                                        if moved else ''))
         for line in lines:
             self.get_logger().info(line)
         return end
+
+    def _hc_machine_end(self, ctx, now: float, obs):
+        """BUG-197: the between-executor half of `SkillExecutor.tick`'s
+        machine checks (caller holds `_reload_lock`, no executor is live):
+        ``None`` while the machine is armed and streaming, else the
+        `_hc_end_in_lock` end. Same predicates, same order and the same
+        words as the executor's tick: ``machine_fault`` first, the Guard
+        latch with it (`ex.fault_cause` names which), then a mode change.
+
+        ``obs`` is the caller's `_observations` snapshot, taken BEFORE
+        `_reload_lock` (BUG-201): building it here, under the lock, calls
+        `_attempt_running()`, which takes the same non-reentrant lock."""
+        if obs.machine_fault or obs.guard_latched:
+            cause = ex.fault_cause(obs)
+            message = ('human_catch: %s between Throws -- nothing more is '
+                       'planned or sent' % (cause,))
+            return self._hc_end_in_lock(
+                ctx, ['%.3f END %s: %s while the goal waited between '
+                      'executors' % (now, ex.ABORTED_FAULT, cause)],
+                ex.ABORTED_FAULT, message, now=now)
+        if not obs.in_trajectory_mode:
+            message = ('human_catch: left the streaming mode that owns the '
+                       'platform between Throws -- nothing more is planned '
+                       'or sent')
+            return self._hc_end_in_lock(
+                ctx, ['%.3f END %s: left the streaming mode that owns the '
+                      'platform while the goal waited between executors'
+                      % (now, ex.ABORTED_MODE_CHANGED)],
+                ex.ABORTED_MODE_CHANGED, message, now=now)
+        return None
 
     def _hc_end_in_lock(self, ctx, lines, code: str, message: str = '',
                         now: Optional[float] = None):
@@ -7605,7 +8102,9 @@ class SkillNode(Node):
         """Record ``executor``'s last ACCEPTED install as the Attempt's
         terminal (caller holds `_reload_lock`): its xy (the Skill's Site: a
         CATCH rests at its first Landing's xy whatever the re-aims,
-        `compile_human_catch`), its attitude, and the earliest instant a
+        `compile_human_catch`; under ``human_catch_axis_rest`` a tilted
+        CATCH rests on the axis line of its last installed Landing,
+        `executor.installed_rest_mm`, I-LEVEL-6), its attitude, and the earliest instant a
         level REST may be dispatched from it (``floor_s``): a REST's arrival;
         a CATCH's I-PLAN-9 decay instant, touch-down + REST_TAIL_S +
         REST_FRESH_MARGIN_S - LEAD_S, from the latest of its planned Landing
@@ -7616,11 +8115,13 @@ class SkillNode(Node):
         if not ctx.policy.tilted:
             return
         last = None
-        for _i, sk, res in executor.results:
+        pos = -1
+        for k, (_i, sk, res) in enumerate(executor.results):
             if res.accepted:
-                last = sk
+                last, pos = sk, k
         if last is None:
             return
+        xy = (float(last.site.cup_mm[0]), float(last.site.cup_mm[1]))
         if last.kind == REST:
             tilt = last.rest_tilt
             floor = float(last.t_abs_s)
@@ -7634,11 +8135,18 @@ class SkillNode(Node):
                 if evt is not None:
                     land = max(land, float(evt.landing_time_s))
             floor = land + sk_seg.REST_TAIL_S + REST_FRESH_MARGIN_S - LEAD_S
+            if last.rest_site_mm is not None:
+                # I-LEVEL-6 (human_catch_axis_rest): the CATCH rests on the
+                # axis line through the Landing it was last INSTALLED at
+                # (re-aims included), not at its Site; the level REST then
+                # levels in place where the Cup is.
+                rest = getattr(executor, 'installed_rest_mm', {}).get(pos)
+                if rest is not None:
+                    xy = (float(rest[0]), float(rest[1]))
         else:
             return
-        ctx.terminal = SimpleNamespace(
-            xy=(float(last.site.cup_mm[0]), float(last.site.cup_mm[1])),
-            tilt=tilt, floor_s=floor, kind=last.kind)
+        ctx.terminal = SimpleNamespace(xy=xy, tilt=tilt, floor_s=floor,
+                                       kind=last.kind)
 
     def _hc_install_closing(self, ctx, now: float):
         """Swap in the level REST of a closing ctx (`_hc_service`, under
@@ -7796,6 +8304,46 @@ class SkillNode(Node):
                 ctx.latest = None
                 moved = any(bool(r.accepted) for _i, _s, r in executor.results)
                 out = pol.on_executor_done(code or 'COMPLETED', moved)
+                if out.next == hcp.TO_WAITING:
+                    # a continuing refusal with nothing moved (TILT_PIN,
+                    # SETTLE_SITE, ...): the planner took no install, so the
+                    # Throw leaves the goal's cap. A Stop or a non-allowlisted
+                    # code ends the Attempt instead and is not counted here.
+                    self._goal_human_refused += 1
+                    aim = final_aim if final_aim is not None else (
+                        getattr(getattr(ctx, 'decision', None), 'evt', None))
+                    if aim is not None:
+                        # every refusal that returns to WAITING moves a
+                        # pending re-seat past ITS lob too (audit
+                        # 2026-12-07), not only a TILT_PIN one
+                        self._hc_note_lob_landing(ctx, aim.landing_time_s)
+                    if code == 'TILT_PIN' and pol.tilted:
+                        # 2026-12-06 owner decision: re-seat in place so the
+                        # next lob can plan. One per refusal (a later one
+                        # moves the due time, never adds a second), due
+                        # once every lob seen has landed.
+                        if aim is None:
+                            # No aim, no known landing: schedule NO re-seat
+                            # (the only choice that can never move the
+                            # Platform under this lob; a timer from now
+                            # could). The next TILT_PIN refusal with an aim
+                            # schedules it.
+                            lines.append(
+                                'HUMAN-CATCH-RESEAT-SKIPPED after TILT_PIN: '
+                                'no aim, so no known landing; no re-seat is '
+                                'scheduled for this refusal')
+                        else:
+                            due = (max(float(aim.landing_time_s),
+                                       getattr(ctx, 'lob_land_max_s',
+                                               -math.inf))
+                                   + _HC_RESEAT_AFTER_LAND_S)
+                            if ctx.reseat_after_s is not None:
+                                due = max(due, ctx.reseat_after_s)
+                            ctx.reseat_after_s = due
+                            lines.append(
+                                'HUMAN-CATCH-RESEAT-DUE after TILT_PIN: the '
+                                'Platform re-seats in place at the wait Site '
+                                'once every lob seen has landed')
                 if out.next == hcp.TO_HOLDING:
                     outcome = ('CAUGHT' if getattr(executor, 'human_caught', 0)
                                else 'NOT_CONFIRMED')
@@ -7806,6 +8354,24 @@ class SkillNode(Node):
                 lob_line = self._hc_lob_line(ctx, executor, outcome, final_aim)
                 if lob_line:
                     lines.append(lob_line)
+                # IDEA-34 (I-LEVEL-5): the Throw's arrival direction joins the
+                # adaptive held Tilt's running mean (its final Fit, else the
+                # planned one); a no-op unless human_catch_adaptive_tilt. The
+                # attitude itself changes only at the next RETURN REST.
+                arr = getattr(ctx, 'last_fit', None)
+                if arr is None:
+                    arr = final_aim
+                if arr is None:
+                    arr = getattr(getattr(ctx, 'decision', None), 'evt', None)
+                if arr is not None:
+                    pol.observe_arrival(arr.landing_vel_mm_s)
+                learn = getattr(ctx, 'learn', None)
+                d = getattr(ctx, 'decision', None)
+                if (learn is not None and learn.recording and d is not None
+                        and final_aim is not None):
+                    learn.recorder.note_end(d.key, hcl.ThrowEnd(
+                        tuple(float(v) for v in final_aim.landing_mm[:2]),
+                        outcome, pol.corrections.get(d.key)))
                 if out.next == hcp.END_ATTEMPT:
                     closing, note = self._hc_close(
                         ctx, code, getattr(executor, 'end_message', ''),
@@ -7828,11 +8394,30 @@ class SkillNode(Node):
                 if out.log:
                     lines.append(out.log)
             elif code:
-                closing, note = self._hc_close(
-                    ctx, code, getattr(executor, 'end_message', ''),
-                    report=('report', executor))
-                if not closing and note:
-                    end = ('report', executor, note)
+                # I-LEVEL-5 Rollback (owner, 2026-12-10): the planner refused
+                # a retilted RETURN REST and NOTHING was commanded (no
+                # accepted install; a ROLLBACK_CODES refusal leaves the
+                # active plan untouched): restore the previous attitude and
+                # re-issue the REST once at it (`_hc_service`'s RETURNING
+                # branch, this same tick). Anything else ends, as before.
+                rb = None
+                retry = getattr(ctx, 'return_xy', None)
+                if (pol.phase == hcp.RETURNING and retry is not None
+                        and code in hcp.ROLLBACK_CODES
+                        and not any(bool(r.accepted)
+                                    for _i, _s, r in executor.results)):
+                    rb = pol.rollback_retilt(code, 'install')
+                if rb is not None:
+                    lines.append(rb)
+                    self._goal_end_code = ''
+                    ctx.return_retry = retry
+                    ctx.return_due = True
+                else:
+                    closing, note = self._hc_close(
+                        ctx, code, getattr(executor, 'end_message', ''),
+                        report=('report', executor))
+                    if not closing and note:
+                        end = ('report', executor, note)
         for line in lines:
             self.get_logger().info(line)
         return end
@@ -7988,6 +8573,7 @@ class SkillNode(Node):
                 learner=learner,
                 lateral_authority_m=float(self.get_parameter(
                     'learner_lateral_authority_mm').value) / 1000.0,
+                hop_lateral_authority_m=self._hop_lateral_authority_m(),
                 catch_outward_authority_m=self._catch_outward_authority_m(),
                 catch_inward_authority_m=self._catch_inward_authority_m(),
                 observer=self._ball_evidence, observations=self._observations,
@@ -8147,6 +8733,7 @@ class SkillNode(Node):
             learner=learner,
             lateral_authority_m=float(self.get_parameter(
                 'learner_lateral_authority_mm').value) / 1000.0,
+            hop_lateral_authority_m=self._hop_lateral_authority_m(),
             catch_outward_authority_m=self._catch_outward_authority_m(),
             catch_inward_authority_m=self._catch_inward_authority_m(),
             observer=self._ball_evidence, observations=self._observations,
@@ -8340,6 +8927,7 @@ class SkillNode(Node):
             learner=learner,
             lateral_authority_m=float(self.get_parameter(
                 'learner_lateral_authority_mm').value) / 1000.0,
+            hop_lateral_authority_m=self._hop_lateral_authority_m(),
             catch_outward_authority_m=self._catch_outward_authority_m(),
             catch_inward_authority_m=self._catch_inward_authority_m(),
             observer=self._ball_evidence, observations=self._observations,
@@ -8471,9 +9059,10 @@ class SkillNode(Node):
             if held is not None:
                 return held
             model = pm.PlantModel()
-            learner = lr.Learner(model, lr.LearnerConfig(c_max_xy_m=float(
-                self.get_parameter('learner_lateral_authority_mm').value)
-                / 1000.0))
+            learner = lr.Learner(model, lr.LearnerConfig(
+                c_max_xy_m=float(self.get_parameter(
+                    'learner_lateral_authority_mm').value) / 1000.0,
+                c_max_xy_hop_m=self._hop_lateral_authority_m()))
             accepted = rejected = unusable = 0
             for exp in memory.rows():
                 try:
@@ -9005,11 +9594,17 @@ class SkillNode(Node):
             hc_n = int(self._goal_human_claimed)
             hc_c = int(self._goal_human_caught)
             hc_m = int(self._goal_human_missed)
+            hc_r = int(self._goal_human_refused)
             result.throws, result.caught = hc_n, hc_c
+            # The leading 'C of N human Throws caught, M missed, X not
+            # confirmed' is read by tests and Sitting sheets: the refused
+            # count (2026-12-06) is appended, never inserted before it.
             hc_line = ('human_catch result: %d of %d human Throws caught, %d '
                        'missed, %d not confirmed (cup history blind or the '
-                       'Attempt ended first); not counted as Feeds'
-                       % (hc_c, hc_n, hc_m, max(0, hc_n - hc_c - hc_m)))
+                       'Attempt ended first), %d refused by the planner '
+                       '(nothing moved); not counted as Feeds'
+                       % (hc_c, hc_n, hc_m,
+                          max(0, hc_n - hc_c - hc_m - hc_r), hc_r))
             result.per_throw = list(result.per_throw) + [hc_line]
             self._log_at('INFO', hc_line)
         # The ledger counts an unverifiable final Catch (TKT-42, option 2);
@@ -9018,8 +9613,12 @@ class SkillNode(Node):
         rec_throws, rec_caught = rp.record_counts(
             self._goal_reports, outcome, missed_catches=missed_catches)
         if pattern == 'human_catch':
-            # the ledger row: Throws planned for / Catches confirmed seated
-            rec_throws, rec_caught = result.throws, result.caught
+            # the ledger row: Throws the planner ACCEPTED (claimed minus
+            # refused with nothing moved, owner decision 2026-12-06) /
+            # Catches confirmed seated. The Result and its line above keep N.
+            rec_throws = max(0, int(result.throws)
+                             - int(self._goal_human_refused))
+            rec_caught = result.caught
         # Drops to date (FEAT-47): each unreleased-or-uncaught Throw, plus a
         # Ball Butler Feed that missed the Cup (the executor's
         # `missed_feed_catches`, captured at retire as `_goal_feed_missed`; a

@@ -57,6 +57,11 @@ import numpy as np
 
 from jugglebot.motion.skills.plant_model import RELEASE_KINDS, PlantModel, _ball_id, _finite_vec
 
+#: The Hop's release kind (``RELEASE_KINDS[2]``): the one kind :attr:`LearnerConfig.c_max_xy_hop_m`
+#: caps instead of :attr:`LearnerConfig.c_max_xy_m`.
+HOLDING_START_KIND = 'holding_start'
+assert HOLDING_START_KIND in RELEASE_KINDS
+
 __all__ = ['RELEASE_KINDS', 'SUPPORT_D2', 'ThrowContext', 'LearnerConfig', 'Learner']
 
 # RELEASE_KINDS (imported from plant_model, re-exported here): the categorical release kinds; L2
@@ -146,6 +151,11 @@ class LearnerConfig:
     #: Lateral cap about the model command [m] (the node passes ``learner_lateral_authority_mm``;
     #: 30 mm is the owner's BUG-52 value, newer than the plan's 40 mm start).
     c_max_xy_m: float = 0.030
+    #: Lateral cap about the model command [m] for the Hop ONLY (release kind
+    #: ``holding_start``; the node passes ``learner_hop_lateral_authority_mm``). Owner 2026-12-06:
+    #: the Hop lands about (+64, -17) mm off its command, so at ``c_max_xy_m`` it would settle
+    #: about 34 mm off in x; every other kind keeps ``c_max_xy_m`` (I-LEARN-1).
+    c_max_xy_hop_m: float = 0.070
     #: Apex cap about the model command [m] (probe: L2 apex corrections p99 12.9, max 18.0 mm).
     c_max_apex_m: float = 0.020
     #: Support gate on d^2 (the old law's gate value).
@@ -160,7 +170,7 @@ class LearnerConfig:
                 raise ValueError('LearnerConfig.%s must be finite and > 0, got %r' % (name, v))
         if not (isinstance(self.h_d, (int, float)) and not math.isnan(self.h_d) and self.h_d > 0):
             raise ValueError('LearnerConfig.h_d must be > 0 (inf = inert), got %r' % (self.h_d,))
-        for name in ('c_max_xy_m', 'c_max_apex_m'):
+        for name in ('c_max_xy_m', 'c_max_xy_hop_m', 'c_max_apex_m'):
             v = getattr(self, name)
             if not (isinstance(v, (int, float)) and math.isfinite(v) and v >= 0):
                 raise ValueError('LearnerConfig.%s must be finite and >= 0, got %r' % (name, v))
@@ -307,7 +317,9 @@ class Learner(object):
             return u_m
         u = self.model.inverse(y_d - corr, ctx.site_xy_m[0], ctx.ball_id, ctx.release_kind)
         f = 1.0 - math.exp(-sw / self.config.w0)
-        lim = np.array([self.config.c_max_xy_m, self.config.c_max_xy_m, self.config.c_max_apex_m]) * f
+        c_xy = (self.config.c_max_xy_hop_m if ctx.release_kind == HOLDING_START_KIND
+                else self.config.c_max_xy_m)
+        lim = np.array([c_xy, c_xy, self.config.c_max_apex_m]) * f
         u = u_m + np.clip(u - u_m, -lim, lim)
         if not np.all(np.isfinite(u)):
             raise ValueError('the learner command is not finite (%r)' % (u.tolist(),))

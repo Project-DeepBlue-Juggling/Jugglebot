@@ -656,6 +656,11 @@ class Skill:
     #: ``segments.RestTerminal.tilt`` unchanged.  ``None`` (every pre-R4 REST)
     #: is the level rest.
     rest_tilt: Optional[Tuple[float, float]] = None
+    #: REST only (I-LEVEL-4, 2026-12-06): level this REST at the Site it ends
+    #: at (``segments.RestTerminal.frame_at_site``).  ``human_catch``'s
+    #: opening, return and re-seat RESTs are the only callers; False (every
+    #: other REST) is today's lookup at the seed.
+    rest_frame_at_site: bool = False
     #: REST/CATCH: the rest point (mm) this segment settles at, when it is
     #: NOT ``site.rest_site_mm()`` — a held-axis REST/CATCH (R4 reload)
     #: settles ON THE AXIS LINE through the landing point
@@ -773,6 +778,9 @@ class Skill:
         if self.rest_tilt is not None and self.kind != REST:
             raise ValueError('only a REST may carry rest_tilt (kind=%r)'
                               % (self.kind,))
+        if self.rest_frame_at_site and self.kind != REST:
+            raise ValueError('only a REST may carry rest_frame_at_site '
+                             '(kind=%r)' % (self.kind,))
         if not float(self.window_s) > 0.0:
             raise ValueError('window_s must be > 0, got %r' % (self.window_s,))
         if self.lead_s is None:
@@ -784,6 +792,13 @@ class Skill:
         """The wall-clock instant the segment must be installed by."""
         return (float(self.t_abs_s) - float(self.window_s)
                 - float(self.lead_s))
+
+
+#: The largest :attr:`Pattern.hop_outward_bias_m` (m) a Pattern accepts
+#: (BUG-198): the bias moves the Hop's Catch outward of its Site, the
+#: direction that lengthens the next transit and that the Catch's own outward
+#: authority is bounded in (``executor.CATCH_OUTWARD_AUTHORITY_MAX_MM``).
+HOP_OUTWARD_BIAS_MAX_M = 0.030
 
 
 @dataclasses.dataclass(frozen=True)
@@ -859,8 +874,22 @@ class Pattern:
     #: pair about the origin with ``sites[1]`` the Feed Site; only the hop
     #: entry starts it (:func:`columns_events`); one Apex, no phantom.
     step_deg: Optional[float] = None
+    #: BUG-198 (owner decision 2026-12-07): how far (m) the Hop's commanded
+    #: landing sits OUTWARD of its target Site, along the line from the Hop's
+    #: release Site (the Feed Site, where Ball 2's first Throw rises) through
+    #: its target Site (:func:`hop_landing_dy_m`). ``0.0`` (the default, and
+    #: every Pattern that is not a fed two-ball Columns) is today's Hop bit
+    #: for bit. Carried by the Hop's :class:`BeatEvent` as ``land_dy_m`` and
+    #: so by THROW 0's ``y_d``: the Learner's desired landing, the Catch's
+    #: schedule landing and a nomination all read the one biased point.
+    hop_outward_bias_m: float = 0.0
 
     def __post_init__(self):
+        b = float(self.hop_outward_bias_m)
+        if not (math.isfinite(b) and 0.0 <= b <= HOP_OUTWARD_BIAS_MAX_M):
+            raise ValueError('hop_outward_bias_m must be in [0, %.3f] m, got %r'
+                             % (HOP_OUTWARD_BIAS_MAX_M,
+                                self.hop_outward_bias_m))
         if self.step_deg is not None and float(self.step_deg) != 0.0:
             check_rotating_step(self.step_deg)
             if self.orbit_sites is not None:
@@ -983,8 +1012,17 @@ class BeatEvent:
     yaw_rad: float = 0.0
     ball_id: int = 0
     release_kind: str = 'free_cup'
+    #: The lateral part of this Throw's ``y_d`` (m, Robot frame): where its
+    #: commanded landing sits off its catch Site. ``(0, 0)`` for every Throw
+    #: but the Hop of a Pattern with ``hop_outward_bias_m`` (BUG-198).
+    land_dy_m: Tuple[float, float] = (0.0, 0.0)
 
     def __post_init__(self):
+        dy = tuple(float(v) for v in self.land_dy_m)
+        if len(dy) != 2 or not all(math.isfinite(v) for v in dy):
+            raise ValueError('%s: land_dy_m must be two finite numbers, got %r'
+                             % (BEAT_STREAM_INVALID, self.land_dy_m))
+        object.__setattr__(self, 'land_dy_m', dy)
         if not (isinstance(self.throw_site, Site)
                 and isinstance(self.catch_site, Site)):
             raise ValueError('%s: throw_site and catch_site must be Sites, '
@@ -1419,6 +1457,28 @@ def _is_rotating(pattern: Pattern) -> bool:
     return pattern.step_deg is not None and float(pattern.step_deg) != 0.0
 
 
+def hop_landing_dy_m(pattern: Pattern, throw_site: Site,
+                     catch_site: Site) -> Tuple[float, float]:
+    """The Hop's landing offset (m, Robot frame) off its target Site
+    (BUG-198, owner decision 2026-12-07): ``pattern.hop_outward_bias_m``
+    along the unit from the Hop's release Site (the Feed Site, where Ball
+    2's first Throw rises) to its target Site, i.e. outward, away from the
+    other column. The one place the bias becomes a vector, so it turns with
+    ``columns_angle_deg`` and with a rotating pair (whose Hop lands at
+    S(2), not at the held Site) and is right for whichever Site the Hop
+    targets. ``(0.0, 0.0)`` for a zero bias, a phantom Hop (no Ball 2 to
+    pass) or a Hop whose two Sites coincide."""
+    b = float(pattern.hop_outward_bias_m)
+    if b == 0.0 or 0 in tuple(int(x) for x in pattern.phantom_balls):
+        return (0.0, 0.0)
+    d = (np.asarray(catch_site.cup_mm, dtype=float)[:2]
+         - np.asarray(throw_site.cup_mm, dtype=float)[:2])
+    norm = float(np.hypot(d[0], d[1]))
+    if norm < 1e-9:
+        return (0.0, 0.0)
+    return (b * float(d[0]) / norm, b * float(d[1]) / norm)
+
+
 def columns_events(pattern: Pattern,
                    holding_start: bool = False) -> Tuple[BeatEvent, ...]:
     """Columns' beat stream: one :class:`BeatEvent` per Throw of
@@ -1475,7 +1535,9 @@ def columns_events(pattern: Pattern,
             throw_site=sites2[1] if is_hop_throw else site_i,
             catch_site=sites2[n % 2] if is_stop_throw else site_i,
             apex_m=pattern.apex_for(ball_i), dwell_s=timing.dwells[ball_i],
-            ball_id=ball_i))
+            ball_id=ball_i,
+            land_dy_m=(hop_landing_dy_m(pattern, sites2[1], site_i)
+                       if is_hop_throw else (0.0, 0.0))))
     return tuple(events)
 
 
@@ -1506,14 +1568,16 @@ def _cycle_events(pattern: Pattern, n: int, timing: ColumnsTiming,
         m = len(cyc)
         j = i // 2
         throw_site, catch_site = cyc[j % m], cyc[(j + 1) % m]
+        land_dy = (0.0, 0.0)
         if holding_start and i == 0:
             throw_site = pattern.sites[1]
+            land_dy = hop_landing_dy_m(pattern, throw_site, catch_site)
         if i == n - 1 and n >= 2:
             catch_site = events[n - 2].catch_site
         events.append(BeatEvent(
             throw_site=throw_site, catch_site=catch_site,
             apex_m=pattern.apex_for(ball_i), dwell_s=timing.dwells[ball_i],
-            ball_id=ball_i))
+            ball_id=ball_i, land_dy_m=land_dy))
     return tuple(events)
 
 
@@ -2157,7 +2221,8 @@ def compile_beats(events, *, launch_s: float, rest_tail_s: float,
         is_hop_throw = (holding_start and i == 0)
         skills.append(Skill(kind=THROW, ball_id=ball_i, site=throw_sites[i],
                             t_abs_s=bt.t_r[i], window_s=window,
-                            y_d=(np.zeros(2), float(ev.apex_m)),
+                            y_d=(np.array(ev.land_dy_m, dtype=float),
+                                 float(ev.apex_m)),
                             target=catch_sites[i],
                             shadow_landing=is_stop_throw,
                             entry_hop=is_hop_throw))
@@ -2865,7 +2930,8 @@ RELOAD_CATCH_WINDOW_S = 0.5
 
 def compile_reload_wait(site: Site, floor_lift_s: float,
                         t0_abs_s: float, holds_ball: bool = False,
-                        rest_tilt=None, level_target: bool = False
+                        rest_tilt=None, level_target: bool = False,
+                        frame_at_site: bool = False
                         ) -> Schedule:
     """The R4 reload's OPENING REST bridge (owner decision D4, brief step
     1a) — installed BEFORE Ball Butler is even asked to reload, because the
@@ -2904,6 +2970,10 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
     level), so the planner slews to level with the smoothstep (``rest_slew``)
     as Columns' DECAY REST does, rather than taking the untargeted ramp. The
     closing level REST of a tilted human_catch Attempt is the one caller.
+
+    ``frame_at_site`` (I-LEVEL-4, 2026-12-06): the REST is levelled at the
+    Site it ends at (``Skill.rest_frame_at_site``); ``human_catch``'s opening,
+    return and re-seat RESTs set it, every other caller keeps False.
     """
     t0_rel = 0.0
     period = float(floor_lift_s)
@@ -2919,7 +2989,8 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
         tilt = (0.0, 0.0)
     skills = [Skill(kind=REST, ball_id=0, site=site,
                     t_abs_s=t0_rel + period, window_s=period,
-                    holds_ball=bool(holds_ball), rest_tilt=tilt)]
+                    holds_ball=bool(holds_ball), rest_tilt=tilt,
+                    rest_frame_at_site=bool(frame_at_site))]
     skills = _assign_leads(skills)
     t0 = float(t0_abs_s)
     skills = [_shifted(s, t0) for s in skills]
@@ -2930,8 +3001,8 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
 
 def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
                         t_now_s: float, dispatch_lead_s: float,
-                        fixed_tilt=None, banking_scale: float = 1.0
-                        ) -> Schedule:
+                        fixed_tilt=None, banking_scale: float = 1.0,
+                        axis_rest: bool = False) -> Schedule:
     """The per-Throw Schedule of the ``human_catch`` Pattern (PWAY-11 P2,
     ``design-human-catch.md`` section 2.1): ONE level CATCH at a human
     Throw's predicted Landing, planned from the REST the machine is holding at
@@ -2979,6 +3050,19 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
     is the Catch above bit for bit, ``0.0`` Banking off. Inert under a
     non-level ``fixed_tilt`` (the held attitude has no Banking).
 
+    ``axis_rest`` (I-LEVEL-6, BUG-207, node parameter
+    ``human_catch_axis_rest``, default False): under a non-level
+    ``fixed_tilt`` the CATCH rests ON THE CUP'S AXIS LINE through the
+    touch-down, ``segments.hold_axis_site(landing, fixed_tilt,
+    REST_CUP_Z_MM)`` (``Skill.rest_site_mm``; the executor re-derives it from
+    each install's Landing, ``executor.catch_rest_site_mm``), so the Cup
+    sinks along its own axis after touch-down and the Platform centroid does
+    not slide ``sin(tilt) x`` the descent; the rest is then ``tan(tilt) x``
+    the descent (about 145 mm) from the Landing xy, away from the thrower.
+    Level (or ``fixed_tilt`` None) it changes nothing: the axis is vertical
+    and the rest stays the Landing xy, bit for bit.  False is the
+    Landing-xy rest above, bit for bit.
+
     **The CATCH's verdict window opens at ``t_now_s``**
     (``Skill.catch_open_abs_s``, schedule clock 0.0 before the shift): this
     Schedule holds no release, so the MISSED_CATCH rule's usual anchor (the
@@ -3022,6 +3106,9 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
                     receive_tilt=None if tilted else (0.0, 0.0),
                     fixed_tilt=fixed if tilted else None,
                     banking_scale=float(banking_scale),
+                    rest_site_mm=(sg.hold_axis_site(landing, fixed,
+                                                    REST_CUP_Z_MM)
+                                  if tilted and axis_rest else None),
                     catch_open_abs_s=0.0)]
     skills = _assign_leads(skills)
     skills = [_shifted(s, t_now) for s in skills]

@@ -1,3 +1,102 @@
+closed:
+  at: 2026-12-10 08:58
+  items:
+  - BUG-176
+  - BUG-187
+  - BUG-188
+  - BUG-201
+  - FEAT-74
+  - IDEA-16
+  - IDEA-32
+confirmed:
+  at: 2026-12-10 08:58
+  changed:
+  - BUG-201
+derived:
+  8:
+    IDEA-16:
+      by: sitting-debrief 2026-12-09
+      criterion: 'the goal''s result line reads "human_catch result: C of 15 human
+        Throws caught" with C at least 10, and the debrief''s replay of the bag finds
+        no Catch planned on a phantom.'
+      evidence: 'launch.log (~/.ros/log/2026-12-09-22-35-56-166917-jetson-1433073)
+        :1451 goal 1 ''human_catch result: 7 of 17 human Throws caught, 4 missed,
+        4 not confirmed, 2 refused''; bag shows no hidden Catch in goal 1 (corrected
+        7 of 15 planned); phantom replay not run. Later goals reached 14 of 15 planned
+        by the Cup sensor (goals 5, 6).'
+      verdict: fail
+  9:
+    IDEA-32:
+      by: sitting-debrief 2026-12-09
+      criterion: 'both goals end by themselves and both result lines are recorded.
+        A data row: the debrief compares Catches, bounce-outs and peak Leg jerk between
+        the two arms.'
+      evidence: 'launch.log :1451 Banking 1.0 7 of 17 (2 refused), :2541 Banking 0.0
+        9 of 21 (6 refused SETTLE_SITE); both ended by themselves. Cup-sensor corrected:
+        7/15 vs 11/15 planned (Fisher p=0.26). Median aim error 54 vs 32.5 mm. Rim
+        strikes 8 vs 3. Peak Leg jerk not read.'
+      verdict: data
+  13:
+    BUG-176:
+      by: sitting-debrief 2026-12-09
+      criterion: no `TILT_PIN` refusal in either goal, or if one appears a HUMAN-CATCH-RESEAT
+        sequence follows and the next lob plans; every lob within reach is planned
+        and flown. The result line now ends `, R refused by the planner (nothing moved)`.
+      evidence: 'launch.log: 0 TILT_PIN, 0 HUMAN-CATCH-RESEAT lines in goals 3-5 (4
+        and 8 deg); refusals 2 per 15-lob tilted goal (SETTLE_SITE x3, LIMIT_JERK
+        x1 at :4082 for a Landing 10 mm outside the reach box); result lines end '',
+        2 refused by the planner (nothing moved)'' (:3729, :4636). 2026-12-06: 29
+        of 53 refused TILT_PIN.'
+      verdict: pass
+    FEAT-74:
+      by: sitting-debrief 2026-12-09
+      criterion: every tilted goal ends with the Platform Level (Mocap Platform tilt
+        under 0.5 deg within 2 s of the end line, and the level REST's install in
+        the log), no TILT_NOT_HONOURED line, and the 4 deg goal's Catches are at least
+        the level goal's.
+      evidence: 'HC-LEVEL-ON-END launch.log :2852, :3723, :4630 with level REST installs
+        :2856, :3727, :4634; TILT_NOT_HONOURED 0. Mocap Platform tilt min within 2
+        s of the end line 0.54 / 0.61 / 0.63 deg, but a Level Platform reads 0.4-0.6
+        deg in the same bag (the 0.5 deg threshold is at the Mocap floor). 4 deg goal
+        9 of 17 (corrected 12/15) vs level goal 1 7 of 17. Owner flipped inconclusive
+        -> pass (2026-12-10): the 0.5 deg limit is below the Mocap reading of a Level
+        Platform (0.4-0.6 deg).'
+      verdict: pass
+  17:
+    BUG-188:
+      by: sitting-debrief 2026-12-09
+      criterion: the median HUMAN-CATCH-TRUTH aim error with learning on is below
+        the record-only goal's, and Catches are at least the record-only goal's; no
+        rise in SETTLE_SITE refusals; one TRUTH line per Throw, no `HUMAN-CATCH-ROWS-NOT-WRITTEN`,
+        no `human Throw truth disabled`.
+      evidence: HUMAN-CATCH-TRUTH median aim error 23 mm (n=8) with learning on (goal
+        7) vs 54 mm (n=9) record-only goal 1, p=0.0007; Catches 7 vs 7 logged (12/15
+        vs 7/15 by the Cup sensor); SETTLE_SITE refusals 1 vs 2; 107 TRUTH lines for
+        107 lobs, 0 ROWS-NOT-WRITTEN, 0 truth disabled.
+      verdict: pass
+    BUG-201:
+      by: sitting-debrief 2026-12-09
+      criterion: Every human Catch goal ends by itself with its human_catch result
+        line before the launch is stopped, and ros2 param get answers during the goal;
+        any robot_frame_settled=0 report inside a goal is followed by more skill_node
+        lines within 1 s.
+      evidence: 'All 7 goals ended by themselves (result lines :1451 :2541 :2858 :3729
+        :4636 :5684 :6736, 0 ENDED); /mocap/status robot_frame_settled=0 in 13 samples
+        inside goals 6 and 7 (the deadlock trigger occurred) with skill_node lines
+        after each, one 1.69 s gap (event-only logging); the mid-goal ros2 param get
+        answer was not recorded. Owner flipped inconclusive -> pass (2026-12-10):
+        the trigger fired 13 times inside goals and nothing hung.'
+      verdict: pass
+  19:
+    BUG-187:
+      by: sitting-debrief 2026-12-09
+      criterion: 'a Hand jam recovery reads "a host recovery is in progress" and never
+        "Teensy guard latched"; a refused-by-identity-bound release reads "left the
+        hand wild: landed N mm from the Site"; if neither happened, the check is not
+        flown and no verdict is drawn.'
+      evidence: 'grep RECOVERING / left the hand wild / never left the hand / Teensy
+        guard in launch.log: 0 lines; owner: neither event happened.'
+      verdict: inconclusive
 schema: 2
 steps:
   1:

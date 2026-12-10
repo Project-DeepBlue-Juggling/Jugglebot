@@ -40,11 +40,11 @@ results come from.
   suite runs on a `main` that already holds them (the 2026-11-13 debrief went red on `main`
   only after its records commit). The robot writes its ledger and Memory under `temp/runtime/`
   (gitignored), so first run `python tools/runtime_records.py merge` (`status` shows what it
-  will do): it copies them back into `docs/records.md` and
-  `temp/learn/<plant_id>/memory_v2.csv`. Exit 2 = a file was refused and the message says what
+  will do): it copies them back into `docs/records.md`,
+  `temp/learn/<plant_id>/memory_v2.csv` and the human Catch rows `temp/learn/<plant_id>/human_catch_v1.csv`. Exit 2 = a file was refused and the message says what
   differs (e.g. `docs/records.md` changed since the seed): ask the owner, then rerun with the
   answer (`--resolve-records keep-runtime|keep-tracked`). Exit 3 = a Sitting looks live: stop
-  and ask. Then `docs/records.md` and `temp/learn/jugglebot/memory_v2.csv` are committed on
+  and ask. Then `docs/records.md`, `temp/learn/jugglebot/memory_v2.csv` and (when present) `temp/learn/jugglebot/human_catch_v1.csv` are committed on
   `main` and pushed, on their own, with the `Logbook-Entry: <date>-sitting-debrief` trailer.
 - Nothing here powers hardware. The Sitting is over.
 
