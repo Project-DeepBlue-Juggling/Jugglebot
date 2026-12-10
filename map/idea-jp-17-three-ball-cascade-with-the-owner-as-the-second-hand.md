@@ -27,8 +27,8 @@ links:
 - logbook/2026-12-06-sitting-debrief-2.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 night_skip: sitting
-night_skip_on: '2026-12-10'
-night_skip_note: '2026-12-09: 7 of 13 caught when skill_node hung (BUG-201), so the 15-lob gate is undecided. Flies again.'
+night_skip_on: '2026-12-11'
+night_skip_note: The 10-of-15 human Catch gate passed 2026-12-10 (14 of 15). The cascade steps that come next need a Sitting.
 ---
 
 Owner 2026-10-30: a plain three-ball cascade, every throw at an equal Apex and timing, the Platform held tilted toward the owner the whole Attempt, catch and throw sites free.

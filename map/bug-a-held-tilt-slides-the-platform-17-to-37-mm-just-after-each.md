@@ -18,6 +18,9 @@ links:
 - map/idea-owner-design-view-orient-each-human-catch-per-throw-so-the.md
 - logbook/2026-12-11-offline-fixes-after-the-adaptive-tilt-sitting.md
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-11'
+night_skip_note: Axis-line rest is on main behind human_catch_axis_rest (default off); its Sitting section flies it on against off at 8 deg.
 ---
 
 ## What happens

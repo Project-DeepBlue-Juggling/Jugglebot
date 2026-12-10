@@ -18,8 +18,8 @@ links:
 - logbook/2026-12-10-human-catch-adaptive-held-tilt.md
 filed_by: claude
 night_skip: waiting-trigger
-night_skip_on: '2026-12-07'
-night_skip_note: 'Feasibility noted 2026-12-07 (effort l): builds on FEAT-74 and BUG-176, which fly first; the Cup-axis residual read is the offline first step.'
+night_skip_on: '2026-12-11'
+night_skip_note: Adaptive held Tilt passed 2026-12-10, benefit unproven; per-Throw pin withdrawn. Next step waits on BUG-207's axis-rest Sitting.
 ---
 
 The owner's design view for how a Catch should be oriented, from the Sitting of 2026-12-06. It is a direction for the Catch planner, not a gate or a fix.

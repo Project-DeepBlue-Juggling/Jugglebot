@@ -19,9 +19,9 @@ links:
 - logbook/2026-12-06-fault-wording.md
 - logbook/2026-12-10-hop-branch-lands.md
 filed_by: claude
-night_skip: owner-session
-night_skip_on: '2026-12-07'
-night_skip_note: Wording fix built on the day Session's held branch offline/fixes-2026-12-06-int; it merges with that branch, no flight needed.
+night_skip: sitting
+night_skip_on: '2026-12-11'
+night_skip_note: On main since 2026-12-10; only the end-line wording check is left, read when a Hand jam or wild release happens at a Sitting.
 ---
 
 Two end messages say the wrong thing. Both were found at the Sitting of 2026-12-06 and the owner approved the wording fixes. No threshold changes.
