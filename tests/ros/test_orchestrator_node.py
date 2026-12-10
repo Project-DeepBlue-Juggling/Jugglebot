@@ -955,6 +955,7 @@ class TestGuardLatch:
         spy.call_async.return_value = MockFuture()
         orch._odrive_cmd_client = spy
 
+        orch.ctx.legs_closed_loop = True   # BUG-196: resume needs Closed-loop Legs
         orch.sm.force_transition(RobotState.ACTIVE, orch.ctx)
         orch._tick()
         orch._on_link_status(_link_status('MAX_DEVIATION'))
@@ -988,6 +989,7 @@ class TestGuardLatch:
         spy_activate.call_async.return_value = MockFuture()
         orch._activate_client = spy_activate
 
+        orch.ctx.legs_closed_loop = True   # BUG-196: resume needs Closed-loop Legs
         orch.sm.force_transition(RobotState.ACTIVE, orch.ctx)
         orch._tick()
         orch._on_link_status(_link_status('MAX_DEVIATION'))

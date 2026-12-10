@@ -1328,7 +1328,10 @@ class FaultHandler(StateHandler):
           40 Hz emitter keeps playing out trajectory_node's profiled guard descent.
           'clear_errors' clears the Teensy latch; once the guard drops, FAULT exits
           straight back to ACTIVE (the legs never disarmed), and ActiveHandler
-          resumes WITHOUT re-arming.
+          resumes WITHOUT re-arming, PROVIDED all six Legs are Closed-loop at
+          that moment (ctx.legs_closed_loop, checked once at exit, BUG-196).
+          Otherwise it is demoted to the real-fault path ('ERROR', disarm,
+          _real_fault_exit) and never resumes ACTIVE on Idle Legs.
         - Core bus latch (BUG-195, owner decision TKT-124, 2026-12-10): a visit
           that saw ctx.fatal_can_error at any tick is latched (the bridge's
           has_fatal_can_error: a BUS_OFF on the core bus, CAN3, and also CAN bus
@@ -1478,6 +1481,26 @@ class FaultHandler(StateHandler):
             # only race the staleness watchdog (on_enter cannot re-run to issue
             # this — review 2026-07-15).
             ctx.request = 'disarm_setpoints'
+
+        # BUG-196: "the Legs never disarmed" is a claim, so check it at the EXIT
+        # moment (guard cleared), never while the guard is still latched: during a
+        # live guard-only fault the emitter is playing out the profiled guard
+        # descent and an early 'ERROR' would abandon it. If the Legs are not all
+        # Closed-loop by then (e.g. all Idle at Stow after the descent), resuming
+        # ACTIVE would arm against Idle Legs: demote to the real-fault path, whose
+        # exit (_real_fault_exit, same predicate) decides BOOT or a stow.
+        if (self._guard_only and not ctx.guard_latched
+                and not ctx.legs_closed_loop):
+            self._guard_only = False
+            ctx.control_mode = 'ERROR'
+            ctx.request = 'disarm_setpoints'
+            ctx.notify('guard cleared but the Legs are not all Closed-loop: '
+                       'not resuming ACTIVE, taking the real-fault exit')
+            # Hold this one tick so the disarm is dispatched on its own: the
+            # real-fault exit below can request a stow 'deactivate' in the same
+            # tick, which would overwrite it (a real-fault entry disarms in
+            # on_enter, a tick before its exit can run).
+            return None
 
         if self._guard_only:
             # Guard-only fault: the ODrives never disarmed and stayed homed, so exit

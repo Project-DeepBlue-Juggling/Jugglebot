@@ -1213,6 +1213,7 @@ class TestFaultHandler:
         ctx.guard_latched = True
         ctx.prev_state = RobotState.ACTIVE   # guard-only requires ACTIVE origin
         ctx.wire_armed = True                # ... AND an armed wire
+        ctx.legs_closed_loop = True          # ... and (BUG-196) Closed-loop Legs at exit
         handler.on_enter(ctx)
         assert handler.execute(ctx) is None            # held while latched
         ctx.guard_latched = False
@@ -1300,6 +1301,70 @@ class TestFaultHandler:
         # Now the real error clears → real-fault BOOT exit.
         ctx.fatal_error = False
         assert handler.execute(ctx) == RobotState.BOOT
+
+    # ── BUG-196: the guard-only resume checks the Legs at the EXIT moment ──
+
+    @staticmethod
+    def _guard_only_entered(legs_closed_loop):
+        handler = FaultHandler()
+        ctx = Context()
+        ctx.active_mode = ActiveMode.TRAJECTORY
+        ctx.guard_latched = True
+        ctx.prev_state = RobotState.ACTIVE
+        ctx.wire_armed = True
+        ctx.legs_closed_loop = legs_closed_loop
+        handler.on_enter(ctx)
+        ctx.drain_requests()
+        return handler, ctx
+
+    def test_guard_only_clear_with_legs_not_closed_loop_never_resumes_active(self):
+        """Sitting 2026-12-07: the guard cleared with all six Legs Idle at Stow and
+        FAULT went to ACTIVE on Idle Legs. Now: demoted to the real-fault path
+        ('ERROR', disarm on a tick of its own), then exit via _real_fault_exit
+        on the next tick (BOOT, nothing to lower)."""
+        handler, ctx = self._guard_only_entered(legs_closed_loop=False)
+        assert ctx.control_mode == 'TRAJECTORY'
+        ctx.guard_latched = False
+        assert handler.execute(ctx) is None
+        assert ctx.resume_active_no_rearm is False
+        assert ctx.control_mode == 'ERROR'
+        assert 'disarm_setpoints' in ctx.drain_requests()
+        assert any('not all Closed-loop' in n for n in ctx.operator_notices)
+        assert handler.execute(ctx) == RobotState.BOOT
+        assert ctx.resume_active_no_rearm is False
+
+    def test_guard_only_clear_with_legs_closed_loop_resumes_active(self):
+        """Existing behaviour kept (also pinned by test_exits_fault_when_guard_clears
+        and TestFaultExitStow.test_guard_only_clear_resumes_active_without_stow)."""
+        handler, ctx = self._guard_only_entered(legs_closed_loop=True)
+        ctx.guard_latched = False
+        assert handler.execute(ctx) == RobotState.ACTIVE
+        assert ctx.resume_active_no_rearm is True
+        assert ctx.control_mode == 'TRAJECTORY'
+        assert ctx.drain_requests() == []
+
+    def test_guard_only_while_latched_ignores_legs_closed_loop(self):
+        """No early demotion during the live guard descent: with the guard still
+        latched and a transient legs_closed_loop False, stay guard-only."""
+        handler, ctx = self._guard_only_entered(legs_closed_loop=True)
+        ctx.legs_closed_loop = False
+        assert handler.execute(ctx) is None
+        assert ctx.control_mode == 'TRAJECTORY'
+        assert ctx.drain_requests() == []
+        assert ctx.operator_notices == []
+
+    def test_guard_only_demoted_then_legs_read_closed_loop_stows_not_resumes(self):
+        """After the demotion tick the visit is a real fault for good: Legs that read
+        Closed-loop on the next tick get the real-fault exit stow, never ACTIVE."""
+        handler, ctx = self._guard_only_entered(legs_closed_loop=False)
+        ctx.guard_latched = False
+        assert handler.execute(ctx) is None
+        assert 'disarm_setpoints' in ctx.drain_requests()
+        ctx.legs_closed_loop = True
+        assert handler.execute(ctx) is None
+        assert ctx.resume_active_no_rearm is False
+        assert ctx.control_mode == 'ERROR'
+        assert 'deactivate' in ctx.drain_requests()
 
     def test_non_guard_fault_control_mode_and_exit_unchanged(self):
         """(iii) With NO guard latch, on_enter publishes 'ERROR' and execute exits to
