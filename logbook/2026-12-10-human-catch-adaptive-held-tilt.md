@@ -307,3 +307,5 @@ was fixed in the test. `./run_tests.sh --full` is owed by the orchestrator
 (the change touches `sim/` and `ros_ws/`).
 
 Not flown. A Sitting must fly it (see the IDEA-34 Item).
+
+**Full gate on the final tip (rollback included).** 2026-12-10, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full -q` on `c18dab9d`: **RESULT: PASS** (parallel phase 977 s with rc=0, serial phase 78 s with rc=0, 1055 s in total). One `audit-reporter` pass on the pre-rollback code found 0 behaviour findings; its three narrative findings were applied in `6467c32c`.
