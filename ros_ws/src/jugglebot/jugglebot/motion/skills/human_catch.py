@@ -125,6 +125,16 @@ CONTINUE_CODES = frozenset((
     'ORIGIN_TOO_LATE', 'SPLICE_TOO_LATE', 'STALE_STATE', 'WINDOW_TOO_SHORT',
 ))
 
+#: The codes a refused RETURN REST may end with and still be rolled back
+#: (I-LEVEL-5 Rollback, owner 2026-12-10): the planner's and the node's own
+#: "this move cannot be flown" refusals, after which nothing was commanded
+#: (``trajectory_node._reject_segment`` leaves the active plan untouched; the
+#: node's compile refusals never reach the wire).  ``CONTINUE_CODES`` less
+#: the two CATCH outcomes.  Every other code ends the Attempt: above all
+#: ``TILT_NOT_HONOURED`` and ``SERVICE_TIMEOUT``, after which the REST may
+#: already be streaming, and STOPPED / ABORTED_* / REJECTED_*.
+ROLLBACK_CODES = CONTINUE_CODES - frozenset(('MISSED_CATCH', 'NO_LANDING'))
+
 #: What a CAUGHT per-Throw executor ends with.
 CAUGHT_CODES = frozenset(('COMPLETED', 'CAUGHT', 'OK'))
 
@@ -708,6 +718,10 @@ class HumanCatchPolicy:
         self._last_arrival: Optional[np.ndarray] = None
         #: the last attitude change (:meth:`begin_return`), for the log
         self.retilt_log: Optional[str] = None
+        #: the attitude before this RETURN's retilt, while that RETURN REST
+        #: is not yet at rest (None: no retilt to roll back, or already
+        #: rolled back once): :meth:`rollback_retilt`
+        self._retilt_from: Optional[Tuple[float, float]] = None
         if np.any(np.abs(self.home_xy_mm) > self.workspace_half_mm):
             raise ValueError('home_xy_mm %r is outside the +-%.0f mm cup '
                              'workspace' % (tuple(self.home_xy_mm),
@@ -904,6 +918,7 @@ class HumanCatchPolicy:
         tilt vector).  A step between two attitudes inside the clamp stays
         inside it (the clamp disk is convex).  Sets ``retilt_log``."""
         self.retilt_log = None
+        self._retilt_from = None
         if not self.adaptive_tilt:
             return
         cur = np.asarray(self._attitude, dtype=float)
@@ -918,6 +933,7 @@ class HumanCatchPolicy:
             return       # never back to exactly level mid-Attempt
         old = self._attitude
         self._attitude = (float(new[0]), float(new[1]))
+        self._retilt_from = old
         mean = self.mean_arrival_dir()
         res = (None if self._last_arrival is None
                else cup_residual_deg(old, self._last_arrival))
@@ -929,6 +945,29 @@ class HumanCatchPolicy:
                math.degrees(float(np.linalg.norm(new - cur))),
                ', step-bounded' if frac < 1.0 else '',
                '' if res is None else ', last Catch residual %.1f deg' % res))
+
+    def rollback_retilt(self, code: str, site: str) -> Optional[str]:
+        """I-LEVEL-5 Rollback (owner, 2026-12-10): the RETURN REST this
+        :meth:`begin_return` compiled was refused with nothing moved
+        (``code`` at ``site``, 'compile' or 'install').  When that
+        begin_return CHANGED the attitude, restore EXACTLY the previous one
+        (the last installed REST's: where the Platform is) and return the
+        ``HUMAN-CATCH-ATTITUDE-ROLLBACK`` line; the node then re-issues the
+        RETURN REST at it, once.  Returns None (nothing restored: the caller
+        ends the Attempt as before) when that begin_return did not retilt,
+        it was already rolled back (one retry per RETURN), or the REST is
+        past it (:meth:`return_done` and :meth:`begin_reseat` clear the
+        pending undo).  The estimator keeps its Throws: the next RETURN may
+        step again, from the restored attitude."""
+        prev = self._retilt_from
+        if prev is None:
+            return None
+        self._retilt_from = None
+        new = self._attitude
+        self._attitude = prev
+        return ('HUMAN-CATCH-ATTITUDE-ROLLBACK %s at %s: %s -> back to %s; '
+                'the RETURN REST is re-issued once at the old attitude'
+                % (code, site, _att_text(new), _att_text(prev)))
 
     def attitude_text(self) -> str:
         """The goal-start line's attitude (FEAT-74 P6): the held Tilt, its
@@ -1296,6 +1335,7 @@ class HumanCatchPolicy:
         if self.phase != RETURNING:
             raise ValueError('return_done in phase %s' % self.phase)
         self.phase = WAITING
+        self._retilt_from = None     # installed and at rest: nothing to undo
 
     def begin_reseat(self) -> np.ndarray:
         """WAITING -> RETURNING for an in-place re-seat REST (2026-12-06):
@@ -1307,6 +1347,7 @@ class HumanCatchPolicy:
         if self.phase != WAITING or self.pending is not None:
             raise ValueError('begin_reseat in phase %s (pending %s)'
                              % (self.phase, self.pending is not None))
+        self._retilt_from = None     # a re-seat never retilts (I-LEVEL-5)
         self.phase = RETURNING
         return self.wait_xy_mm.copy()
 

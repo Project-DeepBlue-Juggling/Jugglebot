@@ -53,7 +53,9 @@ takes at most 46 mm of lateral slide; a lob is 20-200 mm from the wait Site).
 replays the lobs IN ORDER as one Attempt: each CATCH holds the policy's
 current attitude (``fixed_tilt``) from the seed the previous RETURN REST left
 (the seam identity), each Throw's arrival joins the running mean, and each
-planned CATCH's RETURN REST ends at the attitude ``begin_return`` steps to;
+planned CATCH's RETURN REST ends at the attitude ``begin_return`` steps to
+(refused, it is rolled back and re-planned once at the previous attitude, as
+the node does: I-LEVEL-5 Rollback);
 ``--pretilt-deg`` / ``--pretilt-az-deg`` are then the prior.  Cost of ACQUIRING the attitude (the 1.0 s pre-tilt REST) is not
 in this per-lob number; it happens once while WAITING.
 """
@@ -239,6 +241,9 @@ class HumanCatchGate:
         #: opening REST's, :meth:`seed`)
         self._seq_seed = None
         self._attempt_ended = False
+        #: ``--adaptive``: RETURN RESTs refused at a retilt and re-planned at
+        #: the rolled-back attitude (I-LEVEL-5 Rollback)
+        self.rollbacks = 0
 
     def wait_rest_mm(self) -> np.ndarray:
         site = st.Site('W', np.array([self.wait_xy[0], self.wait_xy[1],
@@ -377,14 +382,30 @@ class HumanCatchGate:
                     period = max(period, sc.PRETILT_S)
             full = self._rest(_terminal(seg), self.wait_rest_mm(), period,
                               ret_tilt)
+            if (self.adaptive and not (full[3] is not None
+                                       and full[0] == 'OK')
+                    and self.policy.rollback_retilt(full[0], 'install')):
+                # I-LEVEL-5 Rollback (owner, 2026-12-10): a refused retilted
+                # RETURN REST moved nothing; the node restores the previous
+                # attitude and re-issues the REST ONCE at it (same xy).
+                self.rollbacks += 1
+                ret_tilt = self.policy.held_tilt_rad()
+                step = 0.0
+                period = float(self.policy.return_s)
+                if np.hypot(*ret_tilt) > 0.0:
+                    period = max(period, sc.PRETILT_S)
+                full = self._rest(_terminal(seg), self.wait_rest_mm(),
+                                  period, ret_tilt)
             ret = full[:3]
             if self.adaptive:
                 if full[3] is not None and full[0] == 'OK':
                     self._seq_seed = full[3]
                 else:
-                    # a refused RETURN REST moved nothing and the node ENDS
-                    # the Attempt (`_hc_on_retire`'s `elif code:` -> HC-LEVEL-ON-END
-                    # from the old terminal); `run` stops the sequence here.
+                    # a refused RETURN REST that did not retilt, or whose
+                    # rollback retry was refused too, moved nothing and the
+                    # node ENDS the Attempt (`_hc_on_retire`'s `elif code:`
+                    # -> HC-LEVEL-ON-END from the old terminal); `run` stops
+                    # the sequence here.
                     # The reseed below only keeps `check` callable on its own.
                     self._attempt_ended = True
                     self._seq_seed = self._rest(
@@ -403,7 +424,8 @@ class HumanCatchGate:
         for lob in lobs:
             out.append(self.check(lob))
             if self._attempt_ended:
-                break  # a refused RETURN REST ends the Attempt (node rule E)
+                break  # a refused RETURN REST with no rollback left ends
+                # the Attempt (node rule E; I-LEVEL-5 Rollback)
         return out
 
 

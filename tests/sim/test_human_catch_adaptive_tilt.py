@@ -197,3 +197,95 @@ def test_the_sim_gate_replays_lobs_in_order_with_the_seam_identity():
             assert r.ret is not None and r.ret[0] == 'OK'
             assert r.step_deg is not None and r.step_deg <= 2.0 + 1e-9
             prev_ret_tilt = gate.policy.held_tilt_rad()
+
+
+# -- I-LEVEL-5 Rollback (owner, 2026-12-10) ---------------------------------
+
+def test_rollback_restores_exactly_once_per_return():
+    """A refused retilted RETURN REST: the attitude goes back to EXACTLY the
+    previous tuple (the Platform's), once; the estimator keeps its Throws and
+    the next RETURN steps again from the restored attitude."""
+    p = _pol(adaptive_tilt=True)
+    prior = p.held_tilt_rad()
+    for _ in range(5):
+        p.observe_arrival((0.0, 0.0, -5000.0))
+    p.phase = hc.RETURNING
+    p.begin_return()
+    stepped = p.held_tilt_rad()
+    assert stepped != prior
+    line = p.rollback_retilt('LIMIT_JERK', 'install')
+    assert p.held_tilt_rad() == prior                # bit for bit
+    assert line.startswith('HUMAN-CATCH-ATTITUDE-ROLLBACK LIMIT_JERK at '
+                           'install: ')
+    assert '8.0 deg toward az 36' in line.split('back to')[1]
+    assert p.rollback_retilt('LIMIT_JERK', 'install') is None   # one retry
+    assert p.held_tilt_rad() == prior and p.arrivals_seen == 5
+    p.return_done()
+    p.phase = hc.RETURNING
+    p.begin_return()                                  # the next RETURN
+    again = p.held_tilt_rad()
+    assert again == stepped                           # same data, same step
+    assert _deg(again, prior) <= p.adaptive_max_step_deg + 1e-9
+
+
+def test_rollback_is_a_no_op_without_a_retilt_and_after_the_rest():
+    off = _pol()                                     # not adaptive
+    off.phase = hc.RETURNING
+    off.begin_return()
+    assert off.rollback_retilt('LIMIT_JERK', 'install') is None
+    assert off.held_tilt_rad() == hc.held_tilt_rad(8.0, 36.0)
+    quiet = _pol(adaptive_tilt=True, adaptive_deadband_deg=50.0)
+    quiet.observe_arrival((0.0, 0.0, -5000.0))
+    quiet.phase = hc.RETURNING
+    quiet.begin_return()                              # inside the deadband
+    assert quiet.rollback_retilt('LIMIT_JERK', 'install') is None
+    p = _pol(adaptive_tilt=True)
+    p.observe_arrival((0.0, 0.0, -5000.0))
+    p.phase = hc.RETURNING
+    p.begin_return()
+    p.return_done()                                   # installed and at rest
+    assert p.rollback_retilt('LIMIT_JERK', 'install') is None
+    p.begin_reseat()                                  # a re-seat never retilts
+    assert p.rollback_retilt('LIMIT_JERK', 'install') is None
+
+
+def test_the_rollback_codes_are_the_nothing_moved_refusals():
+    assert hc.ROLLBACK_CODES < hc.CONTINUE_CODES
+    for code in ('MISSED_CATCH', 'NO_LANDING', 'TILT_NOT_HONOURED',
+                 'SERVICE_TIMEOUT', 'STOPPED', 'LANE_REFUSED'):
+        assert code not in hc.ROLLBACK_CODES
+
+
+def test_the_sim_gate_rolls_a_refused_retilted_return_back_and_carries_on():
+    """sim/human_catch_gate.py mirrors the node: a refused retilted RETURN
+    REST is re-planned once at the restored attitude and the sequence goes
+    on; the next CATCH holds the restored attitude."""
+    lobs = g.load_lobs('sim/human_catch_lobs_2026-12-09.json')[:4]
+    gate = g.HumanCatchGate(limits=g.SITTING_LIMITS, pretilt_deg=8.0,
+                            pretilt_az_deg=36.0, adaptive=True)
+    real = gate._rest
+    refused = []
+
+    def rest(seed, rest_mm, period_s, tilt):
+        pol = gate.policy
+        if (not refused and pol._retilt_from is not None
+                and tilt == pol.held_tilt_rad()):
+            refused.append(tilt)
+            return 'LIMIT_JERK', float('nan'), None, None
+        return real(seed, rest_mm, period_s, tilt)
+
+    gate._rest = rest
+    rolled = None
+    results = []
+    for lob in lobs:
+        before = gate.policy.held_tilt_rad()
+        results.append(gate.check(lob))
+        assert not gate._attempt_ended               # never stops the Attempt
+        if rolled is None and gate.rollbacks:
+            rolled = len(results) - 1
+            # restored to the attitude this CATCH held, bit for bit
+            assert gate.policy.held_tilt_rad() == before
+            assert results[-1].ret[0] == 'OK' and results[-1].step_deg == 0.0
+    assert refused and gate.rollbacks == 1 and rolled is not None
+    assert rolled + 1 < len(results)
+    assert results[rolled + 1].att == results[rolled].att

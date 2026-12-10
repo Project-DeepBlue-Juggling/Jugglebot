@@ -79,6 +79,9 @@ no CATCH follows and `TILT_PIN` cannot occur. (This entry first claimed the
 next CATCH would refuse `TILT_PIN` and re-seat; the audit showed the code does
 not do that, and a node test now pins the real behaviour.) A rollback hook was
 not built: the Attempt cannot loop, and the sweep plans every RETURN REST.
+*Superseded the same day by the owner:* a refused RETURN REST that retilted
+now rolls the attitude back and carries on; see "Rollback (owner,
+2026-12-10)" below.
 
 **2. The estimator.** A running mean of arrival DIRECTION: unit vectors of
 each Throw's final Fit velocity, or of the planned Fit when the Throw ended
@@ -174,7 +177,8 @@ needed.
 - `tools/probes/human_catch_colinear_sweep.py`: the arms `adaptive8` and
   `adaptive0` and a convergence table replace `colinear*`.
 - `INVARIANTS.md`: new row I-LEVEL-5 (one change point, the seam identity,
-  BUSY during RETURNING, a refused RETURN REST ends the Attempt).
+  BUSY during RETURNING, a refused RETURN REST ends the Attempt; amended by
+  the Rollback below).
 
 ## Outcome: the sweep
 
@@ -209,6 +213,83 @@ deg. On the wider 2026-11-30 set (mean 10.3 deg) it walks 8 -> 9.7 deg and
 the last-10 residual falls to 3.3 deg. The 10 SETTLE_SITE refusals are the
 reach box, independent of attitude. Planning only: no rim or bounce-out
 model, so nothing here says a Catch is more likely.
+
+## Rollback (owner, 2026-12-10)
+
+Owner decisions on the open questions, the same day:
+
+- **A refused return move rolls the attitude back and carries on**, not end
+  the goal. When the `begin_return` that compiled a RETURN REST CHANGED the
+  attitude and that REST is refused with nothing moved, the policy restores
+  EXACTLY the previous attitude (`HumanCatchPolicy.rollback_retilt`, the
+  tuple the last installed REST ended at, where the Platform is) and the node
+  re-issues the RETURN REST once at it, to the same xy: the REST a fixed-Tilt
+  goal would have sent. One line, `HUMAN-CATCH-ATTITUDE-ROLLBACK <code> at
+  <compile|install>: <new> -> back to <old>`. One retry per RETURN (the undo
+  is consumed); a second refusal ends the Attempt exactly as before, and so
+  does a refused RETURN that did not retilt (a fixed-Tilt goal is bit for bit
+  unchanged: `_retilt` never records an undo with the switch off). The
+  estimator keeps its Throws, so the next RETURN may step again, bounded from
+  the restored attitude.
+- **Step stays 2 deg** per RETURN.
+- **No persistence across goals**: each goal adapts afresh from the prior,
+  because the owner will throw from different positions in different goals.
+  The persistence proposal in point 2 above is dropped.
+
+The two refusal sites, from the code:
+
+- *Compile* (`_hc_rest_schedule` raises in `_hc_service`'s RETURNING
+  branch): nothing was built or sent. The same tick rolls back and compiles
+  again; a second raise ends `HC_RETURN_UNSCHEDULABLE` as before. The
+  hand-lift refusal (`_opening_rest_period`) does not depend on the attitude
+  and still ends at once.
+- *Install* (the RETURN REST's executor ended with a code): rolled back only
+  when the executor holds NO accepted install and the code is in the new
+  `human_catch.ROLLBACK_CODES` (`CONTINUE_CODES` less `MISSED_CATCH` and
+  `NO_LANDING`: the planner's and the node's "cannot be flown" refusals).
+  What makes that safe, checked: the executor's REST dispatch copies the
+  installer's `InstallResult` (`executor._dispatch`, `end_code = res.code`
+  when not accepted); the installer returns `accepted=False` either before
+  sending (stale state, missing wire field) or from the emitter's answer,
+  and `trajectory_node._reject_segment` fills the refusal with "THE ACTIVE
+  PLAN IS UNTOUCHED". The two refusals that may be streaming,
+  `TILT_NOT_HONOURED` (the emitter accepted, the honoured tilt is skewed) and
+  `SERVICE_TIMEOUT` (nobody knows), are outside the set, as are STOPPED,
+  ABORTED_* and every REJECTED_* precondition: those end the Attempt as
+  before. `_hc_note_terminal` records no terminal for an unaccepted install,
+  so HC-LEVEL-ON-END after a later end still starts from the last installed
+  REST. `_hc_on_retire` (under `_reload_lock`) only restores the tuple and
+  sets `return_retry` / `return_due`; the RETURNING branch of `_hc_service`
+  (the same tick, the same lock order as every RETURN) compiles the retry
+  without a second `begin_return`. No new lock, no re-entry.
+
+The seam identity after a rollback: the retry REST's `rest_tilt` and the next
+CATCH's `fixed_tilt` both read `held_tilt_rad()`, the restored tuple, so they
+are the same floats on the wire (pinned bit for bit by the node tests at both
+sites). `sim/human_catch_gate.py` mirrors the rule (a refused retilted RETURN
+REST is re-planned once at the restored attitude and the sequence goes on;
+`HumanCatchGate.rollbacks` counts them).
+
+Tests: `tests/sim/test_human_catch_adaptive_tilt.py` (restores exactly once
+per RETURN, keeps the estimator and steps again; a no-op without a retilt,
+after `return_done` and for a re-seat; the code set; the sim gate carries on)
+and `tests/ros/test_skill_node_human_catch_adaptive.py` (the install site and
+the compile site each roll back and the next CATCH holds the installed REST's
+tilt bit for bit; the next RETURN retilts again; a second refusal at either
+site ends the Attempt with one rollback line; a refused RETURN that did not
+retilt, a fixed-Tilt goal and a retilted `SERVICE_TIMEOUT` end it as before).
+The old test `test_a_refused_return_rest_ends_the_attempt_and_installs_nothing_after`
+became the parametrized `test_a_refused_return_rest_that_cannot_roll_back_ends_the_attempt`.
+
+Verification, 2026-12-10: `flock /tmp/jugglebot-tests.lock python -m pytest
+-q -n 4 --dist loadfile tests/sim/test_human_catch_adaptive_tilt.py
+tests/ros/test_skill_node_human_catch_adaptive.py
+tests/motion/test_skills_human_catch*.py tests/ros/test_skill_node_human_catch*.py
+tests/sim/test_human_catch_gate.py tests/sim/test_*tilt*
+tests/ros/test_skill_node_lock_order.py tests/sim/test_logbook_index.py
+tests/sim/test_logbook_front_matter.py`: **447 passed in 176.03 s**. This
+paragraph was written after that run (frontmatter unchanged).
+`./run_tests.sh --full` is still owed before this branch is flown.
 
 ## Verification
 

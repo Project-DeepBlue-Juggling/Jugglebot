@@ -7457,6 +7457,7 @@ class SkillNode(Node):
             # in-place re-seat REST, due once the refused lob has landed
             # (`reseat_after_s`); `reseat` marks the RETURNING REST as it.
             reseat_after_s=None, reseat=False, lob_land_max_s=-math.inf,
+            return_xy=None, return_retry=None,
             bb_ignored_logged=False, hold_since_s=None, hold_log_s=None,
             plan_error=None,
             # I-PLAN-19 (FEAT-74 P4): the last accepted install's terminal
@@ -7804,8 +7805,15 @@ class SkillNode(Node):
                 # it also discharges a re-seat still waiting.
                 ctx.reseat_after_s = None
                 reseat, ctx.reseat = bool(ctx.reseat), False
+                retry = getattr(ctx, 'return_retry', None)
+                ctx.return_retry = None
                 if reseat:
                     xy, moved = pol.wait_xy_mm.copy(), False
+                elif retry is not None:
+                    # I-LEVEL-5 Rollback: the install refused the retilted
+                    # RETURN REST (`_hc_on_retire`); the attitude is already
+                    # restored, so re-issue to the SAME xy, no begin_return.
+                    xy, moved = retry
                 else:
                     # I-LEVEL-5: begin_return is the ONE place the adaptive
                     # held Tilt changes; the REST below ends at it and every
@@ -7813,17 +7821,29 @@ class SkillNode(Node):
                     xy, moved = pol.begin_return()
                     if pol.retilt_log:
                         lines.append(pol.retilt_log)
+                ctx.return_xy = (xy.copy(), moved)
                 lift_s, lift_err = self._opening_rest_period()
                 why = lift_err
-                if not why:
+                while not why:
                     try:
                         sched = self._hc_rest_schedule(
                             xy, max(float(pol.return_s), float(lift_s)), now,
                             rest_tilt=(pol.held_tilt_rad() if pol.tilted
                                        else None),
                             frame_at_site=True)
+                        break
                     except ValueError as exc:
                         why = 'the return REST is refused: %s' % (exc,)
+                    # I-LEVEL-5 Rollback (owner, 2026-12-10): a retilted
+                    # RETURN REST refused at compile (nothing sent) restores
+                    # the previous attitude and compiles ONCE more at it;
+                    # None (no retilt, already rolled back, a re-seat) ends.
+                    rb = (None if reseat else pol.rollback_retilt(
+                        HC_RETURN_UNSCHEDULABLE, 'compile'))
+                    if rb is None:
+                        break
+                    lines.append(rb)
+                    why = ''
                 if why:
                     # Decided HERE, under the lock: the ctx is released
                     # before another tick can read the stale `rest_until_s`
@@ -8315,11 +8335,30 @@ class SkillNode(Node):
                 if out.log:
                     lines.append(out.log)
             elif code:
-                closing, note = self._hc_close(
-                    ctx, code, getattr(executor, 'end_message', ''),
-                    report=('report', executor))
-                if not closing and note:
-                    end = ('report', executor, note)
+                # I-LEVEL-5 Rollback (owner, 2026-12-10): the planner refused
+                # a retilted RETURN REST and NOTHING was commanded (no
+                # accepted install; a ROLLBACK_CODES refusal leaves the
+                # active plan untouched): restore the previous attitude and
+                # re-issue the REST once at it (`_hc_service`'s RETURNING
+                # branch, this same tick). Anything else ends, as before.
+                rb = None
+                retry = getattr(ctx, 'return_xy', None)
+                if (pol.phase == hcp.RETURNING and retry is not None
+                        and code in hcp.ROLLBACK_CODES
+                        and not any(bool(r.accepted)
+                                    for _i, _s, r in executor.results)):
+                    rb = pol.rollback_retilt(code, 'install')
+                if rb is not None:
+                    lines.append(rb)
+                    self._goal_end_code = ''
+                    ctx.return_retry = retry
+                    ctx.return_due = True
+                else:
+                    closing, note = self._hc_close(
+                        ctx, code, getattr(executor, 'end_message', ''),
+                        report=('report', executor))
+                    if not closing and note:
+                        end = ('report', executor, note)
         for line in lines:
             self.get_logger().info(line)
         return end
