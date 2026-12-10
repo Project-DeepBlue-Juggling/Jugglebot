@@ -229,10 +229,12 @@ def ctx_idle_refusal(ctx):
 
 # How long the core bus (CAN3, bus1_health) must read quiet before a Fault that a
 # BUS_OFF caused may be cleared. Owner decision TKT-124, 2026-12-10: "Option A
-# with a 5 second window" -- keep the one-sample Fault and Stow, and refuse
-# clear_errors until the bus has read OK with no transmit-error growth for this
-# long. A BUS_OFF self-recovers in ~1.4 ms, so the host sees one 100 ms sample
-# at most; without the window the Fault cleared itself and the operator re-armed
+# with a 5 second window" -- keep the one-sample Fault and Stow, and do not leave
+# FAULT until a clear_errors arrives after the bus has read OK with no
+# transmit-error growth for this long, counted from the Fault seen at the
+# earliest (audit fixes, owner answer TKT-127, 2026-12-11: earlier clears are
+# routed as usual, only the exit waits). A BUS_OFF self-recovers in ~1.4 ms, so
+# the host sees one 100 ms sample at most; without the window the Fault cleared itself and the operator re-armed
 # onto the same storm (three times on 2026-12-07).
 CORE_BUS_QUIET_S = 5.0
 
@@ -269,7 +271,8 @@ class CoreBusQuiet:
     """How long the core bus has read quiet, from the /link_status samples.
 
     Fed by the orchestrator once per /link_status (``feed``); read by
-    FaultHandler's bus latch (``quiet_for``). A sample is NOT quiet when the
+    FaultHandler's bus latch (``quiet_for``), which also ``restart``s the run
+    at every tick it sees a fatal CAN error. A sample is NOT quiet when the
     health word is anything but 'OK' (absent and 'UNKNOWN' included: an
     unobserved bus is not a quiet one), or when tecInc grew since the previous
     sample that carried one. A sample without a parseable tecInc is decided by
@@ -300,10 +303,22 @@ class CoreBusQuiet:
             self._quiet_since = now
         self._last_sample = now
 
+    def restart(self, now=None):
+        """Restart the quiet run at ``now``: FaultHandler calls it at every tick
+        it sees ctx.fatal_can_error (audit fix 1, owner answer TKT-127). A
+        BUS_OFF lasts ~1.4 ms, so the 10 Hz samples can miss it and read OK
+        straight through; the run must then count from the Fault seen, not from
+        the last bad sample. The tecInc baseline and the sample-age rule are
+        untouched."""
+        if now is None:
+            now = self.now()
+        if self._quiet_since is None or now > self._quiet_since:
+            self._quiet_since = now
+
     def quiet_for(self, now=None):
-        """Seconds since the last not-quiet sample (or the start of the
-        current unbroken run of samples); 0 when no sample is fresher than
-        CORE_BUS_SAMPLE_MAX_AGE_S."""
+        """Seconds since the latest of the last not-quiet sample, the start of
+        the current unbroken run of samples and the last ``restart``; 0 when no
+        sample is fresher than CORE_BUS_SAMPLE_MAX_AGE_S."""
         if now is None:
             now = self.now()
         if (self._last_sample is None
@@ -354,8 +369,8 @@ class Context:
         self.fatal_can_error = False
         # BUG-195 (TKT-124): how long the core bus has read quiet, fed by the
         # orchestrator from every /link_status (bus1_health + can3_errors tecInc).
-        # FaultHandler refuses clear_errors on a BUS_OFF-latched Fault until it
-        # reads CORE_BUS_QUIET_S.
+        # FaultHandler holds a BUS_OFF-latched Fault until a clear_errors arrives
+        # when it reads CORE_BUS_QUIET_S (earlier clears are routed, TKT-127).
         self.core_bus_quiet = CoreBusQuiet()
         self.undervoltage = False
         # FIX 2 — Teensy guard-latch awareness. Set by the orchestrator from the
@@ -1318,11 +1333,16 @@ class FaultHandler(StateHandler):
           that saw ctx.fatal_can_error at any tick is latched (the bridge's
           has_fatal_can_error: a BUS_OFF on the core bus, CAN3, and also CAN bus
           down or link loss). The exit stow still runs at once, but FAULT is not
-          left for BOOT, and clear_errors is refused with a one-line notice,
-          until the core bus has read quiet (OK, no transmit-error growth) for
-          CORE_BUS_QUIET_S; the clear that arrives after that releases the latch
-          and is routed as above. The Fault used to clear itself one sample
-          later and the operator re-armed onto the same storm.
+          left (for BOOT or anywhere else) until a clear_errors arrives after
+          the core bus has read quiet (OK, no transmit-error growth) for
+          CORE_BUS_QUIET_S, counted from the later of the last not-quiet sample
+          and the last tick this visit saw the fatal CAN error (audit fix 1,
+          owner answer TKT-127: the 10 Hz samples can miss a ~1.4 ms BUS_OFF).
+          Only the exit waits, never the clear (audit fix 2): an earlier
+          clear_errors is routed exactly as above (ODrive clear, Guard clear,
+          the failed stow's one retry) with a one-line notice that FAULT holds,
+          and does not release the latch. The Fault used to clear itself one
+          sample later and the operator re-armed onto the same storm.
 
     BOOT (the real-fault exit) then re-validates heartbeats and either skips to
     IDLE (if already homed) or proceeds through HOMING (if ODrives rebooted).
@@ -1355,12 +1375,16 @@ class FaultHandler(StateHandler):
         self._mixed_said = None
         self._mixed_notice = ''
         # BUG-195 core bus latch, per visit: set whenever ctx.fatal_can_error is
-        # seen (on_enter and every execute), released only by a clear_errors
-        # accepted after CORE_BUS_QUIET_S of quiet bus.
+        # seen (on_enter and every execute, each also restarting the quiet
+        # window), released only by a clear_errors that arrives after
+        # CORE_BUS_QUIET_S of quiet bus. No exit out of FAULT while it is set.
         self._bus_latched = False
 
     def on_enter(self, ctx):
         self._bus_latched = bool(ctx.fatal_can_error)
+        if self._bus_latched:
+            # Audit fix 1 (TKT-127): the quiet window counts from the Fault seen.
+            ctx.core_bus_quiet.restart()
         self._stow_requested = False
         self._stow_done = False
         self._stow_failed = False
@@ -1432,10 +1456,14 @@ class FaultHandler(StateHandler):
         if ctx.boot_timed_out and ctx.all_heartbeats:
             ctx.boot_timed_out = False
 
-        # BUG-195: any tick of this visit with a fatal CAN error latches it (a
-        # guard-only visit is promoted to real just below by the same signal).
+        # BUG-195: any tick of this visit with a fatal CAN error latches it and
+        # restarts the quiet window at this instant (audit fix 1, TKT-127: the
+        # 10 Hz /link_status can miss a ~1.4 ms BUS_OFF entirely). A guard-only
+        # visit is promoted to real just below by the same signal
+        # (has_fatal_error includes fatal_can_error).
         if ctx.fatal_can_error:
             self._bus_latched = True
+            ctx.core_bus_quiet.restart()
 
         # A guard-only fault that GAINS a real ODrive error mid-fault is no longer
         # guard-only: promote to the real-fault path so a genuine fault can never be
@@ -1458,7 +1486,10 @@ class FaultHandler(StateHandler):
             # clear_errors (routed below) clears the Teensy latch; the next /link_status
             # drops guard_latched and this fires. ActiveHandler resumes WITHOUT re-arming
             # (see resume_active_no_rearm) so the live stream is never disturbed.
-            if not ctx.guard_latched:
+            # (`not self._bus_latched` is unreachable today: a latch implies
+            # fatal_can_error, which promoted the visit to real above. It makes
+            # "no exit while latched" hold by construction.)
+            if not ctx.guard_latched and not self._bus_latched:
                 ctx.resume_active_no_rearm = True
                 return RobotState.ACTIVE
         else:
@@ -1489,15 +1520,20 @@ class FaultHandler(StateHandler):
 
         cmd = ctx.consume_command()
         if cmd == 'clear_errors' and self._bus_latched:
+            # Audit fix 2 (TKT-127): only LEAVING FAULT waits for the window,
+            # never the clear. Every clear is routed below exactly as without
+            # the latch (ODrive clear, Teensy Guard clear, the failed stow's one
+            # retry); the latch is released only by a clear that arrives once
+            # the core bus has been quiet CORE_BUS_QUIET_S, so the operator
+            # still clears after the bus went quiet.
             quiet = ctx.core_bus_quiet.quiet_for()
-            if quiet < CORE_BUS_QUIET_S:
-                # Refused: not routed, no stow retry re-armed, nothing sealed.
+            if quiet >= CORE_BUS_QUIET_S:
+                self._bus_latched = False
+            else:
                 ctx.notify(
-                    f'clear_errors refused: the core bus (CAN3) has been quiet '
-                    f'{quiet:.1f} s of the {CORE_BUS_QUIET_S:.1f} s needed after '
-                    f'a core bus fault')
-                return None
-            self._bus_latched = False      # quiet long enough: route as usual
+                    f'clear_errors routed; FAULT holds until the core bus (CAN3) '
+                    f'has been quiet {CORE_BUS_QUIET_S:.1f} s (now {quiet:.1f} s); '
+                    f'clear again then')
         if cmd == 'clear_errors':
             ctx.request = 'clear_errors'
             ctx.boot_timed_out = False

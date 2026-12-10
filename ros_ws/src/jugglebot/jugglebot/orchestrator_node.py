@@ -586,7 +586,7 @@ class OrchestratorNode(Node):
             msg.values, 'mpc_active', '0') == '1'
         self.ctx.link_status_seen = True
         # BUG-195 (TKT-124): feed the core bus quiet window that FaultHandler's
-        # BUS_OFF latch reads before it accepts clear_errors.
+        # BUS_OFF latch reads before a clear_errors may release it.
         health, tec_inc = parse_core_bus_sample(
             self._kv_get(msg.values, 'bus1_health', None),
             self._kv_get(msg.values, 'can3_errors', None))

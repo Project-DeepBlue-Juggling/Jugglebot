@@ -400,10 +400,14 @@ work (2026-07-15) hit three distinct doors into that hole:
    DEACTIVATE succeeds**, so IDLE ("platform stowed, legs idle") is never
    claimed while the legs still hold a pose. A failed stow also holds FAULT,
    with one retry per operator `clear_errors`. A visit that saw a fatal CAN
-   error (core-bus BUS_OFF, CAN bus down or link loss) also refuses
-   `clear_errors`, with a one-line notice, and does not leave FAULT until the
-   core bus has read quiet for 5 s (`CORE_BUS_QUIET_S`, BUG-195, owner decision
-   TKT-124); the stow itself is requested at once and is unaffected. The one exception is the proven mixed case
+   error (core-bus BUS_OFF, CAN bus down or link loss) does not leave FAULT
+   until a `clear_errors` arrives after the core bus has read quiet for 5 s
+   (`CORE_BUS_QUIET_S`, BUG-195, owner decision TKT-124), counted from the
+   later of the last not-quiet sample and the last tick the visit saw the fatal
+   CAN error. Only the exit waits (owner answer TKT-127): an earlier
+   `clear_errors` is routed as usual (ODrive clear, Guard clear, the failed
+   stow's one retry) with a one-line notice that FAULT holds; the stow itself
+   is requested at once and is unaffected. The one exception is the proven mixed case
    (some Legs Closed-loop, exactly one dropped Leg, Idle, with a reference
    `leg_reference.reference_unproven` proves kept, A6): after the operator's
    `clear_errors` the exit requests the profiled DEACTIVATE(AXIS_ALL), once per
