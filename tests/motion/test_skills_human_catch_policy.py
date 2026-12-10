@@ -958,7 +958,9 @@ def test_learned_landing_runs_before_the_drag_k_and_the_edge_aim():
     assert 'EDGE-AIM' in d2.log and 'HUMAN-CATCH-LEARNED' in d2.log
     p3 = _waiting(landing_law=_FakeLaw(-60.0, 0.0))
     d3 = p3.on_event(_learned_lob(-140.0, 0.0, 0.6, tid=3), now_s=0.0)
-    assert d3.evt.landing_mm[0] == pytest.approx(-200.0)
+    # BUG-208: the Fit (-140) was plannable, so the 50 mm push out of the box
+    # is bounded to the box edge instead of being refused as -200
+    assert d3.evt.landing_mm[0] == pytest.approx(-150.0) and p3.correction_bounded == 1
     k = 0.05
     p4 = _waiting(landing_law=_FakeLaw(-10.0, 0.0), landing_drag_k=k)
     d4 = p4.on_event(_learned_lob(-20.0, 30.0, 0.6, tid=4), now_s=0.0)
@@ -1038,3 +1040,55 @@ def test_an_active_learned_law_replaces_the_drag_k():
     np.testing.assert_allclose(
         d2.evt.landing_mm, (-30.0 + k * 700.0 * 0.6, 30.0 + k * 500.0 * 0.6,
                             830.0))
+
+
+# -- BUG-208: a correction never turns a plannable Fit into a refusal --------
+
+def _bounded_plan(fit, dxy, tid):
+    p = _waiting(landing_law=_FakeLaw(*dxy))
+    return p, p.on_event(_learned_lob(fit[0], fit[1], 0.6, tid=tid), now_s=0.0)
+
+
+def test_bug208_a_fit_inside_the_box_pushed_39mm_out_aims_at_the_edge():
+    # lob 30 of the Sitting of 2026-12-10: Fit (-68, 150) -> (-37, 189)
+    p, d = _bounded_plan((-68.0, 150.0), (31.0, 39.0), 30)
+    assert d.kind == hc.PLAN and d.evt.landing_mm == (-37.0, 150.0, 830.0)
+    assert d.outside_mm == pytest.approx(39.0) and d.fit_mm == (-37.0, 189.0, 830.0)
+    assert d.plan_fit_mm == (-68.0, 150.0, 830.0)
+    assert 'corrected Landing (-37, 189) mm is 39.0 mm outside' in d.log
+    assert 'Fit Landing (-68, 150) mm is within the 35 mm edge reach' in d.log
+    assert 'box edge (-37, 150) mm (correction bounded, BUG-208)' in d.log
+    assert p.edge_aims == 1 and p.correction_bounded == 1
+
+
+def test_bug208_a_fit_12mm_out_pushed_61mm_out_aims_at_the_edge():
+    # lob 146: Fit (6, 162) -> (26, 211)
+    p, d = _bounded_plan((6.0, 162.0), (20.0, 49.0), 146)
+    assert d.evt.landing_mm == (26.0, 150.0, 830.0)
+    assert d.outside_mm == pytest.approx(61.0)
+    assert d.plan_fit_mm == (6.0, 162.0, 830.0)
+    assert 'correction bounded, BUG-208' in d.log and p.correction_bounded == 1
+
+
+def test_bug208_a_fit_beyond_reach_is_still_passed_on_to_be_refused():
+    p, d = _bounded_plan((6.0, 187.0), (20.0, 20.0), 7)     # Fit 37 mm out
+    assert d.evt.landing_mm == (26.0, 207.0, 830.0)
+    assert d.log is None or 'EDGE-AIM' not in d.log
+    assert p.edge_aims == 0 and p.correction_bounded == 0
+
+
+def test_bug208_a_corrected_landing_within_reach_is_the_old_edge_aim():
+    p, d = _bounded_plan((6.0, 140.0), (0.0, 20.0), 8)      # corrected 10 mm out
+    assert d.evt.landing_mm == (6.0, 150.0, 830.0)
+    assert d.log.startswith('HUMAN-CATCH-EDGE-AIM id 8 seq 0 rev 0: Fit Landing (6, 160) mm is 10.0')
+    assert 'BUG-208' not in d.log and p.correction_bounded == 0 and p.edge_aims == 1
+
+
+def test_bug208_the_reaim_target_gets_the_same_bound_and_logs_it_once():
+    p, d = _bounded_plan((-68.0, 150.0), (31.0, 39.0), 30)
+    a, line = p.reaim_target(_learned_lob(-68.0, 150.0, 0.6, tid=30, rev=1), 0.1)
+    assert a.landing_mm == (-37.0, 150.0, 830.0)
+    assert line.startswith('HUMAN-CATCH-EDGE-REAIM id 30 seq 0 rev 1: corrected Landing')
+    assert 'correction bounded, BUG-208' in line and line.endswith('(logged once per Throw)')
+    a2, line2 = p.reaim_target(_learned_lob(-68.0, 150.0, 0.6, tid=30, rev=2), 0.1)
+    assert a2.landing_mm == a.landing_mm and line2 is None

@@ -37,7 +37,12 @@ node runs.
   point of the box edge (:meth:`HumanCatchPolicy.edge_aim`); farther out it is
   passed unchanged and the install's gate refuses it ``SETTLE_SITE`` as
   before.  A live re-aim's target gets the same rule
-  (:meth:`HumanCatchPolicy.reaim_target`).  Nothing outside the box is ever
+  (:meth:`HumanCatchPolicy.reaim_target`).  The learned Landing correction and
+  the drag correction come BEFORE the edge aim, but may never turn a Throw the
+  Fit alone could plan into a refusal: when the Fit Landing is within
+  ``edge_aim_mm`` of the box (or inside it) and the corrected Landing is
+  farther out than that, the Catch aims at the box edge nearest the CORRECTED
+  Landing (:meth:`HumanCatchPolicy.corrected_aim`, BUG-208).  Nothing outside the box is ever
   aimed at: the box, the gate and every limit are untouched.
 * G, Memory: this Pattern writes none.  :attr:`HumanCatchPolicy.writes_memory`
   is ``False`` and the node builds no Learner for it.
@@ -403,8 +408,10 @@ class Decision:
     #: On PLAN: the revision to compile from (the LATEST one received), its
     #: Landing already through :meth:`HumanCatchPolicy.edge_aim`.
     evt: Optional['HumanThrowEvt'] = None
-    #: On a PLAN aimed at the box edge: the Fit's own Landing (``evt`` holds
-    #: the clipped aim) and how far outside the box it was (mm); else None/0.
+    #: On a PLAN aimed at the box edge: the Landing that was clipped, i.e.
+    #: after the corrections (``evt`` holds the clipped aim), and how far
+    #: outside the box it was (mm); else None/0.  ``plan_fit_mm`` stays the
+    #: raw Fit, also in the bounded case (BUG-208).
     fit_mm: Optional[Tuple[float, float, float]] = None
     outside_mm: float = 0.0
     #: On PLAN: the raw Fit Landing the plan was made from, before the drag
@@ -755,6 +762,9 @@ class HumanCatchPolicy:
         self.claimed = 0
         #: PLANs aimed at the box edge (:meth:`edge_aim`), for the debrief
         self.edge_aims = 0
+        #: of those, PLANs whose corrected Landing was beyond edge reach but
+        #: whose Fit was within it (:meth:`corrected_aim`, BUG-208)
+        self.correction_bounded = 0
         self._empty_since_s: Optional[float] = None
         #: bounded: an until-Stop Attempt must not grow it without limit
         self.declines: 'collections.deque' = collections.deque(maxlen=256)
@@ -1039,6 +1049,60 @@ class HumanCatchPolicy:
             evt, landing_mm=(float(edge[0]), float(edge[1]), z)),
             outside, True)
 
+    def corrected_aim(self, fit_evt: HumanThrowEvt,
+                      corrected_evt: HumanThrowEvt
+                      ) -> Tuple[HumanThrowEvt, float, bool, bool]:
+        """The edge aim of a CORRECTED Landing, bounded by the Fit's own edge
+        reach (BUG-208, 2026-12-10): ``(aimed, outside_mm, clipped, bounded)``.
+        ``fit_evt`` is the event as it arrived (before :meth:`landing_corrected`
+        and :meth:`drag_corrected`), ``corrected_evt`` after them.  It is
+        :meth:`edge_aim` of ``corrected_evt``, except in one case: the Fit
+        Landing is within ``edge_aim_mm`` of the box (inside counts) and the
+        corrected Landing is farther out than that.  The corrections must not
+        turn a Throw the Fit alone could plan into a SETTLE_SITE refusal, so
+        the Catch then aims at the box-edge point nearest the corrected
+        Landing (per-axis clip, as :meth:`edge_aim`), ``clipped`` and
+        ``bounded`` True, ``outside_mm`` the corrected Landing's distance.
+        Everywhere else it equals :meth:`edge_aim` (a Fit itself beyond reach
+        stays passed unchanged and refused).  Pure."""
+        aimed, outside, clipped = self.edge_aim(corrected_evt)
+        if clipped or outside <= self.edge_aim_mm:
+            return aimed, outside, clipped, False
+        fxy = np.asarray(fit_evt.landing_mm, dtype=float)[:2]
+        h = self.workspace_half_mm
+        if float(np.linalg.norm(fxy - np.clip(fxy, -h, h))) > self.edge_aim_mm:
+            return aimed, outside, False, False
+        edge = np.clip(np.asarray(corrected_evt.landing_mm, dtype=float)[:2],
+                       -h, h)
+        z = float(corrected_evt.landing_mm[2])
+        return (dataclasses.replace(
+            corrected_evt, landing_mm=(float(edge[0]), float(edge[1]), z)),
+            outside, True, True)
+
+    def _edge_line(self, tag, fit_evt, evt, aimed, outside, bounded, tail):
+        """The EDGE-AIM / EDGE-REAIM line; the original wording unless
+        ``bounded`` (BUG-208), which says both Landings."""
+        k = evt.key
+        if not bounded:
+            return (
+                'HUMAN-CATCH-EDGE-%s id %d seq %d rev %d: Fit Landing '
+                '(%.0f, %.0f) mm is %.1f mm outside the +-%.0f mm box; the '
+                '%s the box edge (%.0f, %.0f) mm'
+                % (tag, k[0], k[1], evt.revision, evt.landing_mm[0],
+                   evt.landing_mm[1], outside, self.workspace_half_mm,
+                   'Catch aims at' if tag == 'AIM' else 're-aim target is',
+                   aimed.landing_mm[0], aimed.landing_mm[1]) + tail)
+        return (
+            'HUMAN-CATCH-EDGE-%s id %d seq %d rev %d: corrected Landing '
+            '(%.0f, %.0f) mm is %.1f mm outside the +-%.0f mm box but the Fit '
+            'Landing (%.0f, %.0f) mm is within the %.0f mm edge reach; the '
+            '%s the box edge (%.0f, %.0f) mm (correction bounded, BUG-208)'
+            % (tag, k[0], k[1], evt.revision, evt.landing_mm[0],
+               evt.landing_mm[1], outside, self.workspace_half_mm,
+               fit_evt.landing_mm[0], fit_evt.landing_mm[1], self.edge_aim_mm,
+               'Catch aims at' if tag == 'AIM' else 're-aim target is',
+               aimed.landing_mm[0], aimed.landing_mm[1]) + tail)
+
     def drag_corrected(self, evt: HumanThrowEvt, lead_s: float
                        ) -> HumanThrowEvt:
         """``evt`` with its Landing xy moved by ``-landing_drag_k * v_xy *
@@ -1164,23 +1228,22 @@ class HumanCatchPolicy:
         """A later revision of the CLAIMED key, as the live CATCH's re-aim
         should see it at ``now_s``: :meth:`landing_corrected`, then
         :meth:`drag_corrected` unless :meth:`learned_replaces_drag`, then
-        :meth:`edge_aim` (the same rules as the first plan), and a
+        :meth:`corrected_aim` (:meth:`edge_aim`, bounded so the corrections
+        never turn a Fit within edge reach into a refusal: the same rules as
+        the first plan; BUG-208), and a
         log line the first time this key's re-aim target is clipped (None
         otherwise; revisions arrive every Mocap frame)."""
+        fit_evt = evt
         learned = self.landing_corrected(evt)
         evt = (learned if self.learned_replaces_drag(evt.key) else
                self.drag_corrected(learned, evt.landing_time_s - float(now_s)))
-        aimed, outside, clipped = self.edge_aim(evt)
+        aimed, outside, clipped, bounded = self.corrected_aim(fit_evt, evt)
         if not clipped or (evt.key, 'EDGE_REAIM') in self._logged:
             return aimed, None
         self._logged.add((evt.key, 'EDGE_REAIM'))
-        return aimed, (
-            'HUMAN-CATCH-EDGE-REAIM id %d seq %d rev %d: Fit Landing '
-            '(%.0f, %.0f) mm is %.1f mm outside the +-%.0f mm box; the re-aim '
-            'target is the box edge (%.0f, %.0f) mm (logged once per Throw)'
-            % (evt.key[0], evt.key[1], evt.revision, evt.landing_mm[0],
-               evt.landing_mm[1], outside, self.workspace_half_mm,
-               aimed.landing_mm[0], aimed.landing_mm[1]))
+        return aimed, self._edge_line(
+            'REAIM', fit_evt, evt, aimed, outside, bounded,
+            ' (logged once per Throw)')
 
     def _claim(self, evt, lead, dist) -> Decision:
         self._seen[evt.key] = PLAN
@@ -1188,6 +1251,7 @@ class HumanCatchPolicy:
         self.claimed += 1
         self.phase = CATCHING
         plan_fit = tuple(float(v) for v in evt.landing_mm)
+        fit_evt = evt
         learned = self.landing_corrected(evt)
         learned_line = None
         law = self.law_for(evt.key)
@@ -1197,20 +1261,18 @@ class HumanCatchPolicy:
                 self.corrections.get(evt.key) if learned is not evt else None)
         evt = (learned if self.learned_replaces_drag(evt.key)
                else self.drag_corrected(learned, lead))
-        aimed, outside, clipped = self.edge_aim(evt)
+        aimed, outside, clipped, bounded = self.corrected_aim(fit_evt, evt)
         if not clipped:
             return Decision(PLAN, 'OK', evt.key, lead, dist, learned_line,
                             evt=evt, plan_fit_mm=plan_fit)
         self.edge_aims += 1
+        if bounded:
+            self.correction_bounded += 1
         return Decision(
             PLAN, 'OK', evt.key, lead, dist,
-            ('HUMAN-CATCH-EDGE-AIM id %d seq %d rev %d: Fit Landing '
-             '(%.0f, %.0f) mm is %.1f mm outside the +-%.0f mm box; the '
-             'Catch aims at the box edge (%.0f, %.0f) mm'
-             % (evt.key[0], evt.key[1], evt.revision, evt.landing_mm[0],
-                evt.landing_mm[1], outside, self.workspace_half_mm,
-                aimed.landing_mm[0], aimed.landing_mm[1])
-             + ('' if learned_line is None else '; ' + learned_line)),
+            self._edge_line(
+                'AIM', fit_evt, evt, aimed, outside, bounded,
+                '' if learned_line is None else '; ' + learned_line),
             evt=aimed, fit_mm=tuple(float(v) for v in evt.landing_mm),
             outside_mm=outside, plan_fit_mm=plan_fit)
 
