@@ -122,7 +122,7 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
   - Later re-aim trial (owner, 2026-12-04). `ros2 param set /skill_node human_catch_reaim_min_lead_s 0.43`, then send the same goal again and lob 15 more, the same way. Afterwards `ros2 param set /skill_node human_catch_reaim_min_lead_s 0.49`.
   - Spin trial (owner, 2026-12-04). Send the same goal once more. Lob 8 Balls with as little spin as you can, then 8 with heavy backspin, and say or note the clock time where you change over. If you have a Ball without sand, add 4 lobs with it at the end.
   - `ros2 param set /ball_tracker_node detect_human_throws false`
-- pass: the goal's result line reads "human_catch result: C of 15 human Throws caught" with C at least 10, and the debrief's replay of the bag finds no Catch planned on a phantom.
+- pass: the result line of a goal of 15 planned Throws reads "human_catch result: C of N human Throws caught" with C at least 10 (N counts refused lobs too, so it can be above 15), and the debrief's replay of the bag finds no Catch planned on a phantom.
 - record: the result line word for word, the number of lobs you threw, where you stood, the start and end clock times, and the bag directory. For the re-aim trial, its result line (the debrief counts the re-aims installed and refused between 0.43 and 0.49 s of lead from the log). For the spin trial, the clock time of each change of throw and which Ball had no sand (the debrief compares the sideways acceleration of the flights between the groups).
 - minutes: 40
 

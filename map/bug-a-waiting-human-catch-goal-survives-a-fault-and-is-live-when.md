@@ -4,11 +4,11 @@ kind: bug
 title: A waiting human_catch goal survives a FAULT and is live when the operator re-arms
 status: in_progress
 created: '2026-12-07'
-updated: '2026-12-09T23:42:52Z'
+updated: '2026-12-10T05:56:56Z'
 owners: []
 priority: medium
 effort: xs
-hardware: none
+hardware: robot
 owner: hands
 radius: local
 diagnosis: confirmed
@@ -38,14 +38,14 @@ At the top of _hc_service, after the closing and live-executor checks, end the A
 ## Sitting
 
 - setup: level, armed
-- why: Check that a human_catch goal waiting between lobs ends ABORTED_FAULT at a Fault and is not live after the Stow and a re-arm.
+- why: Check on the robot that a human_catch goal waiting between lobs ends when the machine leaves TRAJECTORY mode and is not live after the Stow and a new Activate. The Fault half (ABORTED_FAULT) has no operator control that raises it (the GUI cannot raise a Soft E-stop) and stays covered by tests only.
 - do:
   - Start a human_catch goal, let it reach HUMAN-CATCH-WAITING, throw nothing.
-  - Press the Soft E-stop (a Fault) while it waits.
-  - After the Stow, re-arm and Activate.
-- pass: the goal ends at the Fault with an END ABORTED_FAULT line naming the cause, nothing is planned or installed after it, and no goal is live at the re-arm.
-- record: the END line and its time against the Fault's time.
-- minutes: 10
+  - In the GUI hold IDLE while it waits (the Platform Stows).
+  - After the Stow, Activate again and check no goal is live.
+- pass: the goal ends at the IDLE hold with an end line naming ABORTED_MODE_CHANGED, nothing is planned or installed after it, and after the new Activate no goal is live (the send_goal terminal has returned and no HUMAN-CATCH line follows).
+- record: the end line and its clock time against the time of the IDLE hold, and the last HUMAN-CATCH line of the log after the new Activate.
+- minutes: 8
 
 ## Progress
 
