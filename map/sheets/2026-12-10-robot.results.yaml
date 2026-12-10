@@ -1,3 +1,63 @@
+closed:
+  at: 2026-12-10 18:42
+  items:
+  - BUG-187
+  - BUG-197
+  - IDEA-16
+  - IDEA-34
+confirmed:
+  at: 2026-12-10 18:42
+  changed: []
+derived:
+  11:
+    IDEA-16:
+      by: sitting-debrief 2026-12-10
+      criterion: 'the result line of a goal of 15 planned Throws reads "human_catch
+        result: C of N human Throws caught" with C at least 10 (N counts refused lobs
+        too, so it can be above 15), and the debrief''s replay of the bag finds no
+        Catch planned on a phantom.'
+      evidence: 'temp/logs/launch_2026-12-10_1.log L905: 14 of 19 human Throws caught,
+        0 missed, 1 not confirmed, 4 refused (15 flown; the not-confirmed lob id 151
+        was not caught by the Cup sensor). 14 is at least 10. No phantom: all 14 Catches
+        seated the Cup sensor and the bag shows lob 151 falling to the floor.'
+      verdict: pass
+  13:
+    IDEA-34:
+      by: sitting-debrief 2026-12-10
+      criterion: 'in both adaptive goals no Catch is refused TILT_PIN after a HUMAN-CATCH-ATTITUDE
+        change, every return installs or logs one HUMAN-CATCH-ATTITUDE-ROLLBACK and
+        carries on, each goal ends Level by itself, and in block C2 the LOB lines''
+        cup_res_deg median over the last 5 Throws is below the first 5. A data row
+        beside it: Catches of planned Throws and rim strikes for Level against 8 deg
+        against adaptive.'
+      evidence: 'temp/logs/launch_2026-12-10_1.log: C1 (L916-1071) 12 of 12, C2 (L1082-1253)
+        12 of 12 flown, 2 refused SETTLE_SITE. 8 attitude changes, largest 2.00 deg,
+        each on a return; no ROLLBACK, no TILT_ refusal; both goals ended Level (L1068,
+        L1250). C2 cup_res_deg median 5.4 first 5, 1.5 last 5. Catch of flown lobs:
+        Level 35/39, tilted 35/36 (Fisher p 0.36).'
+      verdict: pass
+  16:
+    BUG-197:
+      by: sitting-debrief 2026-12-10
+      criterion: the goal ends at the IDLE hold with an end line naming ABORTED_MODE_CHANGED,
+        nothing is planned or installed after it, and after the new Activate no goal
+        is live (the send_goal terminal has returned and no HUMAN-CATCH line follows).
+      evidence: 'temp/logs/launch_2026-12-10_1.log: goal waiting L1264 18:03:02; mode
+        TRAJECTORY to STANDBY L1265 18:03:26.835; END ABORTED_MODE_CHANGED L1267 18:03:27.007
+        (0.17 s later), result 0 of 0. Activate again 18:04:14 (L1287): no skill or
+        HUMAN-CATCH line until the owner started columns at 18:05:37.'
+      verdict: pass
+  17:
+    BUG-187:
+      by: sitting-debrief 2026-12-10
+      criterion: 'a Hand jam recovery reads "a host recovery is in progress" and never
+        "Teensy guard latched"; a refused-by-identity-bound release reads "left the
+        hand wild: landed N mm from the Site"; if neither happened, the check is not
+        flown and no verdict is drawn.'
+      evidence: 'temp/logs/launch_2026-12-10_1.log: the sheet grep printed nothing;
+        no Hand jam and no refused release happened in this launch, so the check was
+        not flown.'
+      verdict: inconclusive
 schema: 2
 steps:
   1:

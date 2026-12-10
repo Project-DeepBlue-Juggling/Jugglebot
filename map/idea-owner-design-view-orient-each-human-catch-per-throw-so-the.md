@@ -4,7 +4,7 @@ kind: idea
 title: 'Owner design view: orient each human Catch per Throw so the Cup axis is colinear with the ball velocity at the Catch'
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-10T02:08:50Z'
+updated: '2026-12-10T07:43:18Z'
 owners: []
 priority: medium
 effort: l
@@ -72,6 +72,13 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`.
 - record: each block's result line word for word, the lobs thrown, where you stood for C2, any Ball that hit the rim and stayed out, any move that looked abrupt on a return, the start and end clock times of each block.
 - minutes: 18
 
+## Sitting result (2026-12-10 18:42)
+
+- verdict: pass
+- notes (split into bullets):
+  - Result: success: true outcome: COMPLETED throws: 14 caught: 12 per_throw: - 'human_catch result: 12 of 14 human Throws caught, 0 missed, 0 not confirmed (cup history blind or the Attempt ended first), 2 refused by the planner (nothing moved); not counted as Feeds' Goal finished with status: SUCCEEDED (sheet 2026-12-10-robot,
+  - step 13) [derived: temp/logs/launch_2026-12-10_1.log: C1 (L916-1071) 12 of 12, C2 (L1082-1253) 12 of 12 flown, 2 refused SETTLE_SITE. 8 attitude changes, largest 2.00 deg, each on a return; no ROLLBACK, no TILT_ refusal; both goals ended Level (L1068, L1250). C2 cup_res_deg median 5.4 first 5, 1.5 last 5. Catch of flown lobs: Level 35/39, tilted 35/36 (Fisher p 0.36).]
+
 ## Progress
 
 - 2026-12-07: Unchanged. The learned human Catch landing correction on the held branch offline/fixes-2026-12-06-int (BUG-188) is a first learned element on the Catch side.
@@ -79,3 +86,4 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`.
 - 2026-12-10: Offline 2026-12-10: per-Throw colinear pin built on offline/idea34-colinear-cup (switch human_catch_colinear_cup, default off) but not flyable as built: the sweep plans 1 of 103 lobs (LIMIT_JERK, HAND_LIMIT_C2, LIMIT_ACC) against 93 of 103 for a held 8 deg Tilt (1.7 deg residual). Sitting section: Level against 8 deg in alternating blocks.
 - 2026-12-10: Adaptive held Tilt landed on main 2026-12-10 behind human_catch_adaptive_tilt (default off): one attitude per goal from the Tilt prior, moved only on the return toward the mean arrival (2 deg per return, 0.5 deg deadband, 12 deg clamp), rollback on a refused return, no memory across goals (owner). Invariant I-LEVEL-5.
 - 2026-12-10: Sweep on the 2026-12-09 lobs: adaptive plans 93 of 103 like the fixed 8 deg and from a Level start reaches 7.7 deg. The per-Throw pin is withdrawn (1 of 103 planned).
+- 2026-12-10: Sitting 2026-12-10: the adaptive held Tilt flew and passed (24 of 24 flown lobs caught, 8 attitude changes of at most 2.00 deg, no rollback, both goals ended Level). Benefit unproven: Level 35 of 39, tilted 35 of 36 (p 0.36). The owner felt a jerk after each Catch: a held Tilt slides the Platform 17 to 37 mm after touch-down (new Bug).

@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-09T23:06:20Z'
+updated: '2026-12-10T07:43:16Z'
 owners: []
 priority: medium
 effort: xl
@@ -191,6 +191,14 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
   - Result: success: true outcome: COMPLETED throws: 17 caught: 7 per_throw: - 'human_catch result: 7 of 17 human Throws caught, 4 missed, 4 not confirmed (cup history blind or the Attempt ended first), 2 refused by the planner (nothing moved); not counted as Feeds' Goal finished with status: SUCCEEDED (sheet 2026-12-09-robot-2,
   - step 8) [derived: launch.log (~/.ros/log/2026-12-09-22-35-56-166917-jetson-1433073) :1451 goal 1 'human_catch result: 7 of 17 human Throws caught, 4 missed, 4 not confirmed, 2 refused'; bag shows no hidden Catch in goal 1 (corrected 7 of 15 planned); phantom replay not run. Later goals reached 14 of 15 planned by the Cup sensor (goals 5, 6).]
 
+## Sitting result (2026-12-10 18:42)
+
+- verdict: pass
+- notes (split into bullets):
+  - Looks good to me! " Result: success: true outcome: COMPLETED throws: 19 caught: 14 per_throw: - 'human_catch result: 14 of 19 human Throws caught, 0 missed, 1 not confirmed (cup history blind or the Attempt ended first), 4 refused by the planner (nothing moved);
+  - not counted as Feeds' Goal finished with status: SUCCEEDED " There was one ball that I threw and then caught myself because I realised that the Platform hadn't settled yet. (sheet 2026-12-10-robot, step 11) [derived: temp/logs/launch_2026-12-10_1.log L905: 14 of 19 human Throws caught, 0 missed, 1 not confirmed, 4 refused (15 flown; the not-confirmed lob id 151 was not caught by the Cup sensor).
+  - 14 is at least 10. No phantom: all 14 Catches seated the Cup sensor and the bag shows lob 151 falling to the floor.]
+
 ## Progress
 
 - 2026-11-03: Human-throw bench landed: two human-only Sittings scored, owner decisions recorded, data Sitting section written (detail below)
@@ -231,3 +239,4 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-09: Flown at the Sitting of 2026-12-09, verdict unresolved: the goal reached 7 of 13 caught when skill_node hung (BUG-201), so C of 15 is undecided; no phantom replay run.
 - 2026-12-10: Owner adopted the 0.43 s re-aim floor as the default 2026-12-10, on offline/hc-land-2026-12-10 (after the Sitting of 2026-12-09).
 - 2026-12-10: Failed at the Sitting of 2026-12-09 (sheet 2, step 8): goal 1 7 of 17. Later goals reached 14 of 15 planned by the Cup sensor (8 deg; Level with re-aim floor 0.43 s); the result line undercounts Catches when the Cup window is NOT LIVE (new Bug filed today).
+- 2026-12-10: Sitting 2026-12-10: the 10-of-15 gate passed at the defaults (learned correction on, re-aim floor 0.43 s), 14 of 15 flown lobs caught, 4 more refused SETTLE_SITE. Over the Sitting 12 of 92 lobs were refused, every one aimed outside the 150 mm box; 3 of 4 not-confirmed lobs were real misses. Next: the cascade steps.
