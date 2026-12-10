@@ -230,8 +230,8 @@ def ctx_idle_refusal(ctx):
 # How long the core bus (CAN3, bus1_health) must read quiet before a Fault that a
 # BUS_OFF caused may be cleared. Owner decision TKT-124, 2026-12-10: "Option A
 # with a 5 second window" -- keep the one-sample Fault and Stow, and do not leave
-# FAULT until a clear_errors arrives after the bus has read OK with no
-# transmit-error growth for this long, counted from the Fault seen at the
+# FAULT until a clear_errors that FaultHandler takes after the bus has read OK
+# with no transmit-error growth for this long, counted from the Fault seen at the
 # earliest (audit fixes, owner answer TKT-127, 2026-12-11: earlier clears are
 # routed as usual, only the exit waits). A BUS_OFF self-recovers in ~1.4 ms, so
 # the host sees one 100 ms sample at most; without the window the Fault cleared itself and the operator re-armed
@@ -369,8 +369,9 @@ class Context:
         self.fatal_can_error = False
         # BUG-195 (TKT-124): how long the core bus has read quiet, fed by the
         # orchestrator from every /link_status (bus1_health + can3_errors tecInc).
-        # FaultHandler holds a BUS_OFF-latched Fault until a clear_errors arrives
-        # when it reads CORE_BUS_QUIET_S (earlier clears are routed, TKT-127).
+        # FaultHandler holds a BUS_OFF-latched Fault until a clear_errors it takes
+        # (consume_command) once the bus reads quiet CORE_BUS_QUIET_S (earlier
+        # clears are routed, TKT-127).
         self.core_bus_quiet = CoreBusQuiet()
         self.undervoltage = False
         # FIX 2 — Teensy guard-latch awareness. Set by the orchestrator from the
@@ -1336,8 +1337,10 @@ class FaultHandler(StateHandler):
           that saw ctx.fatal_can_error at any tick is latched (the bridge's
           has_fatal_can_error: a BUS_OFF on the core bus, CAN3, and also CAN bus
           down or link loss). The exit stow still runs at once, but FAULT is not
-          left (for BOOT or anywhere else) until a clear_errors arrives after
-          the core bus has read quiet (OK, no transmit-error growth) for
+          left (for BOOT or anywhere else) until a clear_errors that FaultHandler
+          takes (consume_command; one queued behind the in-flight exit stow is
+          judged when the stow resolves, the bus having then read quiet
+          CORE_BUS_QUIET_S before FAULT is left) finds the core bus has read quiet (OK, no transmit-error growth) for
           CORE_BUS_QUIET_S, counted from the later of the last not-quiet sample
           and the last tick this visit saw the fatal CAN error (audit fix 1,
           owner answer TKT-127: the 10 Hz samples can miss a ~1.4 ms BUS_OFF).
@@ -1379,8 +1382,8 @@ class FaultHandler(StateHandler):
         self._mixed_notice = ''
         # BUG-195 core bus latch, per visit: set whenever ctx.fatal_can_error is
         # seen (on_enter and every execute, each also restarting the quiet
-        # window), released only by a clear_errors that arrives after
-        # CORE_BUS_QUIET_S of quiet bus. No exit out of FAULT while it is set.
+        # window), released only by a clear_errors that FaultHandler takes
+        # after CORE_BUS_QUIET_S of quiet bus (judged when taken, not when sent). No exit out of FAULT while it is set.
         self._bus_latched = False
 
     def on_enter(self, ctx):
@@ -1546,8 +1549,10 @@ class FaultHandler(StateHandler):
             # Audit fix 2 (TKT-127): only LEAVING FAULT waits for the window,
             # never the clear. Every clear is routed below exactly as without
             # the latch (ODrive clear, Teensy Guard clear, the failed stow's one
-            # retry); the latch is released only by a clear that arrives once
-            # the core bus has been quiet CORE_BUS_QUIET_S, so the operator
+            # retry); the latch is released only by a clear that is TAKEN here once
+            # the core bus has been quiet CORE_BUS_QUIET_S (a clear sent during
+            # the in-flight exit stow stays queued and is judged when the stow
+            # resolves), so the operator
             # still clears after the bus went quiet.
             quiet = ctx.core_bus_quiet.quiet_for()
             if quiet >= CORE_BUS_QUIET_S:

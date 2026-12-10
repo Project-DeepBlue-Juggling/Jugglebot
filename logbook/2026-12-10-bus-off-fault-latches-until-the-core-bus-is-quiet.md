@@ -31,7 +31,8 @@ self-recovers in about 1.4 ms, so the Fault cleared itself on the next sample an
 - `orchestrator_node._on_link_status` feeds the class (thin: parse and feed).
 
 **Doc.** `ARMING_CONTRACT.md` (the real-fault exit paragraph) now says a latched visit does not leave FAULT until a
-`clear_errors` arrives after 5 s of quiet bus, and that earlier clears are routed.
+`clear_errors` that FaultHandler takes after 5 s of quiet bus (judged when taken: one queued behind the in-flight Stow is
+judged when the Stow resolves), and that earlier clears are routed.
 
 **Open from the audit (behaviour, held for the owner).** (1) The quiet window is not anchored to the Fault: a bus that read OK on
 /link_status for 5 s before a BUS_OFF the 10 Hz samples never caught lets the first clear through at once. (2) The refusal also
@@ -48,7 +49,7 @@ The owner answered "apply both" (option A).
   samples) now holds FAULT for 5 s from the Fault.
 - **Fix 2, only the exit waits, never the clear.** Every `clear_errors` is routed exactly as on `main` (`ctx.request =
   'clear_errors'`, `boot_timed_out` reset, the Leg drop evidence sealed, the failed Stow's one retry re-armed). A clear that
-  arrives with less than 5 s of quiet does not release the latch and says so in one line (`clear_errors routed; FAULT holds
+  is taken with less than 5 s of quiet does not release the latch and says so in one line (`clear_errors routed; FAULT holds
   until the core bus (CAN3) has been quiet 5.0 s (now 1.2 s); clear again then`); the operator clears again after the window.
 - **Every exit out of FAULT checked.** `FaultHandler.execute` returns a next state in two places only. The real-fault exit
   (`_real_fault_exit` returning BOOT, which covers the all-six Stow done, the no-Stow BOOT and the mixed case) is gated by
@@ -89,3 +90,11 @@ Audit fixes, 2026-12-11, `python -m pytest -q -p no:cacheprovider tests/ros/test
 (wrapper): **377 passed in 3.99 s**; the five files of the first run (wrapper, `-q -p no:cacheprovider`): **420 passed in 9.10 s**.
 After this entry's edit, 2026-12-11, `python -m pytest -q -p no:cacheprovider tests/sim/test_logbook_front_matter.py
 tests/sim/test_logbook_index.py tests/sim/test_glossary_avoid_words.py` (wrapper): **24 passed in 3.82 s**.
+
+Second audit, 2026-12-11: wording only in code comments, `ARMING_CONTRACT.md` and this entry (the clear is judged when FaultHandler
+takes it, a clear queued behind the in-flight Stow when the Stow resolves), plus three tests in `TestCoreBusFaultLatch` pinning
+that and the BUG-196 combination (a Guard-only visit, Legs not Closed-loop, whose Guard clears on the tick the core bus goes
+fatal: the latch promotes it to real first, so it never resumes ACTIVE and is not left until a clear is taken after 5 s of quiet).
+The branch merged main with BUG-196 (same `FaultHandler.execute`; a latched visit is never Guard-only, so the two do not overlap).
+2026-12-11, `python -m pytest -q -p no:cacheprovider tests/ros/test_state_machine.py tests/ros/test_orchestrator_node.py`
+(wrapper): **384 passed in 4.66 s**.

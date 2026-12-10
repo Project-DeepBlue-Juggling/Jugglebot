@@ -401,8 +401,10 @@ work (2026-07-15) hit three distinct doors into that hole:
    claimed while the legs still hold a pose. A failed stow also holds FAULT,
    with one retry per operator `clear_errors`. A visit that saw a fatal CAN
    error (core-bus BUS_OFF, CAN bus down or link loss) does not leave FAULT
-   until a `clear_errors` arrives after the core bus has read quiet for 5 s
-   (`CORE_BUS_QUIET_S`, BUG-195, owner decision TKT-124), counted from the
+   until a `clear_errors` that FaultHandler takes finds the core bus has read
+   quiet for 5 s (the clear is judged when taken, not when sent: one queued
+   behind the in-flight exit Stow is judged when the Stow resolves, the bus
+   having then read quiet 5 s before FAULT is left; `CORE_BUS_QUIET_S`, BUG-195, owner decision TKT-124), counted from the
    later of the last not-quiet sample and the last tick the visit saw the fatal
    CAN error. Only the exit waits (owner answer TKT-127): an earlier
    `clear_errors` is routed as usual (ODrive clear, Guard clear, the failed

@@ -3044,6 +3044,131 @@ class TestCoreBusFaultLatch:
         sm.tick(ctx)
         assert sm.state == RobotState.BOOT
 
+    def _latched_fault_with_stow_in_flight(self):
+        """ACTIVE -> fatal_can_error FAULT -> the bus reads OK and the errors
+        clear -> the exit Stow is requested and left IN FLIGHT (pending)."""
+        sm, ctx, clock = self._active_with_clock()
+        self._link(ctx, clock, 'OK', 40)
+        ctx.errors = ['CAN bus BUS_OFF']
+        ctx.fatal_can_error = True
+        _force_fault(sm, ctx)
+        sm.tick(ctx)                              # the Fault seen: window restarts
+        assert sm.state == RobotState.FAULT
+        _dispatch(ctx)
+        self._link(ctx, clock, 'OK', 40)
+        ctx.errors = []
+        ctx.fatal_can_error = False
+        sm.tick(ctx)
+        assert _dispatch(ctx) == ['deactivate']   # Stow in flight (pending)
+        assert ctx.operation_pending
+        return sm, ctx, clock
+
+    def _wait_with_stow_in_flight(self, sm, ctx, clock, ticks):
+        for _ in range(ticks):
+            self._link(ctx, clock, 'OK', 40)
+            sm.tick(ctx)
+            assert sm.state == RobotState.FAULT
+            assert _dispatch(ctx) == []
+
+    def test_clear_queued_behind_an_inflight_stow_is_judged_when_the_stow_resolves(self):
+        """The clear is judged when FaultHandler TAKES it (consume_command), not
+        when it is sent. Queued at +1 s behind the in-flight Stow, it is not
+        consumed until the Stow resolves at +7 s; the bus has then read quiet
+        >= 5 s, so the clear releases the latch and FAULT is left."""
+        sm, ctx, clock = self._latched_fault_with_stow_in_flight()
+        self._wait_with_stow_in_flight(sm, ctx, clock, 10)         # to +1 s
+        ctx.enqueue_command('clear_errors')
+        self._wait_with_stow_in_flight(sm, ctx, clock, 60)         # to +7 s
+        assert len(ctx._command_queue) == 1       # still queued, not consumed
+        assert ctx.operator_notices == []
+        assert self._fault_handler(sm)._bus_latched
+        assert ctx.core_bus_quiet.quiet_for() >= CORE_BUS_QUIET_S
+        _resolve(ctx, True)                       # the Stow resolves at +7 s
+        ctx.legs_closed_loop = False
+        _legs(ctx, [_IDLE] * 6)
+        self._link(ctx, clock, 'OK', 40)
+        sm.tick(ctx)                              # the clear is taken here
+        assert len(ctx._command_queue) == 0
+        assert _dispatch(ctx) == ['clear_errors']
+        assert ctx.operator_notices == []
+        assert not self._fault_handler(sm)._bus_latched
+        sm.tick(ctx)
+        assert sm.state == RobotState.BOOT
+
+    def test_clear_queued_behind_an_inflight_stow_resolving_early_is_routed_and_holds(self):
+        """Same, but the Stow resolves at +3 s: the queued clear is taken then,
+        with the bus quiet < 5 s: routed, notice, latch kept, FAULT holds."""
+        sm, ctx, clock = self._latched_fault_with_stow_in_flight()
+        self._wait_with_stow_in_flight(sm, ctx, clock, 10)         # to +1 s
+        ctx.enqueue_command('clear_errors')
+        self._wait_with_stow_in_flight(sm, ctx, clock, 20)         # to +3 s
+        assert len(ctx._command_queue) == 1
+        _resolve(ctx, True)                       # the Stow resolves at +3 s
+        ctx.legs_closed_loop = False
+        _legs(ctx, [_IDLE] * 6)
+        self._link(ctx, clock, 'OK', 40)
+        sm.tick(ctx)
+        assert len(ctx._command_queue) == 0
+        assert _dispatch(ctx) == ['clear_errors']  # routed ...
+        assert ctx.core_bus_quiet.quiet_for() < CORE_BUS_QUIET_S
+        assert ctx.operator_notices[-1].startswith(
+            'clear_errors routed; FAULT holds')
+        assert self._fault_handler(sm)._bus_latched
+        _resolve(ctx, True)
+        for _ in range(5):                        # ... but FAULT holds
+            self._link(ctx, clock, 'OK', 40)
+            sm.tick(ctx)
+            assert sm.state == RobotState.FAULT
+
+    def test_guard_only_fault_promoted_by_a_fatal_can_error_stays_latched(self):
+        """BUG-196 + BUG-195: a Guard-only visit with the Legs not Closed-loop
+        whose Guard clears on the same tick the core bus goes fatal. The latch
+        promotes the visit to real first (disarm, 'ERROR'), so the BUG-196
+        demotion never runs, ACTIVE is never resumed, and FAULT is not left
+        (for ACTIVE or BOOT) until a clear is taken after 5 s of quiet."""
+        handler = FaultHandler()
+        ctx = Context()
+        clock = _FakeClock()
+        ctx.core_bus_quiet = CoreBusQuiet(clock=clock)
+        ctx.active_mode = ActiveMode.TRAJECTORY
+        ctx.guard_latched = True
+        ctx.prev_state = RobotState.ACTIVE
+        ctx.wire_armed = True
+        ctx.legs_closed_loop = False
+        handler.on_enter(ctx)
+        ctx.drain_requests()
+        assert handler._guard_only and not handler._bus_latched
+        assert ctx.control_mode == 'TRAJECTORY'
+        ctx.guard_latched = False                 # the Guard clears ...
+        ctx.fatal_can_error = True                # ... as the core bus goes fatal
+        clock.t += 0.1
+        ctx.core_bus_quiet.feed('BUS_OFF', 52, clock.t)
+        assert handler.execute(ctx) is None
+        assert ctx.request == 'disarm_setpoints'
+        assert ctx.control_mode == 'ERROR'
+        assert not handler._guard_only
+        assert handler._bus_latched
+        assert ctx.resume_active_no_rearm is False
+        assert not any('not all Closed-loop' in n for n in ctx.operator_notices)
+        ctx.drain_requests()
+        ctx.fatal_can_error = False               # the bus recovers
+        for _ in range(40):                       # 4 s quiet: nothing leaves
+            clock.t += 0.1
+            ctx.core_bus_quiet.feed('OK', 52, clock.t)
+            assert handler.execute(ctx) is None
+        assert ctx.resume_active_no_rearm is False
+        for _ in range(15):                       # past 5 s of quiet
+            clock.t += 0.1
+            ctx.core_bus_quiet.feed('OK', 52, clock.t)
+            assert handler.execute(ctx) is None   # still no exit without a clear
+        assert handler._bus_latched
+        ctx.enqueue_command('clear_errors')
+        assert handler.execute(ctx) is None       # the clear is taken ...
+        assert ctx.request == 'clear_errors'
+        assert not handler._bus_latched           # ... and releases the latch
+        assert handler.execute(ctx) == RobotState.BOOT
+        assert ctx.resume_active_no_rearm is False
+
     def test_every_tick_with_the_fatal_error_restarts_the_window(self):
         """Fix 1 on execute: a fatal CAN error that persists for 2 s of the
         visit anchors the window at its last tick, not at entry."""
