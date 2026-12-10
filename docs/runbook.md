@@ -57,7 +57,6 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 - BUG-166 [Bench hand] Hand stop from the end of the grace window overruns the stroke clip at high Apex: no ## Sitting section
 - BUG-185 [Robot] After an emitter freeze the hold has no Hand track and the forwarder holds before the stop curve ends, so any freeze on FW 56 ends the Attempt in a refusal: no ## Sitting section
 - BUG-202 [Robot] Rotating Columns loses a ball onto the Platform top after a missed Ball 2 Throw: no ## Sitting section
-- BUG-203 [Robot] Columns ends on a missed Catch with the aim clamped at the 15 mm outward authority, Throws 50-104 mm outboard (BUG-78 class, still live): no ## Sitting section
 - BUG-27 [Robot] can-bridge CAN3 analog drive path has a load-dependent hardware fault (the Jugglebot loom stays on CAN2): no ## Sitting section
 - BUG-29 [Robot] RestTerminal.holds_ball never reaches the node: every REST is rebuilt as holding a ball: no ## Sitting section
 - BUG-32 [Robot] Oval CATCH solve CPU (81 ms p50) leaves no margin under the 150 ms unpinned re-aim cliff: no ## Sitting section
