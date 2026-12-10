@@ -36,7 +36,9 @@ const API = (() => {
 })();
 const FILED_BY = 'harrison';
 const DRAFT_KEY = 'jugglebot.quickCapture.draft';
-const TIMEOUT_MS = 8000;
+// 8 s reported a filing that DID land as "No answer" whenever the box was loaded
+// (2026-12-10: a POST took 10-98 s); 30 s covers that, and an abort still says to check the inbox.
+const TIMEOUT_MS = 30000;
 
 const btn = document.getElementById('quick-capture-btn');
 const form = document.getElementById('quick-capture-form');

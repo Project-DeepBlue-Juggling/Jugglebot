@@ -18,7 +18,9 @@
  */
 
 const MAP_PORT = 8765;
-const PROBE_TIMEOUT_MS = 3000;
+// A down map service refuses at once; the timeout only decides how long a SLOW one gets.
+// 3 s called a loaded box's map "unreachable" (2026-12-10: answers took up to 84 s).
+const PROBE_TIMEOUT_MS = 15000;
 
 const tabs = document.getElementById('app-tabs');
 const pane = document.getElementById('map-pane');

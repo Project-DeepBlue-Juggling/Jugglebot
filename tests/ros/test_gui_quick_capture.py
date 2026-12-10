@@ -191,3 +191,13 @@ def test_description_is_multi_line():
     assert '<input type="text" id="qc-note"' not in HTML
     assert "#quick-capture-form textarea" in CSS and "resize: vertical" in CSS
     assert "e.key === 'Enter' && (e.ctrlKey || e.metaKey)" in JS
+
+
+def test_timeouts_allow_a_loaded_map_server():
+    """2026-12-10: on a loaded box the map answered in 10-98 s; the old 3 s Map-tab probe called
+    it unreachable and the old 8 s filing timeout reported filings that landed as "No answer"."""
+    import re
+    tabs = (GUI / "js" / "app-tabs.js").read_text()
+    probe = int(re.search(r"const PROBE_TIMEOUT_MS = (\d+);", tabs).group(1))
+    post = int(re.search(r"const TIMEOUT_MS = (\d+);", JS).group(1))
+    assert probe >= 15000 and post >= 30000
