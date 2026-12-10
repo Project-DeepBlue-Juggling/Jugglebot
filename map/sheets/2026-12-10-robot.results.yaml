@@ -4,4 +4,117 @@ steps:
     comments: ''
     saved_at: '2026-12-10 17:46:55'
     status: done
-verdicts: {}
+  2:
+    comments: ''
+    saved_at: '2026-12-10 17:47:46'
+    status: done
+  3:
+    comments: ''
+    saved_at: '2026-12-10 17:47:49'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-10 17:48:06'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-10 17:48:15'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-10 17:49:19'
+    status: done
+  7:
+    comments: ''
+    saved_at: '2026-12-10 17:50:39'
+    status: done
+  8:
+    comments: 'Result: success: true outcome: COMPLETED throws: 13 caught: 10 per_throw:
+      - ''human_catch result: 10 of 13 human Throws caught, 1 missed, 1 not confirmed
+      (cup history blind or the Attempt ended first), 1 refused by the planner (nothing
+      moved); not counted as Feeds'' Goal finished with status: SUCCEEDED'
+    saved_at: '2026-12-10 17:52:07'
+    status: done
+  9:
+    comments: 'Result: success: true outcome: COMPLETED throws: 13 caught: 10 per_throw:
+      - ''human_catch result: 10 of 13 human Throws caught, 1 missed, 1 not confirmed
+      (cup history blind or the Attempt ended first), 1 refused by the planner (nothing
+      moved); not counted as Feeds'' Goal finished with status: SUCCEEDED'
+    saved_at: '2026-12-10 17:53:45'
+    status: done
+  10:
+    comments: 'Result: success: true outcome: COMPLETED throws: 14 caught: 11 per_throw:
+      - ''human_catch result: 11 of 14 human Throws caught, 0 missed, 1 not confirmed
+      (cup history blind or the Attempt ended first), 2 refused by the planner (nothing
+      moved); not counted as Feeds'' Goal finished with status: SUCCEEDED'
+    saved_at: '2026-12-10 17:55:32'
+    status: done
+  12:
+    comments: '" Result: success: true outcome: COMPLETED throws: 12 caught: 12 per_throw:
+      - ''human_catch result: 12 of 12 human Throws caught, 0 missed, 0 not confirmed
+      (cup history blind or the Attempt ended first), 0 refused by the planner (nothing
+      moved); not counted as Feeds'' Goal finished with status: SUCCEEDED " Despite
+      this apparent success, I found this set of catches a bit jerky. It seemed as
+      though the Platform would jerk a bit just after each ball was caught. Not sure
+      why that was happening.'
+    saved_at: '2026-12-10 18:00:26'
+    status: done
+  14:
+    comments: ''
+    saved_at: '2026-12-10 18:02:38'
+    status: done
+  15:
+    comments: '(venv) jetson:/home/jetson/Desktop/Jugglebot/ (main) $ grep -n "ABORTED_MODE_CHANGED\|human_catch
+      result\|HUMAN-CATCH-WAITING" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-10_1.log
+      | tail -4 1236:18:01:50.665 skill HUMAN-CATCH-WAITING at (-50, 0) mm 1251:18:01:59.296
+      skill HUMAN-CATCH-WAITING at (-50, 0) mm 1253:18:01:59.436 skill human_catch
+      result: 12 of 14 human Throws caught, 0 missed, 0 not confirmed (cup history
+      blind or the Attempt ended first), 2 refused by the planner (nothing moved);
+      not counted as Feeds 1264:18:03:02.035 skill HUMAN-CATCH-WAITING at (-50, 0)
+      mm On entering IDLE, the Action ended, as expected: " Result: success: false
+      outcome: ABORTED_MODE_CHANGED throws: 0 caught: 0 per_throw: - ''human_catch
+      result: 0 of 0 human Throws caught, 0 missed, 0 not confirmed (cup history blind
+      or the Attempt ended first), 0 refused by the planner (nothing moved); not counted
+      as Feeds'' Goal finished with status: ABORTED "'
+    saved_at: '2026-12-10 18:03:54'
+    status: done
+  18:
+    comments: I want Jugglebot to hit a 100 throw record, so I gave it one attempt
+      at this before wrapping up this Sitting. Ended with Ball1 being thrown too far
+      +ve .
+    saved_at: '2026-12-10 18:07:27'
+    status: done
+  19:
+    comments: ''
+    saved_at: '2026-12-10 18:07:28'
+    status: done
+verdicts:
+  11:
+    IDEA-16:
+      notes: 'Looks good to me! " Result: success: true outcome: COMPLETED throws:
+        19 caught: 14 per_throw: - ''human_catch result: 14 of 19 human Throws caught,
+        0 missed, 1 not confirmed (cup history blind or the Attempt ended first),
+        4 refused by the planner (nothing moved); not counted as Feeds'' Goal finished
+        with status: SUCCEEDED " There was one ball that I threw and then caught myself
+        because I realised that the Platform hadn''t settled yet.'
+      saved_at: '2026-12-10 17:57:59'
+  13:
+    IDEA-34:
+      notes: 'Result: success: true outcome: COMPLETED throws: 14 caught: 12 per_throw:
+        - ''human_catch result: 12 of 14 human Throws caught, 0 missed, 0 not confirmed
+        (cup history blind or the Attempt ended first), 2 refused by the planner (nothing
+        moved); not counted as Feeds'' Goal finished with status: SUCCEEDED'
+      saved_at: '2026-12-10 18:02:10'
+  16:
+    BUG-197:
+      notes: (venv) jetson:/home/jetson/Desktop/Jugglebot/ (main) $ python3 -c "import
+        rclpy; from jugglebot_interfaces.msg import RobotState as R; rclpy.init();
+        n=rclpy.create_node('hand_peek'); m=[]; n.create_subscription(R,'/robot_state',m.append,10);
+        any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print('Hand
+        %.4f rev' % m[0].motor_states[6].pos_estimate if m else 'NO /robot_state message
+        in 20 s')" Hand 0.0001 rev
+      saved_at: '2026-12-10 18:04:41'
+  17:
+    BUG-187:
+      notes: Nothing was printed. Great result!
+      saved_at: '2026-12-10 18:05:04'
