@@ -16,6 +16,10 @@ blocked_by: []
 links: []
 parent: stream-delivery-no-attempt-lost-to-a-host-delay
 filed_by: claude
+night_skip: input-decision
+night_skip_on: '2026-12-12'
+night_skip_note: On A, builds the twin handover test and the plumbing on a held branch; on B or C, records the choice and closes or parks the idea.
+night_skip_input: Choose A (build per-goal frame depth), B (switch config by Sitting day) or C (leave it behind the emitter move), in its question ticket.
 ---
 
 Per-goal Setpoint frame depth: the Columns goal flies 7-Knot frames with 4 committed, the human Catch goal stays at 3 / 3.

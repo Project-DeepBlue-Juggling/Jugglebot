@@ -18,6 +18,9 @@ links:
 - plans/active/emitter-process.md
 parent: stream-delivery-no-attempt-lost-to-a-host-delay
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-12'
+night_skip_note: Its Sitting section is ready on branch offline/emit-catch-up; it flies after FEAT-80's bench-hand pass.
 ---
 
 Plan `plans/active/emitter-process.md`, Phase E0 (the plan's Sitting gate; decision 4 follows it). Two lost Attempts of 2026-12-06 and 2026-12-07 were late frames from the emitter thread in `trajectory_node`, and the logs cannot say what held the tick. 

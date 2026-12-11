@@ -22,8 +22,8 @@ links:
 parent: two-ball-oval
 filed_by: claude
 night_skip: waiting-trigger
-night_skip_on: '2026-12-10'
-night_skip_note: '2026-12-09: 2 LIMIT_ACC ends in 33 Attempt starts (+3.3, +2.2 %); you decided no limit change. Re-opens if the class grows.'
+night_skip_on: '2026-12-12'
+night_skip_note: A third LIMIT_ACC end on 2026-12-11 (0.83 % over); you decided no limit change. Reopens if the class grows.
 ---
 
 Landing-time jitter of +-20-30 ms against the 10 % margin, with session acc/jerk sitting on the YAML ceilings, makes `LIMIT_*` refusals the likely dominant miss class. Source: the sitting-4 analysis in `plans/archived/two-ball-skill-stack.md` and the wave-3 tally. Trigger: `LIMIT_*` returns as the dominant miss; the owner's options (a)-(d) from sitting 4 are still undecided. More Dwell costs transit.

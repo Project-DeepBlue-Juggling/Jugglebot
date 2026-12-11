@@ -22,6 +22,9 @@ links:
 - logbook/2026-12-06-sitting-debrief.md
 - logbook/2026-12-11-sitting-debrief.md
 filed_by: claude
+night_skip: owner-session
+night_skip_on: '2026-12-12'
+night_skip_note: 'Reopened 2026-12-11: the Leg 0 index_offset readback reads as the encoder slipping on its shaft. The mechanical fix and its check are yours.'
 ---
 
 At the Sitting of 2026-12-02 (sheet 2026-12-01-robot, second launch, 08:50:51) Leg 0 tripped SPINOUT_DETECTED alone during a two-ball Columns Attempt at 14/14 caught. It was back-driven at its 20 A current clamp near the end of a routine fast move, during a Catch re-aim planned at 5054 mm/s^2 (97.2 % of the 5200 limit).

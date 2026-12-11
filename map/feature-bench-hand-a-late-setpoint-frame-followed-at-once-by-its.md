@@ -17,6 +17,9 @@ links:
 - plans/active/emitter-process.md
 parent: stream-delivery-no-attempt-lost-to-a-host-delay
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-12'
+night_skip_note: Its bench-hand Sitting section is ready on branch offline/emit-catch-up.
 ---
 
 FEAT-79 flies the emit_catch_up rule on the robot: after an emitter overrun the newest overdue grid frame is sent at once, stamped on its own grid time, then the loop is back on the grid. The one part no test can show is what the real Hand, pump and forwarder do with that pair. This Item reproduces the send pattern from the bench probe's publisher and compares it with the shipped rule, a frame that is never sent.

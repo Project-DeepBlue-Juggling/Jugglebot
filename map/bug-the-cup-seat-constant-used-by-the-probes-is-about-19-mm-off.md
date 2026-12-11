@@ -17,6 +17,9 @@ blocked_by: []
 links:
 - logbook/2026-12-11-sitting-debrief.md
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-12'
+night_skip_note: Offline resting-Ball check inconclusive 2026-12-12 (findings on the Item); a Ball placed by hand in the Cup at a Sitting settles the seat.
 ---
 
 The offline study of 2026-12-11 (17 missed human Throws over two Sittings) puts the capture centre at (-10.0, -16.4) mm, give or take 3.4, from the configured seat (TRACKING_TRAPPED_CUP_SEAT_X/Y_MM, (8, 23) mm from the Platform origin).

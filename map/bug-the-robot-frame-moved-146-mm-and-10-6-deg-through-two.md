@@ -19,8 +19,8 @@ links:
 - logbook/2026-12-11-sitting-debrief.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-10'
-night_skip_note: 'Bag of 2026-12-09: the Base crept about 94 mm. Chock or bolt the Base, then fly this Item''s check.'
+night_skip_on: '2026-12-12'
+night_skip_note: '2026-12-11: Mocap saw no creep of the Robot frame (one 5.2 mm move came back); the Base note was blank. Watch it again, or close it.'
 ---
 
 Sitting of 2026-12-02. The launch log's `Robot frame MOVED` lines step the Robot frame's origin from x -91 mm to x -237 mm and its yaw from -37.2 deg to -47.9 deg across the two Columns launches (15 steps in the first, 23 in the second), always the same way, in steps of about 5 mm and 0.3 deg.
