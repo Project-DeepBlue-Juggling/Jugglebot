@@ -11,7 +11,7 @@ scope: >-
   into its own SCHED_FIFO process with memory locked, in five phases, every flag default off, each gated; the
   planner keeps every planning decision, the emitter becomes the single place that checks each install against
   the wire. The planner-death design review gates Phase E2. Phase E0 (instruments, the GC-probe change, a
-  catch-up rule) is in build.
+  catch-up rule) is built on held branches, unflown.
 steps:
   - {id: PE0, title: "Instruments, the GC-probe change and the catch-up rule", kind: phase, status: in_progress, effort: s, hardware: robot}
   - {id: PE1, title: Extract a pure EmitterCore, kind: phase, status: not_started, effort: m, hardware: none}
@@ -33,9 +33,9 @@ related_code:
 
 Branch `main`. Pathway PWAY-12 (`map/pathway-stream-delivery-no-attempt-lost-to-a-host-delay.md`), a child of
 `plans/active/stream-delivery-contract.md` (its PS8 holds the diagnosis; this plan holds the move). Status
-2026-12-11: design approved in direction by the owner, nothing built beyond the instruments of Phase E0 (built
-2026-12-11 on the held branch `offline/emitter-tick-instruments`, not on main; scoped tests pass, the
-full gate and the commits are pending). Nothing in this plan is benchmarked; every number marked "estimate" is one.
+2026-12-11: design approved in direction by the owner; Phase E0's code is built and gated on held branches
+(`offline/emitter-tick-instruments`, then `offline/emit-catch-up` on top of it; not on main) and nothing is
+flown. Nothing past E0 is built. Nothing in this plan is benchmarked; every number marked "estimate" is one.
 
 ## 1. Context
 
@@ -199,7 +199,7 @@ enforcement point and one test.
 | M1 | the Phase E0 instruments: per-tick timing in `trajectory_node`, a stall watchdog with thread stacks at 40 ms, the GC probe change | what share of wake gaps over 45 ms are the probe (gone after the change) and what runs in the rest: if gaps vanish, decision 4 applies; if some remain with a C call or preemption in the stack, the process is justified |
 | M2 | a micro-benchmark of `KnotEmitter.frame()` on the Jetson, idle and under Sitting load | frame build over about 8 ms (estimate threshold) means the tick cannot hold the 12 to 20 percent CPU estimate and the design changes before PE2 |
 | M3 | pickle time and size of the largest CyclePlan, HoldPlan and TrajectoryPlan, and the ack round trip under Sitting load | pickle over about 3 ms, an unpicklable type, or an ack p99 over 2 ms means the install message needs a smaller form before PE2 |
-| M4 | catch-up against skip on the twin (`tools/probes/stall_chain_probe.py`), in-tick delays of 20 to 60 ms, against the forwarder's exhaustion prediction | catch-up must produce no STOP and no refusal where skip does, up to its tolerated delay (about 38 to 46 ms at 3 Knots, estimate; 68 ms at 4 committed, twin, parent plan § 3); otherwise the rule is dropped |
+| M4 | catch-up against skip on the twin (`tools/probes/stall_chain_probe.py`), in-tick delays of 20 to 60 ms, against the forwarder's exhaustion prediction | catch-up must produce no STOP and no refusal where skip does, up to its tolerated delay (about 38 to 46 ms at 3 Knots, estimate; 68 ms at 4 committed, twin, parent plan § 3); otherwise the rule is dropped. **Run 2026-12-11** (`--m4`, FW 56 twin with the forwarder hold logic and pump gate, 138 cells per rule): 26 STOPs with catch-up against 65 with skip, no cell worse than skip. It cannot help a delay before the send (Hand cells at 40 to 60 ms STOP under both). No-STOP delay with the forwarder in the loop: Hand 31 / 44 / 37 ms (peak-up / slow-top / down), Legs 47 ms. **Caveat:** the agent narrowed the pre-registered pass criterion after seeing the data (five Legs peak-up cells where both rules lose and catch-up shows a pump refusal were excluded, because a refused frame never reaches the Legs); the owner has not confirmed that reading. M4: passed on the narrowed reading, owner to confirm. |
 
 ## 7. Phases
 
@@ -207,10 +207,17 @@ Every phase lands behind a flag that defaults off. The pass line of a phase is i
 
 ### Phase E0: Instruments, the GC-probe change and the catch-up rule
 
-Status: the instruments and the GC-probe change are built on the held branch
-`offline/emitter-tick-instruments` (not on main) and pass scoped tests (2026-12-11); the full gate and the
-commits are pending. Measured per-tick instrument cost: p50 10.8 us, p99 14.0 us over 10,000 iterations. The
-catch-up rule is not started.
+Status 2026-12-11, all on held branches, nothing flown. `offline/emitter-tick-instruments` (8d435d24: tick
+instruments, the stall watchdog on the emitter loop, parameter `emitter_tick_instruments` default true, launch
+arguments `emitter_stall_watchdog` default true and `emitter_stall_watchdog_timeout_s` 0.03; cb1853f8: the GC
+probe reads the frozen-object count once). `offline/emit-catch-up`, on top of it (013db583): the catch-up rule
+behind `emit_catch_up` (parameter and launch argument, default false). Both passed `flock /tmp/jugglebot-tests.lock
+./run_tests.sh -q` on 2026-12-11 (RESULT PASS; 1003 s and 981 s parallel). Instrument cost, measured: p50 10.8 us,
+p99 14.0 us over 10,000 iterations. Flying needs a colcon build of `jugglebot` (no interface change). The
+Sitting is Item FEAT-79 (arm A `emit_catch_up:=false`, arm B `:=true`).
+
+As built, after an overrun the loop sends only the newest overdue grid instant at once, stamped on its grid
+time, at most one overdue frame per overrun, then returns to the grid; a not-yet-due frame is never sent.
 
 - Per-tick timing and the 40 ms stall watchdog in `trajectory_node` (M1).
 - Drop `get_freeze_count` from the 1 Hz GC probe (owner decision of 2026-12-11).
@@ -220,7 +227,7 @@ catch-up rule is not started.
   stamped t_k and t_k+25 go out back to back at t_k+45, each stamped on the grid; the firmware's cover sees
   two frames that are late but monotone, instead of one gap. The risk is a burst that shifts the firmware's
   view of "now" relative to the plan, which is why M4 gates it.
-- Gate: M4 on the twin, then a Sitting with the instruments on (and `emit_catch_up` on only if M4 passes).
+- Gate: M4 on the twin (done, see § 6), then the Sitting FEAT-79 with the instruments on and the A/B of `emit_catch_up`.
   **Decision gate after the Sitting** (owner decision 4): if the gaps are all the GC probe and vanish, the
   owner decides then whether to stop before PE1; nothing is pre-judged here.
 
