@@ -34,3 +34,17 @@ Per-goal Setpoint frame depth: the Columns goal flies 7-Knot frames with 4 commi
 ## Status
 
 Cover while the emitter move is designed (PWAY-12, plan step PS8).
+
+## Options (2026-12-12)
+
+Night Shift reading of the code (offline, nothing built):
+
+- The wire already allows a depth per frame: every Setpoint carries `frame_knots` in [3, 7] and FW 56 refuses only a declaration over 4 committed Knots (I-FW-20), so no reflash is needed.
+- The host does not: the depth is one config value (`trajectory_op.frame_knots` / `committed_knots`), read at import by the planner (`motion/skills/schedule.py` `COMMITTED_KNOTS`, which sets `WIRE_READ_BASE_KNOTS` and the fresh-REST bound), the emitter (`motion/trajectory/emitter.py`, already per instance) and the bridge monitors (`teensy_link/frame_depth.py`, `gap_monitor.py`, `stop_record.py`).
+- A change between consecutive frames at a REST is untested, on the twin and on the board.
+
+- A. Build per-goal depth: thread a goal's depth through the schedule and switch the emitter only at a rest-terminal REST; a twin test of the 3/3 to 7/4 handover first, then a bench-hand and a robot Sitting. Effort m to l, touches `config/` and `INVARIANTS.md` (held at (f) for a day Session).
+- B. No code: fly 7/4 for Columns-only Sittings by a config edit and relaunch, 3/3 on human Catch days. Effort xs per switch, but a rebuild each time and one depth per launch.
+- C. Leave it: the emitter move (`plans/active/emitter-process.md`) is the cure, and the catch-up rule (FEAT-80 then FEAT-79) is the cover already built; keep this idea as backlog.
+
+Recommendation: C. Two Attempts in 48 were lost to emitter lateness since 2026-12-07, the catch-up rule is built and about to fly, and A spends a Sitting on a cover the emitter move retires. B is the cheap hedge if a Columns record attempt needs it before then.

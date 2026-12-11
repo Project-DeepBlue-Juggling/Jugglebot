@@ -6,7 +6,7 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (22 Items, 657 min)
+## Robot  (23 Items, 667 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
@@ -30,6 +30,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | FEAT-50 Live warning when a marker dwells under the Hand | 10 | armed | - | - |
 | IDEA-16 JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them | 40 | level, armed | - | - |
 | IDEA-34 Owner design view: orient each human Catch per Throw so the Cup axis is colinear with the ball velocity at the Catch | 18 | level, armed | - | - |
+| BUG-212 The Cup seat constant used by the probes is about 19 mm off the measured capture centre | 10 | level | - | - |
 | IDEA-27 Measure the Platform ring at Dwell 0.40 with the IMU | 15 | level, armed, bb-fed | - | 2026-12-04-robot |
 | IDEA-32 Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate | 10 | level, armed | - | - |
 
