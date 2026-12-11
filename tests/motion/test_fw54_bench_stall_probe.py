@@ -668,3 +668,150 @@ def test_a_plan_change_that_lowers_the_target_lowers_the_expected_peak_by_the_ch
         t_first.clear()
         row, _ = _cell(dict(hand_fn=short_by(drop)), monkeypatch, phase="slow-top", delay=66, change=change)
         assert row["status"] == want, (drop, change, row["note"], row["hand_peak_rev"], row["hand_pre_t0_dev_rev"])
+
+
+# ── publisher-side send patterns (--pattern skip / catchup): schedules, depth, dry-run cells ─────────────
+T_US = 25_000
+
+
+def _frame_instants(sends, owned):
+    """(send_us, frame offset) -> checks shared by both patterns."""
+    stamps = [off for _us, off in sends]
+    assert stamps == sorted(set(stamps)), "stamps strictly increasing"
+    for us, off in sends:
+        assert us >= off * T_US, "a not-yet-due frame was sent"     # never before its own grid instant
+        assert 0 <= off < owned
+    assert [us for us, _ in sends] == sorted(us for us, _ in sends)
+
+
+def test_default_pattern_is_the_stall_grid_unchanged():
+    a = fb.parse_args(["--top-stop", "6.0"])
+    assert a.pattern == "stall" and fb.depth_of(a) == (fb.NK, fb.CK) == (7, 4)
+    cells = fb.run_cells(a)
+    assert [(ph, d, ch) for (_p, ph, d, ch, _g) in cells] == fb.grid("full") and all(c[0] == "stall" for c in cells)
+    assert len(cells) == 48 and all(c[4] == 0.0 for c in cells)
+
+
+@pytest.mark.parametrize("d", (20, 25, 30, 40, 50, 60))
+def test_skip_never_sends_k_and_the_successor_is_on_its_own_grid_time(d):
+    sends, owned = fb.pattern_sends("skip", d)
+    _frame_instants(sends, owned)
+    assert len(sends) == 1 and sends[0][1] != 0                       # frame k absent
+    us, off = sends[0]
+    assert us == off * T_US and off == -(-d * 1000 // T_US)           # at its grid time, ceil(d / 25 ms) Knots after k-1
+    assert owned == off + 1                                           # the grid resumes right after it
+
+
+@pytest.mark.parametrize("gap", (0.0, 3.0))
+@pytest.mark.parametrize("d", (20, 24, 25, 30, 40, 49, 50, 55, 70))
+def test_catchup_sends_k_late_then_only_the_newest_overdue_frame_then_the_grid(d, gap):
+    sends, owned = fb.pattern_sends("catchup", d, gap)
+    _frame_instants(sends, owned)
+    assert sends[0] == (d * 1000, 0)                                  # frame k, d ms late, stamped on its own grid time
+    if d < 25:                                                        # the successor waits for its grid instant
+        assert sends == [(d * 1000, 0)] and owned == 1
+    else:                                                             # k+1's grid instant has passed
+        us, off = sends[1]
+        assert off == d // 25 and us == d * 1000 + int(gap * 1000)    # the NEWEST overdue grid frame, at once
+        assert us >= off * T_US
+    # no frame past the last send is due before the grid resumes at slot `owned`
+    assert max(us for us, _ in sends) < owned * T_US + T_US
+
+
+@pytest.mark.parametrize("gap", (0.0, 3.0))
+@pytest.mark.parametrize("d", (20, 30, 40, 50))
+def test_catchup_schedule_equals_the_twins_emitter_schedule(d, gap):
+    """The bench publishes exactly what stall_chain_probe.emitter_schedule(rule=catchup, where=pre) models."""
+    scp = fb.scp
+    j = 100
+    sends, owned = fb.pattern_sends("catchup", d, gap)
+    mine = sorted([(scp.T0 + k * scp.T_US + scp.FWD_RX_US, k) for k in range(j - 8, j + 40) if not j <= k < j + owned]
+                  + [(scp.T0 + j * scp.T_US + us + scp.FWD_RX_US, j + off) for us, off in sends])
+    assert mine == sorted(scp.emitter_schedule(j, d, "catchup", "pre", 0.0, gap))
+
+
+def test_pattern_depth_follows_the_config_default_and_is_stated():
+    hw_nk, hw_ck = fb.PATTERN_NK, fb.PATTERN_CK
+    assert (hw_nk, hw_ck) == (3, 3)
+    for p in ("skip", "catchup", "both"):
+        a = fb.parse_args(["--top-stop", "6.0", "--pattern", p])
+        assert fb.depth_of(a) == (3, 3)
+    assert fb.depth_of(fb.parse_args(["--top-stop", "6.0", "--pattern", "skip", "--depth", "7/4"])) == (7, 4)
+    cmd = fb.deep_cmd(lambda t: (1.0, 0.0), 0, 1_700_000_000_000_000, nk=3, ck=3)
+    assert cmd["frame_knots"] == 3 and cmd["committed_knots"] == 3 and "hand_deep_rev" not in cmd
+    assert fb.validate_frames(fb.BenchStroke(top_stop=6.0), nk=3, ck=3) == []     # the production pump accepts 3/3 frames
+
+
+def test_pattern_grid_is_12_skip_and_24_catchup_cells():
+    assert len(fb.pattern_grid("skip")) == 12 and len(fb.pattern_grid("catchup")) == 24 and len(fb.pattern_grid("both")) == 36
+    assert {d for _p, _ph, d, _g in fb.pattern_grid("both")} == {20, 30, 40, 50}
+    assert {g for p, _ph, _d, g in fb.pattern_grid("both") if p == "catchup"} == {0.0, 3.0}
+
+
+def test_hand_step_is_the_largest_consecutive_pos_meas_change_inside_the_window():
+    smp = [(0.00, 1.0), (0.01, 1.1), (0.02, 1.9), (0.03, 2.0), (0.50, 9.0)]
+    assert fb.hand_step(smp, 0.0, 0.1) == pytest.approx(0.8)
+    assert fb.hand_step(smp, 0.021, 0.1) is None            # one sample in the window: no step
+    assert fb.hand_step([], 0.0, 1.0) is None
+
+
+def test_streamer_pattern_sends_k_late_and_never_a_skipped_slot(monkeypatch):
+    """Real publisher thread: skip leaves slot k out, catchup sends k late then the overdue frame; no pattern = every slot."""
+    monkeypatch.setattr(fb, "T_KNOT", 0.025)
+    ctx = zmq.Context()
+    st = fb.SetpointStreamer("tcp://127.0.0.1:*").start()
+    sub = ctx.socket(zmq.SUB)
+    sub.setsockopt(zmq.SUBSCRIBE, b"")
+    sub.connect(st.bound_addr)
+    time.sleep(0.3)
+    st.set_source(fb.HoldSource(1.0, 3, 3))
+    n_now = int((time.time() - st.g0) // 0.025)
+    n0 = n_now + 8
+    sends, owned = fb.pattern_sends("catchup", 30, 0.0)             # k at +30 ms, k+1 at +30 ms
+    st.set_pattern(n0, sends, owned)
+    time.sleep((n0 + owned + 4) * 0.025 - (time.time() - st.g0))
+    st.set_pattern(None)
+    st.close()
+    sub.close(0)
+    ctx.term()
+    slots = [int(round((e / 1e6 - st.g0) / 0.025)) for (_w, e, _u, _v) in st.sent]
+    k, k1 = n0, n0 + 1
+    walls = {int(round((e / 1e6 - st.g0) / 0.025)): w for (w, e, _u, _v) in st.sent}
+    assert k in walls and k1 in walls
+    assert walls[k] - (st.g0 + k * 0.025) >= 0.028                  # the late frame went out >= ~30 ms late
+    assert walls[k1] - (st.g0 + k1 * 0.025) >= 0.004                # and its successor at once, after its own grid time
+    assert abs(walls[k1] - walls[k]) < 0.012                        # back to back
+    assert len(set(slots)) == len(slots)                            # every slot at most once
+
+
+def test_dry_run_pattern_cells_print_the_twins_prediction_and_write_the_csv(tmp_path, capsys):
+    rc = fb.main(["--dry-run", "--top-stop", "6.0", "--pattern", "both", "--no-wire-check", "--out-dir", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert rc in (0, 1), out
+    assert "frame depth 3/3" in out and "pattern both" in out
+    rows = list(csv.DictReader(open(str(next(tmp_path.glob("fw54_bench_stall_dryrun_both_*.csv"))))))
+    assert len(rows) == 36 and set(rows[0]) == set(fb.CSV_FIELDS)
+    by = {(r["pattern"], r["phase"], int(r["delay_ms"]), r["pair_gap_ms"]): r for r in rows}
+    # headline cells: 20 ms is clean under both patterns; 30 ms is the cell the rules separate (skip STOPs, catch-up rides)
+    for ph in fb.PHASES:
+        assert by[("skip", ph, 20, "0.0")]["stop"] == "0" and by[("catchup", ph, 20, "0.0")]["stop"] == "0"
+        assert by[("skip", ph, 30, "0.0")]["stop"] == "1" and by[("catchup", ph, 30, "0.0")]["stop"] == "0"
+        assert by[("catchup", ph, 30, "3.0")]["stop"] == "0"
+    assert all(r["depth"] == "3/3" and r["latch"] == "0" and r["fault"] == "0" for r in rows)
+
+
+def test_a_bench_pattern_cell_makes_no_fault_delay_call_and_records_the_pair_columns(monkeypatch):
+    monkeypatch.setattr(fb, "END_HOLD_S", 0.2)
+    stroke = fb.BenchStroke(top_stop=6.0)
+    st = fb.SetpointStreamer("tcp://127.0.0.1:*").start()
+    io = FakeBridgeIO(lambda: st.bound_addr, streamer=lambda: st)
+    io.kv.update(fwd_seq="100", fwd_drops_total="0")
+    try:
+        row = fb.real_cell(io, st, stroke, "slow-top", 30, False, _args("--pattern", "catchup"), "catchup", 0.0)
+    finally:
+        st.close()
+    assert not [e for e in io.events if e[0] == "fault"]               # fault_delay is never used for a pattern cell
+    assert row["status"] == "OK" and row["pattern"] == "catchup" and row["depth"] == "3/3"
+    assert row["both_forwarded"] == 1 and row["fwd_coalesced"] == 0    # the fake bridge reports no drops
+    assert row["pair_gap_actual_ms"] == 0.0 and int(row["pub_frames"]) > 40
+    assert row["hand_step_rev"] != "" and row["rearm_ok"] == 1

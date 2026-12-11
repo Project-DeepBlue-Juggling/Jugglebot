@@ -85,6 +85,32 @@ leaves the 0.05 rev / 8 rev/s RESUME tolerances within ~60 ms, bounded so the Ha
 [0.3, top].  The dry-run swaps stall_chain_probe's unbounded 2 rev divergence for this same bounded change, so
 its table models what the bench run installs (the offline 98-100 ms figure used the unbounded one).
 
+PUBLISHER-SIDE SEND PATTERNS (``--pattern {stall,skip,catchup,both}``, default ``stall`` = everything above, unchanged).
+The question: what the real Hand, pump and forwarder do when the emitter's tick runs late by d ms and its
+successor follows at once (the emit_catch_up rule) against the shipped rule (the late frame is never sent).  No
+forwarder stall is used (``fault_delay`` delays the FORWARDER and always yields ONE newest frame); this process
+IS the publisher, so the late frame is simply sent late.  The pattern runs on the frame k whose grid instant is
+nearest the phase instant, d in 20/30/40/50 ms, at the config frame depth (``JB_TRAJ_FRAME_KNOTS`` /
+``JB_TRAJ_COMMITTED_KNOTS`` = 3/3, the depth the robot's main flies; the stall grid stays at 7/4; the depth of a run is
+printed and written in the CSV ``depth`` column; nothing in the bench firmware or launch pins it, each frame carries
+its own ``frame_knots`` / ``committed_knots`` which the pump reads):
+  skip     frame k is never sent (the frames whose grid instants fall in [t_k, t_k + d) are dropped); the next frame
+           goes out at its own grid time (ceil, the shipped emitter's overrun rule: the successor is stamped
+           ceil(d/25 ms) Knots after its predecessor, 1 for d <= 25).
+  catchup  frame k goes out d ms late (stamped on its own grid time); then, per the rule as built
+           (stall_chain_probe.emitter_schedule 'pre'), when the grid instant of k+1 has not passed (d < 25) the
+           loop sleeps to it, and when it has (d >= 25) the NEWEST overdue grid frame floor(d/25) is sent at once,
+           ``--pair-gap-ms`` after the late frame (default cells 0 and 3 ms), stamped on its own grid time; then the
+           grid.  Never a not-yet-due frame.
+The forwarder's drain is newest-only (stream_forwarder.drain_newest): a pair published inside one forwarder wake
+is COALESCED to one frame.  The firmware's own receive count is NOT read by this probe; what is observable per
+cell is the bridge's ``/link_status`` ``fwd_seq`` (datagrams the forwarder sent) and ``fwd_drops_total`` (frames
+the drain discarded): ``fwd_coalesced`` > 0 means the pair was NOT both forwarded (``both_forwarded`` = 0).  Per
+cell the CSV carries STOP events, fault_state, max_dev_value (``latch_dev_rev``), the Hand step at the pair
+(``hand_step_rev``: the largest |pos_meas[i+1] - pos_meas[i]| over /hand_telemetry 100 Hz samples from 50 ms before
+the late frame's grid time to 350 ms after; the twin's row carries its commanded u0 step per Knot instead) and re-arm
+success.  The dry-run prints the twin's prediction for the same cells from the same schedule code.
+
 The verdict is mechanical (see ``verdict``) and quotes BUG-182's ``pass:``; exit 0 = all criteria
 pass, 1 = fail, 2 = refused/abort (including HIJACK).
 Outputs: temp/probes/fw54_bench_stall_<mode>_<stamp>.csv and .txt.
@@ -109,12 +135,22 @@ for _p in (REPO, os.path.join(REPO, "tests", "hardware"), os.path.join(REPO, "to
 import hand_stroke_cut as hsc  # noqa: E402
 import stall_chain_probe as scp  # noqa: E402
 
+try:                                      # the depth the robot's main flies (config/hardware_config.yaml)
+    from config.generated import hardware_config as _hw
+    PATTERN_NK, PATTERN_CK = int(_hw.JB_TRAJ_FRAME_KNOTS), int(_hw.JB_TRAJ_COMMITTED_KNOTS)
+except Exception:                         # noqa: BLE001  (a tree without the generated config)
+    PATTERN_NK, PATTERN_CK = 3, 3
+
 PHASES = ("peak-up", "slow-top", "down")
 # Owner 2026-12-05: the main grids stop at D = 160 ms (the stale tail was removed: see GRIDS above).
 MAIN_MAX_DELAY_MS = 160
 DELAYS_MS = (30, 50, 66, 80, 100, 120, 140, 160)
 REDUCED_DELAYS_MS = (30, 66, 100, 140, 160)
 GRIDS = ("full", "reduced")
+PATTERNS = ("stall", "skip", "catchup")
+PATTERN_CHOICES = PATTERNS + ("both",)       # both = skip then catchup in one run, so the verdict can compare them
+PATTERN_DELAYS_MS = (20, 30, 40, 50)
+PATTERN_GAPS_MS = (0.0, 3.0)
 NK, CK = 7, 4
 T_KNOT = 0.025
 FRAME_PERIOD_MS = 25.0
@@ -156,7 +192,15 @@ CSV_FIELDS = ("phase", "delay_ms", "plan_change", "status", "stop", "stop_kind",
               "ev_to_hold_ms_ub", "dev_max_rev", "latch_dev_rev", "latch", "refusal_latch", "fault",
               "fault_state", "rearm_ok", "fwd_lat_max_ms", "disarm_stop", "disarm_stop_after_ms",
               "resume_at_arm", "carryin_stop", "stroke_ran", "hand_at_arm_rev", "hand_pre_t0_dev_rev",
-              "hand_peak_rev", "hand_end_rev", "arm_releases", "note")
+              "hand_peak_rev", "hand_end_rev", "arm_releases", "note",
+              "pattern", "depth", "pair_gap_ms", "pair_gap_actual_ms", "pub_frames", "fwd_datagrams",
+              "fwd_coalesced", "both_forwarded", "hand_step_rev", "twin_bad")
+# pattern columns (blank on the stall grid except pattern/depth): pair_gap_ms = the requested gap between the late
+#   frame and its overdue successor; pair_gap_actual_ms = the schedule's own gap between the two sends (d < 25: the
+#   successor waits for its grid instant); pub_frames = frames this process published t0..end; fwd_datagrams /
+#   fwd_coalesced = /link_status fwd_seq and fwd_drops_total deltas over the same span (bench only);
+#   both_forwarded = 1 when nothing was coalesced; hand_step_rev = see the module docstring; twin_bad = the twin's
+#   m4_bad (STOP, refusal, hold, withheld, latch or pump rejection).
 OK_STATUSES = ("OK", "OK-twin")
 NON_OK_ABORT = ("ABORT", "NO-STALL", "HIJACK", "NO-TELEMETRY")
 
@@ -222,22 +266,23 @@ def deep_cmd(plan: Callable, k: int, epoch_us: int, leg_rev=(0.0,) * 6, nk: int 
     kn = (P[0], V[0], P[1], V[1], P[2], V[2], 0.0)
     cmd = hsc.sched_setpoint_cmd([0.0] * 6, list(leg_rev), epoch_us, kn)
     n_deep = nk - 3
-    cmd.update({"frame_knots": nk, "committed_knots": ck,
-                "cmd_deep_mm": [[0.0] * 6 for _ in range(n_deep)],
-                "vel_deep_mm_s": [[0.0] * 6 for _ in range(n_deep)],
-                "hand_deep_rev": [float(x) for x in P[3:nk]],
-                "hand_deep_vel_rps": [float(x) for x in V[3:nk]]})
+    cmd.update({"frame_knots": nk, "committed_knots": ck})
+    if n_deep > 0:                       # a 3-knot frame carries NO deep keys (the pump refuses them)
+        cmd.update({"cmd_deep_mm": [[0.0] * 6 for _ in range(n_deep)],
+                    "vel_deep_mm_s": [[0.0] * 6 for _ in range(n_deep)],
+                    "hand_deep_rev": [float(x) for x in P[3:nk]],
+                    "hand_deep_vel_rps": [float(x) for x in V[3:nk]]})
     return cmd
 
 
-def validate_frames(stroke: BenchStroke, n_frames: Optional[int] = None) -> List[str]:
+def validate_frames(stroke: BenchStroke, n_frames: Optional[int] = None, nk: int = NK, ck: int = CK) -> List[str]:
     """Run every frame of the stroke through the production SetpointPump; return all reasons."""
     from teensy_link.setpoint_pump import SetpointPump
     pump = SetpointPump(mm_to_rev=[1.0] * 6, max_step_rev=0.3)
     bad = []
     n = n_frames or int(stroke.duration / T_KNOT) + 4
     for k in range(n):
-        sp, why = pump.build(deep_cmd(stroke.plan, k, 1_700_000_000_000_000 + k * 25_000), 0)
+        sp, why = pump.build(deep_cmd(stroke.plan, k, 1_700_000_000_000_000 + k * 25_000, nk=nk, ck=ck), 0)
         if why is not None:
             bad.append("frame %d: %s" % (k, why))
     return bad
@@ -329,8 +374,124 @@ def dry_cell(stroke: BenchStroke, phase: str, delay_ms: int, change: bool, chang
                 stop_stroke_t="", note="")
 
 
+# ── publisher-side send patterns (skip / catch-up): pure schedules, shared by the bench and the twin ─────────
+def depth_of(a) -> Tuple[int, int]:
+    """(frame_knots, committed_knots) of a run: ``--depth auto`` = 7/4 for the stall grid, the config depth (3/3)
+    for a pattern run; ``7/4`` or ``3/3`` forces one."""
+    d = getattr(a, "depth", "auto")
+    if d == "7/4":
+        return NK, CK
+    if d == "3/3":
+        return 3, 3
+    return (NK, CK) if getattr(a, "pattern", "stall") == "stall" else (PATTERN_NK, PATTERN_CK)
+
+
+def pattern_sends(pattern: str, delay_ms: float, gap_ms: float = 0.0) -> Tuple[List[Tuple[int, int]], int]:
+    """The publisher's sends around frame k (the late one), in integer microseconds relative to k's grid
+    instant: ([(send_us, frame offset from k)], owned) where ``owned`` slots k..k+owned-1 belong to the pattern (a
+    frame offset not listed there is never sent) and the grid resumes at slot k+owned.  Mirrors
+    stall_chain_probe.emitter_schedule 'pre' for catchup (pinned by a test); skip is the shipped rule with the late
+    frame never sent."""
+    assert pattern in ("skip", "catchup"), pattern
+    T = int(round(T_KNOT * 1e6))
+    D, gap = int(round(delay_ms * 1000)), int(round(gap_ms * 1000))
+    if pattern == "skip":
+        m = -(-D // T)                       # ceil: the next grid instant still ahead (or exactly now)
+        return [(m * T, m)], m + 1
+    sends: List[Tuple[int, int]] = []
+    k, now = 0, 0
+    while True:
+        t_k = k * T
+        send = max(now, t_k) + (D if k == 0 else 0)
+        sends.append((send, k))
+        if t_k + T > send:                   # on time: sleep to the next grid instant, the grid resumes
+            return sends, k + 1
+        k, now = send // T, send + gap       # the newest grid instant that has arrived, sent at once
+
+
+def pattern_grid(pattern: str, delays=PATTERN_DELAYS_MS, gaps=PATTERN_GAPS_MS, phases=PHASES) -> List[Tuple[str, int, float]]:
+    """Cells (phase, delay_ms, pair_gap_ms) of a pattern run; skip has no gap (0.0 recorded)."""
+    pats = ("skip", "catchup") if pattern == "both" else (pattern,)
+    out = []
+    for p in pats:
+        for ph in phases:
+            for d in delays:
+                for g in ((0.0,) if p == "skip" else tuple(gaps)):
+                    out.append((p, ph, int(d), float(g)))
+    assert all(d <= MAIN_MAX_DELAY_MS for _, _, d, _ in out)
+    return out
+
+
+def pair_gap_actual_ms(pattern: str, delay_ms: float, gap_ms: float) -> Optional[float]:
+    """Gap between the late frame's send and its successor's, per the schedule (None: no successor in the pattern)."""
+    sends, _ = pattern_sends(pattern, delay_ms, gap_ms)
+    return round((sends[1][0] - sends[0][0]) / 1000.0, 3) if len(sends) > 1 else None
+
+
+def hand_step(samples: List[Tuple[float, float]], t_lo: float, t_hi: float) -> Optional[float]:
+    """Largest |pos_meas[i+1] - pos_meas[i]| over consecutive (wall s, pos) samples inside [t_lo, t_hi]."""
+    w = [p for (t, p) in samples if t_lo <= t <= t_hi]
+    return max((abs(b - a) for a, b in zip(w, w[1:])), default=None)
+
+
+def dry_pattern_cell(stroke: BenchStroke, pattern: str, phase: str, delay_ms: int, gap_ms: float) -> dict:
+    """One pattern cell on the twin: the stroke as the plan, the config depth, emitter-side pattern (the forwarder
+    is alive), the production pump's rate gate, hold ON; the same schedule code the bench publishes."""
+    ts = scp.QuinticStroke.TS
+    plan = lambda t: stroke.plan(max(0.0, t - ts))      # noqa: E731
+    j = int(round((ts + stroke.phase_t[phase]) / T_KNOT))   # the frame whose grid instant is nearest the phase instant
+    sends, owned = pattern_sends(pattern, delay_ms, gap_ms)
+    ev = [(scp.T0 + k * scp.T_US + scp.FWD_RX_US, k) for k in range(max(0, j - 8), j + 40) if not j <= k < j + owned]
+    ev += [(scp.T0 + j * scp.T_US + us + scp.FWD_RX_US, j + off) for us, off in sends]
+    nk, ck = PATTERN_NK, PATTERN_CK
+    r = scp.run_closed_loop(j, float(delay_ms), where="emitter", plan=plan, nk=nk, ck=ck, group=1,
+                            emitter_events=sorted(ev), pump_gate=True)
+    kind = "" if not r.stop else ("C1" if r.c1 else "C2")
+    na = "n/a-twin"
+    return dict(phase=phase, delay_ms=delay_ms, plan_change=0, status="OK-twin", stop=int(r.stop), stop_kind=kind,
+                stop_group=na, stop_after_fault_ms="", disarm_stop=na, disarm_stop_after_ms="", resume_at_arm=na,
+                carryin_stop=na, stroke_ran=na, hand_at_arm_rev="", hand_pre_t0_dev_rev="", hand_peak_rev="",
+                hand_end_rev="", arm_releases="", hold_started=int(bool(r.hold_frames)),
+                ev_to_hold_ms_ub="", dev_max_rev=round(r.dev_max, 3), latch_dev_rev="", latch=int(bool(r.latched)),
+                refusal_latch=int(bool(r.ever_latched)), fault=int(bool(r.latched)), fault_state=na, rearm_ok=na,
+                fwd_lat_max_ms=na, stop_event_lat_ms=na,
+                stop_final_p=("" if r.final_p is None else round(r.final_p, 3)), stop_stroke_t="", note="",
+                pattern=pattern, depth="%d/%d" % (nk, ck), pair_gap_ms=gap_ms,
+                pair_gap_actual_ms=("" if pair_gap_actual_ms(pattern, delay_ms, gap_ms) is None
+                                    else pair_gap_actual_ms(pattern, delay_ms, gap_ms)),
+                pub_frames="", fwd_datagrams="", fwd_coalesced="",
+                both_forwarded="", hand_step_rev=round(r.max_rate * T_KNOT, 3), twin_bad=int(scp.m4_bad(r)))
+
+
+def pattern_compare(rows: List[dict]) -> Tuple[List[str], List[str]]:
+    """(failures, info): no catch-up cell worse than its skip cell (STOP, twin_bad, latch, Fault, or a larger Hand
+    step at the pair).  A catch-up cell with no skip counterpart in the run is only reported."""
+    skip = {(r["phase"], int(r["delay_ms"])): r for r in rows if r.get("pattern") == "skip"}
+    bad, info = [], []
+    for r in rows:
+        if r.get("pattern") != "catchup":
+            continue
+        c = "%s/D%s/gap%s" % (r["phase"], r["delay_ms"], r.get("pair_gap_ms"))
+        s_ = skip.get((r["phase"], int(r["delay_ms"])))
+        if s_ is None:
+            info.append(c + ": no skip cell in this run to compare with")
+            continue
+        for key in ("stop", "latch", "fault"):
+            if int(r[key]) > int(s_[key]):
+                bad.append("%s %s %s vs skip %s" % (c, key, r[key], s_[key]))
+        if str(r.get("twin_bad", "")) not in ("", "n/a") and str(s_.get("twin_bad", "")) not in ("", "n/a") \
+                and int(r["twin_bad"]) > int(s_["twin_bad"]):
+            bad.append("%s twin_bad %s vs skip %s" % (c, r["twin_bad"], s_["twin_bad"]))
+        a, b = _num(r.get("hand_step_rev")), _num(s_.get("hand_step_rev"))
+        if a is not None and b is not None and a > b + 1e-9:
+            bad.append("%s hand step %.3f vs skip %.3f rev" % (c, a, b))
+    return bad, info
+
+
 # ── verdict ──────────────────────────────────────────────────────────────────────────────────────
 def _cell(r) -> str:
+    if r.get("pattern") in ("skip", "catchup"):
+        return "%s/%s/D%s/gap%s" % (r["pattern"], r["phase"], r["delay_ms"], r.get("pair_gap_ms", ""))
     return "%s/D%s/%s" % (r["phase"], r["delay_ms"], "chg" if int(r["plan_change"]) else "nochg")
 
 
@@ -376,11 +537,22 @@ def verdict(rows: List[dict], unchanged_bound_ms: int = BOUND_NO_STOP_UNCHANGED,
          % n_plan, not_ok)
     crit("no stall STOP for D <= %d ms at any phase with the plan unchanged" % unchanged_bound_ms,
          [_cell(r) for r in ok_rows if int(r["delay_ms"]) <= unchanged_bound_ms
-          and not int(r["plan_change"]) and int(r["stop"])])
+          and not int(r["plan_change"]) and int(r["stop"]) and r.get("pattern", "stall") in ("stall", "")])
     crit("no MAX_DEVIATION latch and no Fault in ANY cell",
          [_cell(r) for r in ok_rows if int(r["latch"]) or int(r["fault"])])
     crit("recovery by disarm and re-arm alone (no CLEAR_ERRORS) in every cell",
          [_cell(r) for r in ok_rows if str(r["rearm_ok"]) not in ("1", "n/a-twin")])
+    pat_rows = [r for r in ok_rows if r.get("pattern") in ("skip", "catchup")]
+    if pat_rows:
+        pbad, pinfo = pattern_compare(pat_rows)
+        crit("no catch-up cell worse than its skip cell (STOP, latch, Fault, twin_bad, Hand step at the pair)", pbad)
+        for x in pinfo[:4]:
+            lines.append("INFO " + x)
+        nb = [r for r in pat_rows if str(r.get("both_forwarded", "")) == "0"]
+        nbn = [r for r in pat_rows if str(r.get("both_forwarded", "")) in ("0", "1")]
+        lines.append("INFO pair coalesced by the forwarder's newest-only drain (fwd_drops_total delta > 0, so the firmware "
+                     "was sent one frame): %s" % (("%d of %d cell(s) with a counter" % (len(nb), len(nbn))) if nbn
+                                                 else "not observable (twin: gap 0 coalesces, >= 1 ms forwards both)"))
     lines.append("")
     lines.append("INFO disarm-edge STOPs (non-RESUME, entry after the disarm request: the firmware's lane cover "
                  "expiring at rest; never counted as a stall STOP): %s"
@@ -418,12 +590,16 @@ def verdict(rows: List[dict], unchanged_bound_ms: int = BOUND_NO_STOP_UNCHANGED,
     if rel:
         lines.append("INFO stall STOP entry relative to the /fwd_fault_delay call (ms): min %.0f  max %.0f  (n=%d)"
                      % (min(rel), max(rel), len(rel)))
+    if any(r.get("pattern") in ("skip", "catchup") for r in ok_rows):
+        lines.append("pattern cells: a STOP is DATA (compared cell by cell above), not a criterion; the stall-grid bound applies "
+                     "to the stall pattern only")
     lines.append("first stall STOP delay D (ms) per phase / plan change   [BUG-182 pass: none at D <= %d with the plan "
                  "unchanged; the other cells are data]:" % unchanged_bound_ms)
     for ph in PHASES:
         for ch in (0, 1):
-            ds = [int(r["delay_ms"]) for r in ok_rows if r["phase"] == ph and int(r["plan_change"]) == ch and int(r["stop"])]
-            if any(r["phase"] == ph and int(r["plan_change"]) == ch for r in ok_rows):
+            ds = [int(r["delay_ms"]) for r in ok_rows if r["phase"] == ph and int(r["plan_change"]) == ch and int(r["stop"])
+                  and r.get("pattern", "stall") in ("stall", "")]
+            if any(r["phase"] == ph and int(r["plan_change"]) == ch and r.get("pattern", "stall") in ("stall", "") for r in ok_rows):
                 lines.append("  %-9s %-6s %s" % (ph, "chg" if ch else "nochg", min(ds) if ds else "none up to the grid max"))
     n_np = [r for r in main if r["status"].startswith("NOT")]
     if n_np:
@@ -646,6 +822,7 @@ class SetpointStreamer:
         self.g0: Optional[float] = None
         self.sent: List[Tuple[float, int, float, float]] = []   # (wall s, knot_epoch_us, hand u0, hand v0)
         self._src: Optional[Callable[[float], dict]] = None
+        self._pat: Optional[dict] = None          # a publisher-side send pattern (see set_pattern); None = the plain grid
         self._stop = threading.Event()
         self._ready = threading.Event()
         self._th = threading.Thread(target=self._run, name="setpoint-pub", daemon=True)
@@ -658,6 +835,16 @@ class SetpointStreamer:
 
     def set_source(self, src: Optional[Callable[[float], dict]]):
         self._src = src                    # one reference store: atomic for the reading thread
+
+    def set_pattern(self, n0: Optional[int], sends_us: Optional[List[Tuple[int, int]]] = None, owned: int = 0):
+        """Install (or, with n0 None, clear) a send pattern: grid slots n0..n0+owned-1 are NOT sent on the grid; instead
+        each (send_us, offset) sends the frame of slot n0+offset (stamped on that slot's own grid time) at
+        slot n0's grid instant + send_us.  Every other slot is the plain grid."""
+        if n0 is None:
+            self._pat = None
+            return
+        t_n0 = self.g0 + n0 * T_KNOT
+        self._pat = dict(n0=int(n0), owned=int(owned), pending=sorted((t_n0 + us / 1e6, int(n0) + off) for us, off in sends_us))
 
     @property
     def source(self) -> Optional[Callable[[float], dict]]:
@@ -703,20 +890,32 @@ class SetpointStreamer:
         self.g0 = time.time()
         self._ready.set()
         last_n = None
+
+        def send(epoch_s: float, now: float):
+            try:
+                cmd = self._src(epoch_s)
+                pub.send_multipart([b"setpoint", msgpack.packb(cmd, use_bin_type=True)])
+                self.sent.append((now, cmd["knot_epoch_us"], cmd.get("hand_rev"), cmd.get("hand_vel_rps")))
+            except Exception as e:           # recorded; the main thread aborts the run on it
+                self.error = "frame build/send failed: %r" % (e,)
         try:
             while not self._stop.is_set():
                 now = time.time()
                 n = int((now - self.g0) // T_KNOT)
                 src = self._src
+                pat = self._pat
+                if pat is not None and src is not None:      # the pattern's own sends, each at its wall time
+                    while pat["pending"] and pat["pending"][0][0] <= now:
+                        _t, slot = pat["pending"].pop(0)
+                        send(self.g0 + slot * T_KNOT, now)
                 if src is not None and n != last_n:
-                    try:
-                        cmd = src(self.g0 + n * T_KNOT)
-                        pub.send_multipart([b"setpoint", msgpack.packb(cmd, use_bin_type=True)])
-                        self.sent.append((now, cmd["knot_epoch_us"], cmd.get("hand_rev"), cmd.get("hand_vel_rps")))
-                    except Exception as e:       # recorded; the main thread aborts the run on it
-                        self.error = "frame build/send failed: %r" % (e,)
+                    if not (pat is not None and pat["n0"] <= n < pat["n0"] + pat["owned"]):
+                        send(self.g0 + n * T_KNOT, now)
                     last_n = n
-                self._stop.wait(max(0.0005, self.g0 + (n + 1) * T_KNOT + 0.0005 - time.time()))
+                wake = self.g0 + (n + 1) * T_KNOT + 0.0005
+                if pat is not None and pat["pending"]:
+                    wake = min(wake, pat["pending"][0][0])
+                self._stop.wait(max(0.0005, wake - time.time()))
         finally:
             pub.close()
             ctx.term()
@@ -738,8 +937,8 @@ class CellSource:
     the change only in Knots at >= install + CK*T_KNOT, which every earlier frame carried as TENTATIVE
     Knots, so a COMMITTED Knot never changes value."""
 
-    def __init__(self, stroke: BenchStroke, install: Optional["scp.Install"] = None):
-        self.stroke, self.install = stroke, install
+    def __init__(self, stroke: BenchStroke, install: Optional["scp.Install"] = None, nk: int = NK, ck: int = CK):
+        self.stroke, self.install, self.nk, self.ck = stroke, install, nk, ck
         self.t0: Optional[float] = None
         start = stroke.start
         self._hold = lambda t: (start, 0.0)              # noqa: E731
@@ -747,19 +946,20 @@ class CellSource:
     def __call__(self, epoch_s: float) -> dict:
         t0 = self.t0
         if t0 is None:
-            return deep_cmd(self._hold, 0, int(round(epoch_s * 1e6)))
+            return deep_cmd(self._hold, 0, int(round(epoch_s * 1e6)), nk=self.nk, ck=self.ck)
         kf = int(round((epoch_s - t0) / T_KNOT))
-        return deep_cmd(self.stroke.plan, kf, int(round(epoch_s * 1e6)), install=self.install)
+        return deep_cmd(self.stroke.plan, kf, int(round(epoch_s * 1e6)), nk=self.nk, ck=self.ck, install=self.install)
 
 
 class HoldSource:
     """A true hold: every Knot at ``rev``, v = 0, a = 0 (run_real's belt-and-braces disarm streams it)."""
 
-    def __init__(self, rev: float):
+    def __init__(self, rev: float, nk: int = NK, ck: int = CK):
         self.rev = float(rev)
+        self.nk, self.ck = nk, ck
 
     def __call__(self, epoch_s: float) -> dict:
-        return deep_cmd(lambda t: (self.rev, 0.0), 0, int(round(epoch_s * 1e6)))
+        return deep_cmd(lambda t: (self.rev, 0.0), 0, int(round(epoch_s * 1e6)), nk=self.nk, ck=self.ck)
 
 
 def _spin_until(io, t_wall: float, sample: Optional[Callable[[], None]] = None):
@@ -884,7 +1084,7 @@ class HandHijack(RuntimeError):
 
 
 def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phase: str, delay_ms: int,
-              change: bool, a) -> dict:
+              change: bool, a, pattern: str = "stall", gap_ms: float = 0.0) -> dict:
     """One armed cell (see the module docstring).  The row carries ``_timing`` (wall s) for the tests.
 
     Exit invariant: once the arm has been requested, the stream stops only after a CONFIRMED disarm
@@ -892,13 +1092,19 @@ def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phas
     ABORT, "DISARM NOT CONFIRMED") for run_real's finally, which holds it until a confirmed disarm or
     the operator's Ctrl-C.  A Ctrl-C during the disarm or its stream is deferred and re-raised after.
 
-    STOP accounting and the stroke-ran check: see the module docstring (WHAT COUNTS AS A STOP, THE STROKE RAN)."""
+    STOP accounting and the stroke-ran check: see the module docstring (WHAT COUNTS AS A STOP, THE STROKE RAN).
+    ``pattern`` skip / catchup: no /fwd_fault_delay; the publisher itself sends the late frame (and its successor)
+    per ``pattern_sends`` (see PUBLISHER-SIDE SEND PATTERNS)."""
+    nk, ck = depth_of(argparse.Namespace(depth=getattr(a, "depth", "auto"), pattern=pattern))
     row = dict(phase=phase, delay_ms=delay_ms, plan_change=int(change), status="OK", stop=0, stop_kind="",
                stop_group="", stop_after_fault_ms="", hold_started=0, ev_to_hold_ms_ub="", dev_max_rev="",
                latch_dev_rev="", latch=0, refusal_latch=0, fault=0, fault_state="", rearm_ok=0,
                fwd_lat_max_ms="", stop_event_lat_ms="", stop_final_p="", stop_stroke_t="", disarm_stop=0,
                disarm_stop_after_ms="", resume_at_arm=0, carryin_stop=0, stroke_ran="", hand_at_arm_rev="",
-               hand_pre_t0_dev_rev="", hand_peak_rev="", hand_end_rev="", arm_releases="", note="")
+               hand_pre_t0_dev_rev="", hand_peak_rev="", hand_end_rev="", arm_releases="", note="",
+               pattern=pattern, depth="%d/%d" % (nk, ck), pair_gap_ms=(gap_ms if pattern == "catchup" else ""),
+               pair_gap_actual_ms="", pub_frames="", fwd_datagrams="", fwd_coalesced="", both_forwarded="",
+               hand_step_rev="", twin_bad="")
     timing: Dict[str, float] = {}
     row["_timing"] = timing
     ok, msg = io.move_to(stroke.start)             # disarmed: the last cell ended POST_DISARM_S after its disarm
@@ -912,7 +1118,7 @@ def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phas
         t_inst = t_phase + 0.01
         install = scp.Install(t_inst, bounded_change(stroke.plan, t_inst, sgn * a.change_rev,
                                                      lo=stroke.start, hi=stroke.top))
-    src = CellSource(stroke, install)
+    src = CellSource(stroke, install, nk, ck)
     refusal = [False]
     log_pre = len(io.log)                          # every STOP_EVENT line of this cell, arm to post-disarm
     hand_pre = len(io.hand)
@@ -961,14 +1167,25 @@ def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phas
             src.t0 = timing["t0"] = streamer.slot_at_or_after(timing["arm_reply"] + STROKE_LEAD_S)
             watch()
             base = dict(io.kv)
-            _spin_until(io, src.t0 + t_phase - a.svc_lead_ms / 1e3, sample)
-            fut = io.fault_call_async(float(delay_ms))
-            timing["fault_call"] = time.time()
+            fut = None
+            if pattern == "stall":
+                _spin_until(io, src.t0 + t_phase - a.svc_lead_ms / 1e3, sample)
+                fut = io.fault_call_async(float(delay_ms))
+                timing["fault_call"] = time.time()
+            else:                                  # the publisher itself is late: no forwarder stall, no service call
+                n0 = int(round((src.t0 - streamer.g0) / T_KNOT)) + int(round(t_phase / T_KNOT))
+                sends, owned = pattern_sends(pattern, delay_ms, gap_ms)
+                streamer.set_pattern(n0, sends, owned)
+                timing["pair_grid"] = streamer.g0 + n0 * T_KNOT
+                row["pair_gap_actual_ms"] = "" if pair_gap_actual_ms(pattern, delay_ms, gap_ms) is None \
+                    else pair_gap_actual_ms(pattern, delay_ms, gap_ms)
             _spin_until(io, src.t0 + stroke.duration + END_HOLD_S, sample)   # the end hold is still streaming
             kv = dict(io.kv)
             reply = fut.result() if (fut is not None and fut.done()) else None
             d_delays = _kv_int(kv, "fwd_fault_delays") - _kv_int(base, "fwd_fault_delays")
-            if reply is None or not reply.success or d_delays != 1:
+            if pattern != "stall":
+                pass
+            elif reply is None or not reply.success or d_delays != 1:
                 row.update(status="NO-STALL", note="stall not confirmed: /fwd_fault_delay %s, fwd_fault_delays delta %d "
                            "(want 1), fwd_fault_refused %s; excluded from the stall criteria" % (
                                "no reply" if reply is None else ("ok" if reply.success else "REFUSED: %s" % reply.message),
@@ -982,12 +1199,13 @@ def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phas
             row["latch"] = int("MAX_DEV" in fs.upper() or kv.get("guard_fault_leg", "none") not in ("none", "-1", ""))
     except HandHijack as e:
         hijack.append(str(e))
-        streamer.set_source(HoldSource(stroke.start))   # never let the stroke start on a Hand held elsewhere
+        streamer.set_source(HoldSource(stroke.start, nk, ck))   # never let the stroke start on a Hand held elsewhere
         row.update(status="HIJACK", note="%s; disarmed at once (streaming a hold at the start)" % e)
     except StreamBroken as e:
         row.update(status="ABORT", note="setpoint streamer: %s (disarmed at once: the stream could not hold "
                                         "the Hand; the firmware's SETPOINT_STALE E-stop is the net)" % e)
     finally:
+        streamer.set_pattern(None)                 # a pattern never outlives its cell (the disarm streams the plain grid)
         if arm_sent:                               # disarm WHILE the cell's plan (its end hold) still streams
             timing["disarm_req"] = time.time()
             d_ok, d_msg, d_n, deferred_ctrl_c = disarm_streaming(io)
@@ -1028,6 +1246,16 @@ def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phas
             row["stop_after_fault_ms"] = round((e["entry"] - timing["fault_call"]) * 1e3)
         if kv is not None and base is not None:
             row["ev_to_hold_ms_ub"] = kv.get("fwd_hold_ev_to_hold_ms_max", "")
+    if pattern != "stall" and kv is not None and base is not None and "pair_grid" in timing:
+        t_end_p = timing["t0"] + stroke.duration + END_HOLD_S
+        row["pub_frames"] = sum(1 for (w, *_r) in streamer.sent if timing["t0"] <= w <= t_end_p)
+        if "fwd_seq" in kv and "fwd_seq" in base:
+            row["fwd_datagrams"] = (_kv_int(kv, "fwd_seq") - _kv_int(base, "fwd_seq")) & 0xFFFF
+        if "fwd_drops_total" in kv and "fwd_drops_total" in base:
+            row["fwd_coalesced"] = _kv_int(kv, "fwd_drops_total") - _kv_int(base, "fwd_drops_total")
+            row["both_forwarded"] = int(row["fwd_coalesced"] == 0)
+        st = hand_step(io.hand[hand_pre:], timing["pair_grid"] - 0.05, timing["pair_grid"] + 0.35)
+        row["hand_step_rev"] = "" if st is None else round(st, 3)
     if kv is not None and base is not None:      # any hold, with or without a STOP_EVENT (a predicted hold has none)
         row["hold_started"] = int(_kv_int(kv, "fwd_hold_frames") > _kv_int(base, "fwd_hold_frames"))
         if row["hold_started"] and not ev["stall"]:
@@ -1071,10 +1299,22 @@ def real_cell(io: "RosIO", streamer: SetpointStreamer, stroke: BenchStroke, phas
     return row
 
 
+def run_cells(a) -> List[Tuple[str, str, int, bool, float]]:
+    """(pattern, phase, delay_ms, plan_change, pair_gap_ms) per cell: the stall grid, or a pattern grid."""
+    if a.pattern == "stall":
+        return [("stall", ph, d, ch, 0.0) for (ph, d, ch) in grid(a.grid)]
+    return [(p, ph, d, False, g) for (p, ph, d, g) in pattern_grid(a.pattern, a.pattern_delays, a.pair_gap_ms)]
+
+
+def run_cells_depth(a, p: str) -> Tuple[int, int]:
+    return depth_of(argparse.Namespace(depth=a.depth, pattern=p))
+
+
 def run_real(a, io=None) -> int:
     stroke = BenchStroke(a.top_stop, a.peak_vel, a.accel)
-    cells = grid(a.grid)
-    bad = validate_frames(stroke)
+    cells = run_cells(a)
+    nk, ck = run_cells_depth(a, cells[0][0])
+    bad = validate_frames(stroke, nk=nk, ck=ck)
     if io is None:                                         # pragma: no cover  (bench only)
         io = RosIO()
     for _ in range(100):
@@ -1086,7 +1326,8 @@ def run_real(a, io=None) -> int:
     print("stroke: %.2f -> %.2f rev (top stop %.2f), peak %.1f rev/s, accel %.0f, %.2f s; phases %s"
           % (stroke.start, stroke.top, a.top_stop, stroke.peak_vel, stroke.accel, stroke.duration,
              {k: round(v, 3) for k, v in stroke.phase_t.items()}))
-    print("grid %s: %d cell(s)" % (a.grid, len(cells)))
+    print("grid %s, pattern %s: %d cell(s); frame depth %d/%d (frame_knots/committed_knots)" % (
+        a.grid, a.pattern, len(cells), nk, ck))
     if refusals:
         print("REFUSED:\n  " + "\n  ".join(refusals))
         return 2
@@ -1103,16 +1344,17 @@ def run_real(a, io=None) -> int:
     mode = "bench"
     try:
         time.sleep(1.0)                                    # the forwarder's SUB (re)connects to the new PUB
-        for i, (ph, d, ch) in enumerate(cells):
-            row = real_cell(io, streamer, stroke, ph, d, ch, a)
+        for i, (pat, ph, d, ch, gap) in enumerate(cells):
+            row = real_cell(io, streamer, stroke, ph, d, ch, a, pat, gap)
             if streamer.error and row["status"] == "OK":
                 row.update(status="ABORT", note="setpoint streamer: %s" % streamer.error)
             rows.append(row)
-            print("%-8s D=%3d %-5s %-12s stall_stop=%s %s disarm_stop=%s resume_at_arm=%s ran=%s peak=%s latch=%s "
-                  "fault=%s(%s) rearm=%s %s" % (
-                      ph, d, "chg" if ch else "nochg", row["status"], row["stop"], row["stop_kind"],
+            print("%-8s %-7s D=%3d %-5s gap=%s %-12s stall_stop=%s %s disarm_stop=%s resume_at_arm=%s ran=%s peak=%s latch=%s "
+                  "fault=%s(%s) rearm=%s step=%s coalesced=%s %s" % (
+                      ph, pat, d, "chg" if ch else "nochg", row["pair_gap_ms"], row["status"], row["stop"], row["stop_kind"],
                       row["disarm_stop"], row["resume_at_arm"], row["stroke_ran"], row["hand_peak_rev"],
-                      row["latch"], row["fault"], row["fault_state"], row["rearm_ok"], row["note"]))
+                      row["latch"], row["fault"], row["fault_state"], row["rearm_ok"], row["hand_step_rev"],
+                      row["fwd_coalesced"], row["note"]))
             if row["status"] in NON_OK_ABORT or row["latch"] or row["fault"]:
                 if row["status"] in ("HIJACK", "NO-TELEMETRY"):
                     print("%s: the Hand was not where the stream put it (or could not be read). The probe has disarmed. "
@@ -1128,14 +1370,15 @@ def run_real(a, io=None) -> int:
         # short): keep streaming it.  Otherwise stream a true hold at the last commanded position.
         # Either way: disarm, stream POST_DISARM_S more, and only then close the socket.
         if streamer.source is None:
-            streamer.set_source(HoldSource(streamer.sent[-1][2] if streamer.sent else stroke.start))
+            streamer.set_source(HoldSource(streamer.sent[-1][2] if streamer.sent else stroke.start, nk, ck))
         d_ok, d_msg, d_n, d_int = disarm_streaming(io)
         interrupted = interrupted or d_int
         if not d_ok:
             hold_until_disarmed(io, streamer, d_msg, d_n)
         streamer.close()
         csv_path, text, ok = write_outputs(rows, mode, a.out_dir, a.unchanged_bound_ms, planned=len(cells),
-                                           header_note=", INTERRUPTED" if interrupted else "")
+                                           header_note=("" if a.pattern == "stall" else ", pattern %s, depth %d/%d" % (a.pattern, nk, ck))
+                                           + (", INTERRUPTED" if interrupted else ""))
         print(text + "\n->", csv_path)
     if interrupted or any(r["status"] in NON_OK_ABORT for r in rows):
         return 2
@@ -1146,7 +1389,9 @@ def run_real(a, io=None) -> int:
 
 def run_dry(a) -> int:
     stroke = BenchStroke(a.top_stop, a.peak_vel, a.accel)
-    bad = validate_frames(stroke)
+    cells = run_cells(a)
+    nk, ck = run_cells_depth(a, cells[0][0])
+    bad = validate_frames(stroke, nk=nk, ck=ck)
     refusals = preflight(twin_kv()) + ["pump rejected " + b for b in bad[:3]]
     print("stroke: %.2f -> %.2f rev (top stop %.2f), peak %.1f rev/s, %.2f s; phases %s"
           % (stroke.start, stroke.top, a.top_stop, stroke.peak_vel, stroke.duration,
@@ -1155,13 +1400,25 @@ def run_dry(a) -> int:
     assert len(preflight(dict(twin_kv(), fwd_fault_injection="0", rig_bench="0"))) == 2, "preflight must refuse both"
     if refusals:
         return 2
-    rows = [dry_cell(stroke, ph, d, ch, a.change_rev) for (ph, d, ch) in grid(a.grid)]
+    print("pattern %s, frame depth %d/%d (frame_knots/committed_knots), %d cell(s)" % (a.pattern, nk, ck, len(cells)))
+    if a.pattern == "stall":
+        rows = [dict(dry_cell(stroke, ph, d, ch, a.change_rev), pattern="stall", depth="%d/%d" % (nk, ck))
+                for (_p, ph, d, ch, _g) in cells]
+    else:
+        rows = [dry_pattern_cell(stroke, p, ph, d, g) for (p, ph, d, _ch, g) in cells]
+        print("%-8s %-7s %4s %5s %7s %5s %4s %8s %9s" % ("phase", "pattern", "D", "gap", "actual", "stop", "bad", "latch", "step/Knot"))
+        for r in rows:
+            print("%-8s %-7s %4s %5s %7s %5s %4s %8s %9s" % (
+                r["phase"], r["pattern"], r["delay_ms"], r["pair_gap_ms"], r["pair_gap_actual_ms"],
+                "STOP" if r["stop"] else "clean", r["twin_bad"], r["latch"], r["hand_step_rev"]))
     if not a.no_wire_check:
         ok, msg = wire_check()
         print(msg, "->", "ok" if ok else "FAILED")
         if not ok:
             return 2
-    csv_path, text, ok = write_outputs(rows, "dryrun", a.out_dir, a.unchanged_bound_ms, planned=len(rows))
+    csv_path, text, ok = write_outputs(rows, "dryrun" if a.pattern == "stall" else "dryrun_" + a.pattern, a.out_dir,
+                                       a.unchanged_bound_ms, planned=len(rows),
+                                       header_note="" if a.pattern == "stall" else ", pattern %s, depth %d/%d" % (a.pattern, nk, ck))
     print(text + "\n->", csv_path)
     return 0 if ok else 1
 
@@ -1181,6 +1438,18 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--pub-addr", default="tcp://*:5557")
     ap.add_argument("--unchanged-bound-ms", type=int, default=BOUND_NO_STOP_UNCHANGED,
                     help="criterion 2 bound: no stall STOP up to this D with the plan unchanged (BUG-182 pass: 120)")
+    ap.add_argument("--pattern", choices=PATTERN_CHOICES, default="stall",
+                    help="stall (default: the forwarder stall grid above, unchanged) | skip | catchup | both: the publisher-"
+                         "side send patterns (see PUBLISHER-SIDE SEND PATTERNS); both = skip then catchup in one run")
+    ap.add_argument("--pair-gap-ms", type=lambda s: tuple(float(x) for x in s.split(",")), default=PATTERN_GAPS_MS,
+                    help="catchup only: comma list of gaps (ms) between the late frame and its overdue successor "
+                         "(default 0,3; 0 = published back to back, coalesced by the forwarder if inside one wake). "
+                         "Applies when the rule sends an overdue frame (d >= 25 ms); for d < 25 the successor waits for its grid instant")
+    ap.add_argument("--pattern-delays", type=lambda s: tuple(int(x) for x in s.split(",")), default=PATTERN_DELAYS_MS,
+                    help="pattern runs: comma list of delays d (ms), default 20,30,40,50")
+    ap.add_argument("--depth", choices=("auto", "7/4", "3/3"), default="auto",
+                    help="frame_knots/committed_knots: auto = 7/4 for the stall grid, the config depth (3/3, "
+                         "JB_TRAJ_FRAME_KNOTS) for a pattern run")
     ap.add_argument("--no-wire-check", action="store_true")
     ap.add_argument("--out-dir", default=None)
     return ap.parse_args(argv)
