@@ -6,7 +6,7 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (23 Items, 666 min)
+## Robot  (22 Items, 657 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
@@ -24,7 +24,6 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | BUG-178 Columns Attempts with a Holding start complete far less often than those with an Empty start | 5 | level, armed, bb-fed | - | - |
 | BUG-179 The Robot frame moved 146 mm and 10.6 deg through two Columns launches: the base may be creeping on the floor | 2 | level, armed, bb-fed | - | 2026-12-04-robot |
 | BUG-187 Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand | 2 | level | - | - |
-| BUG-207 A held Tilt slides the Platform 17 to 37 mm just after each human Catch: the Cup rest is pinned to the Landing while the tilted frame trades Cup height for sideways travel | 9 | level, armed | - | - |
 | BUG-75 Catch re-aim refused INFEASIBLE on 8.4 % of Throws at the P2 Sitting, 15 of 69 on the turned pair | 20 | level, armed, bb-fed | - | - |
 | BUG-95 A long REST can be refused SPLICE_TOO_LATE: the fresh decision and the Knot choice use different leads | 35 | level, bb-fed | - | - |
 | FEAT-49 Arm a power capture with the fault trigger on the robot Hand to catch a BUG-57 fault | 60 | armed | - | - |

@@ -2,9 +2,9 @@
 id: BUG-207
 kind: bug
 title: 'A held Tilt slides the Platform 17 to 37 mm just after each human Catch: the Cup rest is pinned to the Landing while the tilted frame trades Cup height for sideways travel'
-status: in_progress
+status: complete
 created: '2026-12-10'
-updated: '2026-12-11T08:19:56Z'
+updated: '2026-12-11T08:50:23Z'
 owners: []
 priority: medium
 effort: m
@@ -18,10 +18,8 @@ links:
 - map/idea-owner-design-view-orient-each-human-catch-per-throw-so-the.md
 - logbook/2026-12-11-offline-fixes-after-the-adaptive-tilt-sitting.md
 - logbook/2026-12-11-sitting-debrief.md
+- logbook/2026-12-11-axis-rest-is-the-default.md
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-11'
-night_skip_note: Axis-line rest is on main behind human_catch_axis_rest (default off); its Sitting section flies it on against off at 8 deg.
 ---
 
 ## What happens
@@ -79,3 +77,4 @@ The Level goal's return REST undoes Banking at 837 deg/s2 median (1108 max), Leg
 
 - 2026-12-11: Built 2026-12-11 behind human_catch_axis_rest (default off): a tilted human Catch rests on the Cup axis line, slide 20 mm to 0.2 mm in replay, same planned count at fixed 8 deg (edge lobs fall back to the Landing rest). Invariant I-LEVEL-6. Needs a Sitting: switch on against off at the same Tilt.
 - 2026-12-11: Passed at the Sitting of 2026-12-11 (owner flipped a literal fail: one Catch of 32 at 5.4 mm): sideways travel after touch-down 34 mm with the rest at the Landing, about 2 mm median with the axis rest at 5, 8, 10 deg and adaptive; no jerk heard. Peak jerk at touch-down itself is unchanged. Owner: the axis rest becomes the default; this closes when that lands.
+- 2026-12-11: Closed 2026-12-11: the axis-line rest is the default (human_catch_axis_rest on). Passed at the Sitting of 2026-12-11; the fallback line is now at INFO.

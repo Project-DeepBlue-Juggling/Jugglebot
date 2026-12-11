@@ -3051,7 +3051,8 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
     non-level ``fixed_tilt`` (the held attitude has no Banking).
 
     ``axis_rest`` (I-LEVEL-6, BUG-207, node parameter
-    ``human_catch_axis_rest``, default False): under a non-level
+    ``human_catch_axis_rest``, node default True since 2026-12-11; this
+    function's own default stays False, the node always passes it): under a non-level
     ``fixed_tilt`` the CATCH rests ON THE CUP'S AXIS LINE through the
     touch-down, ``segments.hold_axis_site(landing, fixed_tilt,
     REST_CUP_Z_MM)`` (``Skill.rest_site_mm``; the executor re-derives it from

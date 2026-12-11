@@ -37,11 +37,32 @@ from jugglebot.motion.skills.schedule import LEAD_S, REST_FRESH_MARGIN_S
 from jugglebot_interfaces.srv import InstallSegment
 from tests.ros.test_skill_node_human_catch import (_EMPTY, _catch_land,
                                                    _ctx, _event, _fill_cup,
-                                                   _goal, _hc_node, _phase,
+                                                   _goal, _hc_node as _hc_node_base,
+                                                   _phase,
                                                    _retire, _rest_to_rest,
                                                    _texts, _lines, _tick)
 
 _REST = InstallSegment.Request.KIND_REST
+
+
+def _hc_node(**kw):
+    """The shared node with ``human_catch_axis_rest`` pinned OFF: the tests of
+    this file that predate the 2026-12-11 default flip pin the Landing-xy
+    rest (the off path stays supported); the axis-on path is pinned by
+    ``test_axis_rest_levels_on_end_where_the_cup_rests`` and the default by
+    ``test_axis_rest_parameter_defaults_on``."""
+    out = _hc_node_base(**kw)
+    out[0]._params['human_catch_axis_rest'] = False
+    return out
+
+
+def test_axis_rest_parameter_defaults_on():
+    """The node's declared ``human_catch_axis_rest`` default is True (owner,
+    2026-12-11) and reaches the policy."""
+    node, _client, _clock, _cup = _hc_node_base()
+    assert sn._HC_DEFAULTS['axis_rest'] is True
+    assert node.get_parameter('human_catch_axis_rest').value is True
+    assert node._hc_policy(3).axis_rest is True
 _CATCH = InstallSegment.Request.KIND_CATCH
 _DT = 0.025
 _TILT_DEG = 4.0

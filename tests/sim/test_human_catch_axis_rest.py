@@ -136,7 +136,22 @@ def test_on_level_equals_off(tilt):
                           ex.catch_rest_site_mm(off, aim))
     pol = hcp.HumanCatchPolicy(axis_rest=True)
     assert not pol.tilted and 'axis rest on' in pol.attitude_text()
-    assert 'axis rest' not in hcp.HumanCatchPolicy().attitude_text()
+    # default ON since 2026-12-11 (owner): the switch stays, off by request
+    assert hcp.HumanCatchPolicy().axis_rest is True
+    assert 'axis rest on' in hcp.HumanCatchPolicy().attitude_text()
+    assert 'axis rest' not in hcp.HumanCatchPolicy(
+        axis_rest=False).attitude_text()
+
+
+def test_axis_rest_is_the_default_everywhere():
+    """Policy, the sim gate class and its CLI default ON; ``--no-axis-rest``
+    is the opt-out and ``--axis-rest`` stays accepted."""
+    import inspect
+    assert hcp.HumanCatchPolicy().axis_rest is True
+    assert inspect.signature(
+        g.HumanCatchGate.__init__).parameters['axis_rest'].default is True
+    assert g.HumanCatchGate().policy.axis_rest is True
+    assert g.HumanCatchGate(axis_rest=False).policy.axis_rest is False
 
 
 def _on_axis_line(rest, landing, tilt):
@@ -346,3 +361,24 @@ def test_a_reaim_across_the_boundary_flips_the_choice_both_ways():
     notes = [n for n in x._pending_notes
              if n.startswith('HUMAN-CATCH-AXIS-REST-FALLBACK')]
     assert len(notes) == 1 and 'outside the +-150 mm box' in notes[0]
+
+
+def test_the_fallback_line_is_info_and_names_the_lob():
+    """The fallback line reaches the console (INFO, not DEBUG) and carries
+    the lob's own ``id N seq M`` when the node sets ``lob_label`` (every lob's
+    Schedule is skill 0 of ball 0, so the schedule ids cannot name it)."""
+    from jugglebot import skill_node as sn
+    line = '12.345 HUMAN-CATCH-AXIS-REST-FALLBACK id 3 seq 2: axis rest'
+    assert sn._tick_line_is_evidence(line)
+    assert not sn._tick_line_is_evidence('12.345 DISPATCH skill 0 CATCH')
+    sch = sc.compile_human_catch(EDGE_AIM, V, T_NOW + 0.9, T_NOW,
+                                 g.DISPATCH_LOOKAHEAD_S, fixed_tilt=TILT8,
+                                 axis_rest=True)
+    x = ex.SkillExecutor(sch, lambda *a, **k: None)
+    x.lob_label = 'id 7 seq 4'
+    sk = sch.skills[0]
+    x._catch_rest_mm(sk, sk.landing_prior, 0)
+    notes = [n for n in x._pending_notes
+             if n.startswith('HUMAN-CATCH-AXIS-REST-FALLBACK')]
+    assert len(notes) == 1
+    assert notes[0].startswith('HUMAN-CATCH-AXIS-REST-FALLBACK id 7 seq 4:')

@@ -237,8 +237,11 @@ def _tick_line_is_evidence(line: str) -> bool:
     """An executor tick line the operator log must carry (INFO, so it reaches
     the tee): the MISSED-BALL evidence line that follows a MISSED_CATCH end.
     It was DEBUG-only, so the tee log lacked it for all 34 MISSED_CATCH ends
-    of the Sitting of 2026-11-18 (BUG-114). Every other tick line stays DEBUG."""
-    return ' MISSED-BALL ' in line
+    of the Sitting of 2026-11-18 (BUG-114). The per-lob axis-rest fallback line
+    (I-LEVEL-6) is INFO too: at DEBUG it never reached the console of the
+    Sitting of 2026-12-11. Every other tick line stays DEBUG."""
+    return (' MISSED-BALL ' in line
+            or 'HUMAN-CATCH-AXIS-REST-FALLBACK' in line)
 
 
 #: How far AHEAD of the tick a skill dispatches (``SkillExecutor``'s
@@ -764,7 +767,8 @@ _HC_PARAM_NAMES = ('first_lead_s', 'plan_lead_s', 'max_fit_age_s',
                    'adaptive_max_step_deg', 'adaptive_deadband_deg',
                    # BUG-207 (2026-12-10): a tilted CATCH rests on the Cup
                    # axis line through its touch-down (I-LEVEL-6), default
-                   # False = the Landing-xy rest, bit for bit.
+                   # True since 2026-12-11 (owner; flown 2026-12-11); False =
+                   # the Landing-xy rest, bit for bit. Inert while Level.
                    'axis_rest')
 _HC_DEFAULTS = {name: p.default for name, p in
                 inspect.signature(hcp.HumanCatchPolicy).parameters.items()}
@@ -7692,6 +7696,9 @@ class SkillNode(Node):
                                         # I-LEVEL-6: inert while Level
                                         axis_rest=ctx.policy.axis_rest)
             executor = self._build_hc_executor(sched, ctx.policy)
+            # the lob's own key for the executor's log lines (its one-skill
+            # Schedule has ball_id 0 and skill index 0 for every lob)
+            executor.lob_label = 'id %d seq %d' % (d.key[0], d.key[1])
         except ValueError as exc:
             ctx.policy.on_executor_done(ex.WINDOW_TOO_SHORT, moved=False)
             return ['HUMAN-CATCH-REFUSED %s id %d seq %d: dist %.0f mm lead '
