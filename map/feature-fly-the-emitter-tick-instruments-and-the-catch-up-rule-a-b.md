@@ -12,7 +12,8 @@ hardware: robot
 owner: hands
 radius: subsystem
 area: skill-stack
-blocked_by: []
+blocked_by:
+- feature-bench-hand-a-late-setpoint-frame-followed-at-once-by-its
 links:
 - plans/active/emitter-process.md
 parent: stream-delivery-no-attempt-lost-to-a-host-delay
@@ -44,3 +45,7 @@ Open question for the owner's physical judgement: in arm B two frames can reach 
 - record: per arm, from `~/.ros/log/<run dir>/launch.log`: `grep -c "emitter wake gap"` and the tick-window fields of each; every `grep "EMIT_SLOW_TICK"` line (`run_delay_tick_ms`, `vcs_tick`, `ics_tick`); every `temp/logs/stall_trajectory_node_*.txt` dump; arm B only, `grep -c "emitter caught up"` and those lines; `grep "firmware STOP_EVENT"`; `grep "LANE_REFUSED"`; `grep "stream forwarder is HOLDING"`; the largest `forward gap` in the launch log; Catches made per arm (`grep -c CAUGHT`).
 - branch: offline/emit-catch-up
 - minutes: 55
+
+## Progress
+
+- 2026-12-11: Owner 2026-12-11: the catch-up arm flies on the bench Hand first (FEAT-80), then this Sitting.
