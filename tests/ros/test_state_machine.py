@@ -1180,7 +1180,13 @@ class TestFaultHandler:
         ctx.prev_state = RobotState.HOMING
         handler.on_enter(ctx)
         assert ctx.control_mode == 'ERROR'         # real-fault treatment
-        ctx.guard_latched = False                   # operator cleared it
+        ctx.drain_requests()                        # on_enter's disarm
+        # BUG-209: a FAULT from HOMING also holds until clear_errors is taken,
+        # and the operator's clear_errors is what clears the latch.
+        ctx.enqueue_command('clear_errors')
+        assert handler.execute(ctx) is None         # takes the clear
+        assert ctx.drain_requests() == ['clear_errors']
+        ctx.guard_latched = False                   # the clear dropped it
         assert handler.execute(ctx) == RobotState.BOOT   # NOT ACTIVE
         assert ctx.resume_active_no_rearm is False
 
@@ -1543,11 +1549,12 @@ class TestFaultExitStow:
         assert handler.execute(ctx) is None
         assert ctx.drain_requests() == ['deactivate']
 
-    @pytest.mark.parametrize('origin', [RobotState.HOMING, RobotState.IDLE,
+    @pytest.mark.parametrize('origin', [RobotState.IDLE,
                                         RobotState.ACTIVE, RobotState.LEVELLING])
     def test_real_fault_with_legs_not_all_closed_loop_exits_to_boot(self, origin):
         """All six Idle (an FW 53 rise returned to Stow) or a mixed set: BOOT at
-        once, no stow; BOOT's A7/A6 predicate decides from there."""
+        once, no stow; BOOT's A7/A6 predicate decides from there. (From HOMING
+        it holds for clear_errors first: TestHomingFaultHold, BUG-209.)"""
         handler = FaultHandler()
         ctx = Context()
         ctx.prev_state = origin
@@ -3256,3 +3263,204 @@ class TestCoreBusFaultLatch:
         _legs(ctx, [_IDLE] * 6)
         sm.tick(ctx)
         assert sm.state == RobotState.BOOT
+
+
+class TestHomingFaultHold:
+    """BUG-209, owner decision 2026-12-11 (option A): a FAULT entered from
+    HOMING holds until clear_errors; each taken clear_errors buys exactly one
+    more HOMING attempt. Replays the Sitting of 2026-12-11 18:45-18:47, where a
+    failed Home left FAULT on its next tick (nothing in error[]), BOOT
+    re-entered HOMING, and the machine looped HOMING -> FAULT every 1.6 s with
+    clear_errors refused ("robot is HOMING")."""
+
+    _OPS = ('encoder_search', 'home', 'bb_calibrate', 'clear_errors',
+            'deactivate')
+
+    def _dispatch(self, ctx):
+        reqs = ctx.drain_requests()
+        if any(r in self._OPS for r in reqs):
+            ctx.operation_pending = True
+            ctx.operation_result = None
+        return reqs
+
+    def _machine(self, encoder_search_done=True):
+        notes = []
+        sm = build_default_machine(log_fn=lambda msg: None)
+        ctx = Context()
+        ctx.notify = notes.append
+        _boot_ready(ctx)
+        ctx.is_homed = False
+        ctx.encoder_search_complete = encoder_search_done
+        _legs(ctx, [_IDLE] * 6)
+        return sm, ctx, notes
+
+    def _to_homing(self, sm, ctx):
+        """Ticks from BOOT (or FAULT's exit) until HOMING dispatches its first
+        operation; returns the request list."""
+        for _ in range(4):
+            sm.tick(ctx)
+            reqs = self._dispatch(ctx)
+            if sm.state == RobotState.HOMING and reqs:
+                return reqs
+        raise AssertionError(f'never reached HOMING (state {sm.state})')
+
+    def _fail(self, sm, ctx, msg='HOME: ERR_REJECTED'):
+        ctx.operation_pending = False
+        ctx.operation_result = False
+        ctx.operation_message = msg
+        sm.tick(ctx)
+        assert sm.state == RobotState.FAULT
+        assert ctx.prev_state == RobotState.HOMING
+
+    def _held(self, sm, ctx, ticks=50):
+        """Many ticks: FAULT holds, nothing is dispatched (no BOOT, no Home)."""
+        for _ in range(ticks):
+            sm.tick(ctx)
+            assert sm.state == RobotState.FAULT
+            reqs = self._dispatch(ctx)
+            assert _requests_moving_legs(reqs) == [], reqs
+            assert reqs in ([], ['disarm_setpoints']), reqs
+
+    def _clear(self, sm, ctx):
+        ctx.enqueue_command('clear_errors')
+        sm.tick(ctx)
+        reqs = self._dispatch(ctx)
+        # (on_enter's disarm rides along when the clear lands on FAULT's
+        # first tick)
+        assert reqs in (['clear_errors'],
+                        ['disarm_setpoints', 'clear_errors']), reqs
+        assert sm.state == RobotState.FAULT
+
+    def test_the_loop_of_2026_12_11_is_held_and_each_clear_buys_one_attempt(self):
+        sm, ctx, notes = self._machine()
+        assert self._to_homing(sm, ctx) == ['home']
+        self._fail(sm, ctx)                           # failed Home -> FAULT
+        self._held(sm, ctx)                           # 5 s at 10 Hz: no BOOT
+        self._clear(sm, ctx)                          # taken
+        assert any('one more Homing attempt' in n for n in notes)
+        # The clear is in flight: FAULT still holds (no race into the slot).
+        for _ in range(3):
+            sm.tick(ctx)
+            assert sm.state == RobotState.FAULT
+            assert self._dispatch(ctx) == []
+        ctx.operation_pending = False                 # the clear completes
+        ctx.operation_result = True
+        assert self._to_homing(sm, ctx) == ['home']   # exactly one more attempt
+        self._fail(sm, ctx)                           # it fails again
+        self._held(sm, ctx)                           # holds again
+        self._clear(sm, ctx)
+        ctx.operation_pending = False
+        ctx.operation_result = True
+        assert self._to_homing(sm, ctx) == ['home']
+        ctx.operation_pending = False                 # Home succeeds this time
+        ctx.operation_result = True
+        sm.tick(ctx)
+        assert self._dispatch(ctx) == ['bb_calibrate']
+        ctx.operation_pending = False
+        ctx.operation_result = True
+        sm.tick(ctx)
+        assert sm.state == RobotState.IDLE
+
+    def test_failed_index_search_on_first_boot_holds(self):
+        sm, ctx, _ = self._machine(encoder_search_done=False)
+        assert self._to_homing(sm, ctx) == ['encoder_search']
+        self._fail(sm, ctx, 'encoder search failed')
+        self._held(sm, ctx)
+        self._clear(sm, ctx)
+        ctx.operation_pending = False
+        ctx.operation_result = True
+        assert self._to_homing(sm, ctx) == ['encoder_search']
+
+    def test_failed_ball_butler_calibration_holds_then_boot_skips_to_idle(self):
+        """BB calibration is the last HOMING phase; the Home succeeded, so after
+        the clear BOOT finds is_homed and goes to IDLE (unchanged BOOT rule)."""
+        sm, ctx, _ = self._machine()
+        assert self._to_homing(sm, ctx) == ['home']
+        ctx.operation_pending = False
+        ctx.operation_result = True
+        sm.tick(ctx)
+        assert self._dispatch(ctx) == ['bb_calibrate']
+        ctx.is_homed = True
+        self._fail(sm, ctx, 'bb calibrate failed')
+        self._held(sm, ctx)
+        self._clear(sm, ctx)
+        ctx.operation_pending = False
+        ctx.operation_result = True
+        for _ in range(3):
+            sm.tick(ctx)
+            self._dispatch(ctx)
+        assert sm.state == RobotState.IDLE
+
+    def test_fault_forced_from_homing_holds_after_the_errors_clear(self):
+        """An E-stop button press during HOMING: undervoltage error[] forces
+        FAULT from HOMING. Power back, error[] empty: still held for the
+        clear_errors (the error rule and the hold both apply)."""
+        sm, ctx, _ = self._machine()
+        assert self._to_homing(sm, ctx) == ['home']
+        ctx.errors = ['DC bus undervoltage']
+        ctx.undervoltage = True
+        _force_fault(sm, ctx)
+        self._held(sm, ctx, ticks=5)
+        ctx.errors = []
+        ctx.undervoltage = False
+        self._held(sm, ctx)
+        self._clear(sm, ctx)
+        ctx.operation_pending = False
+        ctx.operation_result = True
+        assert self._to_homing(sm, ctx) == ['home']
+
+    def test_a_clear_before_the_errors_clear_still_waits_for_them(self):
+        """The hold is an added condition, never a replacement: a clear taken
+        while error[] is still set releases the hold, and FAULT leaves only
+        once the errors clear too."""
+        sm, ctx, _ = self._machine()
+        assert self._to_homing(sm, ctx) == ['home']
+        self._fail(sm, ctx)
+        ctx.errors = ['ODrive leg 0: MISSING_ESTIMATE']
+        self._clear(sm, ctx)
+        ctx.operation_pending = False
+        ctx.operation_result = True
+        self._held(sm, ctx, ticks=10)                 # error[] holds it
+        ctx.errors = []
+        assert self._to_homing(sm, ctx) == ['home']
+
+    def test_guard_latch_keeps_its_rule(self):
+        """A guard latch with a failed HOMING: the taken clear releases the hold
+        but FAULT waits for the latch to drop (existing rule)."""
+        sm, ctx, _ = self._machine()
+        assert self._to_homing(sm, ctx) == ['home']
+        ctx.guard_latched = True
+        self._fail(sm, ctx, 'HOME: ERR_BUS_DOWN')
+        self._clear(sm, ctx)
+        ctx.operation_pending = False
+        ctx.operation_result = True
+        self._held(sm, ctx, ticks=10)                 # guard still latched
+        ctx.guard_latched = False
+        assert self._to_homing(sm, ctx) == ['home']
+
+    @pytest.mark.parametrize('origin', [RobotState.IDLE, RobotState.ACTIVE,
+                                        RobotState.LEVELLING, RobotState.BOOT])
+    def test_faults_from_elsewhere_exit_as_before(self, origin):
+        """Non-Homing causes: no hold, FAULT leaves for BOOT the tick error[]
+        clears (Legs Idle), with no clear_errors."""
+        handler = FaultHandler()
+        ctx = Context()
+        ctx.prev_state = origin
+        ctx.legs_closed_loop = False
+        ctx.errors = ['DC bus undervoltage']
+        handler.on_enter(ctx)
+        ctx.drain_requests()
+        assert handler.execute(ctx) is None
+        ctx.errors = []
+        assert handler.execute(ctx) == RobotState.BOOT
+        assert ctx.drain_requests() == []
+
+    def test_predicate_and_remedy_text(self):
+        from jugglebot.state_machine import (
+            fault_holds_for_homing, HOMING_FAULT_REMEDY)
+        ctx = Context()
+        for st in RobotState:
+            ctx.prev_state = st
+            assert fault_holds_for_homing(ctx) is (st == RobotState.HOMING)
+        assert 'clear_errors' in HOMING_FAULT_REMEDY
+        assert 'Homing again' in HOMING_FAULT_REMEDY

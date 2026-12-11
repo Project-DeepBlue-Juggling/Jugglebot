@@ -770,6 +770,7 @@ class TimedTarget:
 class _HomeMotorsResult:
     def __init__(self):
         self.success = False
+        self.message = ''
 
 
 class _HomeMotorsFeedback:

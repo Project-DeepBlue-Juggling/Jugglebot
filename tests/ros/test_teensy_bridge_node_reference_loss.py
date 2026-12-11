@@ -302,3 +302,105 @@ def test_read_in_flight_across_a_landed_clear_does_not_restore_homed():
         assert node._cold_start_state.levelling_complete is True
     finally:
         _teardown(teensy, client, node)
+
+
+# ── The index search is owed again after a reference loss ──────
+# Sitting 2026-12-11: Leg 0's drive rebooted (GUI recalibration + save) while
+# the robot was ALREADY not homed (an earlier loss had cleared is_homed), so
+# _on_reference_loss took its "nothing to clear" return. The in-session
+# encoder-search bit stayed True, encoder_search_complete (= is_homed OR that
+# bit) read True, HomingHandler skipped the index search, and HOMING asked a
+# Leg with a NaN estimate to Home: twelve HOMING -> FAULT cycles.
+LEG_0 = 0
+
+
+def _searched(node, done=True):
+    with node._lock:
+        node._encoder_search_done_session = done
+
+
+def test_leg_reboot_while_not_homed_owes_the_index_search():
+    """The 2026-12-11 case exactly. Fails with the invalidation placed after the
+    not-homed early return (or absent)."""
+    teensy, client, node = _build_paired_node()
+    try:
+        _homed(node, homed=False)
+        _searched(node)
+        writes = _record_writes(teensy)
+        _diag(node, LEG_0, active=odrive.ERR_INITIALIZING)
+        assert node._encoder_search_done_session is False
+        assert writes == []                    # nothing about is_homed changed
+    finally:
+        _teardown(teensy, client, node)
+
+
+def test_leg_reboot_while_homed_owes_the_index_search():
+    teensy, client, node = _build_paired_node()
+    try:
+        _homed(node)
+        _searched(node)
+        _record_writes(teensy)
+        _diag(node, LEG_2, active=odrive.ERR_INITIALIZING | UV)
+        assert node._cold_start_state.is_homed is False
+        assert node._encoder_search_done_session is False
+    finally:
+        _teardown(teensy, client, node)
+
+
+def test_leg_missing_estimate_owes_the_index_search():
+    teensy, client, node = _build_paired_node()
+    try:
+        _homed(node)
+        _searched(node)
+        _record_writes(teensy)
+        _diag(node, LEG_2, disarm=odrive.ERR_MISSING_ESTIMATE)
+        assert node._encoder_search_done_session is False
+    finally:
+        _teardown(teensy, client, node)
+
+
+def test_hand_loss_and_spinout_keep_the_search():
+    """The Hand is not an index-search axis (its loss owes a Home only), and a
+    SPINOUT or under-voltage alone is not a reference loss."""
+    teensy, client, node = _build_paired_node()
+    try:
+        _homed(node)
+        _searched(node)
+        _record_writes(teensy)
+        _diag(node, LEG_0, disarm=odrive.ERR_SPINOUT_DETECTED)
+        _diag(node, LEG_2, active=UV, disarm=UV)
+        assert node._encoder_search_done_session is True
+        _diag(node, HAND, disarm=odrive.ERR_MISSING_ESTIMATE)
+        assert node._cold_start_state.is_homed is False   # BUG-122 still clears
+        assert node._encoder_search_done_session is True
+    finally:
+        _teardown(teensy, client, node)
+
+
+class _Res:
+    success = False
+    message = ''
+
+
+def test_search_success_sets_the_bit_and_a_loss_during_it_does_not():
+    teensy, client, node = _build_paired_node()
+    try:
+        _homed(node, homed=False)
+        node._leg_idle_rule_refusal = lambda *a, **k: None   # six Legs Idle
+        node._run_encoder_search = lambda axes: (True, 'searched')
+        res = node._svc_encoder_search(object(), _Res())
+        assert res.success is True
+        assert node._encoder_search_done_session is True
+
+        _searched(node, False)
+
+        def search_with_a_reboot(axes):
+            _diag(node, LEG_0, active=odrive.ERR_INITIALIZING)
+            return True, 'searched'
+        node._run_encoder_search = search_with_a_reboot
+        res = node._svc_encoder_search(object(), _Res())
+        assert res.success is False
+        assert 'lost its position reference during the search' in res.message
+        assert node._encoder_search_done_session is False
+    finally:
+        _teardown(teensy, client, node)

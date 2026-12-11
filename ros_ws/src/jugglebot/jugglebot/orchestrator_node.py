@@ -35,6 +35,7 @@ from diagnostic_msgs.msg import DiagnosticStatus
 from jugglebot.state_machine import (
     RobotState, Context, build_default_machine, BOOT_TIMEOUT_S,
     LEG_STATES_MAX_AGE_S, parse_core_bus_sample,
+    HOMING_FAULT_REMEDY, fault_holds_for_homing,
 )
 from jugglebot import mocap_status as mocap_st
 from jugglebot.leg_reference import is_mixed_leg_states, MIXED_CASE_REMEDY
@@ -684,15 +685,28 @@ class OrchestratorNode(Node):
         # failure.
         if (self.sm.state == RobotState.FAULT
                 and self._last_sm_state != RobotState.FAULT):
-            if self.ctx.errors:
+            # A handler-returned FAULT for a failed operation (HOMING) names
+            # the operation's own reason first; error[] strings, if any, follow.
+            cause, self.ctx.fault_cause = self.ctx.fault_cause, None
+            # BUG-209: a FAULT from HOMING holds until clear_errors
+            # (FaultHandler); say so on the same line as the reason.
+            remedy = (f' — {HOMING_FAULT_REMEDY}'
+                      if fault_holds_for_homing(self.ctx) else '')
+            if cause:
+                self.get_logger().warning(
+                    f'FAULT cause — {cause}'
+                    + (' | robot_state.error[]: '
+                       + ' | '.join(str(e) for e in self.ctx.errors)
+                       if self.ctx.errors else '') + remedy)
+            elif self.ctx.errors:
                 self.get_logger().warning(
                     'FAULT cause — robot_state.error[]: '
-                    + ' | '.join(str(e) for e in self.ctx.errors))
+                    + ' | '.join(str(e) for e in self.ctx.errors) + remedy)
             else:
                 self.get_logger().warning(
                     'FAULT cause — no robot_state.error[] strings '
                     f'(guard_latched={self.ctx.guard_latched}, '
-                    f'boot_timed_out={self.ctx.boot_timed_out})')
+                    f'boot_timed_out={self.ctx.boot_timed_out})' + remedy)
 
         # 3a. Log boot timeout (once per occurrence)
         if self.ctx.boot_timed_out and not self._boot_timeout_logged:
@@ -850,6 +864,8 @@ class OrchestratorNode(Node):
                 if not goal_handle.accepted:
                     self.get_logger().error('Home action goal rejected')
                     self.ctx.operation_result = False
+                    self.ctx.operation_message = (
+                        'home_motors goal rejected (a Homing already running?)')
                     self.ctx.operation_pending = False
                     self._pending_goal_future = None
                 else:
@@ -860,6 +876,7 @@ class OrchestratorNode(Node):
             except Exception as e:
                 self.get_logger().error(f'Action goal exception: {e}')
                 self.ctx.operation_result = False
+                self.ctx.operation_message = f'home_motors goal exception: {e}'
                 self.ctx.operation_pending = False
                 self._pending_goal_future = None
 
@@ -869,11 +886,18 @@ class OrchestratorNode(Node):
             try:
                 wrapper = self._pending_result_future.result()
                 self.ctx.operation_result = wrapper.result.success
+                # The bridge's reason (HomeMotors.Result.message); absent on an
+                # install whose interfaces predate the field.
+                detail = getattr(wrapper.result, 'message', '')
+                detail = detail if isinstance(detail, str) else ''
+                self.ctx.operation_message = detail or None
                 if not wrapper.result.success:
-                    self.get_logger().warning('Home action failed')
+                    self.get_logger().warning(
+                        'Home action failed' + (f': {detail}' if detail else ''))
             except Exception as e:
                 self.get_logger().error(f'Action result exception: {e}')
                 self.ctx.operation_result = False
+                self.ctx.operation_message = f'home_motors result exception: {e}'
             self.ctx.operation_pending = False
             self._pending_result_future = None
 
@@ -1139,10 +1163,12 @@ class OrchestratorNode(Node):
             self.get_logger().warning(
                 'Home action server not ready, failing request')
             self.ctx.operation_result = False
+            self.ctx.operation_message = 'home_motors action server not ready'
             return
 
         self.ctx.operation_pending = True
         self.ctx.operation_result = None
+        self.ctx.operation_message = None
         self._pending_goal_future = self._home_client.send_goal_async(
             HomeMotors.Goal())
 

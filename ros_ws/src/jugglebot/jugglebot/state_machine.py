@@ -426,6 +426,12 @@ class Context:
         # failure; None until a result lands). ActiveHandler classifies a failed
         # deactivate by it (retryable refusal vs a genuine one).
         self.operation_message = None
+        # Why a handler sent the machine to FAULT when robot_state.error[] has
+        # nothing to say (a failed HOMING operation). Set by the handler just
+        # before it returns FAULT; the orchestrator prints it in the FAULT
+        # cause line on that edge and clears it (2026-12-11: twelve HOMING
+        # failures in a row each read "no robot_state.error[] strings").
+        self.fault_cause = None
         # Operator-facing notices raised by handlers (e.g. "deactivate refused --
         # robot stays ACTIVE because ..."), appended via notify(). The
         # orchestrator logs each once (one WARN call site) and clears the list.
@@ -721,6 +727,7 @@ class HomingHandler(StateHandler):
 
     def on_enter(self, ctx):
         ctx.operation_result = None
+        ctx.fault_cause = None
         if ctx.encoder_search_complete:
             self._phase = 'home'
         else:
@@ -735,6 +742,8 @@ class HomingHandler(StateHandler):
             return None
 
         if ctx.operation_result is False:
+            ctx.fault_cause = (f'HOMING {self._phase} failed: '
+                               f'{ctx.operation_message or "no reason given"}')
             return RobotState.FAULT
 
         # Advance to next phase
@@ -1311,6 +1320,21 @@ class ActiveHandler(StateHandler):
         ctx.request = 'deactivate'
 
 
+# BUG-209, owner decision 2026-12-11 (option A). The operator's remedy, printed
+# next to the reason on the FAULT cause line (orchestrator_node).
+HOMING_FAULT_REMEDY = 'FAULT holds: send clear_errors to try Homing again'
+
+
+def fault_holds_for_homing(ctx):
+    """True when the FAULT being entered (or held) came from HOMING, by any
+    route: a failed operation (index search, Home, BB calibration), or a FAULT
+    forced from HOMING by robot_state.error[] (a drive error, an E-stop button
+    undervoltage). Read by FaultHandler.on_enter, the one enforcement point of
+    the hold, and by the orchestrator's FAULT cause line for its remedy text.
+    """
+    return ctx.prev_state == RobotState.HOMING
+
+
 class FaultHandler(StateHandler):
     """Error state — classify severity and wait for resolution.
 
@@ -1349,6 +1373,19 @@ class FaultHandler(StateHandler):
           the failed stow's one retry) with a one-line notice that FAULT holds,
           and does not release the latch. The Fault used to clear itself one
           sample later and the operator re-armed onto the same storm.
+        - Homing hold (BUG-209, owner decision 2026-12-11, option A): a FAULT
+          entered from HOMING (fault_holds_for_homing) holds until clear_errors.
+          FaultHandler must take that clear_errors (consume_command) and it must
+          have resolved; then the visit may leave for BOOT, which re-enters
+          HOMING once. A second failure is a new visit and holds again, so each
+          taken clear_errors buys exactly one more Homing attempt. It is one
+          more condition on leaving, never a replacement: the error strings, the
+          guard latch, the boot timeout, the exit stow and the BUG-195 bus latch
+          all still hold FAULT by their own rules. Before it, a failed HOMING
+          left FAULT on its next tick (nothing in error[]), BOOT re-entered
+          HOMING, and 2026-12-11 looped HOMING -> FAULT every 1.6 s, sending a
+          Home to a drive the owner was recalibrating, with clear_errors
+          refused because the robot was never in FAULT long enough to take it.
 
     BOOT (the real-fault exit) then re-validates heartbeats and either skips to
     IDLE (if already homed) or proceeds through HOMING (if ODrives rebooted).
@@ -1385,8 +1422,18 @@ class FaultHandler(StateHandler):
         # window), released only by a clear_errors that FaultHandler takes
         # after CORE_BUS_QUIET_S of quiet bus (judged when taken, not when sent). No exit out of FAULT while it is set.
         self._bus_latched = False
+        # BUG-209 Homing hold, per visit. Invariant: a FAULT entered from HOMING
+        # holds until clear_errors. Set in on_enter, released only by a
+        # clear_errors that FaultHandler takes; _homing_visit then also waits
+        # for that clear to resolve so the next HOMING never races it into the
+        # orchestrator's single operation slot.
+        self._homing_hold = False
+        self._homing_visit = False
 
     def on_enter(self, ctx):
+        # BUG-209: a FAULT entered from HOMING holds until clear_errors.
+        self._homing_visit = fault_holds_for_homing(ctx)
+        self._homing_hold = self._homing_visit
         self._bus_latched = bool(ctx.fatal_can_error)
         if self._bus_latched:
             # Audit fix 1 (TKT-127): the quiet window counts from the Fault seen.
@@ -1515,7 +1562,8 @@ class FaultHandler(StateHandler):
             # (`not self._bus_latched` is unreachable today: a latch implies
             # fatal_can_error, which promoted the visit to real above. It makes
             # "no exit while latched" hold by construction.)
-            if not ctx.guard_latched and not self._bus_latched:
+            if (not ctx.guard_latched and not self._bus_latched
+                    and not self._homing_held(ctx)):
                 ctx.resume_active_no_rearm = True
                 return RobotState.ACTIVE
         else:
@@ -1533,7 +1581,8 @@ class FaultHandler(StateHandler):
                 # without the latch (the Platform comes down at once on a
                 # dropping bus); only LEAVING FAULT waits for the latch.
                 nxt = self._real_fault_exit(ctx)
-                if nxt is not None and not self._bus_latched:
+                if (nxt is not None and not self._bus_latched
+                        and not self._homing_held(ctx)):
                     return nxt
             if self._stow_requested:
                 # The stow is in flight in the orchestrator's single tracked
@@ -1562,6 +1611,13 @@ class FaultHandler(StateHandler):
                     f'clear_errors routed; FAULT holds until the core bus (CAN3) '
                     f'has been quiet {CORE_BUS_QUIET_S:.1f} s (now {quiet:.1f} s); '
                     f'clear again then')
+        if cmd == 'clear_errors' and self._homing_hold:
+            # BUG-209: the one release of the Homing hold. Every other rule
+            # above still has to clear before FAULT is left.
+            self._homing_hold = False
+            ctx.notify('clear_errors taken: FAULT will leave for one more '
+                       'Homing attempt once the clear completes and nothing '
+                       'else holds it')
         if cmd == 'clear_errors':
             ctx.request = 'clear_errors'
             ctx.boot_timed_out = False
@@ -1574,6 +1630,12 @@ class FaultHandler(StateHandler):
         # Other commands silently discarded (already logged on receipt)
 
         return None
+
+    def _homing_held(self, ctx):
+        """BUG-209: True while a FAULT entered from HOMING may not be left: no
+        clear_errors taken yet, or the taken one is still in flight."""
+        return self._homing_hold or (self._homing_visit
+                                     and ctx.operation_pending)
 
     def _resolve_stow(self, ctx):
         """Read the outcome of our exit stow once the operation resolves.

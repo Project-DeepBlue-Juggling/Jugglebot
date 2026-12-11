@@ -121,7 +121,7 @@ const LAYOUTS = {
             { x1: 82, y1: 106, x2: 114, y2: 106, arrow: true, arrowStart: true },     // IDLE⇄LEVELLING
             { x1: 47, y1: 116, x2: 47,  y2: 140, arrow: true, arrowStart: true },     // IDLE→ACTIVE ⇄ ACTIVE→IDLE (teardown)
             { path: 'M 12,18 L 5,18 L 5,106 L 12,106', arrow: true, dashed: true },   // BOOT→IDLE (auto skip-if-homed, state_machine.py:257-258)
-            { x1: 114, y1: 18, x2: 84,  y2: 18,  arrow: true, dashed: true },         // FAULT→BOOT (auto)
+            { x1: 114, y1: 18, x2: 84,  y2: 18,  arrow: true, dashed: true },         // FAULT→BOOT (auto; after a Homing hold, only once clear_errors is taken)
             { path: 'M 194,23 L 197,23 L 197,163 L 190,163', arrow: true, dashed: true }, // FAULT→ACTIVE (guard-only)
         ],
     },
@@ -469,7 +469,7 @@ function reachability(s) {
         // state_machine.py:503-508; boot_timed_out is unobservable — the
         // opaque flavour is handled conservatively via the button only).
         if (s.robot.has_undervoltage) {
-            setAll('undervoltage active — check E-stop / DC power (auto-clears when power returns)');
+            setAll('undervoltage active — check E-stop / DC power (auto-clears when power returns; a FAULT from Homing then waits for Clear Errors)');
         } else if (!robotErrorsClear(s)) {
             setAll('in FAULT — clear errors first');
             // F-B gate: freshness + uplink too (GUARDS_FRESH) — recovery must
@@ -497,7 +497,7 @@ function reachability(s) {
                 out.ACTIVE = resume;  // collapsed view: the cluster IS the resume target
             }
         } else {
-            setAll("in FAULT with no visible errors (boot timeout?) — use 'Retry Boot' below");
+            setAll("in FAULT with no visible errors (failed Homing or boot timeout) — use 'Retry Boot' below");
         }
     } else {
         // Fail-safe for orchestrator evolution: never guess.
@@ -523,8 +523,9 @@ function reachability(s) {
 // Step constructors.  `pre` on publish steps is re-checked immediately
 // before publishing (abort on mismatch: closes the FAULT-auto-exit-during-
 // hold race and the concurrent-strip-click race).
-function pub(data, pre, preDesc, desc) {
-    return { kind: 'publish', data, pre, preDesc, desc: desc || "publish '" + data + "'" };
+function pub(data, pre, preDesc, desc, skipIfPreFails) {
+    return { kind: 'publish', data, pre, preDesc, desc: desc || "publish '" + data + "'",
+        skipIfPreFails: !!skipIfPreFails };
 }
 function svcStep(name, type, request, clientTimeoutMs, onReject, desc, surfaceMessage) {
     return { kind: 'service', name, type, request, clientTimeoutMs, onReject,
@@ -652,6 +653,14 @@ function faultToIdlePlan() {
         waitStep((s) => robotErrorsClear(s) &&
             (s.link.faultState === 'NONE' || s.link.faultState === 'UNKNOWN'),
             10000, 'abort', 'robot errors + guard latch clear'),
+        // BUG-209: a FAULT entered from HOMING holds until FaultHandler takes
+        // an orchestrator 'clear_errors' (the bridge Trigger above does not
+        // release it). Published only once the errors are gone, so FaultHandler
+        // judges it with nothing else holding; skipped when the orchestrator
+        // already left FAULT by itself (every other FAULT flavour).
+        pub('clear_errors', (s2) => s2.orch.main === 'FAULT', 'orchestrator in FAULT',
+            "publish 'clear_errors' (orchestrator topic — releases the Homing hold; skipped if FAULT already exited)",
+            true),
         waitStep((s) => s.orch.main !== 'FAULT', 10000, 'abort',
             'orchestrator leaves FAULT'),
         waitStep((s) => s.orch.main === 'IDLE', T_FAULT_TO_IDLE, 'abort',
@@ -838,6 +847,9 @@ async function runPlan(plan) {
             throwIfAborted();
             if (step.kind === 'publish') {
                 // Per-step precondition, re-checked at the last moment.
+                if (step.pre && !step.pre(snap) && step.skipIfPreFails) {
+                    continue;   // optional publish: its purpose is already served
+                }
                 if (step.pre && !step.pre(snap)) {
                     throw PlanAbort("state diverged before publishing '" + step.data +
                         "' — external command? (expected: " + (step.preDesc || '') + ')');
@@ -1023,7 +1035,7 @@ function computeAction(s) {
     // Rule 3 — undervoltage: nothing to click, explain why.
     if (inFault && s.robot.has_undervoltage) {
         return { key: 'undervoltage', visible: true, disabled: true, label: 'Undervoltage',
-            title: 'check E-stop / DC power (auto-clears when power returns)' };
+            title: 'check E-stop / DC power (auto-clears when power returns; a FAULT from Homing then waits for Clear Errors)' };
     }
     // Rule 4 — real errors, guard clear.
     if (inFault && !robotErrorsClear(s)) {
@@ -1050,7 +1062,7 @@ function computeAction(s) {
         }
         return {
             key: 'retry-boot', visible: true, label: 'Retry Boot',
-            title: "publish 'clear_errors' to the orchestrator (boot-timeout FAULT flavour)",
+            title: "publish 'clear_errors' to the orchestrator (failed-Homing or boot-timeout FAULT flavour)",
             plan: () => mkPlan('Retry boot', [
                 pub('clear_errors', (s2) => s2.orch.main === 'FAULT', 'orchestrator in FAULT',
                     "publish 'clear_errors' (orchestrator topic — boot-timeout clear)"),

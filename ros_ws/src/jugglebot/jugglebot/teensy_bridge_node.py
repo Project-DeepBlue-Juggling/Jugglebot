@@ -2139,10 +2139,18 @@ class TeensyBridgeNode(Node):
         # fallback site one more place to remember to preserve it.
         self._platform_fw_version = None
         # encoder_search_complete is DERIVED (no wire field): is_homed OR a search
-        # that completed THIS process. This in-session bit tracks the OR term; it is
-        # sticky-True for the process once set (exact can_node parity — can_node only
-        # ever sets encoder_search_complete True, never clears it mid-run).
+        # that completed THIS process. This in-session bit tracks the OR term.
+        # INVARIANT (2026-12-11, Leg 0 SPINOUT Sitting): a drive on a search axis
+        # that loses its position reference (reboot = INITIALIZING, or
+        # MISSING_ESTIMATE) owes an index search, so every such loss clears this
+        # bit, through _invalidate_encoder_search and nowhere else, whether or
+        # not the robot was homed at the time. It is session-wide (one bit for
+        # all search axes) because the orchestrator's encoder_search_complete,
+        # HomingHandler's phase and the /encoder_search Trigger are all-or-none.
         self._encoder_search_done_session = False
+        # Bumped by every invalidation; a search that was running when one
+        # arrived does not set the bit on success (its result predates the loss).
+        self._encoder_search_epoch = 0
         # BUG-122: a drive that loses its position reference (MISSING_ESTIMATE,
         # or a reboot seen as INITIALIZING) clears is_homed through the relay
         # write, so the FAULT exit routes BOOT -> HOMING instead of BOOT -> IDLE.
@@ -9852,6 +9860,26 @@ class TeensyBridgeNode(Node):
                     break
                 if attempt + 1 < self._REBOOT_CLEAR_ATTEMPTS:
                     time.sleep(self._REBOOT_CLEAR_RETRY_S)
+            # Clear the in-session encoder-search bit too: a reboot resets the ODrive
+            # MCUs, which lose their INCREMENTAL-ENCODER INDEX (not pre-calibrated to
+            # flash — operator-confirmed 2026-07-02), so a re-encoder-search is
+            # REQUIRED before the next home. The derived
+            #   encoder_search_complete = is_homed OR _encoder_search_done_session
+            # must therefore go False after a reboot (is_homed is cleared just
+            # below). can_node.py:1552-1566 did NOT clear this — a LATENT BUG that only
+            # bit once the orchestrator drove homing AUTOMATICALLY after a reboot
+            # (orchestrator-driven auto-home): HomingHandler skipped encoder-search on the stale True and
+            # homed on an un-indexed encoder → ODRIVE_FATAL → FAULT→BOOT→HOMING loop
+            # (hardware, 2026-07-02; see logbook 2026-07-02-canbridge-reboot-encoder-
+            # search-clear). Clearing it re-runs encoder-search on the next cold-start,
+            # exactly as a fresh launch does. Deliberate divergence from can_node's
+            # literal behaviour: the reboot must clear EVERYTHING the ODrive loses —
+            # references (is_homed/levelling/pose) AND the encoder index.
+            # The RPC path keeps its own clear (a reboot whose answer timed out
+            # may never show its INITIALIZING edge), through the one helper. It
+            # runs BEFORE the cache reset below, so no published frame can pair
+            # is_homed=False with a stale search bit.
+            self._invalidate_encoder_search('REBOOT_ODRIVES')
             with self._lock:
                 self._cold_start_state = RelayRobotState(
                     is_homed=False, levelling_complete=False,
@@ -9859,23 +9887,31 @@ class TeensyBridgeNode(Node):
                 self._cold_start_authoritative = True
                 if ok:
                     self._ref_loss.landed_false()   # BUG-122: is_homed=False landed
-                # Clear the in-session encoder-search bit too: a reboot resets the ODrive
-                # MCUs, which lose their INCREMENTAL-ENCODER INDEX (not pre-calibrated to
-                # flash — operator-confirmed 2026-07-02), so a re-encoder-search is
-                # REQUIRED before the next home. The derived
-                #   encoder_search_complete = is_homed OR _encoder_search_done_session
-                # must therefore go False after a reboot (is_homed is already cleared
-                # above). can_node.py:1552-1566 did NOT clear this — a LATENT BUG that only
-                # bit once the orchestrator drove homing AUTOMATICALLY after a reboot
-                # (orchestrator-driven auto-home): HomingHandler skipped encoder-search on the stale True and
-                # homed on an un-indexed encoder → ODRIVE_FATAL → FAULT→BOOT→HOMING loop
-                # (hardware, 2026-07-02; see logbook 2026-07-02-canbridge-reboot-encoder-
-                # search-clear). Clearing it re-runs encoder-search on the next cold-start,
-                # exactly as a fresh launch does. Deliberate divergence from can_node's
-                # literal behaviour: the reboot must clear EVERYTHING the ODrive loses —
-                # references (is_homed/levelling/pose) AND the encoder index.
-                self._encoder_search_done_session = False
         return ok, msg
+
+    def _invalidate_encoder_search(self, why, axis=None):
+        """THE one place the in-session encoder-search bit is cleared (see the
+        invariant at its __init__). ``axis`` None = every drive (REBOOT_ODRIVES);
+        otherwise only a loss on an ``encoder_search_axes`` axis counts (the Hand
+        carries no index: its reboot owes a Home, not a Leg index search).
+        Returns True iff the bit went from True to False."""
+        if axis is not None:
+            try:
+                axes = {int(a) for a in
+                        (self.get_parameter('encoder_search_axes').value or [])}
+            except Exception:  # noqa: BLE001 -- unreadable: clear (the safe side)
+                axes = {int(axis)}
+            if int(axis) not in axes:
+                return False
+        with self._lock:
+            was = self._encoder_search_done_session
+            self._encoder_search_done_session = False
+            self._encoder_search_epoch += 1
+        if was:
+            self.get_logger().warning(
+                f'encoder search owed again: {why}; the next HOMING runs the '
+                f'index search first')
+        return was
 
     # ── BUG-122: clear is_homed when a drive loses its position reference ──
     # The Diagnostic edge (jugglebot/reference_loss.py) arrives on the UDP
@@ -9892,6 +9928,12 @@ class TeensyBridgeNode(Node):
         is owed: the local view drops to is_homed=False at once (when the cache
         is authoritative; before the boot read lands, the read-apply path
         applies it), one ERROR line names the axis, and the worker is kicked."""
+        # First, and whatever the homed state: the index search is owed again.
+        # (2026-12-11: Leg 0's drive rebooted while the robot was ALREADY not
+        # homed, so the early return below fired, the stale search bit skipped
+        # the index search and HOMING asked a Leg with a NaN estimate to Home.)
+        self._invalidate_encoder_search(
+            f'{_axis_label(event.axis)} reported {event.reason}', axis=event.axis)
         with self._lock:
             auth = self._cold_start_authoritative
             homed = bool(self._cold_start_state.is_homed)
@@ -11474,13 +11516,22 @@ class TeensyBridgeNode(Node):
             res.success = False
             res.message = refusal
             return res
+        with self._lock:
+            epoch = self._encoder_search_epoch
         ok, msg = self._run_encoder_search(axes)
         if ok:
             # Cold-start state: track the in-session search-done bit so the DERIVED
             # encoder_search_complete = is_homed OR within-session-search-done
-            # (can_node parity — see _publish_robot_state). Sticky-True for the run.
+            # (can_node parity — see _publish_robot_state). True until a drive
+            # loses its reference (_invalidate_encoder_search). A loss DURING
+            # this search makes its success stale: leave the bit False.
             with self._lock:
-                self._encoder_search_done_session = True
+                if self._encoder_search_epoch == epoch:
+                    self._encoder_search_done_session = True
+                else:
+                    ok = False
+                    msg = (f'{msg}; but a drive lost its position reference '
+                           f'during the search, so it is owed again')
         res.success = ok
         res.message = msg
         return res
@@ -11773,6 +11824,7 @@ class TeensyBridgeNode(Node):
         try:
             ok, msg = self._do_home()
             result.success = ok
+            self._set_home_result_message(result, msg)
             if ok:
                 self.get_logger().debug(f"home_motors: {msg}")
                 goal_handle.succeed()
@@ -11783,8 +11835,18 @@ class TeensyBridgeNode(Node):
         except Exception as e:  # noqa: BLE001
             self.get_logger().error(f"home_motors error: {e}")
             result.success = False
+            self._set_home_result_message(result, f'home_motors error: {e}')
             goal_handle.abort()
             return result
+
+    @staticmethod
+    def _set_home_result_message(result, msg):
+        """Carry the Homing reason to the orchestrator's FAULT cause line.
+        Guarded: an install whose jugglebot_interfaces predates the field has
+        no ``message`` slot, and setting it there would raise and turn every
+        Home into a failure."""
+        if hasattr(result, 'message'):
+            result.message = str(msg)
 
     def _svc_activate_or_deactivate(self, req, res):
         """activate_or_deactivate: the orchestrator's ActiveHandler / LevellingHandler
