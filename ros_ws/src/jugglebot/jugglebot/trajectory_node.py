@@ -87,6 +87,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.logging import LoggingSeverity
 from rclpy.node import Node
 
+from jugglebot import emit_tick_instruments as _eti
 from jugglebot import gc_probe as _gc_probe_mod
 
 from std_msgs.msg import Float64MultiArray, String
@@ -1383,6 +1384,25 @@ class TrajectoryNode(Node):
             self._gc_probe = _gc_probe_mod.GcProbe()
             self._gc_probe.install()
             self.create_timer(1.0, self._gc_probe_tick)   # 1 Hz, not the 40 Hz path
+        # Emitter tick instruments (2026-12-11, observation only): per-tick
+        # timing split plus the thread's run delay and context-switch deltas,
+        # so a slow tick reads as OS preemption or as a GIL / lock wait. Cost
+        # measured at about 11 us per 25 ms tick (p99 14 us). Default ON.
+        self.declare_parameter('emitter_tick_instruments', True)
+        self._tick_ins = (
+            _eti.EmitTickInstruments()
+            if bool(self.get_parameter('emitter_tick_instruments').value)
+            else None)
+        self._slow_tick_log_t = 0.0
+        # Stall watchdog with the emitter loop as its heartbeat (BUG-129 tool,
+        # same parameter names as teensy_bridge_node). Node default False; the
+        # launch file turns it on.
+        self._emit_hb = None          # (in_tick, perf_counter ref); see _emit_hb_age_s
+        self._stall_wd = None
+        self.declare_parameter('stall_watchdog', False)
+        self.declare_parameter('stall_watchdog_timeout_s', 0.03)
+        self.declare_parameter('stall_watchdog_dir', '')   # '' = <repo>/temp/logs
+        self._stall_watchdog_start()
         # Re-measure the ROS↔perf clock offset every REFRESH_PERIOD_S to track
         # drift (cadence shared with catch_coordinator_node via
         # jugglebot.clock_offset). NOTE: since the lead_time_s interface change
@@ -1681,18 +1701,28 @@ class TrajectoryNode(Node):
         # (`_snap_t0_to_grid`).
         period = hw.JB_TRAJ_KNOT_DT_S
         next_deadline = _ceil_to_grid(time.perf_counter(), period)
+        ti = self._tick_ins
+        if ti is not None:
+            ti.open_thread()   # once, here: /proc/thread-self names this thread
         try:
             while not self._emit_stop.is_set():
                 t_k = next_deadline
+                wake = time.perf_counter()
+                self._emit_hb = (True, wake)           # watchdog heartbeat: in a tick
+                if ti is not None:
+                    ti.begin(t_k, wake)
                 try:
-                    self._emit_once(t_k, wake=time.perf_counter())
+                    self._emit_once(t_k, wake=wake)
                 except Exception as e:  # noqa: BLE001 — one frame must not kill the loop
                     self.get_logger().error(
                         f"emitter tick error (contained): {e}",
                         throttle_duration_sec=1.0)
+                if ti is not None:
+                    ti.end()
                 next_deadline += period
                 sleep_dt = next_deadline - time.perf_counter()
                 if sleep_dt > 0:
+                    self._emit_hb = (False, next_deadline)   # asleep until then
                     self._emit_stop.wait(sleep_dt)
                 else:
                     # Overrun: SKIP forward to the next un-missed grid index —
@@ -1703,6 +1733,7 @@ class TrajectoryNode(Node):
                     # as 299-679 rev/s^2 hand accel steps at every 25 ms frame
                     # boundary.
                     next_deadline = _ceil_to_grid(time.perf_counter(), period)
+                    self._emit_hb = (False, next_deadline)
                     # ...then WAIT for that knot, exactly as the on-time
                     # branch does (BUG-110). The snapped deadline is up to one
                     # period in the future; emitting it at once published a
@@ -1716,10 +1747,30 @@ class TrajectoryNode(Node):
                     if sleep_dt > 0:
                         self._emit_stop.wait(sleep_dt)
         finally:
+            self._emit_hb = None
+            if ti is not None:
+                ti.close()
             try:
                 self._pub.close()
             except Exception:  # noqa: BLE001
                 pass
+
+    def _emit_hb_age_s(self):
+        """Stall-watchdog heartbeat: seconds the emitter is OVERDUE, None when
+        the loop is not running. Watchdog thread only; lock-free (one tuple read).
+
+        In a tick: seconds since the wake (a normal tick is a few ms, and the
+        watchdog only withholds its re-arm past ``period_s``, 5 ms at the 30 ms
+        timeout; it dumps only when that persists for the whole timeout). Asleep:
+        seconds past the grid instant the loop should have woken at, so the
+        normal 25 ms sleep reads 0 and never counts as a stall.
+        """
+        hb = self._emit_hb
+        if hb is None:
+            return None
+        in_tick, ref = hb
+        age = time.perf_counter() - ref
+        return age if in_tick else max(0.0, age)
 
     def _emit_once(self, now: float, *, wake=None) -> None:
         """Emit one knot frame for THIS TICK'S GRID KNOT ``now`` (perf_counter,
@@ -1756,7 +1807,12 @@ class TrajectoryNode(Node):
                                        t_wake - self._last_emit_mono)
         self._last_emit_mono = t_wake
 
+        ti = self._tick_ins
+        if ti is not None:
+            ti.t_lock0 = time.perf_counter()
         with self._plan_lock:
+            if ti is not None:
+                ti.t_lock1 = time.perf_counter()
             head = self._active_plan
             plan, t0 = self._stream_plan_locked()
             streaming = self._streaming and self._seeded
@@ -1844,7 +1900,11 @@ class TrajectoryNode(Node):
                     self._plan_t0 = now
                 return
 
+        if ti is not None:
+            ti.t_pre_send = time.perf_counter()
         self._pub.send(frame)
+        if ti is not None:
+            ti.t_post_send = time.perf_counter()
         self._last_motor_rev = motor_rev
         self._last_hand_rev = float(hand_rev) if hand_rev is not None else None
         self._last_ship_t_k = now
@@ -6105,6 +6165,50 @@ class TrajectoryNode(Node):
         if s['max_ms'] > _gc_probe_mod.WARN_PAUSE_MS:
             self.get_logger().warning(line)
 
+    def _log_slow_ticks(self):
+        """Log the worst emitter tick over 20 ms since the last status tick (one
+        line, INFO, throttled to 1 per second). Executor thread: the emitter only
+        appends to a deque, it never logs."""
+        ti = self._tick_ins
+        if ti is None:
+            return
+        batch = ti.drain_slow()
+        if not batch:
+            return
+        now = time.perf_counter()
+        if now - self._slow_tick_log_t < 1.0:
+            return
+        self._slow_tick_log_t = now
+        rec = _eti.worst(batch)
+        wake_epoch = time.time() - (now - rec.wake_pc)
+        self.get_logger().info(_eti.format_slow(rec, len(batch), wake_epoch))
+
+    def _stall_watchdog_start(self) -> None:
+        """Start the stall watchdog when ``stall_watchdog`` is true, with the
+        emitter loop as its heartbeat (the same tool as teensy_bridge_node's
+        BUG-129 watchdog; stacks to ``temp/logs/stall_trajectory_node_*.txt``).
+        Never raises: a diagnostic that fails to start logs one WARN."""
+        if not bool(self.get_parameter('stall_watchdog').value):
+            return
+        try:
+            from jugglebot.stall_watchdog import StallWatchdog
+            out_dir = str(self.get_parameter('stall_watchdog_dir').value or '')
+            if not out_dir:
+                import teensy_link as _tl
+                root = os.path.dirname(os.path.dirname(os.path.abspath(_tl.__file__)))
+                out_dir = os.path.join(root, 'temp', 'logs')
+            self._stall_wd = StallWatchdog(
+                out_dir, 'trajectory_node',
+                timeout_s=float(self.get_parameter('stall_watchdog_timeout_s').value),
+                heartbeat=self._emit_hb_age_s,
+                log_warn=lambda m: self.get_logger().warning(m)).start()
+            self.get_logger().info(
+                f'stall watchdog on: timeout {self._stall_wd.timeout_s * 1e3:.0f} ms, '
+                f'stacks to {self._stall_wd.out_dir} (emitter loop heartbeat)')
+        except Exception as e:  # noqa: BLE001
+            self._stall_wd = None
+            self.get_logger().warning(f'stall watchdog not started: {e!r}')
+
     def _publish_status(self):
         # Non-blocking worker health (reap a dead / kill a hung worker, take
         # READY); never raises into the status timer.
@@ -6122,6 +6226,8 @@ class TrajectoryNode(Node):
             kind = plan.kind
 
         gap_ms = self._max_emit_gap_s * 1e3
+        ti = self._tick_ins
+        win = ti.drain_window() if ti is not None else None
         if gap_ms > EMIT_GAP_WARN_MS:
             self.get_logger().warning(
                 'emitter wake gap %.0f ms over the last window (firmware '
@@ -6129,7 +6235,10 @@ class TrajectoryNode(Node):
                 'at the configured frame depth of %d Knots); the '
                 'stream is being stalled by '
                 'something on this box' % ((gap_ms,) + _cover_text.lane_covers_ms(
-                    int(hw.JB_TRAJ_FRAME_KNOTS)) + (int(hw.JB_TRAJ_FRAME_KNOTS),)))
+                    int(hw.JB_TRAJ_FRAME_KNOTS)) + (int(hw.JB_TRAJ_FRAME_KNOTS),))
+                + ' [' + (_eti.format_window(win) if win is not None
+                          else 'tick instruments off') + ']')
+        self._log_slow_ticks()
         msg = TrajectoryStatus()
         msg.streaming = bool(streaming)
         msg.mode = self._current_mode
@@ -6294,6 +6403,8 @@ class TrajectoryNode(Node):
         self._emit_stop.set()
         if self._emit_thread is not None and self._emit_thread.is_alive():
             self._emit_thread.join(timeout=1.0)
+        if self._stall_wd is not None:
+            self._stall_wd.stop()
 
 
 #: BUG-96: bound on main()'s wait for the emitter thread's bind verdict.

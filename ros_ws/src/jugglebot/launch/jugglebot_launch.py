@@ -455,6 +455,23 @@ def generate_launch_description():
         'stall_watchdog_timeout_s', default_value='0.15',
         description='Stall watchdog timeout in seconds (default 0.15; 0.03 to catch '
                     '30-35 ms stalls). Only read when stall_watchdog is true.')
+    # 2026-12-11: the same watchdog in trajectory_node, with the 40 Hz emitter loop as
+    # its heartbeat, so the 20-45 ms emitter ticks behind the wake-gap WARNs get every
+    # thread's stack named mid-stall. Default ON like the bridge's; 30 ms timeout
+    # (re-arm period 5 ms, cost about 44 us at 20 Hz on its own thread, nothing on the
+    # emit path). The node parameter itself defaults False.
+    emitter_stall_watchdog = LaunchConfiguration('emitter_stall_watchdog')
+    emitter_stall_watchdog_arg = DeclareLaunchArgument(
+        'emitter_stall_watchdog', default_value='true',
+        description='true (default) -> trajectory_node dumps every Python thread\'s stack '
+                    'to temp/logs/stall_trajectory_node_*.txt when its emitter loop stalls '
+                    'over emitter_stall_watchdog_timeout_s. Diagnostic only; '
+                    'emitter_stall_watchdog:=false turns it off.')
+    emitter_stall_watchdog_timeout_s = LaunchConfiguration('emitter_stall_watchdog_timeout_s')
+    emitter_stall_watchdog_timeout_arg = DeclareLaunchArgument(
+        'emitter_stall_watchdog_timeout_s', default_value='0.03',
+        description='trajectory_node stall watchdog timeout in seconds (default 0.03). '
+                    'Only read when emitter_stall_watchdog is true.')
     setpoint_stall_log_ms = LaunchConfiguration('setpoint_stall_log_ms')
     setpoint_stall_log_arg = DeclareLaunchArgument(
         'setpoint_stall_log_ms', default_value='20.0',
@@ -725,7 +742,11 @@ def generate_launch_description():
                      'gc_probe': PythonExpression(["'", gc_probe, "' == 'true'"]),
                      'gc_freeze': PythonExpression(["'", gc_freeze, "' == 'true'"]),
                      'cpu_partition': PythonExpression(
-                         ["'", cpu_partition, "' == 'true'"])}],
+                         ["'", cpu_partition, "' == 'true'"]),
+                     'stall_watchdog': PythonExpression(
+                         ["'", emitter_stall_watchdog, "' == 'true'"]),
+                     'stall_watchdog_timeout_s': PythonExpression(
+                         ["float('", emitter_stall_watchdog_timeout_s, "')"])}],
         # THE node the cap exists for: it owns BOTH the planner (plan_cycle) and
         # the 40 Hz emitter thread the can-bridge's 250 ms SETPOINT_STALE watchdog
         # watches, so an uncapped BLAS pool here starves the wire from inside the
@@ -1143,6 +1164,8 @@ def generate_launch_description():
         gc_probe_arg,  # BUG-58 diagnostic
         stall_watchdog_arg,  # BUG-129 diagnostic
         stall_watchdog_timeout_arg,
+        emitter_stall_watchdog_arg,   # trajectory_node emitter heartbeat
+        emitter_stall_watchdog_timeout_arg,
         setpoint_stall_log_arg,
         gc_freeze_arg,      # BUG-58 gc_freeze (default ON since 2026-12-01)
         stream_forwarder_arg,  # I-STREAM-3 / U6b (default ON since 2026-12-06)
