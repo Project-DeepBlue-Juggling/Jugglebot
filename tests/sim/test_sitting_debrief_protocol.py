@@ -69,6 +69,9 @@ PROMISES = {
     "sends a frozen-path branch to a day Session": r"merged\s+by hand in a day Session",
     "follows the lands with a fast-forward pull": r"git pull --ff-only",
     # closeout C9c: the sheet's results are flushed first, verdicts derived and confirmed once.
+    # owner, 2026-12-11: the debrief carries out the offline work, it does not only list it.
+    "carries out the offline work before the next Sitting": r"## 5a\. Offline work before the next Sitting \(do it, do not only list it\)",
+    "asks owner decisions once and holds unlanded work on a branch": r"pushed as a held branch `offline/<unit>`",
     "flushes the sheet's results to main": r"curl -sS -X POST http://localhost:8765/api/v1/sheets/<name>/close",
     "waits for flushed: true": r"`flushed: true` only after the push",
     "never hand-copies the results file": r"do not hand-copy the results file",

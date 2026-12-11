@@ -1047,6 +1047,27 @@ class TestStateMinimapTripwires:
         assert 'id="state-minimap"' in html, \
             'index.html no longer contains the #state-minimap mount div'
 
+    def test_fault_to_idle_plan_releases_homing_hold(self, minimap_js):
+        # BUG-209: a FAULT from HOMING holds until the orchestrator takes
+        # 'clear_errors'; the bridge Trigger alone leaves the plan aborting.
+        # The orchestrator publish must come after the Trigger and the
+        # errors-clear wait, and before the wait for FAULT to exit, and must
+        # be skippable (other FAULT flavours exit by themselves).
+        m = re.search(r'function faultToIdlePlan\b(.*?)\n\}', minimap_js, re.S)
+        assert m, 'faultToIdlePlan() not found in state-minimap.js'
+        body = m.group(1)
+        i_trig = body.find("svcStep('clear_errors'")
+        i_clear = body.find('robotErrorsClear(s)')
+        i_pub = body.find("pub('clear_errors'")
+        i_exit = body.find("s.orch.main !== 'FAULT'")
+        assert -1 not in (i_trig, i_clear, i_pub, i_exit), \
+            'faultToIdlePlan() lost a step of the clear-errors chain'
+        assert i_trig < i_clear < i_pub < i_exit, \
+            'orchestrator clear_errors must follow the Trigger and the ' \
+            'errors-clear wait and precede the wait for FAULT to exit'
+        assert re.search(r"pub\('clear_errors'.*?,\s*true\)", body, re.S), \
+            'the Homing-hold publish must be skipIfPreFails (optional)'
+
     def test_teardown_disarms_before_deactivate(self, minimap_js):
         m = re.search(r'function teardownSteps\b(.*?)\n\}', minimap_js, re.S)
         assert m, 'teardownSteps() not found in state-minimap.js'

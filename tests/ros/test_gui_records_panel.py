@@ -125,7 +125,7 @@ def test_panel_fetches_the_route_and_respects_the_replay_fence():
     panel = (JS / "records-panel.js").read_text()
     assert "fetch('/api/records'" in panel
     assert "isReplayFenced()" in panel
-    assert "body.replay #records-panel { display: none; }" in (GUI / "css" / "replay.css").read_text()
+    assert "#records-panel" not in (GUI / "css" / "replay.css").read_text()  # visible in replay (2026-12-11)
 
 
 def test_panel_renders_a_heading_per_section_and_the_css_styles_it():

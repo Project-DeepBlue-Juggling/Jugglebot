@@ -37,11 +37,32 @@ from jugglebot.motion.skills.schedule import LEAD_S, REST_FRESH_MARGIN_S
 from jugglebot_interfaces.srv import InstallSegment
 from tests.ros.test_skill_node_human_catch import (_EMPTY, _catch_land,
                                                    _ctx, _event, _fill_cup,
-                                                   _goal, _hc_node, _phase,
+                                                   _goal, _hc_node as _hc_node_base,
+                                                   _phase,
                                                    _retire, _rest_to_rest,
                                                    _texts, _lines, _tick)
 
 _REST = InstallSegment.Request.KIND_REST
+
+
+def _hc_node(**kw):
+    """The shared node with ``human_catch_axis_rest`` pinned OFF: the tests of
+    this file that predate the 2026-12-11 default flip pin the Landing-xy
+    rest (the off path stays supported); the axis-on path is pinned by
+    ``test_axis_rest_levels_on_end_where_the_cup_rests`` and the default by
+    ``test_axis_rest_parameter_defaults_on``."""
+    out = _hc_node_base(**kw)
+    out[0]._params['human_catch_axis_rest'] = False
+    return out
+
+
+def test_axis_rest_parameter_defaults_on():
+    """The node's declared ``human_catch_axis_rest`` default is True (owner,
+    2026-12-11) and reaches the policy."""
+    node, _client, _clock, _cup = _hc_node_base()
+    assert sn._HC_DEFAULTS['axis_rest'] is True
+    assert node.get_parameter('human_catch_axis_rest').value is True
+    assert node._hc_policy(3).axis_rest is True
 _CATCH = InstallSegment.Request.KIND_CATCH
 _DT = 0.025
 _TILT_DEG = 4.0
@@ -194,7 +215,11 @@ def _run_exit(name, tilt_deg, hook=None, via_param=False):
 # `_run_exit(name, 0.0)[0]` for each exit.
 _PRE_P4 = {
     'count': {
-        'calls': [(_REST, False), (_CATCH, False), (_REST, False)],
+        # I-LEVEL-7 (2026-12-11): the Level goal's RETURN REST carries the
+        # explicit level target (no Banking, the Cup is empty), so its
+        # `rest_tilt_set` is True; the only change from the pre-P4 trace
+        # (same period: the end time is unchanged).
+        'calls': [(_REST, False), (_CATCH, False), (_REST, True)],
         'ends': [('', 'human_catch done: 0/1 caught', 3.632)],
         'goal_end_code': '', 'done_tick': 0, 'ctx_released': True},
     'cancel_waiting': {
@@ -447,7 +472,15 @@ def test_tilt_zero_never_installs_a_level_rest_and_never_keeps_the_ctx():
     for name in _EXITS:
         trace, node, _c, _clk, log, _e, info = _run_exit(name, 0.0)
         assert not [t for t in _texts(log) if 'HC-LEVEL-ON-END' in t]
-        assert all(sk.skills[0].rest_tilt is None for sk in info['scheds'])
+        # the opening REST banks as before; every later REST is a RETURN,
+        # level-targeted with no Banking (I-LEVEL-7), levelled at its Site
+        rests = [sk for sk in info['scheds'] if sk.skills[0].kind == 'REST']
+        opening, returns = rests[0], rests[1:]
+        assert opening.skills[0].rest_tilt is None
+        assert all(sk.skills[0].rest_tilt == (0.0, 0.0)
+                   and sk.skills[0].rest_frame_at_site for sk in returns)
+        if name == 'count':
+            assert len(returns) == 1
 
 
 def test_a_rule_e_end_right_after_the_catch_waits_for_the_decay_instant():
@@ -735,3 +768,41 @@ def test_axis_rest_levels_on_end_where_the_cup_rests(axis_rest):
     assert level.rest_tilt == (0.0, 0.0)
     assert tuple(level.site.cup_mm[:2]) == pytest.approx(tuple(rest[:2]),
                                                          abs=1e-9)
+
+
+def test_a_level_goals_return_rest_is_level_targeted_on_the_wire():
+    """I-LEVEL-7 (owner, 2026-12-11): a Level goal's RETURN REST carries no
+    Banking. On the wire it is the explicit level target (``rest_tilt_set``
+    True with zeros, the closing level REST's smooth slew), still levelled at
+    the wait Site (I-LEVEL-4), over the SAME period as before (the Hand's
+    return ``lift_s``, at least ``return_s``); the opening REST and the CATCH
+    are unchanged (no target, Banking on the CATCH). The goal-start line
+    says so. A tilted goal's RETURN REST still ends at its held Tilt."""
+    trace, node, client, _clk, log, _e, info = _run_exit('count', 0.0)
+    rests = [c for c in client.calls if int(c.kind) == _REST]
+    catches = [c for c in client.calls if int(c.kind) == _CATCH]
+    assert len(rests) == 2 and len(catches) == 1
+    opening, ret = rests
+    assert opening.rest_tilt_set is False
+    assert ret.rest_tilt_set is True
+    assert [float(v) for v in ret.rest_tilt_rad] == [0.0, 0.0]
+    assert ret.rest_frame_at_site is True
+    assert catches[0].fixed_tilt_set is False
+    assert catches[0].banking_scale_set is False
+    lift_s = node._opening_rest_period()[0]
+    pol = node._hc_policy(1)
+    rest_scheds = [sk for sk in info['scheds'] if sk.skills[0].kind == 'REST']
+    assert len(rest_scheds) == 2
+    assert rest_scheds[1].skills[0].window_s == pytest.approx(
+        max(float(pol.return_s), float(lift_s)), abs=1e-12)
+    att = [t for t in _texts(log) if t.startswith('HC-ATTITUDE')]
+    assert len(att) == 1 and 'RETURN REST level, no Banking' in att[0]
+    # a tilted goal: unchanged, the RETURN REST ends at the held Tilt
+    out = _run_exit('count', _TILT_DEG, via_param=True)
+    rx, ry = hcp.held_tilt_rad(_TILT_DEG, 36.0)
+    t_rests = [c for c in out[2].calls if int(c.kind) == _REST]
+    assert len(t_rests) >= 2           # opening, RETURN (then the level REST)
+    assert tuple(t_rests[1].rest_tilt_rad) == pytest.approx((rx, ry),
+                                                            abs=1e-12)
+    assert not [t for t in _texts(out[4]) if t.startswith('HC-ATTITUDE')
+                and 'RETURN REST level' in t]

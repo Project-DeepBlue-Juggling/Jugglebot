@@ -4,7 +4,7 @@ kind: bug
 title: 10 % jitter-margin class of LIMIT_* refusals
 status: inbox
 created: '2026-10-24'
-updated: '2026-12-09T09:33:41Z'
+updated: '2026-12-11T08:19:27Z'
 owners: []
 priority: medium
 effort: m
@@ -18,6 +18,7 @@ links:
 - plans/archived/skill-stack-dress-rehearsals-and-residue.md
 - logbook/2026-11-04-sitting-debrief.md
 - logbook/2026-11-07-sitting-debrief.md
+- logbook/2026-12-11-sitting-debrief.md
 parent: two-ball-oval
 filed_by: claude
 night_skip: waiting-trigger
@@ -62,3 +63,4 @@ A question ticket carries this to the owner; the answer under its `## Answer` re
 - 2026-11-08: 2026-11-08 owner decision: two more refusals on 2026-11-07, both LIMIT_JERK Catch installs (203,074 and 200,003 against 200,000; 2 of 48 goals). No gate tolerance: add them to the tally; option 2 (absorb jitter in the re-aim) is the preferred fix if the class grows.
 - 2026-11-25: tally 2026-11-25 over the Sittings 11-18, 11-20, 11-22 and 11-23 (117 goals): no Attempt ended on a LIMIT refusal (LIMIT_JERK 26 and LIMIT_ACC 1, all re-sends that left the old plan installed). The dominant miss is MISSED_CATCH. Trigger not fired; stays open.
 - 2026-12-09: 2 LIMIT_ACC ends in 33 Attempt starts, both skill 2 first install, Leg 2 at +0.100 s, 5373.7 and 5317.05 vs 5200 mm/s2 (+3.3, +2.2 %), each after an outward-clamped skill 1 re-aim of the Feed. Not the dominant miss (11 missed Catches). Owner decided: no limit change.
+- 2026-12-11: 2026-12-11: a third Columns end with the same fingerprint (LIMIT_ACC at the CATCH, Leg 2 at +0.100 s, 5243 vs 5200 mm/s2, 0.83 % over), after 5374 and 5317 on 2026-12-09. A refusal at install, nothing tripped. No limit change (owner, 2026-12-09).

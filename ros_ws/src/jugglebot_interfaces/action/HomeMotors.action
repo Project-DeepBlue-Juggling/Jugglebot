@@ -3,5 +3,6 @@
 # No request
 ---
 bool success # Was homing successful?
+string message # Why it failed (the bridge's _do_home reason); the orchestrator's FAULT cause line prints it
 ---
 # No feedback

@@ -4,7 +4,7 @@ kind: bug
 title: 'Firmware scheduler STOPs a streamed lane while frames arrive on time and the host stream is clean: LANE_REFUSED ends, cause unseen'
 status: in_progress
 created: '2026-11-02'
-updated: '2026-11-30T13:33:24Z'
+updated: '2026-12-11T00:45:00Z'
 owners:
 - jugglebot-50
 priority: high
@@ -38,6 +38,15 @@ night_skip_note: On the 2026-12-06-robot Sitting sheet; the stall-phase tool and
 ---
 
 Filed at the 2026-11-02 Sitting debrief (logbook/2026-11-02-sitting-debrief.md) as a starved 40 Hz setpoint stream. Supersedes BUG-4 (emitter gap) and owns the 70 ms cliff class BUG-34 named. Reframed 2026-11-08 at the owner's request (section below). The sections after it are the record of the earlier framing.
+
+## Reframe (2026-12-11)
+
+**Bridge-side stalls are ridden since FW 56 and the stream forwarder; what remains is the emitter tick running long inside `trajectory_node`.**
+
+- Since the landing on 2026-12-06 the bridge node stalled up to 106.5 ms (35 stalls on 2026-12-09, one mid-Attempt) with no STOP, refused lane or hold. No Hand MAX_DEVIATION came from delivery.
+- Two Attempts were lost to a late emitter frame: 2026-12-06 15:53 (BUG-184, fixed) and 2026-12-07 rotating Attempt 2 (emitter wake gap 50 ms, forward gap 79.2 ms, bridge loop gap 6.2 ms).
+- Diagnosis verdict (2026-12-11): the 17 emitter wake gaps over 45 ms cannot be pinned on one cause, so the pre-registered fallback applies. By the grid-snap argument the time is lost inside the tick, not in the sleep (inferred; no stack was captured mid-stall). Neither lost Attempt falls in the 1 Hz GC-probe window.
+- Decided: design the move of the emitter out of `trajectory_node` into its own process (the owner reviews the design before any build); add per-tick timing and the stall watchdog to `trajectory_node`; drop `get_freeze_count` from the 1 Hz probe. Tracked in plan step PS8 of `plans/active/stream-delivery-contract.md`.
 
 ## Reframe (2026-11-08)
 
@@ -184,3 +193,4 @@ Recommendation: 1, flown at the next Sitting with the instrumentation, then 2 or
 - 2026-11-30: (offline) a bridge-shaped harness on an isolated DDS domain reproduces 20 to 51 ms stalls on the timer tick and none without the timers; sys.setswitchinterval(0.001) halved them. Fix candidates, none a limit change: the stream forwarder process (FEAT-72 arm B), slimming or staggering the bridge's timer work, the 1 ms switch interval as a stopgap.
 - 2026-11-30: Which callbacks hold the GIL is unproven.
 - 2026-12-01: (built 2026-12-01) default-off launch arg bridge_gil_switch_interval_ms (0.5 to 5 ms) for FEAT-72's arm C; /link_status now carries tick_wall_s in every arm; tools/probes/bridge_stall_phase.py gives the per-arm share of stalls on the bridge's tick. Quiet-box harness: stalls of 20 ms or more 2 and 4 at 5 ms against 1 and 0 at 1 ms.
+- 2026-12-11: reframed to the emitter side: bridge stalls are ridden since FW 56; the open class is the emitter tick running long in trajectory_node; tracked in plan step PS8 (detail above)

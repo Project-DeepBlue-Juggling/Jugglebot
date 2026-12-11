@@ -3374,6 +3374,11 @@ class SkillExecutor:
         #: Skill indices of human CATCHes that fell back from the axis rest to
         #: their Landing-xy rest (I-LEVEL-6 edge fallback); one log line each.
         self.axis_rest_fallback_idx = set()
+        #: The human_catch lob's own key text ("id N seq M") for log lines;
+        #: set by the node (every lob's Schedule is one skill, ball 0, index
+        #: 0, so ``skill.ball_id`` / ``idx`` cannot name the lob). None = the
+        #: schedule's own "id <ball> skill <idx>".
+        self.lob_label = None
         self.attempt_ended = False
         #: Skill index of the final CATCH booked unverifiable because the
         #: goal ended on a Stop (BUG-67), else ``None``. Not an END: it sets
@@ -4035,10 +4040,12 @@ class SkillExecutor:
             axis = sg.hold_axis_site(landing.pos_mm, skill.fixed_tilt,
                                      float(skill.rest_site_mm[2]))
             self._pending_notes.append(
-                'HUMAN-CATCH-AXIS-REST-FALLBACK id %s skill %d: axis rest '
+                'HUMAN-CATCH-AXIS-REST-FALLBACK %s: axis rest '
                 '(%.1f, %.1f) mm is outside the +-%.0f mm box; this Catch '
                 'rests at its Landing (%.1f, %.1f) mm'
-                % (skill.ball_id, idx, axis[0], axis[1],
+                % (self.lob_label if self.lob_label is not None
+                   else 'id %s skill %d' % (skill.ball_id, idx),
+                   axis[0], axis[1],
                    float(cup_cycle.CupCycleConfig().workspace_xy_m) * 1000.0,
                    rest[0], rest[1]))
         return rest

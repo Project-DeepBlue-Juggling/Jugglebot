@@ -1428,6 +1428,166 @@ class TestFaultEntryCauseLogging:
         assert 'no robot_state.error[] strings' in causes[0]
         assert 'guard_latched=True' in causes[0]
 
+    def test_failed_homing_names_its_reason(self, orch):
+        """Sitting 2026-12-11: twelve HOMING -> FAULT cycles each read 'no
+        robot_state.error[] strings' while the bridge's line above said why
+        (HOME: ERR_REJECTED, or a 20 s timeout). The Home action's result
+        message now reaches the FAULT cause line."""
+        orch._tick()  # BOOT
+        orch._on_robot_state(_make_robot_state_msg(
+            all_heartbeats=True, firmware_validated=True,
+            encoder_search_complete=True))
+        _settle_legs(orch)
+        orch._on_link_status(_link_status('NONE'))
+        orch._start_home_action = MagicMock()
+        orch._tick()  # -> HOMING
+        orch._tick()  # on_enter: phase 'home' dispatched
+        assert orch.sm.state == RobotState.HOMING
+        orch._start_home_action.assert_called_once()
+        reason = 'homing FAILED — axis 0: HOME rejected: HOME: ERR_REJECTED'
+        wrapper = MagicMock()
+        wrapper.result.success = False
+        wrapper.result.message = reason
+        fut = MockFuture()
+        fut.set_result(wrapper)
+        orch._pending_result_future = fut
+        orch.ctx.operation_pending = True
+        orch._logger.warning = MagicMock()
+        orch._tick()
+        assert orch.sm.state == RobotState.FAULT
+        causes = [m for m in self._warnings(orch) if 'FAULT cause' in m]
+        assert causes == [f'FAULT cause — HOMING home failed: {reason}'
+                          ' — FAULT holds: send clear_errors to try Homing '
+                          'again'], self._warnings(orch)
+        assert orch.ctx.fault_cause is None            # consumed on the edge
+        assert any(m == f'Home action failed: {reason}'
+                   for m in self._warnings(orch))
+
+    def test_failed_encoder_search_names_its_reason(self, orch):
+        orch._encoder_search_client._ready = False
+        orch._tick()  # BOOT
+        orch._on_robot_state(_make_robot_state_msg(
+            all_heartbeats=True, firmware_validated=True))
+        _settle_legs(orch)
+        orch._on_link_status(_link_status('NONE'))
+        orch._tick()  # -> HOMING
+        orch._tick()  # encoder_search: service not ready
+        orch._logger.warning = MagicMock()
+        orch._tick()
+        assert orch.sm.state == RobotState.FAULT
+        causes = [m for m in self._warnings(orch) if 'FAULT cause' in m]
+        assert len(causes) == 1, self._warnings(orch)
+        assert causes[0].startswith('FAULT cause — HOMING encoder_search failed: '
+                                    'service ')
+        assert 'not ready' in causes[0]
+        assert 'no robot_state.error[] strings' not in causes[0]
+        assert causes[0].endswith(
+            ' — FAULT holds: send clear_errors to try Homing again')
+
+    def test_non_homing_fault_line_has_no_homing_remedy(self, orch):
+        orch._tick()  # BOOT
+        orch._on_robot_state(_make_robot_state_msg(
+            all_heartbeats=True, errors=['boom'], has_fatal_odrive_error=True))
+        orch._logger.warning = MagicMock()
+        orch._tick()
+        causes = [m for m in self._warnings(orch) if 'FAULT cause' in m]
+        assert len(causes) == 1 and 'Homing again' not in causes[0]
+
+
+def _home_result(orch, ok, message=''):
+    """The Home action's result lands (the goal was accepted earlier)."""
+    wrapper = MagicMock()
+    wrapper.result.success = ok
+    wrapper.result.message = message
+    fut = MockFuture()
+    fut.set_result(wrapper)
+    orch._pending_result_future = fut
+    orch.ctx.operation_pending = True
+
+
+class TestHomingFaultHoldReplay:
+    """BUG-209 option A through the node: the 2026-12-11 loop replayed. A failed
+    Home holds FAULT (no BOOT, no new Home) until the operator's clear_errors is
+    taken AND resolved; that buys one more HOMING; a second failure holds
+    again; a success reaches IDLE."""
+
+    def _setup(self, orch):
+        self.spy = MagicMock()
+        self.spy.service_is_ready.return_value = True
+        self.futures = []
+
+        def call_async(req):
+            f = MockFuture()
+            self.futures.append((req.command, f))
+            return f
+        self.spy.call_async.side_effect = call_async
+        orch._odrive_cmd_client = self.spy
+        orch._start_home_action = MagicMock()
+        orch._tick()  # BOOT
+        orch._on_robot_state(_make_robot_state_msg(
+            all_heartbeats=True, firmware_validated=True,
+            encoder_search_complete=True))
+        _settle_legs(orch)
+        orch._on_link_status(_link_status('NONE'))
+        orch._tick()  # -> HOMING
+        orch._tick()  # Home dispatched
+        assert orch.sm.state == RobotState.HOMING
+        assert orch._start_home_action.call_count == 1
+
+    def _fail_and_hold(self, orch, homes_so_far):
+        _home_result(orch, False, 'HOME: ERR_REJECTED')
+        orch._tick()
+        assert orch.sm.state == RobotState.FAULT
+        for _ in range(50):                     # 5 s at 10 Hz
+            _settle_legs(orch)
+            orch._tick()
+            assert orch.sm.state == RobotState.FAULT
+        assert orch._start_home_action.call_count == homes_so_far
+
+    def _clear(self, orch):
+        orch._on_command(MockString(data='clear_errors'))
+        orch._tick()
+        assert self.futures and self.futures[-1][0] == 'clear_errors'
+        for _ in range(3):                      # the clear is in flight
+            orch._tick()
+            assert orch.sm.state == RobotState.FAULT
+        resp = MagicMock()
+        resp.success = True
+        resp.message = 'cleared'
+        self.futures[-1][1].set_result(resp)
+
+    def test_loop_held_clear_buys_one_attempt_success_reaches_idle(self, orch):
+        self._setup(orch)
+        self._fail_and_hold(orch, homes_so_far=1)
+        self._clear(orch)
+        for _ in range(4):                      # FAULT -> BOOT -> HOMING
+            _settle_legs(orch)
+            orch._tick()
+        assert orch.sm.state == RobotState.HOMING
+        assert orch._start_home_action.call_count == 2   # exactly one more
+        self._fail_and_hold(orch, homes_so_far=2)
+        self._clear(orch)
+        for _ in range(4):
+            _settle_legs(orch)
+            orch._tick()
+        assert orch._start_home_action.call_count == 3
+        _home_result(orch, True)
+        orch._bb_calibrate_client._ready = False   # BB absent: skipped
+        orch._tick()                                # -> bb_calibrate (skip)
+        orch._tick()                                # -> IDLE
+        assert orch.sm.state == RobotState.IDLE
+
+    def test_clear_errors_is_accepted_in_the_held_fault(self, orch):
+        """The 2026-12-11 symptom: 'clear_errors ignored: robot is HOMING'.
+        In the held FAULT the command is taken, not ignored."""
+        self._setup(orch)
+        self._fail_and_hold(orch, homes_so_far=1)
+        orch._logger.warning = MagicMock()
+        self._clear(orch)
+        warns = [str(c[0][0]) for c in orch._logger.warning.call_args_list]
+        assert not any('ignored' in w for w in warns), warns
+        assert any('one more Homing attempt' in w for w in warns), warns
+
 
 # ════════════════════════════════════════════════════════════════
 # Operator console phase 3 — one line per operator action

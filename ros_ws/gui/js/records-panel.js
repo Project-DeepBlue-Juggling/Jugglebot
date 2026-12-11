@@ -12,8 +12,8 @@
  * of the collapsed State Machine card only while the card reaches its band
  * (placePanel, re-run when the panel, the card or the pane resizes).
  * The View menu (#scene-menu-dropdown) gets one "<Pattern>" checkbox under a "Records" heading
- * per Pattern, remembered in localStorage.  Hidden in replay (css/replay.css
- * body.replay), and a replayed juggle_end is ignored (isReplayFenced).
+ * per Pattern, remembered in localStorage.  Shown in replay too (the live ledger, not the bag's;
+ * 2026-12-11 owner), but a replayed juggle_end is ignored (isReplayFenced).
  */
 import { isReplayFenced } from './replay/fence.js';
 import {

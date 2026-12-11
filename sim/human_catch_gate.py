@@ -57,7 +57,8 @@ planned CATCH's RETURN REST ends at the attitude ``begin_return`` steps to
 (refused, it is rolled back and re-planned once at the previous attitude, as
 the node does: I-LEVEL-5 Rollback);
 ``--pretilt-deg`` / ``--pretilt-az-deg`` are then the prior.
-``--axis-rest`` (BUG-207, I-LEVEL-6) rests each tilted CATCH on the Cup
+Axis rest is the DEFAULT (2026-12-11; ``--no-axis-rest`` turns it off,
+``--axis-rest`` is still accepted): it rests each tilted CATCH on the Cup
 axis line through its touch-down (``compile_human_catch(axis_rest=True)``,
 ``executor.catch_rest_site_mm``) instead of at the Landing xy; each planned
 CATCH reports its Platform centroid slide after touch-down
@@ -245,7 +246,7 @@ class HumanCatchGate:
                  catch_mode: str = 'receive', drag_k: float = 0.0,
                  banking_scale: float = 1.0, banking_ladder: bool = False,
                  adaptive: bool = False, adaptive_kw=None,
-                 arrivals=None, axis_rest: bool = False):
+                 arrivals=None, axis_rest: bool = True):
         if catch_mode not in CATCH_MODES:
             raise ValueError('catch_mode is one of %r, got %r'
                              % (CATCH_MODES, catch_mode))
@@ -541,10 +542,16 @@ def main(argv=None) -> int:
                     help='HumanCatchPolicy adaptive_tilt (IDEA-34): replay '
                          'the lobs in order as one Attempt; --pretilt-deg / '
                          '--pretilt-az-deg are the prior')
-    ap.add_argument('--axis-rest', action='store_true',
+    ap.add_argument('--axis-rest', dest='axis_rest', action='store_true',
+                    default=True,
                     help='HumanCatchPolicy axis_rest (BUG-207, I-LEVEL-6): '
                          'a tilted CATCH rests on the Cup axis line through '
-                         'its touch-down (--catch-mode fixed / --adaptive)')
+                         'its touch-down (--catch-mode fixed / --adaptive). '
+                         'The DEFAULT since 2026-12-11; kept as an accepted '
+                         'no-op flag')
+    ap.add_argument('--no-axis-rest', dest='axis_rest', action='store_false',
+                    help='rest each tilted CATCH at its Landing xy (the '
+                         'pre-2026-12-11 rest), for a comparison')
     a = ap.parse_args(argv)
     lim = tuple(float(v) for v in a.limits.split(','))
     gate = HumanCatchGate(limits=lim, pretilt_deg=a.pretilt_deg,

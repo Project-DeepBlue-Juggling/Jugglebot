@@ -4,7 +4,7 @@ kind: bug
 title: Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-10T07:43:20Z'
+updated: '2026-12-11T08:19:23Z'
 owners: []
 priority: medium
 effort: m
@@ -18,6 +18,7 @@ links:
 - logbook/2026-12-06-sitting-debrief-2.md
 - logbook/2026-12-06-fault-wording.md
 - logbook/2026-12-10-hop-branch-lands.md
+- logbook/2026-12-11-sitting-debrief.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-12-11'
@@ -70,6 +71,13 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related: BUG-183.
 - verdict: inconclusive
 - notes: Nothing was printed. Great result! (sheet 2026-12-10-robot, step 17) [derived: temp/logs/launch_2026-12-10_1.log: the sheet grep printed nothing; no Hand jam and no refused release happened in this launch, so the check was not flown.]
 
+## Sitting result (2026-12-11 19:18)
+
+- verdict: inconclusive
+- notes (split into bullets):
+  - Even after running three attempts at the 101-throw cycle (with the third being successful!!), there weren't any jams or wild releases this Sitting. (sheet 2026-12-11-robot, step 14) [derived: grep -E "RECOVERING|left the hand wild|never left the hand" finds 0 lines in temp/logs/launch_2026-12-11_1.log and in the full ROS log; the trapped-Ball scan finds no Hand stall.
+  - Neither event happened, in the sheet steps or in the four Columns Attempts after them, so the check was not flown.]
+
 ## Progress
 
 - 2026-12-07: Wording fix built and gated on the held branch offline/fixes-2026-12-06-int; awaits a robot Sitting (entry logbook/2026-12-06-fault-wording.md): RECOVERING is a host word, a wild release says so. Text only; needs no flight, read the text if a Hand jam or wild release happens.
@@ -78,3 +86,4 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related: BUG-183.
 - 2026-12-10: Flown at the Sitting of 2026-12-09, verdict unresolved: neither a Hand jam recovery nor a wild release happened, so the new wording was not shown.
 - 2026-12-10: Landed on main 2026-12-10 with the Hop branch, still unshown: no Hand jam recovery or wild release has happened since. The Sitting section now flies main.
 - 2026-12-10: Flown at the Sitting of 2026-12-10, verdict unresolved: no Hand jam and no refused release happened, so the wording check was not exercised (third Sitting without the event).
+- 2026-12-11: Flown at the Sitting of 2026-12-11, verdict unresolved: no Hand jam and no wild release happened in six human Catch goals and four Columns Attempts (151 Catches).

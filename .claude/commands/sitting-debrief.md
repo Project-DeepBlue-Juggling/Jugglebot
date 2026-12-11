@@ -1,5 +1,5 @@
 ---
-description: Debrief the Sitting(s) flown since the last debrief: first flush the Sitting sheet's results from the map app, then ANALYSE the new launch logs and rosbags against the open Items and plans (inventory, derived verdicts the owner confirms once, per-killer diagnosis, crosswalk, write-backs), then close the paperwork - write each Item's ## Sitting result from the confirmed verdicts, merge the passed Items' held branches into main one by one, return the live checkout to main, rebuild if ros_ws changed, commit docs/records.md, file follow-ups from the notes, write the logbook entry, regenerate the Sitting index. Invoke with /sitting-debrief [<date>] [--dry-run]. Runs in ~/Desktop/Jugglebot under the single-writer rule.
+description: Debrief the Sitting(s) flown since the last debrief: first flush the Sitting sheet's results from the map app, then ANALYSE the new launch logs and rosbags against the open Items and plans (inventory, derived verdicts the owner confirms once, per-killer diagnosis, crosswalk, write-backs), then close the paperwork - write each Item's ## Sitting result from the confirmed verdicts, merge the passed Items' held branches into main one by one, return the live checkout to main, rebuild if ros_ws changed, commit docs/records.md, file follow-ups from the notes, write the logbook entry, regenerate the Sitting index, then CARRY OUT the offline work the next Sitting needs (fixes, chosen defaults, studies; owner decisions asked once). Invoke with /sitting-debrief [<date>] [--dry-run]. Runs in ~/Desktop/Jugglebot under the single-writer rule.
 ---
 
 # Sitting debrief
@@ -145,7 +145,7 @@ Then the write-backs, in this order:
   (no `--commit`; the files ride in the debrief commit);
 - new Items for new facts: `python -m mapkit item new <bug|feature|idea> ...`;
 - plan status lines and the `docs/patterns.md` rung status the data moves;
-- non-threshold fixes the owner's scope allows, each its own gate-scoped change; threshold
+- non-threshold fixes the owner's scope allows, each its own gate-scoped change (carried out in section 5a, after the debrief commit); threshold
   changes (limits, margins, guards) are listed as owner decisions with the numbers and not made;
 - the logbook entry `logbook/<date>-sitting-debrief.md` (written at section 5): full
   investigation form with a Discussion if any hypothesis was withdrawn or reframed, short form
@@ -279,10 +279,60 @@ and Memory already committed (section 0). One Item at a time, `prepare` to `land
    again; `git push origin main`. Then push nothing else. If `origin/main` has moved and the push is
    rejected: section 0 applies, so pause and say what you see.
 
+## 5a. Offline work before the next Sitting (do it, do not only list it)
+
+The debrief does not end at the commit. After section 5's push, carry out every piece of offline
+work the next Sitting should not fly without, in this same Session, and say so in section 6
+(owner, 2026-12-11: the debrief used to end with a list the owner then had to ask for).
+
+**What counts.** Read the diagnosis unit files and the Items this debrief touched or filed, and
+take everything that needs no hardware:
+- a fix for a defect this Sitting exposed, when the diagnosis is confirmed in writing;
+- a default the owner chose at the confirmation (a switch that passed and becomes the default);
+- an offline study that a new Item asks for (a bag replay, a probe run), and the fix it specifies
+  when that fix is small and not a threshold;
+- an operator-facing gap the Sitting showed (a log line the sheet promised and the console never
+  printed, a FAULT line with no reason, a refusal with no instruction);
+- an Item's `## Sitting` section the results made stale, rewritten so the next `/sitting-sheet`
+  reads the right steps.
+
+**What does not.** A limit, margin or Guard change; a change to what the robot does on its own
+that the owner has not seen (a new motion, a new automatic retry, a new refusal); anything whose
+diagnosis is a hypothesis. Each goes to the owner as ONE `AskUserQuestion` with the numbers and
+a recommendation, asked while the rest of the work proceeds. What the owner approves joins the
+work; what the owner declines is recorded on its Item, with the date, and not asked again.
+
+**How.** The rules are the repo's, not new ones:
+1. One scratch worktree and branch per unit (`git worktree add <scratchpad>/wt-<unit> -b
+   offline/<unit> origin/main`); never the live checkout. One `Agent` per unit under about 80
+   tool calls, Sonnet by default, Opus only for a safety- or design-bearing unit with one line of
+   justification; the brief names the diagnosis file, the invariant, the tests to add, and "no
+   `./run_tests.sh`, no push".
+2. Planned motion changed: run the usual checks (the sim gate for the Pattern, planned counts
+   beside the last recorded ones) and put the numbers in the logbook entry.
+3. Integrate the units on one branch, then ONE gate on the integration, scaled by the tier rule
+   in `CLAUDE.md` (`flock /tmp/jugglebot-tests.lock ./run_tests.sh --full` when `controller/`,
+   `sim/` or planned motion is touched, and always before the next Sitting). A scoped run is not
+   the gate.
+4. Each landed change has its logbook entry (short form), closes or progresses its Item in the
+   same commit, carries the `Logbook-Entry:` trailer and is pushed `HEAD:main`. A change under
+   `ros_ws/` is followed by the build of BOTH packages (section 4.2).
+5. A unit that is built but must not land yet (it waits for the owner's answer, or its gate is
+   red) is pushed as a held branch `offline/<unit>`, named on its Item with the tip and what it
+   waits for. Never leave finished work only in a scratch worktree.
+6. Read-only hardware reads the owner asks for (a drive's configuration over USB) are saved under
+   `temp/odrive_configs/<date>_readback/` and compared with the last backup; nothing is written
+   to a drive.
+
+Stop when nothing is left that can be done without the owner or the robot. Section 6 then lists,
+in this order: landed (SHA, gate triple), held (branch, why), declined or waiting on the owner,
+and what only a Sitting can decide.
+
 ## 6. Finish
 
 Say, in three lines: results read (passed / failed), merged and closed (with SHAs), held
-(with why).
+(with why). Then the offline work of section 5a, one line each: landed (SHA), held (branch and
+why), waiting on the owner.
 
 Then give the **big picture** (owner, 2026-11-20: a standard part of every debrief), in plain
 text with no tables, for a reader who will not open the logbook: what went well; what did not;

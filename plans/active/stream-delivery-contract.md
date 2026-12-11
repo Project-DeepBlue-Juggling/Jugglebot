@@ -3,7 +3,7 @@ title: Stream delivery contract - no Attempt lost to a host delay (prevent, tole
 created: 2026-11-29
 status: active
 owner: Harrison
-last_updated: 2026-12-06
+last_updated: 2026-12-11
 pathway: stream-delivery-no-attempt-lost-to-a-host-delay
 branch: main
 scope: >-
@@ -14,12 +14,13 @@ scope: >-
 steps:
   - {id: PS0, title: Evidence and offline reproduction, kind: phase, status: complete, completed: 2026-11-29, effort: m, hardware: none}
   - {id: PS1, title: Forwarder process and stall instruments, kind: phase, status: complete, completed: 2026-11-29, effort: m, hardware: none}
-  - {id: PS2, title: Sitting S1 on FW 53, kind: phase, status: not_started, effort: s, hardware: robot}
+  - {id: PS2, title: Sitting S1 on FW 53 (retired; flown as FEAT-72), kind: phase, status: retired, effort: s, hardware: robot}
   - {id: PS3, title: Committed horizon in the planner, kind: phase, status: complete, completed: 2026-11-29, effort: m, hardware: none}
   - {id: PS4, title: FW 56 deep frames, kind: phase, status: complete, completed: 2026-11-29, effort: l, hardware: none}
   - {id: PS5, title: FW 56 STOP event and the forwarder hold, kind: phase, status: complete, completed: 2026-11-29, effort: l, hardware: none}
   - {id: PS6, title: Bench B1, kind: phase, status: complete, completed: 2026-12-05, effort: s, hardware: bench-hand}
   - {id: PS7, title: Sitting S2 and close-out, kind: phase, status: in_progress, effort: m, hardware: robot}
+  - {id: PS8, title: Emitter-side lateness, kind: phase, status: in_progress, effort: m, hardware: none}
 related_logbook:
   - 2026-11-29-fw54-deep-frames-stop-event-and-forwarder-hold.md
   - 2026-11-29-bridge-stall-chain-and-the-stream-delivery-contract.md
@@ -75,7 +76,7 @@ stamp-to-firmware latency (6-13 ms today). With N = 3 that is about 29 ms on the
 | 2026-11-28 was not unusual | 3 latches in 18 Attempts, p = 0.34 against the base rate |
 
 Working hypothesis, not yet shown: the setpoint thread shares the GIL with the executor, and a
-blocking call under the GIL in an executor thread freezes it. PS1's instruments test this at PS2.
+blocking call under the GIL in an executor thread freezes it. PS2 was retired (flown as FEAT-72) and did not test it; PS8 picks it up for the emitter.
 The fix in PS1 does not depend on it: it removes every in-process cause at once.
 
 **Offline reproduction** (the firmware's Python twin, synthetic 60 rev/s stroke): a STOP from 38 ms
@@ -114,7 +115,7 @@ Measured on the twin and the real firmware build at l = 2 ms: X_g 68 ms and X_c 
 the first STOP is at 144-146 ms with no install and at 98-100 ms with one (an install only stops
 the Hand once the new plan visibly diverges before the late frame arrives). At 3 Knots the same
 harness gives 38-46 ms. l under the forwarder is unmeasured and X moves one for one with
-it; PS2 measures it. Five committed Knots would give X_g of about 91 ms for a second Knot of horizon.
+it; PS2 was retired, and the forwarder loop gap measured on the robot was 6.1 ms at most (2026-12-06, second flight). Five committed Knots would give X_g of about 91 ms for a second Knot of horizon.
 
 **Why deep frames and not an emit lead.** Both extend the cover and both cost one Knot of horizon.
 The lead also moves the first Knot, which drops the fresh-REST rebase threshold from 75 to 50 ms
@@ -174,6 +175,7 @@ Rows to land in `INVARIANTS.md` with their phase, each with one enforcement poin
 | PS4, PS5 | one held branch (PROTOCOL 15 lockstep) | PS6, PS7 |
 | PS6 | bench | FW 56 |
 | PS7 | Sitting, then merge | FW 56 |
+| PS8 | offline diagnosis, then a design if the fallback fires | FW 56 logs of 2026-12-07 and 2026-12-09 |
 
 ### Phase S0: Evidence and offline reproduction — COMPLETE 2026-11-29
 
@@ -198,8 +200,9 @@ UNDETERMINED verdict.
   E-stop (I-FW-1: 250 ms stale, the latch guaranteed only from about 350 ms), unchanged.
 - Gate: `./run_tests.sh --full` (bridge-node change). I-STREAM-3 lands here.
 
-### Phase S2: Sitting S1 on FW 53
+### Phase S2: Sitting S1 on FW 53 (retired; flown as FEAT-72)
 
+Never flown as written; its forwarder off-against-on comparison flew as FEAT-72 (complete 2026-12-06). Status `retired`; PS8 takes its open question.
 Forwarder off against on, at least 15 minutes of two-ball Attempt time per arm, watchdog at 30 ms,
 `gc_freeze` on in both arms. Record: forwarder loop-gap histogram, l, forward-gap p99 and max,
 drops, STOPs and latches per Attempt, emitter gap, every stall dump. Pass: no forwarder loop gap
@@ -291,8 +294,51 @@ of 2026-12-05 and the twin, not on the robot.
 (the robot launch) and the Setpoint frames left at 3 / 3 Knots (`trajectory_op.frame_knots` and
 `committed_knots` stay at their defaults). Reason for the frames: at 7 / 4 human Catch plans only 12
 of 17 lobs level against 16 at 3 / 3, so the deeper frame stays off until human Catch is fixed at
-that depth. The merge, the defaults flip, BUG-89, BUG-58 and FEAT-40 closures, FEAT-31, the audit,
-`./run_tests.sh --full` and archive remain the close-out of this phase.
+that depth. **Reviewed 2026-12-11.** The merge, the defaults flip and the landing `--full` gate are done
+(`logbook/2026-12-06-stall-work-lands.md`): full gate (2026-12-06, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`, at d0ecbdcf): 12895 passed, 1 failed, 53 skipped, 1 xfailed, then 18 serial passed. The one failure was `tests/sim/test_glossary_avoid_words.py` on a word in `logbook/2026-12-06-sitting-debrief.md`, an entry already on `main`; it was fixed on `main` and merged in.
+Dispositions 2026-12-11: BUG-89 closed, FEAT-40 dropped, BUG-58 reframed to the emitter side;
+FEAT-31 dropped. Still open: BUG-185, the phase-end audit, a closing `./run_tests.sh --full` and the archive. Emitter-side lateness moved to PS8.
+
+### Phase S8: Emitter-side lateness
+
+Opened 2026-12-11. Restated Destination (owner): **3,000 two-ball Catches made on the robot with
+no Attempt lost to late delivery of the Knot stream, at the bridge or at the emitter**, and a late frame
+can no longer latch the Guard. The count: Catches made, across Attempts and Sittings, since the last
+Attempt ended by late delivery (2026-12-07 so far); missed Catches and mechanical drops neither count nor
+reset it. Emitter-side lateness is inside PWAY-12 (owner, 2026-12-11).
+
+Count on 2026-12-11: 886 Catches in 48 two-ball Attempts since 2026-12-07, against 3,000 (per-Throw CAUGHT lines, launch logs of 2026-12-07 to 2026-12-10).
+
+Flight evidence since the landing (FW 56, forwarder on, frames 3 / 3, `~/.ros/log`):
+
+| Date and launch | Bridge-node stalls ridden (max) | Emitter wake gaps over 45 ms (max) | Lost to delivery |
+|---|---|---|---|
+| 2026-12-07, launch 1 | 36 (61.2 ms) | 8 (54 ms) | 1 Attempt (rotating Attempt 2, LANE_REFUSED) |
+| 2026-12-09 18:58 | 35 (106.5 ms, mid-Attempt) | 2 (51 ms) | 0 |
+| 2026-12-09 later launches | 6 and 17 | 2 at 22:35 (50 ms) | 0 |
+| 2026-12-10 | 11 (48.0 ms) | none | 0 |
+
+No Hand MAX_DEVIATION latch came from delivery (the 2026-12-07 one was BUG-194). Two Attempts were lost to a late emitter frame: 2026-12-06 15:53
+(BUG-184, fixed on main 2026-12-10) and the 2026-12-07 rotating Attempt 2 (wake gap 50 ms, forward gap
+79.2 ms, bridge loop gap 6.2 ms, END LANE_REFUSED, recovery in 1.4 s, no Guard latch; BUG-185 covers
+the refused hold). Clean since: 48 two-ball Attempts.
+
+**Diagnosis, 2026-12-11 (read-only, logs of 2026-12-06 to 2026-12-09): the fallback side.** The
+emitter is its own thread (`trajectory_emitter`) on a 25 ms grid at ordinary priority. All 17 warnings
+sit at 46 to 54 ms, so the time is lost inside the tick, after the wake. About two thirds of the gaps
+(10 or 11 of 16 outside start-up) fall in the 1 Hz GC-probe window, where `get_freeze_count` holds the
+GIL (chance 1 in 5), but both Attempt-ending events fall outside it, at the end of a `check_segment`
+call. Ruled out: a callback blocking the tick, GC pauses, a box-wide freeze (1 of 17 gaps matches a bridge
+stall). Undetermined for the two lost Attempts: GIL contention in the executor, OS preemption.
+
+**Owner decisions on the result:** (1) design the move of the emitter out of `trajectory_node` into its
+own process (§ 6 item 3); design first, the owner reviews before any build. (2) Add per-tick timing and
+the stall watchdog to `trajectory_node`, a separate small change. (3) Drop `get_freeze_count` from the
+1 Hz probe, a separate small change. IDEA-35 (per-goal frame depth) is the cover meanwhile. Open with
+this phase: BUG-185. Record: `logbook/2026-12-11-pway-12-review-destination-restated.md`.
+
+**The move is planned in `plans/active/emitter-process.md`** (direction approved 2026-12-11, phases PE0 to PE4,
+flags default off); its Phase E0 carries decisions (2) and (3) above. This phase keeps the diagnosis and the count.
 
 ## 6. Open questions
 
@@ -305,7 +351,8 @@ that depth. The merge, the defaults flip, BUG-89, BUG-58 and FEAT-40 closures, F
 2. **Suites during a Sitting.** The evidence does not show box load causing these stalls. A rule is
    still cheap: no session runs a suite while `live_session` reports a Sitting.
 3. **Emitter-side delays.** If PS2 shows delays in `trajectory_node` above about 50 ms, the choices
-   are 5 committed Knots or moving the emitter into the stream process. Not designed here.
+   are 5 committed Knots or moving the emitter into the stream process. Not designed here. PS2 never measured this; the logs show
+   emitter wake gaps over 45 ms and two lost Attempts. PS8 holds the diagnosis and the fallback.
 4. **Accepted steps today.** FW 53 accepts a spliced successor inside the grace window with a small
    step. FW 56 keeps that and counts it; PS7 reports the count.
 5. **Fresh REST against the resume tolerance: accepted as a residual (owner, 2026-11-29).** An
@@ -328,8 +375,8 @@ that depth. The merge, the defaults flip, BUG-89, BUG-58 and FEAT-40 closures, F
    43 bridge-node stalls up to 64 ms ridden. One LANE_REFUSED (rotating Attempt 3, 15:53:49), and it
    is not this signature: the emitter skipped a tick and its step backstop compared frames 50 ms
    apart against a 25 ms bound (BUG-184), froze the Hand mid-Throw, and the forwarder's first hold
-   was refused by the firmware (BUG-185, the first forwarder hold to form on the robot). Delivery was
-   on time. Option A stands; the step at 3 committed Knots stays unmeasured.
+   was refused by the firmware (BUG-185, the first forwarder hold to form on the robot). The bridge
+   delivered on time; the late frame was the emitter's. Option A stands; the step at 3 committed Knots stays unmeasured.
 6. **Stops from the end of the grace window: BUG-166.** Pre-existing on FW 53; not in this plan.
 7. **The Hand lane across a deliberate stop.** A hold or graceful stop publishes frames without the
    Hand lane, so a Hand that is mid-stroke plays its last frame out and then stops at cover
@@ -343,6 +390,9 @@ that depth. The merge, the defaults flip, BUG-89, BUG-58 and FEAT-40 closures, F
 9. **The held branch is on origin** as offline/stall-fw54-int since 2026-11-29, brought up to main
    (FW 55) as offline/stall-fw56-int on 2026-12-03. It merges into main only with the FW 56 flash:
    main's host expects FW 55 and a mismatched pair has no heartbeat.
+   The merge landed 2026-12-06. The four origin branches offline/stall-fw54-int, offline/stall-fw56-int,
+   -r2 and -r3 were deleted 2026-12-11 (all fully merged into main). Three of the four sitting/fw56-* origin branches went the same day;
+   sitting/fw56-bench-r2 is still on origin (its probe commits are on main as b63044f0 and 2ca9252c).
 
 ## 7. What this plan does not do
 

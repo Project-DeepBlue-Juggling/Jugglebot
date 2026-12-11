@@ -592,8 +592,8 @@ class HumanCatchPolicy:
         CATCH until the next RETURN holds exactly the attitude that REST was
         commanded to end at.  Clamped at ``MAX_TILT_DEG``.
     :param axis_rest: BUG-207 (node parameter ``human_catch_axis_rest``,
-        default False = every CATCH rests at its Landing xy, bit for bit).
-        True: a TILTED CATCH rests on the Cup's axis line through its
+        default True since 2026-12-11, owner; False = every CATCH rests at its
+        Landing xy, bit for bit).  True: a TILTED CATCH rests on the Cup's axis line through its
         touch-down (``schedule.compile_human_catch(axis_rest=True)``,
         I-LEVEL-6), so the Platform does not slide ``sin(tilt) x`` the
         post-touch-down descent; Level it changes nothing.
@@ -653,7 +653,7 @@ class HumanCatchPolicy:
                  adaptive_prior_n: float = 4.0,
                  adaptive_max_step_deg: float = 2.0,
                  adaptive_deadband_deg: float = 0.5,
-                 axis_rest: bool = False,
+                 axis_rest: bool = True,
                  landing_law=None):
         self.home_xy_mm = np.asarray(home_xy_mm, dtype=float)[:2].copy()
         self.first_lead_s = float(first_lead_s)
@@ -885,6 +885,19 @@ class HumanCatchPolicy:
             return bool(math.hypot(*self._attitude) > 0.0)
         return self.tilt_deg > 0.0
 
+    @property
+    def level_return(self) -> bool:
+        """I-LEVEL-7 (owner, 2026-12-11): True when the RETURN REST of this
+        Attempt ends at an EXPLICIT level target (``_hc_rest_schedule(...,
+        level_target=True)``, the smooth slew the closing level REST already
+        flies) instead of the default Banking schedule. The Cup is empty on a
+        RETURN, so Banking protects no Ball and only adds Leg acceleration and
+        jerk. True for a Level goal (``tilt_deg`` 0) without the adaptive held
+        Tilt; a tilted goal already ends its RETURN at ``held_tilt_rad()``
+        and the adaptive one is left exactly as it was (I-LEVEL-5), even at a
+        zero attitude. The CATCH keeps its Banking."""
+        return not self.adaptive_tilt and not self.tilted
+
     # -- the adaptive held Tilt (IDEA-34, I-LEVEL-5) ------------------------
 
     def observe_arrival(self, vel_mm_s) -> bool:
@@ -993,9 +1006,13 @@ class HumanCatchPolicy:
         At a Tilt the Banking is off whatever ``banking_scale`` says
         (``fixed_tilt`` holds the attitude; ``unified_cycle`` plans no
         Banking under it).  ``adaptive_tilt`` names the adaptive held Tilt,
-        its prior and its step / deadband / prior weight; ``axis_rest``
-        appends "axis rest on" (I-LEVEL-6) whenever it is set."""
+        its prior and its step / deadband / prior weight; ``level_return``
+        appends that the RETURN REST is level with no Banking (I-LEVEL-7);
+        ``axis_rest`` appends "axis rest on" (I-LEVEL-6) whenever it is set."""
         text = self._attitude_text()
+        if self.level_return:
+            text += ('; RETURN REST level, no Banking (the Cup is empty, '
+                     'I-LEVEL-7)')
         if self.axis_rest:
             text += ('; axis rest on (a tilted CATCH rests on the Cup axis '
                      'line through its touch-down, I-LEVEL-6)')

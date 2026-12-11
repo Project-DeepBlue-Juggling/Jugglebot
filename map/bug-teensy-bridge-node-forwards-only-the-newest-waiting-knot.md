@@ -2,9 +2,9 @@
 id: BUG-89
 kind: bug
 title: teensy_bridge_node forwards only the newest waiting knot; harmless at emit lead 0, but the cover has 7-14 ms of margin against a stall
-status: in_progress
+status: complete
 created: '2026-11-13'
-updated: '2026-11-30T11:05:41Z'
+updated: '2026-12-11T00:43:43Z'
 owners: []
 priority: high
 effort: s
@@ -23,9 +23,6 @@ links:
 - logbook/2026-11-29-bridge-stall-chain-and-the-stream-delivery-contract.md
 - logbook/2026-11-30-sitting-debrief.md
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-06'
-night_skip_note: On the 2026-12-06-robot Sitting sheet; the 2026-11-30 lapses are read and nothing offline is left.
 ---
 
 On 2026-11-13 both LANE_REFUSED ends (11:46:53, 11:49:33) followed a :5557 drain that held two knots; `_SetpointCommandSource.recv_latest` forwarded only the newer one. Newest-only forwarding is right (confirmed against the firmware), but the cover that remains has only 7 to 14 ms of margin against a delivery stall.
@@ -85,3 +82,4 @@ On 2026-11-13 both LANE_REFUSED ends (11:46:53, 11:49:33) followed a :5557 drain
 - 2026-11-28: three more Hand MAX_DEVIATION ends (Attempts 7, 3 and 7 of the two Sittings) with the same chain: bridge loop gap 34-58 ms, newer knot forwarded at lag 46-52 ms, firmware STOP stamp gap, refused plan, guard trip. Hand current under 4 A, not the motor. Base rate about 0.10 per Attempt since 2026-11-18 (15 in about 149).
 - 2026-11-29: Now owned by PWAY-12 (plan stream-delivery-contract.md). The newest-only drain is replaced by a forwarder process without rclpy (on main, flag off, flies at FEAT-72) and by 7-Knot frames with 4 committed in FW 54 (held branch offline/stall-fw54-int, bench at FEAT-73). Closes with the FW 54 flight.
 - 2026-11-30: Sitting of 2026-11-30: three Hand cover lapses of 4.3 to 16.7 ms confirm the thin margin; forwarding the dropped Knot would not have saved any of the three.
+- 2026-12-11: newest-only forwarding was right; the thin cover margin it named is answered by the stream forwarder on FW 56 (bridge stalls up to 106.5 ms ridden 2026-12-09, no drain-caused end since the landing); its unchosen options close with it; emitter-side lateness continues under BUG-58 and plan PS8

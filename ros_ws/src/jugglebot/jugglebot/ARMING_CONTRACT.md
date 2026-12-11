@@ -302,7 +302,7 @@ work (2026-07-15) hit three distinct doors into that hole:
 | Invariant | Code | Test |
 |---|---|---|
 | A1 | `teensy_bridge_node.py` `_arm_setpoint_output` (sole 0→1 path); `__init__` boot-arm removed; `_park_hand_disarmed` + `_published_fault_state` (the recovery-park precondition) | `tests/ros/test_teensy_bridge_node_read.py` (boot-arm inert); `tests/ros/test_teensy_bridge_node_recover.py::test_arm_is_refused_while_the_recovery_park_runs`, `::test_fault_state_reads_recovering_only_while_the_park_runs` |
-| A2 | `state_machine.py` `ActiveHandler` arm phase; `FaultHandler.on_enter` disarm; `FaultHandler` real-fault exit stow (choreography step 6); `orchestrator_node.py` `arm_setpoints`/`disarm_setpoints` dispatch and the `legs_closed_loop` derivation in `_on_robot_state` | `tests/ros/test_state_machine.py` arm-phase / retry / FAULT cases, `TestFaultExitStow` and `TestFaultExitStowFromLevelling`; `tests/ros/test_orchestrator_node.py::TestLegsClosedLoop`, `TestFaultExitStowThroughTick` and `TestFaultExitStowFromLevellingThroughTick` |
+| A2 | `state_machine.py` `ActiveHandler` arm phase; `FaultHandler.on_enter` disarm; `FaultHandler` real-fault exit stow and Homing hold (`fault_holds_for_homing`, BUG-209; choreography step 6); `orchestrator_node.py` `arm_setpoints`/`disarm_setpoints` dispatch and the `legs_closed_loop` derivation in `_on_robot_state` | `tests/ros/test_state_machine.py` arm-phase / retry / FAULT cases, `TestHomingFaultHold`, `TestFaultExitStow` and `TestFaultExitStowFromLevelling`; `tests/ros/test_orchestrator_node.py::TestLegsClosedLoop`, `TestFaultExitStowThroughTick` and `TestFaultExitStowFromLevellingThroughTick` and `TestHomingFaultHoldReplay` |
 | A3 | `teensy_bridge_node.py` `_run_deactivate` head | disarm-before-DEACTIVATE order test |
 | A4 | `state_machine.py` `ActiveHandler.on_exit` (no blank) + `IdleHandler` deferred blank | mode-survives-deactivate ordering test |
 | A5 | `trajectory_node.py` wire-state WARN + response suffix + `is_homed` seed gate; `teensy_bridge_node.py` `teensy_mpc_active` KeyValue; `state_machine.py` `BootHandler` latch pre-flight | disarmed-accept, seed-gate, pre-flight tests |
@@ -409,12 +409,17 @@ work (2026-07-15) hit three distinct doors into that hole:
    CAN error. Only the exit waits (owner answer TKT-127): an earlier
    `clear_errors` is routed as usual (ODrive clear, Guard clear, the failed
    stow's one retry) with a one-line notice that FAULT holds; the stow itself
-   is requested at once and is unaffected. The one exception is the proven mixed case
+   is requested at once and is unaffected. A visit entered from HOMING (any
+   route: a failed index search, Home or BB calibration, or `error[]` forced
+   from HOMING) does not leave FAULT until a `clear_errors` that FaultHandler
+   takes has resolved (`fault_holds_for_homing`, the Homing hold); each such
+   clear buys one more HOMING (BUG-209, owner decision 2026-12-11, option A).
+   It is one more condition on leaving, never a replacement for the others. The one exception is the proven mixed case
    (some Legs Closed-loop, exactly one dropped Leg, Idle, with a reference
    `leg_reference.reference_unproven` proves kept, A6): after the operator's
    `clear_errors` the exit requests the profiled DEACTIVATE(AXIS_ALL), once per
    FAULT visit. If any leg is not closed-loop in any other case,
-   FAULT exits to BOOT at once, as before, with the reason the reference is not
+   FAULT exits to BOOT at once, as before (after the Homing hold, for a visit from HOMING), with the reason the reference is not
    proven when it was a mixed case (re-arming a leg that dropped out is
    BOOT→HOMING's job). BOOT reaches HOMING only through A6 (2026-11-25): a
    BOOT whose robot is not homed while any Leg is still Closed-loop (the

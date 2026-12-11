@@ -3,7 +3,7 @@ title: Human-partner juggling - from one caught pass to a shared three-ball casc
 created: 2026-11-18
 status: active
 owner: Harrison
-last_updated: 2026-11-18
+last_updated: 2026-12-11
 pathway: human-partner-juggling
 branch: main
 scope: >-
@@ -13,7 +13,7 @@ scope: >-
 steps:
   - {id: P1, title: Human Throw event, kind: phase, status: in_progress, effort: m, hardware: none}
   - {id: P2, title: Reactive Catch, kind: phase, status: in_progress, effort: l, hardware: none}
-  - {id: P3, title: Catch one pass, kind: rung, status: not_started, effort: s, hardware: robot}
+  - {id: P3, title: Catch one pass, kind: rung, status: complete, effort: s, hardware: robot}
   - {id: P4, title: Throw back to a fixed hand point, kind: phase, status: not_started, effort: m, hardware: none}
   - {id: P5, title: Catch and throw back, kind: rung, status: not_started, effort: s, hardware: robot}
   - {id: P6, title: Held tilt, kind: phase, status: not_started, effort: l, hardware: none}
@@ -88,6 +88,7 @@ Every Rung needs its Sitting section dress-rehearsed on the loaded Jetson, `./ru
 - Checks the first live Attempt needs: the Cup sensor reporting before the first lob (every verdict abstains and reads as caught when its history is blind); both ROS packages rebuilt (`jugglebot_interfaces` and `jugglebot`) because of the new message; the Sitting section dress-rehearsed on the loaded Jetson per the standing rule.
 - Rung gate (proposed): 10 Catches of 15 lobs in one Attempt, with no Catch planned on a phantom.
 - Owner, 2026-11-27: fly the first live Attempt at the next Sitting as a data Attempt with the P1 and P2 checks unmet; the gate counts the node's planned Throws ("C of 15"), with the lob count recorded by hand; when the Fit is up to 35 mm outside the settle box, aim at the box edge (a unit builds this first); the 35 ms delay on `/human_throws` is diagnosed after the first flight.
+- Status: complete. The Rung gate passed twice, at 14 of 19 on 2026-12-10 and 13 of 19 on 2026-12-11 (15 planned each, no phantom found; `2026-12-10-sitting-debrief.md`, `2026-12-11-sitting-debrief.md`). Over the two Sittings every miss was a rim or edge event of 40 to 89 mm, on the lobs whose Fit at plan time scatters most.
 - Depends on: P2. Plus the three standing Rung preconditions.
 
 ### P4: Throw back to a fixed hand point
@@ -106,6 +107,7 @@ Every Rung needs its Sitting section dress-rehearsed on the loaded Jetson, `./ru
 
 - Adds: a planner mode that holds the Platform tilted toward the owner for the whole Attempt, so the Throw carries 0.4 to 0.75 m (9 to 12 deg, IDEA-16) and the Cup faces the incoming Ball.
 - Gate (Phase check): (date, nomination margins for the Catch and the Throw at 9 and 12 deg, plus `./run_tests.sh --full`, result) - to be filled.
+- Status: the Catch half is built and flown ahead of order: a held Tilt, the adaptive held Tilt (`human_catch_adaptive_tilt`) and the axis-line rest, the default since 2026-12-11 (`2026-12-11-axis-rest-is-the-default.md`). A benefit over Level is not shown (both near 85 to 90 % of flown lobs). The Throw half waits on P4.
 - Depends on: P5.
 
 ### P7: Exchange at a held tilt
