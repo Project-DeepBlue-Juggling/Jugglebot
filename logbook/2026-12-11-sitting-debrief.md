@@ -90,6 +90,17 @@ BUG-207's criterion asked for every Catch under 5 mm. One of 32 measured 5.4 mm.
 
 The expected 2 cm shift of the Cup's rest away from the thrower could not be measured to better than about 20 mm: the direction is right, the size is not established.
 
+## Correction, same day (the offline study for BUG-210)
+
+Two statements above are withdrawn. The study fitted each missed Ball's free flight before contact and extended it to the Cup plane, over both Sittings (136 lobs, 17 misses).
+
+- There were no aim misses. The four "aim misses" of 157 to 207 mm were positions after a rebound. In free flight every one of the 17 misses arrived 40 to 89 mm from the Cup seat: all are rim or edge events.
+- The misses are not one-sided. Against the fitted capture centre, the 2026-12-11 misses sit about 36 mm to one side and the 2026-12-10 misses about 41 mm to the opposite side. The "+126 deg" reading came partly from the rebounds and partly from a 19 mm error in the Cup seat constant the probe uses.
+
+What separates a miss from a Catch is the scatter of the Fit at plan time: its distance from its own mean is 29 mm median for Catches and 56 mm for misses. The Fit's bias (about 56 mm) is the same for both and the learned correction removes most of it. Platform tracking, clamps and timing are each under 13 mm. No small change is expected to gain a Catch; one Sitting cannot detect a gain of 1 in 66 (the miss count varies by about 2.7).
+
+BUG-210 is closed on this. The seat constant is filed separately: it affects the probe and the trapped-Ball scan, not the Catches.
+
 ## Follow-ups filed
 
 - BUG-209: Homing after a drive reboot skips the index search and loops with no reason shown.

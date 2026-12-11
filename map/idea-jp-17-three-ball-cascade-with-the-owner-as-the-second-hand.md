@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-11T08:19:25Z'
+updated: '2026-12-11T10:05:31Z'
 owners: []
 priority: medium
 effort: xl
@@ -252,3 +252,4 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-10: Failed at the Sitting of 2026-12-09 (sheet 2, step 8): goal 1 7 of 17. Later goals reached 14 of 15 planned by the Cup sensor (8 deg; Level with re-aim floor 0.43 s); the result line undercounts Catches when the Cup window is NOT LIVE (new Bug filed today).
 - 2026-12-10: Sitting 2026-12-10: the 10-of-15 gate passed at the defaults (learned correction on, re-aim floor 0.43 s), 14 of 15 flown lobs caught, 4 more refused SETTLE_SITE. Over the Sitting 12 of 92 lobs were refused, every one aimed outside the 150 mm box; 3 of 4 not-confirmed lobs were real misses. Next: the cascade steps.
 - 2026-12-11: Sitting 2026-12-11: the gate passes again, 13 of 19 with 15 planned, on the flat Level return (no tilt change in 15 returns). 11 misses over six goals: 7 rim strikes or edge cases, 4 aim misses, no bounce-out; 10 of 11 fell to the same side of the Cup at every Tilt. The owner's worry that the aim ignores the Tilt is refuted (no growth with Tilt).
+- 2026-12-11: Correction 2026-12-11: the misses of the last two Sittings are all rim or edge events (40 to 89 mm at the Cup plane); none was an aim miss and they are not one-sided. They are the lobs whose Fit at plan time scatters most. A later or better Fit is the lever, not the aim; a thrower at another azimuth would tell a robot-frame Fit bias from a heading one.

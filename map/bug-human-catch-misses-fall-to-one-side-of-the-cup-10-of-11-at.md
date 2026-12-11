@@ -2,9 +2,9 @@
 id: BUG-210
 kind: bug
 title: 'Human Catch misses fall to one side of the Cup: 10 of 11 at the Sitting of 2026-12-11'
-status: inbox
+status: complete
 created: '2026-12-11'
-updated: '2026-12-11T08:19:52Z'
+updated: '2026-12-11T10:05:29Z'
 owners: []
 priority: medium
 effort: m
@@ -25,3 +25,7 @@ Of the 11 missed human Throws on 2026-12-11, ten had the Ball 45 to 207 mm to th
 Not known: whether the flight curves late, the Fit is biased, or the learned Landing correction leaves a one-sided error. An offline study of the two bags (2026-12-10 and 2026-12-11) can tell: compare the Fit at plan time, the last Fit and the measured crossing for every lob, by direction.
 
 Numbers: the bag unit's table in the debrief entry.
+
+## Progress
+
+- 2026-12-11: Closed 2026-12-11, premise withdrawn by the offline study (136 lobs, 17 misses, both bags): no aim misses (the 157 to 207 mm were rebounds; all 17 arrived 40 to 89 mm from the Cup seat) and not one-sided (the two Sittings' misses sit on opposite sides). Misses are the lobs whose plan-time Fit scatters most (56 mm against 29 mm). No small fix gains a Catch.
