@@ -21,7 +21,7 @@ links:
 destination: '3,000 two-ball Catches made on the robot with no Attempt lost to a firmware STOP, a refused lane or a Hand MAX_DEVIATION latch caused by late delivery of the Knot stream, at the bridge or at the emitter, and a late frame can no longer latch the Guard.'
 ---
 
-Plan plans/active/stream-delivery-contract.md. Three layers: prevent (the forwarding path leaves the rclpy process), tolerate (FW 56 frames of 7 Knots, 4 committed; the deep frames exist on main but are off, Setpoint frames fly at 3 Knots / 3 committed) and fail soft (the firmware reports a STOP at once and the forwarder holds). Evidence and the design are in the plan and its logbook entry.
+Plans plans/active/stream-delivery-contract.md and plans/active/emitter-process.md (the emitter's move into its own process). Three layers: prevent (the forwarding path leaves the rclpy process), tolerate (FW 56 frames of 7 Knots, 4 committed; the deep frames exist on main but are off, Setpoint frames fly at 3 Knots / 3 committed) and fail soft (the firmware reports a STOP at once and the forwarder holds). Evidence and the design are in the plan and its logbook entry.
 
 ## Status (2026-12-11)
 

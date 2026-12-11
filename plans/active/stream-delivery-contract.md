@@ -303,12 +303,11 @@ FEAT-31 disposition is still with the owner. Still open: BUG-185, the phase-end 
 
 Opened 2026-12-11. Restated Destination (owner): **3,000 two-ball Catches made on the robot with
 no Attempt lost to late delivery of the Knot stream, at the bridge or at the emitter**, and a late frame
-can no longer latch the Guard. The count: Catches made, across Attempts and Sittings, from the last
-Attempt ended by late delivery (2026-12-07 so far); missed Catches and mechanical drops are not counted
-and do not reset it, because this Pathway deals only with software delivery. Emitter-side lateness is
-inside PWAY-12 (owner, 2026-12-11).
+can no longer latch the Guard. The count: Catches made, across Attempts and Sittings, since the last
+Attempt ended by late delivery (2026-12-07 so far); missed Catches and mechanical drops neither count nor
+reset it. Emitter-side lateness is inside PWAY-12 (owner, 2026-12-11).
 
-Count on 2026-12-11: 886 Catches in 48 two-ball Attempts since the Attempt lost on 2026-12-07, against 3,000 (per-Throw CAUGHT lines in the launch logs of 2026-12-07 to 2026-12-10; 76, 20, 540, 176 and 74 by launch).
+Count on 2026-12-11: 886 Catches in 48 two-ball Attempts since 2026-12-07, against 3,000 (per-Throw CAUGHT lines, launch logs of 2026-12-07 to 2026-12-10).
 
 Flight evidence since the landing (FW 56, forwarder on, frames 3 / 3, `~/.ros/log`):
 
@@ -329,15 +328,17 @@ emitter is its own thread (`trajectory_emitter`) on a 25 ms grid at ordinary pri
 sit at 46 to 54 ms, so the time is lost inside the tick, after the wake. About two thirds of the gaps
 (10 or 11 of 16 outside start-up) fall in the 1 Hz GC-probe window, where `get_freeze_count` holds the
 GIL (chance 1 in 5), but both Attempt-ending events fall outside it, at the end of a `check_segment`
-call. Ruled out: a callback directly blocking the tick, GC pauses, a box-wide freeze (1 of 17 gaps
-matches a bridge stall). Not checked: thread stacks mid-stall (no instrument). Remaining candidates for
-the two lost Attempts, GIL contention in the executor thread and OS preemption, are undetermined.
+call. Ruled out: a callback blocking the tick, GC pauses, a box-wide freeze (1 of 17 gaps matches a bridge
+stall). Undetermined for the two lost Attempts: GIL contention in the executor, OS preemption.
 
 **Owner decisions on the result:** (1) design the move of the emitter out of `trajectory_node` into its
 own process (§ 6 item 3); design first, the owner reviews before any build. (2) Add per-tick timing and
 the stall watchdog to `trajectory_node`, a separate small change. (3) Drop `get_freeze_count` from the
 1 Hz probe, a separate small change. IDEA-35 (per-goal frame depth) is the cover meanwhile. Open with
 this phase: BUG-185. Record: `logbook/2026-12-11-pway-12-review-destination-restated.md`.
+
+**The move is planned in `plans/active/emitter-process.md`** (direction approved 2026-12-11, phases PE0 to PE4,
+flags default off); its Phase E0 carries decisions (2) and (3) above. This phase keeps the diagnosis and the count.
 
 ## 6. Open questions
 
