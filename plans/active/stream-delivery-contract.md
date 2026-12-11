@@ -296,8 +296,8 @@ of 2026-12-05 and the twin, not on the robot.
 of 17 lobs level against 16 at 3 / 3, so the deeper frame stays off until human Catch is fixed at
 that depth. **Reviewed 2026-12-11.** The merge, the defaults flip and the landing `--full` gate are done
 (`logbook/2026-12-06-stall-work-lands.md`): full gate (2026-12-06, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`, at d0ecbdcf): 12895 passed, 1 failed, 53 skipped, 1 xfailed, then 18 serial passed. The one failure was `tests/sim/test_glossary_avoid_words.py` on a word in `logbook/2026-12-06-sitting-debrief.md`, an entry already on `main`; it was fixed on `main` and merged in.
-Dispositions 2026-12-11: BUG-89 closed, FEAT-40 dropped, BUG-58 reframed to the emitter side; the
-FEAT-31 disposition is still with the owner. Still open: BUG-185, the phase-end audit, a closing `./run_tests.sh --full` and the archive. Emitter-side lateness moved to PS8.
+Dispositions 2026-12-11: BUG-89 closed, FEAT-40 dropped, BUG-58 reframed to the emitter side;
+FEAT-31 dropped. Still open: BUG-185, the phase-end audit, a closing `./run_tests.sh --full` and the archive. Emitter-side lateness moved to PS8.
 
 ### Phase S8: Emitter-side lateness
 

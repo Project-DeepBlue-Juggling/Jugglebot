@@ -35,7 +35,7 @@ Branch `main`. Pathway PWAY-12 (`map/pathway-stream-delivery-no-attempt-lost-to-
 `plans/active/stream-delivery-contract.md` (its PS8 holds the diagnosis; this plan holds the move). Status
 2026-12-11: design approved in direction by the owner; Phase E0's code is built and gated on held branches
 (`offline/emitter-tick-instruments`, then `offline/emit-catch-up` on top of it; not on main) and nothing is
-flown. Nothing past E0 is built. Nothing in this plan is benchmarked; every number marked "estimate" is one.
+flown. Nothing past E0 is built. M2 and M3 are measured (section 6); every other number marked "estimate" is one.
 
 ## 1. Context
 
@@ -59,7 +59,7 @@ after the wake.
 **Why not the cheaper options.** Hardening the thread (priorities, `gc.freeze`) cannot bound b2, and a FIFO
 thread waiting on a CFS thread that holds the GIL is a priority inversion, so it can make the stall worse. Folding the emitter into the forwarder breaks the forwarder's import graph (I-STREAM-3: it must never
 import rclpy, and the emitter needs the `jugglebot.motion` planner modules), gives the forwarder two parents,
-and puts 3 to 5 ms of numpy (estimate) in front of the STOP-event drain that the hold depends on, to save one
+and puts the frame build (measured p99 under 1.1 ms, M2) in front of the STOP-event drain that the hold depends on, to save one
 localhost ZMQ hop. A deeper frame (5 committed Knots, X_g about 91 ms) tolerates a late emitter but costs
 re-aim budget and human Catch levelling; it stays IDEA-35's job (per-goal depth), not this plan's.
 
@@ -98,9 +98,10 @@ rule). The plan's robot pass line (section 7) is tied to that count.
   (BUG-184), `seq`, stats, and the :5557 PUB. It imports numpy, `jugglebot.motion` pieces and the generated
   `hardware_config`, never rclpy.
 - It receives the plan objects themselves (a closed, whitelisted set of pickled types) and runs the unchanged
-  `KnotEmitter.frame()`. Pre-built Knots are rejected: a frame build is estimated at 3 to 5 ms
-  (`docs/knot-rate-analysis.md`), so pre-building a 120-Knot record in the planner would cost roughly 100 to
-  200 ms (estimate) of GIL time inside the Splice budget, the very stall class being removed.
+  `KnotEmitter.frame()`. Pre-built Knots are rejected, on weaker ground than first
+  written: at about 0.8 ms per 3-Knot frame (M2) a 120-Knot record costs tens of ms of GIL time, not 100 to 200
+  ms. It is still work on the contended thread and has to be rebuilt at every Splice, so the choice stands on
+  that alone.
 - READY handshake: the emitter echoes dt, L, N, C, the geometry fingerprint and the limits hash; any mismatch
   with the planner and it refuses to stream.
 
@@ -139,19 +140,19 @@ from Phase E1), and the mirror changes only on an accepted `ack` (I-EMIT-3). Div
 view is the largest code risk of the plan. A late ack is reconciled by `ver`; an ack timeout refuses the
 install and leaves the mirror unchanged.
 
-### 3.5 Latency and cost (estimates)
+### 3.5 Latency and cost (measured 2026-12-11, section 6)
 
 Today an install is a microsecond swap, then a 0 to 25 ms wait for the tick, then the build. The process adds
-about 0.5 ms of pickle and IPC and about 1 ms of ack wait to `install_segment` (estimates). The re-aim and
+pickle and IPC and an ack wait to `install_segment`: measured send-to-ack p99 0.18 ms idle, 0.19 ms loaded,
+dumps/loads p99 at most 0.057 ms (M3). The re-aim and
 Splice horizons are kept as they are (`WIRE_READ_KNOTS` and one Knot of install flight); the process makes
-them exact, it does not shorten them. A FIFO process running numpy is about 12 to 20 percent of a CPU and
-40 to 60 MB RSS (estimates).
+them exact, it does not shorten them. The process measured about 3 percent of a core, import about 175 ms, RSS 34 to 40 MB (M2).
 
 ## 4. Safe state
 
 The Teensy Guard stays the authority; the emitter is not in the safety loop. Hold, graceful stop, Guard latch
 to profiled descent and lane recovery stay planner decisions (latency dominated by /link_status at 10 Hz and
-the executor, plus about 1 ms IPC, estimate).
+the executor, plus the IPC above).
 
 | Case | Result | Firmware sees | Step? |
 |---|---|---|---|
@@ -197,9 +198,9 @@ enforcement point and one test.
 | Id | Probe | The number that decides |
 |---|---|---|
 | M1 | the Phase E0 instruments: per-tick timing in `trajectory_node`, a stall watchdog with thread stacks at 40 ms, the GC probe change | what share of wake gaps over 45 ms are the probe (gone after the change) and what runs in the rest: if gaps vanish, decision 4 applies; if some remain with a C call or preemption in the stack, the process is justified |
-| M2 | a micro-benchmark of `KnotEmitter.frame()` on the Jetson, idle and under Sitting load | frame build over about 8 ms (estimate threshold) means the tick cannot hold the 12 to 20 percent CPU estimate and the design changes before PE2 |
-| M3 | pickle time and size of the largest CyclePlan, HoldPlan and TrajectoryPlan, and the ack round trip under Sitting load | pickle over about 3 ms, an unpicklable type, or an ack p99 over 2 ms means the install message needs a smaller form before PE2 |
-| M4 | catch-up against skip on the twin (`tools/probes/stall_chain_probe.py`), in-tick delays of 20 to 60 ms, against the forwarder's exhaustion prediction | catch-up must produce no STOP and no refusal where skip does, up to its tolerated delay (about 38 to 46 ms at 3 Knots, estimate; 68 ms at 4 committed, twin, parent plan § 3); otherwise the rule is dropped. **Run 2026-12-11** (`--m4`, FW 56 twin with the forwarder hold logic and pump gate, 138 cells per rule): 26 STOPs with catch-up against 65 with skip, no cell worse than skip. It cannot help a delay before the send (Hand cells at 40 to 60 ms STOP under both). No-STOP delay with the forwarder in the loop: Hand 31 / 44 / 37 ms (peak-up / slow-top / down), Legs 47 ms. **Caveat:** the agent narrowed the pre-registered pass criterion after seeing the data (five Legs peak-up cells where both rules lose and catch-up shows a pump refusal were excluded, because a refused frame never reaches the Legs); the owner has not confirmed that reading. M4: passed on the narrowed reading, owner to confirm. |
+| M2 | a micro-benchmark of `KnotEmitter.frame()` on the Jetson, idle and under Sitting load | **Measured 2026-12-11** (Python 3.8.10, 5,000 builds, idle and under 4 busy processes): frame build p99 0.73 to 1.04 ms (estimate was 3 to 5 ms; one 6.9 ms sample in 5,000 loaded Throw builds, p99.9 1.08 ms); CPU about 3 percent of a core (estimate 12 to 20). No threshold tripped. Not measured: SCHED_FIFO, pinning, mlockall, a real Sitting load, the rest of the tick, Hop, Tilt or learner plans. Tables: `temp/reports/pway12/emitter_bench_results.md` (gitignored runtime copy) |
+| M3 | pickle time and size of the largest CyclePlan, HoldPlan and TrajectoryPlan, and the ack round trip under Sitting load | pickle over about 3 ms, an unpicklable type, or an ack p99 over 2 ms means the install message needs a smaller form before PE2. **Measured 2026-12-11** (same run): every plan type pickles, largest 5.0 KB; dumps/loads p99 at most 0.057 ms; SEQPACKET send-to-ack p99 0.18 ms idle, 0.19 ms loaded (one 3.16 ms sample in 1,000, p99.9 0.68 ms). No threshold tripped; the install message needs no smaller form. |
+| M4 | catch-up against skip on the twin (`tools/probes/stall_chain_probe.py`), in-tick delays of 20 to 60 ms, against the forwarder's exhaustion prediction | catch-up must produce no STOP and no refusal where skip does, up to its tolerated delay (about 38 to 46 ms at 3 Knots, estimate; 68 ms at 4 committed, twin, parent plan § 3); otherwise the rule is dropped. **Run 2026-12-11** (`--m4`, FW 56 twin with the forwarder hold logic and pump gate, 138 cells per rule): 26 STOPs with catch-up against 65 with skip, no cell worse than skip. It cannot help a delay before the send (Hand cells at 40 to 60 ms STOP under both). No-STOP delay with the forwarder in the loop: Hand 31 / 44 / 37 ms (peak-up / slow-top / down), Legs 47 ms. **Narrowed criterion, accepted by the owner 2026-12-11:** the agent narrowed the pre-registered criterion after seeing the data; five Legs peak-up cells were excluded (both rules STOP there, and a pump-refused frame never reaches the Legs). Limits: catch-up gains nothing at Legs peak-up, and the twin does not model the Legs' MAX_DEVIATION guard, so the robot arm of FEAT-79 is its first real check. M4 passed. |
 
 ## 7. Phases
 
@@ -227,7 +228,14 @@ time, at most one overdue frame per overrun, then returns to the grid; a not-yet
   stamped t_k and t_k+25 go out back to back at t_k+45, each stamped on the grid; the firmware's cover sees
   two frames that are late but monotone, instead of one gap. The risk is a burst that shifts the firmware's
   view of "now" relative to the plan, which is why M4 gates it.
-- Gate: M4 on the twin (done, see § 6), then the Sitting FEAT-79 with the instruments on and the A/B of `emit_catch_up`.
+- Gate: M4 on the twin (done, § 6); then the catch-up arm flies on the bench Hand first (owner, 2026-12-11), Item
+  FEAT-80; then the Sitting FEAT-79 with the instruments on and the A/B of `emit_catch_up`.
+- Why the bench uses the probe, not the emitter: no bench mode runs the emitter of `trajectory_node` (the bench
+  launch starts neither `trajectory_node` nor `skill_node`), so `tools/probes/fw54_bench_stall.py` gained
+  `--pattern {stall,skip,catchup,both}`, `--pair-gap-ms`, `--pattern-delays` and `--depth` (commit 2e9ad8c4 on
+  `offline/emit-catch-up`; probe and its test only). Twin dry-run at 3 / 3, all three phases: 20 ms clean under
+  both; 30 ms STOP under skip, clean under catch-up; 40 and 50 ms STOP under both. The bench pass line covers
+  the 20 and 30 ms cells; 40 and 50 ms are data. The bench cannot show the emitter's own scheduling or the Legs.
   **Decision gate after the Sitting** (owner decision 4): if the gaps are all the GC probe and vanish, the
   owner decides then whether to stop before PE1; nothing is pre-judged here.
 
@@ -246,7 +254,12 @@ time, at most one overdue frame per overrun, then returns to the grid; a not-yet
   follower moves to a planner-side 40 Hz thread; the play-to-rest behaviour (section 4), built only
   after its design review has settled the open points; if the review rejects it, the emitter exits at once on
   channel EOF instead, and this is recorded here. M3 gates the install message.
-- Gate 0: the planner-death design review, held before the first line of process code.
+- Gate 0: the planner-death design review, held before the first line of process code. A design was produced
+  2026-12-11 and is with the owner for review (not decided). It recommends play-to-rest in a narrow form: keep
+  streaming the installed view, accept no more messages, stop one cover after the view's rest terminal or at a
+  provisional 4.0 s cap, exit on a kernel timer; exit at once on Ctrl-C or an orderly shutdown; stream-rest-forever
+  rejected. Owner questions: a ball launched with nobody to catch it, whether a Catch on its last aim is
+  played, the cap, whether a relaunch kills an orphan past its deadline. Section 4's open points stay open.
 - Gate: the dress-rehearsal ladder below, passed on the twin and the bench Hand, then rehearsed against the
   LIVE `/robot_state` on the loaded Jetson (launch up, bag recording, GUI up) before the robot is powered.
 
@@ -276,8 +289,8 @@ time, at most one overdue frame per overrun, then returns to the grid; a not-yet
 
 Carry this list unsoftened; each item is a risk until checked.
 
-- Nothing is benchmarked. The per-tick cost (frame build 3 to 5 ms), the 12 to 20 percent CPU and 40 to 60 MB
-  figures, the 0.5 ms pickle and 1 ms ack costs and the 100 to 200 ms pre-build cost are estimates.
+- Only M2 and M3 are measured (idle and four busy processes, not a Sitting load; no SCHED_FIFO, pinning or
+  mlockall; Hop, Tilt and learner plans not built). The cost of the rest of the tick is unmeasured.
 - Whether every installed plan type pickles (HoldPlan, TrajectoryPlan, the largest CyclePlan) is unchecked.
 - skill_node's handling of reply codes (how `WIRE_OUTRAN` and `EMITTER_DOWN` reach it) is unread.
 - `executor.install_segment`, the follower, the `ForwarderProcess` spawn code in detail and the firmware were
@@ -285,7 +298,7 @@ Carry this list unsoftened; each item is a risk until checked.
 - The Splice check-then-swap gap (section 3.3) is inferred from code and untested.
 - Planner-mirror against emitter-view divergence is the largest code risk and has no test yet.
 - FIFO 19 under the forwarder's 20 on the 6-CPU box is assumed acceptable, not measured.
-- The tolerated catch-up delay (38 to 46 ms at 3 Knots) is an estimate until M4.
+- The tolerated catch-up delay (38 to 46 ms at 3 Knots) is a twin figure; the Legs' MAX_DEVIATION guard is not modelled there.
 
 ## 9. What this plan does not do
 
