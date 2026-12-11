@@ -885,6 +885,19 @@ class HumanCatchPolicy:
             return bool(math.hypot(*self._attitude) > 0.0)
         return self.tilt_deg > 0.0
 
+    @property
+    def level_return(self) -> bool:
+        """I-LEVEL-7 (owner, 2026-12-11): True when the RETURN REST of this
+        Attempt ends at an EXPLICIT level target (``_hc_rest_schedule(...,
+        level_target=True)``, the smooth slew the closing level REST already
+        flies) instead of the default Banking schedule. The Cup is empty on a
+        RETURN, so Banking protects no Ball and only adds Leg acceleration and
+        jerk. True for a Level goal (``tilt_deg`` 0) without the adaptive held
+        Tilt; a tilted goal already ends its RETURN at ``held_tilt_rad()``
+        and the adaptive one is left exactly as it was (I-LEVEL-5), even at a
+        zero attitude. The CATCH keeps its Banking."""
+        return not self.adaptive_tilt and not self.tilted
+
     # -- the adaptive held Tilt (IDEA-34, I-LEVEL-5) ------------------------
 
     def observe_arrival(self, vel_mm_s) -> bool:
@@ -993,9 +1006,13 @@ class HumanCatchPolicy:
         At a Tilt the Banking is off whatever ``banking_scale`` says
         (``fixed_tilt`` holds the attitude; ``unified_cycle`` plans no
         Banking under it).  ``adaptive_tilt`` names the adaptive held Tilt,
-        its prior and its step / deadband / prior weight; ``axis_rest``
-        appends "axis rest on" (I-LEVEL-6) whenever it is set."""
+        its prior and its step / deadband / prior weight; ``level_return``
+        appends that the RETURN REST is level with no Banking (I-LEVEL-7);
+        ``axis_rest`` appends "axis rest on" (I-LEVEL-6) whenever it is set."""
         text = self._attitude_text()
+        if self.level_return:
+            text += ('; RETURN REST level, no Banking (the Cup is empty, '
+                     'I-LEVEL-7)')
         if self.axis_rest:
             text += ('; axis rest on (a tilted CATCH rests on the Cup axis '
                      'line through its touch-down, I-LEVEL-6)')

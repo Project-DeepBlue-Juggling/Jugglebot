@@ -7404,11 +7404,12 @@ class SkillNode(Node):
         policy's held Tilt as (rx, ry) rad, ``None`` = level, today's REST bit
         for bit) is the attitude the REST ENDS at; a non-level one stretches
         the period to at least ``PRETILT_S`` (the Feed's flown pre-tilt).
-        ``level_target`` (I-PLAN-19's closing REST only): the REST ends at an
+        ``level_target`` (I-PLAN-19's closing REST, and since 2026-12-11 the
+        RETURN REST of a Level goal, I-LEVEL-7): the REST ends at an
         EXPLICIT level attitude (0, 0), over at least ``PRETILT_S``: the
         smooth slew the nomination's closing level REST is planned with
         (`nominate.walk_held_tilt_chain` step 3), on the wire as
-        ``rest_tilt_set`` True with zeros. ``frame_at_site`` (I-LEVEL-4,
+        ``rest_tilt_set`` True with zeros, so it carries no Banking. ``frame_at_site`` (I-LEVEL-4,
         the opening, return and re-seat RESTs): the REST is levelled at the
         wait Site it ends at, not at its seed. Raises ``ValueError``."""
         site = Site('W', np.array([float(xy[0]), float(xy[1]),
@@ -7874,10 +7875,15 @@ class SkillNode(Node):
                 why = lift_err
                 while not why:
                     try:
+                        # I-LEVEL-7 (owner, 2026-12-11): a Level goal's
+                        # RETURN REST carries no Banking (the Cup is empty):
+                        # an EXPLICIT level target, the smooth slew the
+                        # closing level REST flies; same period, same Site.
                         sched = self._hc_rest_schedule(
                             xy, max(float(pol.return_s), float(lift_s)), now,
                             rest_tilt=(pol.held_tilt_rad() if pol.tilted
                                        else None),
+                            level_target=pol.level_return,
                             frame_at_site=True)
                         break
                     except ValueError as exc:
