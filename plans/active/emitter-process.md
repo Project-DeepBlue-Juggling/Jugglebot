@@ -15,7 +15,7 @@ scope: >-
   catch-up rule) is built on held branches, unflown.
 steps:
   - {id: PE0, title: "Instruments, the GC-probe change and the catch-up rule", kind: phase, status: in_progress, effort: s, hardware: robot}
-  - {id: PE1, title: Extract a pure EmitterCore, kind: phase, status: not_started, effort: m, hardware: none}
+  - {id: PE1, title: Extract a pure EmitterCore, kind: phase, status: in_progress, effort: m, hardware: none}
   - {id: PE2, title: The emitter process, kind: phase, status: not_started, effort: l, hardware: bench-hand}
   - {id: PE3, title: Robot Sitting with the flag on, kind: phase, status: not_started, effort: m, hardware: robot}
   - {id: PE4, title: The folding question, kind: phase, status: not_started, effort: s, hardware: none}
@@ -120,8 +120,9 @@ rule). The plan's robot pass line (section 7) is tied to that count.
 ### 3.3 The apply-time install check (the single enforcement point of I-WIRE-8)
 
 The emitter checks every install at the moment it applies it. A STRICT install states `t_change` and is
-refused (`WIRE_OUTRAN`, shown to skill_node as `SPLICE_TOO_LATE`) if `t_change <= t_claimed + (L+C-1)*dt`,
-where `t_claimed` is the last claimed grid time. FORCE installs (the I-WIRE-8 exceptions: guard descent,
+refused (`WIRE_OUTRAN`, shown to skill_node as `SPLICE_TOO_LATE`) if `t_change < t_claimed + (L+C-1)*dt`,
+where `t_change` is the seam time and `t_claimed` the last claimed grid time (strict `<`: a wire-horizon stop's
+seam lands exactly on the bound and must pass; inferred from code, untested). FORCE installs (the I-WIRE-8 exceptions: guard descent,
 freezes, follower, operator moves, lane hold) apply at the next tick. Every install carries a
 compare-and-swap on the stream version, which replaces today's `precondition` and epoch closures. A refused
 install leaves the running record playing to its rest terminal.
@@ -291,12 +292,25 @@ time, at most one overdue frame per overrun, then returns to the grid; a not-yet
 
 ### Phase E1: Extract a pure EmitterCore
 
-- Extract the view, the apply-time check (section 3.3), the step backstop and the send rule into a pure
-  `EmitterCore` and the shared `stream_view.apply`; the existing emit thread calls it. No process yet.
-- Behaviour identical to today except where a check becomes exact; the extraction is bit-identical in the
-  frame stream for the same installs.
-- Gate: the sim gate (identical Catch outcomes) and a frame-replay identity test over recorded installs;
-  M2 measured here.
+Split in two on 2026-12-11 (seam design, unit 1), built on the held branch `offline/emit-catch-up`, so it
+cannot land on main before FEAT-79 flies. Branch `offline/emitter-core`, held, unflown.
+
+- **E1a, the pure extraction (built 2026-12-12).** The grid, overrun and catch-up send rule, the step
+  backstop and `seq` live in `motion/trajectory/emitter_core.py`; the view in `stream_view.py`; the
+  existing emit thread calls them. The thread, logging and the follower and pending-stop planning that run
+  after a publish stay in the node (they move to a planner thread in E2).
+- **E1a gate: the frame-replay golden** (`tests/ros/test_emitter_frame_replay_identity.py`, 10 synthetic
+  scenarios, 464 frames, exact bytes), which passes on the code before and after the extraction. The sim
+  gate is NOT a gate for this phase: `sim/skills_gate.py` runs its own `KnotEmitter` loop and cannot see
+  the node's emit path. The golden does not cover follower modes, the Guard and lane-latch paths, the bump,
+  emit lead 1 or 7/4 frames. Frame bytes differ between one OpenBLAS thread and several, so the test pins
+  one.
+- **E1b, the exact apply-time check (section 3.3), not started, needs the owner's go.** The only behaviour
+  change of the phase: it refuses an install where more than one Knot passes between today's check and the
+  swap (a Splice, a reserved-lead fresh Throw or Catch, a band REST, possibly the bump), reported as
+  `SPLICE_TOO_LATE` or `ORIGIN_TOO_LATE`. It is added on top of today's wall-clock checks, never in their
+  place. Probe-first stall test and the I-WIRE-8 row edit ride with it.
+- Still owed for E1a: M2 re-measured on `EmitterCore.tick`, and the phase audit.
 
 ### Phase E2: The emitter process
 
