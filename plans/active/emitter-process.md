@@ -10,8 +10,8 @@ scope: >-
   Two two-ball Attempts were lost to a late frame from the emitter thread inside trajectory_node. The emitter moves
   into its own SCHED_FIFO process with memory locked, in five phases, every flag default off, each gated; the
   planner keeps every planning decision, the emitter becomes the single place that checks each install against
-  the wire. The planner-death review (Gate 0 of Phase E2) was held 2026-12-11: play-to-rest adopted, the cap
-  open. Phase E0 (instruments, the GC-probe change, a
+  the wire. The planner-death review (Gate 0 of Phase E2) was held 2026-12-11: play-to-rest adopted,
+  cap 4.5 s, passed. Phase E0 (instruments, the GC-probe change, a
   catch-up rule) is built on held branches, unflown.
 steps:
   - {id: PE0, title: "Instruments, the GC-probe change and the catch-up rule", kind: phase, status: in_progress, effort: s, hardware: robot}
@@ -73,8 +73,8 @@ rule). The plan's robot pass line (section 7) is tied to that count.
 
 1. **Direction approved:** a standalone emitter process spawned by `trajectory_node`, in phases, every flag
    default off.
-2. **Planner death: PLAY-TO-REST adopted in a narrow form (owner, 2026-12-11, Gate 0 of Phase E2); the cap is
-   still open.** Section 4 holds the decisions, the open cap and the figures behind them.
+2. **Planner death: PLAY-TO-REST adopted in a narrow form (owner, 2026-12-11, Gate 0 of Phase E2); cap 4.5 s,
+   ceiling 10 s (owner, 2026-12-11).** Section 4.1 holds the decisions and the figures behind them.
 3. **The catch-up overrun rule is tried in Phase E0** behind `emit_catch_up`, default off, with the twin check
    (M4) before any flight.
 4. **Decision gate after Phase E0's Sitting** (no pre-judged answer): whether to stop before the process phases
@@ -109,8 +109,9 @@ rule). The plan's robot pass line (section 7) is tied to that count.
 | planner to emitter | `config` | dt, L, N, C, limits, geometry fingerprint |
 | | `clock` | `{offset}`; the planner stays the one owner (I-EMIT-5) |
 | | `stream` | `{on}`; an edge, never a lease (a stalled planner must not stop the stream) |
-| | `install` | `{base_ver, mode STRICT or FORCE, plan, t0, handoff, t_change, unsampled_before?, require_no_handoff?, reseed}` |
+| | `install` | `{base_ver, mode STRICT or FORCE, kind, plan, t0, handoff, t_change, unsampled_before?, require_no_handoff?, reseed}` |
 | | `freeze` | `{reason}` |
+| | (`kind`) | a closed set: skill Segment or REST, operator move, handoff, hold, guard descent, follower, `timed_target`, graceful stop; it drives the play-out decision (I-EMIT-7) |
 | | `limits`, `shutdown` | |
 | emitter to planner | `ack` | `{ver, accepted, code, t_apply, claimed_t_k, handoff_wrapped}` |
 | | `event` | `{backstop_freeze, ver}` |
@@ -156,7 +157,7 @@ the executor, plus the IPC above).
 | Emitter dies | planner sets `EMITTER_DOWN`, refuses installs, skill_node ends the Attempt; restart only while not streaming and with a fresh seed; never an in-process fallback (I-EMIT-6) | cover runs out, STOP (I-FW-20), forwarder holds (I-STREAM-2), stale-Setpoint E-stop at 250 ms, guaranteed by 350 ms (I-FW-1) | none |
 | Emitter hangs | stats silent 300 ms or no ack in 75 ms: `EMITTER_DOWN` and SIGKILL; if it wakes first it resumes on the grid and the resume test decides | as above | none |
 | Emitter falls behind | catch-up (if `emit_catch_up`), overruns counted, stall dump at 40 ms | late frames inside the cover | none |
-| Planner dies, unannounced (SIGKILL, OOM, segfault, uncaught exception) | play-to-rest: the emitter streams the installed view unchanged, accepts no message, builds no plan, stops one cover after the view's rest terminal or at the cap, exits | planned motion to rest, then a zero-motion STOP and the stale-Setpoint E-stop 250 to 350 ms after the last frame; the ODrives hold position, the Platform stays up | none |
+| Planner dies, unannounced (SIGKILL, OOM, segfault, uncaught exception) | play-to-rest: the emitter streams the installed view unchanged, accepts no message, builds no plan, stops one cover after the view's rest terminal or at the cap (kind rules in 4.1), exits | planned motion to rest, then a zero-motion STOP and the stale-Setpoint E-stop 250 to 350 ms after the last frame; the ODrives hold position, the Platform stays up | none |
 | Planner exits orderly, or SIGINT, SIGTERM, SIGHUP | the emitter sends nothing more and exits at once (the forwarder and bridge are going down too; frames would reach nothing) | cover STOP, then as above | none |
 | Planner hangs | no lease: the emitter plays the view to rest and streams that rest, as today | a normal stream at rest | none |
 | Channel stalls | non-blocking send; an ack timeout refuses the install; mirror unchanged | the unchanged stream | none |
@@ -182,18 +183,24 @@ the executor, plus the IPC above).
   never streams beside the orphan (BUG-96).
 - **Not played, nothing to play:** Stow, Activate, Park and Homing are bridge and firmware ladders, not installs.
 
-**OPEN, owner to decide: the cap.** Census 2026-12-11 (code limits and the launch logs of 2026-12-06 to
+**DECIDED (owner, 2026-12-11): the cap.** Census 2026-12-11 (code limits and the launch logs of 2026-12-06 to
 2026-12-10): longest remaining time at install observed 3.82 s (a rebased REST of 3.50 s plus a 0.32 s slide,
 2026-12-07; p99 3.45 s, n=128); opening REST worst case from code 3.61 s; CATCH 1.10 s plus 0.225 s lead; THROW
-0.725 s plus 0.35 s lead; go_home 2.0 s; go_to_pose 0.20 s observed. A 4.0 s cap leaves 0.18 s over the observed
-maximum. Unbounded in code: `timed_target` (up to 60 s of lead, `max_timed_lead_s`, then its move), a
-`go_to_pose` with a large `duration_s`, a `go_home_duration_s` above the cap; no code cap on Segment or REST
-length exists. Not in the logs: durations of splices, timed_target, guard descent, graceful stop, follower plans.
-**Claude's recommendation, not decided:** cap 4.5 s; past it the emitter continues only until the first frame
-that is fully at rest (a long lead spent at rest ends at the cap, a long operator move is not cut mid-motion),
-under an absolute ceiling enforced by the kernel timer, whose value is also open. Questionable to play out with
-no planner, undecided: a guard descent (it converges the command on the encoder), follower plans (they track a
-live input), timed_target and long operator moves.
+0.725 s plus 0.35 s lead; go_home 2.0 s; go_to_pose 0.20 s observed. Unbounded in code: `timed_target` (up to
+60 s of lead, `max_timed_lead_s`, then its move), a `go_to_pose` with a large `duration_s`, a
+`go_home_duration_s` above the cap; no code cap on Segment or REST length exists.
+- **Cap 4.5 s from the moment of death** (covers the 3.82 s observed maximum and the 3.61 s opening REST).
+- **Past the cap** the emitter continues only until the first frame that is fully at rest, then stops sending.
+- **Absolute ceiling 10 s from death**, enforced by the kernel timer: the process exits there whatever it plays.
+- **Not played out (the emitter stops sending at once on planner death):** a Guard descent, a follower
+  (teleop) plan, a `timed_target` and a long operator move (owner: risky to play out with no planner).
+  Consequence, plain: stopping at once mid-motion hands that motion to the firmware's cover STOP, accepted for
+  these kinds. A `timed_target` caught in its lead is at rest, so its stop produces no motion.
+- **"Long operator move" (Claude's reading, to be confirmed at the PE2 build):** a `go_to_pose` or `go_home`
+  whose remaining time at death exceeds the 4.5 s cap is stopped at once; one that ends within the cap is
+  played out like a Segment. With that reading the continue-to-first-at-rest rule applies only to a skill
+  Segment or REST that outlasts the cap (none observed; no code bound on their length).
+- The play-out decision is made in one place, from (`kind`, remaining time), and has a test per kind (I-EMIT-7).
 
 ### 4.2 Failure modes play-to-rest adds, each with its single bound
 
@@ -232,7 +239,7 @@ enforcement point and one test.
 | I-EMIT-4 | Stamps strictly increase on the grid; no not-yet-due frame is ever sent | `EmitterCore.send` | injected-overrun loop test | PE0 (catch-up), PE1 |
 | I-EMIT-5 | One owner of the clock offset | the `clock` message | equality test | PE2 |
 | I-EMIT-6 | Emitter down means silence, never another source of frames | the planner (`EMITTER_DOWN`) | kill test on the twin | PE2 |
-| I-EMIT-7 | On an unannounced planner death the emitter streams the installed view unchanged, accepts no message, builds no plan, sends nothing after `min(T_end + (N-1)dt, t_death + cap)` and exits; on SIGINT, SIGTERM, SIGHUP or `shutdown` it sends nothing more and exits at once; the kernel ends it by deadline + 0.5 s | `EmitterCore.orphan_deadline()` and the single send gate `EmitterCore.send`, plus the ITIMER_REAL backstop | twin kill test: SIGKILL the planner at five moments (mid-Throw upstroke, mid-Catch, REST, operator move, handoff); the frame stream is bit-identical to the no-death stream up to the deadline and empty after; exit within deadline + 0.5 s; SIGSTOP of the planner for 2 s changes nothing | PE2 |
+| I-EMIT-7 | On an unannounced planner death the emitter streams the installed view unchanged, accepts no message, builds no plan, sends nothing after `min(T_end + (N-1)dt, t_death + 4.5 s)` (past 4.5 s only until the first frame fully at rest; never past 10 s) and exits; for the kinds guard descent, follower, `timed_target` and a move longer than the cap it stops sending at once, the decision made in one place from (`kind`, remaining time); on SIGINT, SIGTERM, SIGHUP or `shutdown` it sends nothing more and exits at once; the kernel ends it by deadline + 0.5 s | `EmitterCore.orphan_deadline()` and the single send gate `EmitterCore.send`, plus the ITIMER_REAL backstop | twin kill test, one case per `kind`: SIGKILL the planner at five moments (mid-Throw upstroke, mid-Catch, REST, operator move, handoff); the frame stream is bit-identical to the no-death stream up to the deadline and empty after; exit within deadline + 0.5 s; SIGSTOP of the planner for 2 s changes nothing | PE2 |
 | I-EMIT-8 | Every view the emitter accepts is rest-terminal: just before `total_duration`, all six pose channels and the Hand have velocity and acceleration below a small epsilon (today only Segments have a test proving it) | `stream_view.apply` refuses `NOT_REST_TERMINAL` | property test over every builder (move, follow, graceful stop, descent, the three Segment kinds, Splice, bump, StreamHandoff) plus a fabricated moving-end plan that is refused | PE2 |
 | I-EMIT-9 | An emitter that cannot bind :5557 because an orphan holds it waits until the orphan's recorded deadline + 0.5 s, then kills it (after verifying the pid) and binds; it never streams beside it | the `emitter_process` bind | spawn an orphan with a deadline, then a second emitter: it binds after the deadline; with a hung orphan it kills it | PE2 |
 
@@ -295,9 +302,9 @@ time, at most one overdue frame per overrun, then returns to the grid; a not-yet
 
 - The process, the IPC, the planner mirror, the ack, status, the stall dump; flag `emitter_process`; the
   follower moves to a planner-side 40 Hz thread; the play-to-rest behaviour (section 4.1). M3 gates the install message.
-- Gate 0 (held 2026-12-11, passed except the cap): the planner-death design review. Play-to-rest is adopted
-  in its narrow form; the decisions, the open cap and PD-1 to PD-5 are in section 4.1 to 4.3. The first line of
-  process code waits for the owner's cap decision.
+- Gate 0 (held 2026-12-11, passed in full): the planner-death review. Play-to-rest is adopted in its narrow
+  form with the cap decided; the decisions and PD-1 to PD-5 are in sections 4.1 and 4.3. The review no longer
+  blocks the build; E2 stays sequenced after PE0's Sitting decision gate and PE1.
 - Gate: the dress-rehearsal ladder below, passed on the twin and the bench Hand, then rehearsed against the
   LIVE `/robot_state` on the loaded Jetson (launch up, bag recording, GUI up) before the robot is powered.
 
