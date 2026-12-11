@@ -2,9 +2,9 @@
 id: BUG-209
 kind: bug
 title: After a drive reboot, Homing skips the encoder index search and loops Homing to Fault with no reason shown
-status: inbox
+status: in_progress
 created: '2026-12-11'
-updated: '2026-12-11T08:19:50Z'
+updated: '2026-12-11T09:16:33Z'
 owners: []
 priority: high
 effort: s
@@ -25,3 +25,7 @@ Sitting 2026-12-11, 18:46:19 to 18:47:01, after the owner recalibrated Leg 0: th
 Two defects. (1) A drive reboot clears the homed flag in the bridge node but not its encoder-search-done state, so Homing skips the index search and asks a Leg with no position estimate to home. (2) A failed Homing goes to FAULT, then BOOT, then Homing again with no limit, the failure reason is dropped, and clear_errors is ignored while HOMING.
 
 The fix for (1) and the missing reason are in hand. How to bound the loop is the owner's decision.
+
+## Progress
+
+- 2026-12-11: 2026-12-11: a fix is held on branch offline/homing-after-drive-reboot (34ea4502, scoped tests only, unflown, not on main): every Leg INITIALIZING or MISSING_ESTIMATE clears the encoder-search state, and the FAULT cause line carries the Homing failure reason. It makes Homing run the index search after every E-stop button release too: owner decision, with how to bound the loop.
