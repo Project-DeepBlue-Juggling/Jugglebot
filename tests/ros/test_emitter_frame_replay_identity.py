@@ -24,7 +24,7 @@ freeze exists for exactly that).
 Golden: ``tests/ros/emitter_frame_replay_golden.json`` holds, per scenario, one row per
 published frame: ``seq``, ``knot_epoch_us`` (the stamp) and the SHA-256 of the exact packed
 bytes. It is keyed to the configured emit lead, frame depth and committed depth, and to this
-box's numeric stack (aarch64, the pinned venv): a deliberate change of the frame stream, or a
+box's numeric stack (aarch64, the pinned venv, one BLAS thread, which ``_run`` pins): a deliberate change of the frame stream, or a
 dependency bump that moves the solver's floats, needs a regeneration, never an edit:
 
     JUGGLEBOT_REGEN_EMIT_GOLDEN=1 pytest tests/ros/test_emitter_frame_replay_identity.py
@@ -39,6 +39,7 @@ the catch-up rule (``emit_catch_up``); the stream off/on edge with its reseed.
 """
 from __future__ import annotations
 
+import threadpoolctl
 import hashlib
 import json
 import os
@@ -160,10 +161,14 @@ def _run(build, t_end_s, *, stalls=(), catch_up=False):
     real = tn.time.perf_counter
     tn.time.perf_counter = clock
     try:
-        node = _seeded_node(clock, pub, catch_up=catch_up)
-        actions = [(T_START + at, (lambda fn=fn: fn(node, clock))) for at, fn in build()]
-        node._emit_stop = _Stop(clock, actions, T_START + t_end_s)
-        node._emitter_loop()
+        # One BLAS thread: the solver's floats, and so the frame bytes, differ between one
+        # OpenBLAS thread and several. run_tests.sh exports OPENBLAS_NUM_THREADS=1, a bare
+        # pytest does not; pinning here makes the golden the same under both.
+        with threadpoolctl.threadpool_limits(limits=1):
+            node = _seeded_node(clock, pub, catch_up=catch_up)
+            actions = [(T_START + at, (lambda fn=fn: fn(node, clock))) for at, fn in build()]
+            node._emit_stop = _Stop(clock, actions, T_START + t_end_s)
+            node._emitter_loop()
         assert not node._emit_stop.actions, 'a scripted action never ran'
     finally:
         tn.time.perf_counter = real
