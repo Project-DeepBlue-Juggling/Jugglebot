@@ -2730,12 +2730,14 @@ def test_the_last_shipped_stamp_is_written_only_with_the_priors_and_resets_clear
     written together with the priors and every reset nulls the priors."""
     import inspect
     import re
-    src = inspect.getsource(_tn.TrajectoryNode)
-    writes = [m.start() for m in re.finditer(r'self\._last_ship_t_k = (?!None)', src)]
+    # The emit-thread state moved into `EmitterCore` (Phase E1a, 2026-12-11).
+    from jugglebot.motion.trajectory.emitter_core import EmitterCore
+    src = inspect.getsource(EmitterCore)
+    writes = [m.start() for m in re.finditer(r'self\.last_ship_t_k = (?!None)', src)]
     assert len(writes) == 1                            # one writer: the ship site
     ship = src[writes[0] - 200:writes[0]]
-    assert 'self._last_motor_rev = motor_rev' in ship
-    assert 'self._last_hand_rev = ' in ship
+    assert 'self.last_motor_rev = motor_rev' in ship
+    assert 'self.last_hand_rev = ' in ship
     # Behaviour: a ship sets all three; a reset leaves a stale stamp but no
     # priors, so the first frame after it runs no step check and ships.
     node, pub = _seeded_stream_node()

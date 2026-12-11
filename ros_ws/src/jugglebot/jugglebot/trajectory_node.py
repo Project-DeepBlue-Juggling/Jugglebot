@@ -139,7 +139,9 @@ from jugglebot.motion.trajectory import feasibility as feas
 from jugglebot.motion.trajectory import planner
 from jugglebot.motion import unified_cycle as uc
 from jugglebot.motion.trajectory.cycle_plan import CyclePlan
-from jugglebot.motion.trajectory.stream_handoff import StreamHandoff
+from jugglebot.motion.trajectory.stream_handoff import StreamHandoff  # noqa: F401 (re-export: tests)
+from jugglebot.motion.trajectory import stream_view as sv
+from jugglebot.motion.trajectory.stream_view import Install, StreamView
 from jugglebot.motion.skills import bump as sk_bump
 from jugglebot.motion.skills import executor as sk_exec
 from jugglebot.motion.skills import magazine_throw as sk_magazine
@@ -448,108 +450,11 @@ _STOP_RETRY_ITERS = 6
 # unconditionally (at worst the pre-P3 lead-0 mismatch of one knot).
 _WIRE_SEED_ATTEMPTS = 3
 
-# ── Absolute knot grid (C2FF spec, 2026-09-14) ───────────────────────────────
-# The emitter's deadline sequence (`_emitter_loop`) and every plan-install t0
-# must agree on the SAME phase — t_k = G + k·dt — or a frame's stamped knot
-# time and a fresh plan's origin land at different sub-knot offsets, which is
-# exactly the off-knot sampling the C2FF probe measured as 299-679 rev/s² hand
-# accel steps (see the "Unified 7-DoF cycle" C2FF comment block below). G is
-# fixed at 0:
-# grid nodes are exact integer multiples of `dt` in `perf_counter()` time, a
-# pure function of `dt` and the current instant with no cross-thread state to
-# share — the emitter loop snaps its OWN first deadline onto this grid (see
-# `_emitter_loop`) instead of starting at an arbitrary phase.
-def _ceil_to_grid(t: float, dt: float) -> float:
-    """Smallest exact multiple of ``dt`` that is ``>= t`` (the knot grid `t_k`).
-
-    ``- 1e-9`` guards the exact-multiple case against float noise pushing a
-    value that IS already a grid node up to the NEXT one (``ceil`` of
-    ``1.0000000000001`` must still read as ``1``, not ``2``).
-    """
-    k = math.ceil(t / dt - 1e-9)
-    return k * dt
-
-
-def _floor_to_grid(t: float, dt: float) -> float:
-    """Largest exact multiple of ``dt`` that is ``<= t``: the newest grid
-    instant that has ARRIVED at ``t`` (the catch-up overrun rule's target).
-
-    ``+ 1e-9`` is ``_ceil_to_grid``'s guard mirrored: a value that IS a grid
-    node must not read as the PREVIOUS one through float noise.
-    """
-    k = math.floor(t / dt + 1e-9)
-    return k * dt
-
-
-def _catch_up_deadline(next_deadline: float, now: float, dt: float) -> float:
-    """The catch-up overrun rule (``emit_catch_up``, emitter-process.md Phase
-    E0): the grid instant an OVERRUN emitter loop runs next, AT ONCE.
-
-    Called only when ``next_deadline <= now`` (the tick that just ended ran
-    past the next grid instant). Returns the NEWEST grid instant that has
-    arrived, never an earlier overdue one and never one still ahead:
-
-    * never a not-yet-due frame (BUG-110): the result is ``<= now`` (up to
-      the 1e-9 knot float guard);
-    * strictly after the last emitted instant and on the grid: the result is
-      at least ``next_deadline`` (``last t_k + dt``), the same grid node when
-      the accumulated deadline and the floor differ by float noise;
-    * at most ONE overdue frame per overrun: the older overdue instants are
-      dropped. Each Setpoint frame carries 3 committed Knots, so the newest
-      due frame carries every Knot an older overdue one would still have
-      played, and the bridge's newest-only drain would discard the older one
-      anyway when both are queued.
-    """
-    return max(next_deadline, _floor_to_grid(now, dt))
-
-
-# ── Emitter step backstop time base (2026-12-06, Event B) ───────────────────
-# The `_emit_once` step backstops (Leg `max_step_rev`, Hand
-# `hand_vel_limit_rps x knot_dt_s`) are per-Knot VELOCITY bounds. They compare
-# this frame's u0 with the last SHIPPED frame's u0, and those two frames are
-# one Knot apart only on an on-time tick: an overrun skips forward
-# (`_emitter_loop`) and a backstop freeze ships nothing on its tick, so the gap
-# can be 2 or more Knots. Judging a 2-Knot gap against a 1-Knot bound tripped
-# falsely at a Throw release on 2026-12-06 15:53:49 (Hand 5.780 rev in 50 ms,
-# 116 rev/s, against 5.000 rev) and ended the Attempt LANE_REFUSED. The bound
-# is therefore scaled by the Knots elapsed between the two frames' grid knots,
-# never widened in rate (the pump's 2026-09-17 rate gate is the precedent).
-#
-# The multiplier is capped at the Setpoint frame depth minus 1 (owner decision
-# 2026-12-06; `_emit_step_cap(frame_knots)`, 2 at the shipped 3-Knot frames, 6
-# at 7, never below 1; the depth is the emitter's own `frame_knots`). The
-# firmware's cover is that many Knots plus a grace: a gap beyond it means the
-# firmware has already run out of the last frame's Knots and stopped the lane
-# itself, so the host check need not tolerate more, and uncapped a long pause
-# would widen the check out of existence. ACCEPTED COST: a legitimate
-# plan that moves faster than the per-Knot limits allow across a gap beyond
-# the cap (for example a Throw above about 133 rev/s after two skipped ticks at
-# depth 3, or a Leg above 8 rev/s) still trips falsely and freezes to a hold.
-# That is accepted because the firmware has stopped the lane by then anyway, so
-# the freeze costs no continuity the lane still had.
-
-
-def _emit_step_cap(frame_knots: int) -> int:
-    """Largest Knot multiplier of the step backstops: frame depth minus 1, at
-    least 1."""
-    return max(1, int(frame_knots) - 1)
-
-
-def _emit_step_knots(t_k: float, last_t_k: Optional[float], dt: float,
-                     max_knots: int) -> int:
-    """Knots elapsed from the last shipped frame's grid knot to this one.
-
-    Both arguments are ``_emitter_loop`` grid instants (exact multiples of
-    ``dt`` up to float noise), so the ratio is an integer up to that noise and
-    rounding to nearest recovers it exactly. The result is at least 1 (no prior,
-    or a repeated or backward knot from a direct test caller, is judged as one
-    Knot: the pre-2026-12-06 bound) and at most ``max_knots``. The step
-    backstop's bound is the one-Knot bound times this count.
-    """
-    if last_t_k is None:
-        return 1
-    n = int(math.floor((float(t_k) - float(last_t_k)) / float(dt) + 0.5))
-    return max(1, min(int(max_knots), n))
+# The grid / overrun / step-backstop helpers live in the pure `emitter_core` module
+# (Phase E1a, 2026-12-11); the old names stay importable from here.
+from jugglebot.motion.trajectory.emitter_core import (  # noqa: E402
+    _ceil_to_grid, _floor_to_grid, _catch_up_deadline, _emit_step_cap,
+    _emit_step_knots, EmitterCore)
 
 
 def _solve_cpu_suffix(reply) -> str:
@@ -710,6 +615,54 @@ def levelled_activate_band_refusal(targets) -> str | None:
             + ', '.join(bad)
             + ' -- the correction is too large at the neutral (about 2 deg), so '
               'the Level is likely wrong; re-run level')
+
+
+class _NodeViewPort:
+    """The node's side of the `EmitterCore` view port: every `_plan_lock`
+    acquisition the emit tick makes, in the order and at the points the inline
+    code made them. The core never takes a lock."""
+
+    def __init__(self, node) -> None:
+        self._n = node
+
+    def claim(self, t_k):
+        n = self._n
+        ti = n._tick_ins
+        if ti is not None:
+            ti.t_lock0 = time.perf_counter()
+        with n._plan_lock:
+            if ti is not None:
+                ti.t_lock1 = time.perf_counter()
+            head = n._active_plan
+            plan, t0 = n._stream_plan_locked()
+            streaming = n._streaming and n._seeded
+            mode = n._current_mode
+            # The claim `_install_stop_at_wire_horizon` reads: from here on an
+            # install can only reach the ticks AFTER this one.
+            n._emit_claimed_t_k = t_k
+        if not streaming or plan is None or t0 is None:
+            return None
+        return head, plan, t0, mode
+
+    def release_handoff_if(self, plan) -> None:
+        n = self._n
+        with n._plan_lock:
+            if n._handoff is plan:
+                n._handoff = None
+
+    def freeze(self, pose, t_k, reason) -> None:
+        n = self._n
+        n._last_rejection = reason
+        n.get_logger().error(reason, throttle_duration_sec=1.0)
+        with n._plan_lock:
+            n._active_plan = HoldPlan(pose)
+            n._plan_t0 = t_k
+
+
+def _core_attr(name):
+    """A node attribute that is really the `EmitterCore`'s emit-thread state."""
+    return property(lambda self: getattr(self._emit_core, name),
+                    lambda self, v: setattr(self._emit_core, name, v))
 
 
 class TrajectoryNode(Node):
@@ -1031,21 +984,14 @@ class TrajectoryNode(Node):
         # ERROR lines in 41 s on 2026-07-15, burying the real fault). Before
         # homing completes there is nothing valid to hold anyway.
         self._is_homed = False
-        self._seq = 0
-        self._last_motor_rev = None       # prior emitted u0 (step-bound defence)
-        self._last_hand_rev = None        # prior emitted hand_rev (7th-channel step defence)
-        # Grid knot t_k of the last SHIPPED frame, the time base of both step
-        # backstops (`_emit_step_knots`). Written with the two priors above on
-        # every send and read only while a prior is set, so it needs no reset.
-        self._last_ship_t_k = None
-        self._last_pose = self._neutral_pose.copy()
-        # Latest emitted frame's gravity-FF torque vector (TRUE Nm, extension-
-        # positive) — stashed by the 40 Hz emitter, republished at 5 Hz on
-        # leg_torques_diagnostic by _publish_status. None until the first frame
-        # ships (so nothing publishes before frame 1). One writer (the emitter
-        # thread), one reader (_publish_status): a plain reference assignment is
-        # GIL-atomic — no lock, no copy (the reader treats it as immutable).
-        self._last_torque_Nm = None
+        # The emit thread's state (seq, the step-backstop priors, the last pose
+        # and torque stash, the gap stats) lives in the pure `EmitterCore`; the
+        # old `_seq` / `_last_*` names below are properties over it.
+        self._emit_core = EmitterCore(
+            self._emitter, lambda: self._limits, _NodeViewPort(self),
+            self._emit_publish, self._perf_to_epoch_us,
+            sk_exec.EMIT_LEAD_KNOTS, lambda: time.perf_counter(),
+            self._neutral_pose)
         self._last_rejection = ''
         # WHICH term `_install_continuity_ok` refused on, with its numbers. Set on
         # every call to that guard; read by the refusal messages so an operator
@@ -1065,8 +1011,6 @@ class TrajectoryNode(Node):
         self._latest_hand_rev = None
         self._latest_hand_vel_rps = None
         # Emitter jitter diagnostic (max inter-tick gap over the last window).
-        self._max_emit_gap_s = 0.0
-        self._last_emit_mono = None
         # Post-publish follow-block cost diagnostic (C3): max duration of the
         # pending-stop retry + follower replan block over the last window. Exposed
         # alongside _max_emit_gap_s so /diagnose can confirm the block stays far
@@ -1765,44 +1709,29 @@ class TrajectoryNode(Node):
                     ti.end()
                 next_deadline += period
                 now_end = time.perf_counter()
-                sleep_dt = next_deadline - now_end
-                if sleep_dt > 0:
+                # The overrun rule is `EmitterCore.next_deadline`: on time ->
+                # sleep to the next grid instant; overrun with `emit_catch_up`
+                # -> run the newest ARRIVED grid instant now (never one still
+                # ahead, so BUG-110's early frame cannot recur; one late frame
+                # the firmware's cover absorbs instead of a missing one);
+                # overrun without it -> SKIP forward to the next un-missed
+                # grid index on the same fixed grid (never re-phase: that is
+                # the off-knot sampling the C2FF probe measured) and then WAIT
+                # for that knot (BUG-110: emitting it at once published a frame
+                # up to 25 ms early, which the bridge's newest-only drain
+                # forwarded in place of the late, due one, 2026-11-18).
+                # A stop ends the loop without emitting.
+                next_deadline, action = self._emit_core.next_deadline(
+                    next_deadline, now_end, period, self._emit_catch_up)
+                if action == 'sleep':
                     self._emit_hb = (False, next_deadline)   # asleep until then
-                    self._emit_stop.wait(sleep_dt)
-                elif self._emit_catch_up:
-                    # Overrun, CATCH-UP rule (flag `emit_catch_up`): run the
-                    # newest grid instant that has arrived NOW, stamped on its
-                    # own grid time (`_catch_up_deadline`: never one still
-                    # ahead, so BUG-110's early frame cannot recur; at most
-                    # one overdue frame per overrun, then the loop is back on
-                    # the grid). A tick delay becomes ONE late frame, which
-                    # the firmware's cover absorbs, instead of a missing one
-                    # whose successor arrives a Knot later. No wait, so the
-                    # stop event is checked by the loop condition only.
-                    next_deadline = _catch_up_deadline(
-                        next_deadline, now_end, period)
+                    self._emit_stop.wait(next_deadline - now_end)
+                elif action == 'run_now':
                     self._emit_catch_ups += 1
                     if ti is not None:
                         ti.catch_up()
                 else:
-                    # Overrun: SKIP forward to the next un-missed grid index —
-                    # NEVER reset to an arbitrary `now` phase. `_ceil_to_grid`
-                    # on the SAME fixed grid (G=0) both catches up and stays
-                    # phase-locked; re-phasing (the pre-2026-09-14 behaviour)
-                    # is exactly the off-knot sampling the C2FF probe measured
-                    # as 299-679 rev/s^2 hand accel steps at every 25 ms frame
-                    # boundary.
-                    next_deadline = _ceil_to_grid(time.perf_counter(), period)
                     self._emit_hb = (False, next_deadline)
-                    # ...then WAIT for that knot, exactly as the on-time
-                    # branch does (BUG-110). The snapped deadline is up to one
-                    # period in the future; emitting it at once published a
-                    # frame up to 25 ms before (its stamp - emit lead), and
-                    # the bridge's newest-only drain (teensy_bridge_node
-                    # recv_latest) then forwarded that not-yet-due frame and
-                    # discarded the late, due one, so the firmware's cover ran
-                    # out (2026-11-18: 3 Attempt-ending STOPs). Interruptible:
-                    # a stop ends the loop without emitting.
                     sleep_dt = next_deadline - time.perf_counter()
                     if sleep_dt > 0:
                         self._emit_stop.wait(sleep_dt)
@@ -1814,6 +1743,25 @@ class TrajectoryNode(Node):
                 self._pub.close()
             except Exception:  # noqa: BLE001
                 pass
+
+    # Emit-thread state, owned by `self._emit_core` (Phase E1a).
+    _seq = _core_attr('seq')
+    _last_motor_rev = _core_attr('last_motor_rev')
+    _last_hand_rev = _core_attr('last_hand_rev')
+    _last_ship_t_k = _core_attr('last_ship_t_k')
+    _last_pose = _core_attr('last_pose')
+    _last_torque_Nm = _core_attr('last_torque_Nm')
+    _max_emit_gap_s = _core_attr('max_emit_gap_s')
+    _last_emit_mono = _core_attr('last_emit_mono')
+
+    def _emit_publish(self, frame) -> None:
+        """The core's publish: the PUB send, with the tick instrument's marks."""
+        ti = self._tick_ins
+        if ti is not None:
+            ti.t_pre_send = time.perf_counter()
+        self._pub.send(frame)
+        if ti is not None:
+            ti.t_post_send = time.perf_counter()
 
     def _emit_hb_age_s(self):
         """Stall-watchdog heartbeat: seconds the emitter is OVERDUE, None when
@@ -1856,127 +1804,15 @@ class TrajectoryNode(Node):
         plan sampled at its seed time (``_current_state``) and installs with
         ``t0 = seed_mono``; the reorder changes only WHEN the install lands (after
         this tick's publish), not the seeding rule.
+
+        The sample / backstop / send half is the pure ``EmitterCore.tick``
+        (Phase E1a); this wrapper keeps the realized-peak tracking and the
+        post-publish planning, which stay in the node.
         """
-        # Jitter diagnostic (gap-diag): measured on the loop's REAL wake instant
-        # (`wake`), never on the grid knot — a grid-knot gap is 25 ms by
-        # construction and would blind max_emit_gap_ms (skills_plan_bench G3).
-        # Direct test callers pass no `wake`, so their `now` stands in.
-        t_wake = now if wake is None else float(wake)
-        if self._last_emit_mono is not None:
-            self._max_emit_gap_s = max(self._max_emit_gap_s,
-                                       t_wake - self._last_emit_mono)
-        self._last_emit_mono = t_wake
-
-        ti = self._tick_ins
-        if ti is not None:
-            ti.t_lock0 = time.perf_counter()
-        with self._plan_lock:
-            if ti is not None:
-                ti.t_lock1 = time.perf_counter()
-            head = self._active_plan
-            plan, t0 = self._stream_plan_locked()
-            streaming = self._streaming and self._seeded
-            mode = self._current_mode
-            # The claim `_install_stop_at_wire_horizon` reads: from here on an
-            # install can only reach the ticks AFTER this one.
-            self._emit_claimed_t_k = now
-        if not streaming or plan is None or t0 is None:
+        res = self._emit_core.tick(now, wake)
+        if not res.sent:
             return
-
-        # ── Sample + publish FIRST (before any planning) ──
-        # T = t_k + L: the frame names a knot L ticks AHEAD of this one, so the
-        # firmware always has the next span queued before it needs it (the
-        # C2FF spec's phase-locked, knot-aligned frame). tau is plan time, same
-        # as always — T - t0, not t_k - t0.
-        lead = float(sk_exec.EMIT_LEAD_KNOTS) * self._limits.knot_dt_s
-        knot_time = now + lead
-        tau = knot_time - t0
-        knot_epoch_us = self._perf_to_epoch_us(knot_time)
-        frame = self._emitter.frame(plan, tau, self._seq,
-                                    knot_epoch_us=knot_epoch_us)
-        if (plan is not head and tau > (self._emitter.frame_knots - 1)
-                * self._limits.knot_dt_s):
-            # I-INSTALL-1: every sample this and later frames take (u0..u[N-1],
-            # N = frame_knots, 3 by default so tau > 2 dt) is past the head's
-            # origin, so the handoff view is spent. Drop it only if it is still
-            # the one this frame sampled.
-            with self._plan_lock:
-                if self._handoff is plan:
-                    self._handoff = None
-        motor_rev = np.asarray(frame['motor_rev'], dtype=float)
-
-        # Defence-in-depth step bound, per elapsed Knot (the gate should already
-        # prevent this; this is the last line before the wire). On violation:
-        # freeze to a hold at the last good pose and skip this frame. The next
-        # tick (2 Knots after the last shipped frame) emits the hold (u0 == last
-        # good, zero step) so streaming resumes within about 50 ms, far inside
-        # the 250 ms staleness window.
-        #
-        # Both bounds are one-Knot velocity bounds times the Knots elapsed since
-        # the last SHIPPED frame (`_emit_step_knots`, capped at
-        # `_emit_step_cap`: frame depth minus 1): a skipped tick or a freeze tick puts 2 Knots
-        # between the frames compared, and a 1-Knot bound then trips on a
-        # continuous plan (2026-12-06 Event B). The rates never change.
-        step_knots = _emit_step_knots(
-            now, self._last_ship_t_k, self._limits.knot_dt_s,
-            _emit_step_cap(self._emitter.frame_knots))
-        if self._last_motor_rev is not None:
-            step = float(np.max(np.abs(motor_rev - self._last_motor_rev)))
-            leg_bound = self._limits.max_step_rev * step_knots
-            if step > leg_bound:
-                self._last_rejection = (
-                    f"emitter step {step:.3f} rev > {leg_bound:.3f} "
-                    f"bound ({step_knots} knot): froze to hold")
-                self.get_logger().error(
-                    self._last_rejection, throttle_duration_sec=1.0)
-                # Exempt from the planner gate on purpose: this backstop must
-                # NEVER raise, so install the hold DIRECTLY. self._last_pose is a
-                # known-good, already-gated pose (the last frame we shipped).
-                with self._plan_lock:
-                    self._active_plan = HoldPlan(self._last_pose)
-                    self._plan_t0 = now
-                return
-
-        # The 7th-channel twin of the leg backstop, with its OWN bound from the
-        # same chain as the pump's hand step gate (hand_vel_limit_rps × knot_dt
-        # — the leg backstop likewise reuses the leg pump gate's max_step_rev;
-        # never a second invented number). Prior clears on a hand-less frame,
-        # mirroring the pump's hand-absent-gap rule. The freeze installs a
-        # HoldPlan, which carries no hand track, so recovery frames are
-        # hand-less by construction.
-        hand_rev = frame.get('hand_rev')
-        if hand_rev is not None and self._last_hand_rev is not None:
-            hand_bound = (self._limits.hand_vel_limit_rps
-                          * self._limits.knot_dt_s * step_knots)
-            hand_step = abs(float(hand_rev) - self._last_hand_rev)
-            if hand_step > hand_bound:
-                self._last_rejection = (
-                    f"emitter hand step {hand_step:.3f} rev > {hand_bound:.3f} "
-                    f"bound ({step_knots} knot): froze to hold")
-                self.get_logger().error(
-                    self._last_rejection, throttle_duration_sec=1.0)
-                with self._plan_lock:
-                    self._active_plan = HoldPlan(self._last_pose)
-                    self._plan_t0 = now
-                return
-
-        if ti is not None:
-            ti.t_pre_send = time.perf_counter()
-        self._pub.send(frame)
-        if ti is not None:
-            ti.t_post_send = time.perf_counter()
-        self._last_motor_rev = motor_rev
-        self._last_hand_rev = float(hand_rev) if hand_rev is not None else None
-        self._last_ship_t_k = now
-        self._last_pose = np.asarray(frame['pose_6dof'], dtype=float)
-        # Stash (only) the FF torque vector this frame shipped, for the 5 Hz
-        # leg_torques_diagnostic republish (_publish_status). This is the ONLY
-        # work the 40 Hz hot path does for that diagnostic: a plain reference
-        # assignment (GIL-atomic; no lock, no copy — the reader never mutates it).
-        # `frame['torque_Nm']` is a fresh (6,) array per emitter frame — exact
-        # zeros when the FF master flag is off, nonzero gravity FF when on.
-        self._last_torque_Nm = frame['torque_Nm']
-        self._seq += 1
+        frame, plan, head, mode = res.frame, res.plan, res.head, res.mode
         # Pass the plan this frame was sampled FROM: an install on the service thread
         # can swap the active plan (and reset the accumulators) between the frame
         # sample above and this call, and a stale frame must not contaminate the new
@@ -3310,10 +3146,8 @@ class TrajectoryNode(Node):
         direct ``_active_plan`` assignment (backstop freeze, escalation hold)
         retires the handoff with no extra write.
         """
-        h = self._handoff
-        if h is not None and h.head is self._active_plan:
-            return h, self._plan_t0
-        return self._active_plan, self._plan_t0
+        return sv.wire_plan(StreamView(
+            self._active_plan, self._plan_t0, self._handoff))
 
     def _wire_horizon(self):
         """``(t_next, h)``: the first emitter tick that has NOT yet sampled
@@ -3495,14 +3329,15 @@ class TrajectoryNode(Node):
                 return False
             if precondition is not None and not precondition():
                 return False
-            handoff = None
-            if stream_handoff and now > time.perf_counter():
-                src, src_t0 = self._stream_plan_locked()
-                if src is not None and src_t0 is not None:
-                    handoff = StreamHandoff(src, src_t0, plan, now)
-            self._handoff = handoff
-            self._active_plan = plan
-            self._plan_t0 = now
+            # `stream_view.apply` is the swap (I-INSTALL-1); the clock is read
+            # only when a handoff was asked for, as the inline check did.
+            view, _accepted = sv.apply(
+                StreamView(self._active_plan, self._plan_t0, self._handoff),
+                Install(plan, now, stream_handoff),
+                time.perf_counter() if stream_handoff else 0.0)
+            self._handoff = view.handoff
+            self._active_plan = view.active_plan
+            self._plan_t0 = view.plan_t0
             # New plan ⇒ fresh realized-peak window (per-move tracking). Reset the
             # lean label to 0.0 here because holds/stops/follower installs are
             # unshaped; go_to_pose sets the real gain (config default 0.6, or the
