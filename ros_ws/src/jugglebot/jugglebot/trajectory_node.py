@@ -470,6 +470,39 @@ def _ceil_to_grid(t: float, dt: float) -> float:
     return k * dt
 
 
+def _floor_to_grid(t: float, dt: float) -> float:
+    """Largest exact multiple of ``dt`` that is ``<= t``: the newest grid
+    instant that has ARRIVED at ``t`` (the catch-up overrun rule's target).
+
+    ``+ 1e-9`` is ``_ceil_to_grid``'s guard mirrored: a value that IS a grid
+    node must not read as the PREVIOUS one through float noise.
+    """
+    k = math.floor(t / dt + 1e-9)
+    return k * dt
+
+
+def _catch_up_deadline(next_deadline: float, now: float, dt: float) -> float:
+    """The catch-up overrun rule (``emit_catch_up``, emitter-process.md Phase
+    E0): the grid instant an OVERRUN emitter loop runs next, AT ONCE.
+
+    Called only when ``next_deadline <= now`` (the tick that just ended ran
+    past the next grid instant). Returns the NEWEST grid instant that has
+    arrived, never an earlier overdue one and never one still ahead:
+
+    * never a not-yet-due frame (BUG-110): the result is ``<= now`` (up to
+      the 1e-9 knot float guard);
+    * strictly after the last emitted instant and on the grid: the result is
+      at least ``next_deadline`` (``last t_k + dt``), the same grid node when
+      the accumulated deadline and the floor differ by float noise;
+    * at most ONE overdue frame per overrun: the older overdue instants are
+      dropped. Each Setpoint frame carries 3 committed Knots, so the newest
+      due frame carries every Knot an older overdue one would still have
+      played, and the bridge's newest-only drain would discard the older one
+      anyway when both are queued.
+    """
+    return max(next_deadline, _floor_to_grid(now, dt))
+
+
 # ── Emitter step backstop time base (2026-12-06, Event B) ───────────────────
 # The `_emit_once` step backstops (Leg `max_step_rev`, Hand
 # `hand_vel_limit_rps x knot_dt_s`) are per-Knot VELOCITY bounds. They compare
@@ -1384,6 +1417,15 @@ class TrajectoryNode(Node):
             self._gc_probe = _gc_probe_mod.GcProbe()
             self._gc_probe.install()
             self.create_timer(1.0, self._gc_probe_tick)   # 1 Hz, not the 40 Hz path
+        # Catch-up overrun rule (emitter-process.md Phase E0, owner decision 3):
+        # when a tick overruns the next grid instant, run the NEWEST grid
+        # instant that has arrived at once (one late frame) instead of
+        # skipping to the next one still ahead (a missing frame). Default OFF
+        # until a Sitting flies it; the twin check (M4) passed 2026-12-11.
+        self.declare_parameter('emit_catch_up', False)
+        self._emit_catch_up = bool(self.get_parameter('emit_catch_up').value)
+        self._emit_catch_ups = 0          # emitter thread writes; status reads
+        self._emit_catch_ups_seen = 0
         # Emitter tick instruments (2026-12-11, observation only): per-tick
         # timing split plus the thread's run delay and context-switch deltas,
         # so a slow tick reads as OS preemption or as a GIL / lock wait. Cost
@@ -1722,10 +1764,26 @@ class TrajectoryNode(Node):
                 if ti is not None:
                     ti.end()
                 next_deadline += period
-                sleep_dt = next_deadline - time.perf_counter()
+                now_end = time.perf_counter()
+                sleep_dt = next_deadline - now_end
                 if sleep_dt > 0:
                     self._emit_hb = (False, next_deadline)   # asleep until then
                     self._emit_stop.wait(sleep_dt)
+                elif self._emit_catch_up:
+                    # Overrun, CATCH-UP rule (flag `emit_catch_up`): run the
+                    # newest grid instant that has arrived NOW, stamped on its
+                    # own grid time (`_catch_up_deadline`: never one still
+                    # ahead, so BUG-110's early frame cannot recur; at most
+                    # one overdue frame per overrun, then the loop is back on
+                    # the grid). A tick delay becomes ONE late frame, which
+                    # the firmware's cover absorbs, instead of a missing one
+                    # whose successor arrives a Knot later. No wait, so the
+                    # stop event is checked by the loop condition only.
+                    next_deadline = _catch_up_deadline(
+                        next_deadline, now_end, period)
+                    self._emit_catch_ups += 1
+                    if ti is not None:
+                        ti.catch_up()
                 else:
                     # Overrun: SKIP forward to the next un-missed grid index —
                     # NEVER reset to an arbitrary `now` phase. `_ceil_to_grid`
@@ -6240,6 +6298,18 @@ class TrajectoryNode(Node):
                     int(hw.JB_TRAJ_FRAME_KNOTS)) + (int(hw.JB_TRAJ_FRAME_KNOTS),))
                 + ' [' + (_eti.format_window(win) if win is not None
                           else 'tick instruments off') + ']')
+        n_cu = self._emit_catch_ups
+        if n_cu != self._emit_catch_ups_seen:
+            # A caught-up tick is a late one: say so even when the wake gap
+            # stayed under the WARN line (catch-up shortens the gap it fixes).
+            self.get_logger().warning(
+                'emitter caught up %d overdue grid frame(s) over the last '
+                'window (%d since start; emit_catch_up on): each went out late '
+                'on its own grid stamp [%s]' % (
+                    n_cu - self._emit_catch_ups_seen, n_cu,
+                    _eti.format_window(win) if win is not None
+                    else 'tick instruments off'))
+            self._emit_catch_ups_seen = n_cu
         self._log_slow_ticks()
         msg = TrajectoryStatus()
         msg.streaming = bool(streaming)

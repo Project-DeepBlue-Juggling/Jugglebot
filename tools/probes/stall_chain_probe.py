@@ -361,11 +361,17 @@ class CLResult:
     resumed: bool = False
     end_phase: int = 0
     sent: list = dataclasses.field(default_factory=list)   # (lane_arrival_us, stamp, P, V) for the native replay
+    tent_refused: int = 0            # the stroke group's I-FW-20 tentative-region refusals
+    promo_step: int = 0              # the stroke group's promotions that stepped (the twin's own counter)
+    predicted: int = 0               # the forwarder's predicted-exhaustion activations
+    max_rate: float = 0.0            # worst |du0| between consecutive sent frames / max(arrival gap, T), rev/s
+    pump_rejected: int = 0           # frames the pump's per-step rate gate refused (only with pump_gate)
 
 
-def _sp_from_frame(stamp, P, V, nk, ck):
+def _sp_from_frame(stamp, P, V, nk, ck, group: int = 1):
+    """group 1: the plan on the Hand (legs at 0); group 0: the plan on all six Legs (Hand at 0)."""
     from teensy_link.protocol import Setpoint
-    L = lambda x: (0.0,) * 6 + (float(x),)
+    L = ((lambda x: (0.0,) * 6 + (float(x),)) if group == 1 else (lambda x: (float(x),) * 6 + (0.0,)))
     z = (0.0,) * 7
     kw = {}
     for k in range(7):
@@ -428,11 +434,17 @@ class _EdgeDetector:
 def run_closed_loop(j: int, delay_ms: float, where: str = "forwarder", off_us: int = 0, plan=None,
                     nk: int = 7, ck: int = 4, install_ms: Optional[float] = None, lose_events: bool = False,
                     hold_enabled: bool = True, horizon_ms: float = 450.0, post: int = 40,
-                    actions: Optional[Callable] = None) -> CLResult:
+                    actions: Optional[Callable] = None, group: int = 1,
+                    emitter_events: Optional[List[Frame]] = None, pump_gate: bool = False) -> CLResult:
     """One stall, closed loop: emitter -> HoldLogic (the forwarder's decisions) -> twin lane -> edge events
     -> HoldLogic.  `where` = 'forwarder' (the forwarder process stalls: frames AND events queue, R1 applies at
     wake) or 'emitter' (the forwarder is alive, emitter frames stop arriving; the newest is delivered at the
-    stall end).  `actions(t_us, logic)` may inject control messages (hold_clear, group_state)."""
+    stall end).  `actions(t_us, logic)` may inject control messages (hold_clear, group_state).
+    `group` 1 strokes the Hand, 0 the six Legs (`leg_stroke`).  `emitter_events` [(avail_us at the
+    forwarder, k)] replaces the generated emitter schedule (`emitter_schedule`, the overrun rules of M4);
+    `delay_ms` then only sets the run's end.  `pump_gate` applies the SetpointPump per-step VELOCITY gate
+    (u0 step against rate x max(elapsed since the last accepted frame, T), the shipped default rates) to each
+    emitter frame before the hold logic, as the forwarder's pump does; a refused frame is not forwarded."""
     from teensy_link.stream_hold import HoldLogic
     plan = plan or QuinticStroke().plan
     install = make_install(plan, j, 0, off_us, install_ms, ck)
@@ -446,10 +458,14 @@ def run_closed_loop(j: int, delay_ms: float, where: str = "forwarder", off_us: i
     held = []
     for k in range(max(0, j - 8), j + post):
         a = E(k)
+        if emitter_events is not None:
+            break
         if where == "emitter" and delay_ms > 0 and ts <= a < te:
             held.append(k)
         else:
             emitter.append((a, k))
+    if emitter_events is not None:
+        emitter = sorted(emitter_events)
     if held:
         emitter.append((te, held[-1]))
         emitter.sort()
@@ -465,7 +481,11 @@ def run_closed_loop(j: int, delay_ms: float, where: str = "forwarder", off_us: i
     over_at_stop = 0
     t_known = None
     pending_frame = None
-    g = it._sg[1]
+    g = it._sg[group]
+    ax = 6 if group == 1 else 0
+    from teensy_link import setpoint_pump as _sp
+    gate_rate = (_sp.DEFAULT_MAX_STEP_HAND_REV if group == 1 else _sp.DEFAULT_MAX_STEP_REV) * 1e6 / T_US
+    pump_prev = None                               # (accept time us, u0) of the last frame the gate accepted
     step = 1_000
     while now < t_end:
         # ── the forwarder (1 ms resolution; it wakes on its sockets and every 4 ms) ──
@@ -480,13 +500,19 @@ def run_closed_loop(j: int, delay_ms: float, where: str = "forwarder", off_us: i
             while ev_q and ev_q[0][0] <= now:          # R1: every queued event before any frame
                 _, rec = ev_q.pop(0)
                 logic.on_event(rec, now)
-                if t_known is None and r.stop and rec.group == 1 and not rec.is_resume:
+                if t_known is None and r.stop and rec.group == group and not rec.is_resume:
                     t_known = now
             if pending_frame is not None:
                 _, k = pending_frame
                 pending_frame = None
                 stamp, P, V = frame_knots(plan, k, nk, ck, install)
-                out = logic.on_frame(_sp_from_frame(stamp, P, V, nk, ck), now)
+                if pump_gate:
+                    if pump_prev is not None and abs(P[0] - pump_prev[1]) > gate_rate * max(now - pump_prev[0], T_US) * 1e-6:
+                        r.pump_rejected += 1
+                        P = None
+                    else:
+                        pump_prev = (now, P[0])
+                out = None if P is None else logic.on_frame(_sp_from_frame(stamp, P, V, nk, ck, group), now)
                 if out is not None:
                     sends.append(out)
             out = logic.tick(now)
@@ -494,8 +520,11 @@ def run_closed_loop(j: int, delay_ms: float, where: str = "forwarder", off_us: i
                 sends.append(out)
             for sp in sends:
                 lane_in.append((now + LINK_US, sp))
-                Pk = [sp.__dict__["u%d" % k][6] for k in range(nk)]
-                Vk = [sp.__dict__["v%d" % k][6] for k in range(nk)]
+                Pk = [sp.__dict__["u%d" % k][ax] for k in range(nk)]
+                Vk = [sp.__dict__["v%d" % k][ax] for k in range(nk)]
+                if r.sent:
+                    a_prev, _, P_prev, _ = r.sent[-1]
+                    r.max_rate = max(r.max_rate, abs(Pk[0] - P_prev[0]) * 1e6 / max(now + LINK_US - a_prev, T_US))
                 r.sent.append((now + LINK_US, int(sp.t_origin_us), Pk, Vk))
                 if t_known is not None:
                     moving = any(abs(v) > 0 for v in Vk) or max(Pk) - min(Pk) > 0
@@ -516,12 +545,12 @@ def run_closed_loop(j: int, delay_ms: float, where: str = "forwarder", off_us: i
                                      has_hand=bool(sp.flags & 0x4), frame_knots=n, committed_knots=int(sp.committed_knots),
                                      knots_u=U[3:n], knots_v=Vv[3:n])
             s0, tr0 = it.sched_stops, g.tent_refused
-            it.tick(now / 1e6, [0.0] * 6)
+            it.tick(now / 1e6, list(it.cmd_pos) if group == 0 else [0.0] * 6)
             o = it.tick_hand(now / 1e6, fb_rev=fb, fb_vel_rps=fbv, age_s=ENC_AGE_S)
             for rec in det.step(now):
-                if rec.group == 1 and not r.stop and rec.is_stop:
+                if rec.group == group and not r.stop and rec.is_stop:
                     r.stop, r.t_stop_us, r.c1, r.kind = True, now, rec.c1_curve, rec.kind.name
-                    r.final_p = rec.final_p[6]
+                    r.final_p = rec.final_p[ax]
                     over_at_stop = it.hand_dev_over_ticks
                 if not lose_events:
                     for c, dt in enumerate((0, 2_000, 5_000)):
@@ -545,12 +574,182 @@ def run_closed_loop(j: int, delay_ms: float, where: str = "forwarder", off_us: i
     r.exceed_after_stop = (it.hand_dev_over_ticks - over_at_stop) if r.stop else 0
     r.dev_max = abs(it.hand_dev_max)
     r.hold_frames, r.withheld = logic.hold_frames, logic.r2_withheld
-    r.end_phase = it.sched_phase(1)
+    r.end_phase = it.sched_phase(group)
     r.resumed = r.stop and not r.latched and not g.latched and r.end_phase == 1 and logic.hold_frames == 0
+    r.tent_refused, r.promo_step, r.predicted = g.tent_refused, g.promo_step, logic.predicted_activations
     if r.final_p is not None:
-        r.hold_err = abs(it.hand_raw_pos - r.final_p)
+        r.hold_err = abs((it.hand_raw_pos if group == 1 else it.raw_pos[0]) - r.final_p)
     r.logic = logic
     return r
+
+
+# ── M4 (plans/active/emitter-process.md § 6): the emitter's overrun rule, skip vs catch-up ──────────
+# trajectory_node._emitter_loop ticks on the absolute 25 ms grid; tick k stamps its frame k (lead 0) and
+# the forwarder receives it FWD_RX_US after the send.  A delay inside one tick is injected either BEFORE
+# the send ('pre': the tick's own frame goes out late) or AFTER it ('post': the frame is on time, the tick
+# overruns).  At the tick's end, when the next grid instant has passed:
+#   skip     - (the shipped rule) wait for the next grid instant still ahead, ceil(now); the overdue ones
+#              are never sent;
+#   catchup  - send the NEWEST grid instant that has arrived, floor(now), at once (never a not-yet-due
+#              one), then re-sync to the grid.  At most one overdue frame per overrun.
+# `delay2_ms` adds a second, pre-send delay to the first tick that WAITS after tick j (the 2026-12-07
+# 662.2 reading "tick G overran after its send, then tick G+50 sent at least 8.5 ms late").
+# `pair_gap_ms` separates a catch-up frame from the late frame before it (0 = same forwarder wake: the
+# newest-only drain drops the older one; >= 1 ms = both are forwarded).
+def leg_stroke():
+    """The Quintic stroke scaled for the Legs (1.0 -> 2.2 rev, peak 9 rev/s, inside the 12 rev/s pump rate)."""
+    q = QuinticStroke()
+    return lambda t: tuple(0.15 * x for x in q.plan(t))
+
+
+def emitter_schedule(j: int, delay_ms: float, rule: str, where: str = "post", delay2_ms: float = 0.0,
+                     pair_gap_ms: float = 0.0, pre: int = 8, post: int = 40) -> List[Frame]:
+    """[(avail_us at the forwarder, k)] for the emitter loop with one in-tick delay in tick j."""
+    assert rule in ("skip", "catchup") and where in ("pre", "post")
+    D, D2, gap = (int(round(x * 1000)) for x in (delay_ms, delay2_ms, pair_gap_ms))
+    k = max(0, j - pre)
+    now = T0 + k * T_US
+    ev: List[Frame] = []
+    waited = True                                # this tick was reached by sleeping to its grid instant
+    d2_used = False
+    while k < j + post:
+        t_k = T0 + k * T_US
+        wake = max(now, t_k)                     # a catch-up tick wakes at once (its grid instant has passed)
+        send = wake + (D if (k == j and where == "pre") else 0)
+        if D2 and not d2_used and k > j and waited:
+            send += D2
+            d2_used = True
+        assert send >= t_k, "a frame was sent before its grid instant"
+        ev.append((send + FWD_RX_US, k))
+        end = send + (D if (k == j and where == "post") else 0)
+        nxt = t_k + T_US
+        if nxt > end:                            # on time: sleep to the next grid instant
+            k, now, waited = k + 1, nxt, True
+        elif rule == "skip":
+            k = -(-(end - T0) // T_US)           # ceil: the next grid instant still ahead (or exactly now)
+            now, waited = T0 + k * T_US, True
+        else:
+            k = (end - T0) // T_US               # floor: the newest grid instant that has arrived
+            now, waited = end + gap, False
+    return ev
+
+
+M4_DELAYS = (20, 30, 40, 45, 50, 55, 60)
+M4_PHASES = ("peak_up", "top_slow", "down")
+
+
+def run_m4_cell(phase: str, group: int, where: str, delay_ms: float, rule: str, delay2_ms: float = 0.0,
+                pair_gap_ms: float = 0.0, nk: int = 3, ck: int = 3) -> CLResult:
+    j = frame_for_stop(QuinticStroke.PHASES[phase])
+    ev = emitter_schedule(j, delay_ms, rule, where, delay2_ms, pair_gap_ms)
+    plan = QuinticStroke().plan if group == 1 else leg_stroke()
+    return run_closed_loop(j, delay_ms + delay2_ms, where="emitter", plan=plan, nk=nk, ck=ck, group=group,
+                           emitter_events=ev, pump_gate=True)
+
+
+def m4_x(phase: str, group: int, lo: int = 20, hi: int = 80, nk: int = 3, ck: int = 3) -> int:
+    """The 3-Knot no-STOP delay X (ms, 1 ms steps) of this phase and lane, closed loop with the forwarder:
+    the largest single delivery delay (the emitter's own frame late, `run_closed_loop` where='emitter')
+    below which no delay gives a bad outcome."""
+    j = frame_for_stop(QuinticStroke.PHASES[phase])
+    plan = QuinticStroke().plan if group == 1 else leg_stroke()
+    for d in range(lo, hi):
+        r = run_closed_loop(j, float(d), where="emitter", plan=plan, nk=nk, ck=ck, group=group, pump_gate=True)
+        if m4_bad(r):
+            return d - 1
+    return hi
+
+
+def m4_bad(r: CLResult) -> bool:
+    """The criterion's 'bad' outcome: a STOP, a refusal (tentative or latch) or a forwarder hold/withhold."""
+    return bool(r.stop or r.tent_refused or r.ever_latched or r.withheld or r.hold_frames or r.latched
+                or r.pump_rejected)
+
+
+M4_FIELDS = ("phase", "lane", "where", "delay_ms", "delay2_ms", "pair_gap_ms", "rule", "bad", "stop", "kind",
+             "tent_refused", "withheld", "hold_frames", "predicted", "latched", "promo_step", "max_rate",
+             "pump_rejected")
+
+
+def m4_rows(delays=M4_DELAYS, phases=M4_PHASES, replay: bool = True) -> List[dict]:
+    """The M4 table: every (phase, lane, where, delay) cell under both rules, the catch-up 'pre' cells at
+    both drain outcomes, and (replay) the 2026-12-07 662.2 readings."""
+    cells = []
+    for ph in phases:
+        for grp in (1, 0):
+            for where in ("post", "pre"):
+                for d in delays:
+                    cells.append((ph, grp, where, d, 0.0, 0.0, "skip"))
+                    cells.append((ph, grp, where, d, 0.0, 0.0, "catchup"))
+                    if where == "pre":
+                        cells.append((ph, grp, where, d, 0.0, 1.0, "catchup"))
+            if replay:   # 12-07 reading 2: tick G overran 25-50 ms after its send, the next sent >= 8.5 ms late
+                for d1 in (30, 40, 45):
+                    for d2 in (8.5, 15.0, 25.0):
+                        for rule in ("skip", "catchup"):
+                            cells.append((ph, grp, "post", d1, d2, 0.0, rule))
+    rows = []
+    for ph, grp, where, d, d2, gap, rule in cells:
+        r = run_m4_cell(ph, grp, where, d, rule, d2, gap)
+        rows.append(dict(phase=ph, lane="hand" if grp == 1 else "legs", where=where, delay_ms=d, delay2_ms=d2,
+                         pair_gap_ms=gap, rule=rule, bad=int(m4_bad(r)), stop=int(r.stop), kind=r.kind or "",
+                         tent_refused=r.tent_refused, withheld=r.withheld, hold_frames=r.hold_frames,
+                         predicted=r.predicted, latched=int(r.latched), promo_step=r.promo_step,
+                         max_rate=round(r.max_rate, 2), pump_rejected=r.pump_rejected))
+    return rows
+
+
+def m4_verdict(rows: List[dict], xs: dict) -> Tuple[bool, str]:
+    """The pre-registered M4 criterion (emitter-process.md § 6): catch-up (both drain outcomes) is never
+    bad where the delay is at or under X(phase, lane); it STOPs strictly less often than skip overall; and in
+    no cell is it worse than skip: bad where skip is not, more stepping promotions, or a step reaching the
+    lane beyond the pump gate's rate where skip's does not.  A pump REFUSAL in a cell both rules lose is the
+    gate holding (nothing reaches the Hand or Legs): it is reported in the note, not counted as worse."""
+    by = {}
+    for r in rows:
+        by.setdefault((r["phase"], r["lane"], r["where"], r["delay_ms"], r["delay2_ms"]), {})[
+            (r["rule"], r["pair_gap_ms"])] = r
+    fails, notes, n_skip, n_cu = [], [], 0, 0
+    for key, v in sorted(by.items()):
+        sk = v[("skip", 0.0)]
+        n_skip += sk["stop"]
+        n_cu += v[("catchup", 0.0)]["stop"]
+        for (rule, gap), c in v.items():
+            if rule != "catchup":
+                continue
+            tag = "%s gap=%g" % (key, gap)
+            if key[4] == 0.0 and key[3] <= xs[(key[0], key[1])] and c["bad"]:
+                fails.append("bad under X: " + tag)
+            gate = 200.0 if key[1] == "hand" else 12.0      # DEFAULT_MAX_STEP_{HAND_,}REV / 25 ms, rev/s
+            if (c["bad"] > sk["bad"] or c["promo_step"] > sk["promo_step"]
+                    or (c["max_rate"] > gate + 1e-6 and sk["max_rate"] <= gate + 1e-6)):
+                fails.append("worse than skip: " + tag)
+            elif c["pump_rejected"] > sk["pump_rejected"]:
+                notes.append("pump refusals %d vs skip %d, both lose the cell: %s"
+                             % (c["pump_rejected"], sk["pump_rejected"], tag))
+    if not n_cu < n_skip:
+        fails.append("STOPs not fewer: catch-up %d vs skip %d" % (n_cu, n_skip))
+    return not fails, (("STOPs catch-up %d vs skip %d; " % (n_cu, n_skip)) + ("; ".join(fails) or "no failing cell")
+                       + ("" if not notes else " | NOTE " + "; ".join(notes)))
+
+
+def m4_main() -> int:
+    rows = m4_rows()
+    os.makedirs(os.path.join(REPO, "temp", "probes"), exist_ok=True)
+    path = os.path.join(REPO, "temp", "probes", "emit_catch_up_m4_%s.csv" % time.strftime("%Y%m%d_%H%M%S"))
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(M4_FIELDS))
+        w.writeheader()
+        w.writerows(rows)
+    for r in rows:
+        print("%-8s %-4s %-4s D=%4.1f D2=%4.1f gap=%.0f %-7s bad=%d stop=%d %-17s tent=%d wh=%d hold=%d pred=%d "
+              "latch=%d step=%d rate=%.1f pump_rej=%d" % tuple(r[k] for k in M4_FIELDS))
+    xs = {(ph, ln): m4_x(ph, 1 if ln == "hand" else 0) for ph in M4_PHASES for ln in ("hand", "legs")}
+    ok, why = m4_verdict(rows, xs)
+    print("X (ms):", xs)
+    print("M4 VERDICT:", "PASS" if ok else "FAIL", "-", why)
+    print("->", path)
+    return 0
 
 
 def run_native_frames(sent, enc0: float, end_us: int, nk: int, ck: int, binary: Optional[str] = None) -> Result:
@@ -572,6 +771,10 @@ def run_native_frames(sent, enc0: float, end_us: int, nk: int, ck: int, binary: 
 
 
 def main(argv=None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
+    if "--m4" in argv:
+        return m4_main()
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--phase", default="peak_up", choices=list(QuinticStroke.PHASES))
     ap.add_argument("--delays", default="30:80:2", help="start:stop:step ms")

@@ -44,10 +44,13 @@ SCHEDSTAT_PATH = '/proc/thread-self/schedstat'
 SLOW_TICK_MS = 20.0
 SLOW_QUEUE_LEN = 32
 
-# Window-maximum slots.
-_N = 10
+# Window-maximum slots. W_CATCHUP counts (not maximises) the ticks the
+# emitter's catch-up overrun rule (`emit_catch_up`, 2026-12-11) started at
+# once for an overdue grid instant; their lateness lands in W_LATE as usual,
+# so a caught-up tick never reads as a clean one.
+_N = 11
 (W_LATE, W_LOCK, W_W2S, W_S2E, W_TOTAL, W_RD_TICK, W_RD_SLEEP,
- W_VCS_TICK, W_ICS_TICK, W_TICKS) = range(_N)
+ W_VCS_TICK, W_ICS_TICK, W_TICKS, W_CATCHUP) = range(_N)
 
 
 class SlowTick(NamedTuple):
@@ -184,6 +187,11 @@ class EmitTickInstruments:
                 w, late, lock, w2s, s2e, total, rd_tick, rd_sleep,
                 vcs_t, ics_t, sl[1], sl[2]))
 
+    def catch_up(self) -> None:
+        """The loop is about to run an overdue grid instant at once (the
+        catch-up overrun rule): count it in the window."""
+        self._win[W_CATCHUP] += 1
+
     # ── status-timer side ────────────────────────────────────────────────
     def drain_window(self) -> List[float]:
         """Maxima since the last call (and reset). Not synchronised with the
@@ -202,12 +210,16 @@ class EmitTickInstruments:
 
 
 def format_window(w: List[float]) -> str:
-    """Suffix for the existing ``emitter wake gap`` WARN."""
+    """Suffix for the existing ``emitter wake gap`` WARN. The catch-up count is
+    appended only when non-zero (with ``emit_catch_up`` off the text is the
+    pre-2026-12-11 one)."""
+    n_cu = int(w[W_CATCHUP]) if len(w) > W_CATCHUP else 0
     return ('tick window max: late %.1f ms, plan_lock wait %.1f ms, wake->send '
             '%.1f ms, send->end %.1f ms, tick %.1f ms; run_delay in tick %.1f ms '
             'in sleep %.1f ms; ctx switches in tick vol %d invol %d'
             % (w[W_LATE], w[W_LOCK], w[W_W2S], w[W_S2E], w[W_TOTAL],
-               w[W_RD_TICK], w[W_RD_SLEEP], int(w[W_VCS_TICK]), int(w[W_ICS_TICK])))
+               w[W_RD_TICK], w[W_RD_SLEEP], int(w[W_VCS_TICK]), int(w[W_ICS_TICK]))
+            + ('; catch-ups %d' % n_cu if n_cu else ''))
 
 
 def format_slow(rec: SlowTick, n_in_batch: int, wake_epoch: float) -> str:

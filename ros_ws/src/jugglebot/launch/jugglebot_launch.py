@@ -472,6 +472,17 @@ def generate_launch_description():
         'emitter_stall_watchdog_timeout_s', default_value='0.03',
         description='trajectory_node stall watchdog timeout in seconds (default 0.03). '
                     'Only read when emitter_stall_watchdog is true.')
+    # 2026-12-11 (emitter-process.md Phase E0, owner decision 3): the emitter's catch-up
+    # overrun rule. Off (default): an overrunning tick skips to the next grid instant
+    # still ahead, so the overdue frame is never sent. On: the newest overdue grid
+    # instant is sent at once, late, on its own stamp (never a not-yet-due one).
+    # Twin check M4 passed 2026-12-11; unflown, so it stays off until a Sitting.
+    emit_catch_up = LaunchConfiguration('emit_catch_up')
+    emit_catch_up_arg = DeclareLaunchArgument(
+        'emit_catch_up', default_value='false',
+        description='true -> trajectory_node\'s emitter sends the newest overdue grid frame '
+                    'at once after an overrunning tick (one late frame) instead of skipping '
+                    'it (a missing frame). Default false (unflown).')
     setpoint_stall_log_ms = LaunchConfiguration('setpoint_stall_log_ms')
     setpoint_stall_log_arg = DeclareLaunchArgument(
         'setpoint_stall_log_ms', default_value='20.0',
@@ -746,7 +757,9 @@ def generate_launch_description():
                      'stall_watchdog': PythonExpression(
                          ["'", emitter_stall_watchdog, "' == 'true'"]),
                      'stall_watchdog_timeout_s': PythonExpression(
-                         ["float('", emitter_stall_watchdog_timeout_s, "')"])}],
+                         ["float('", emitter_stall_watchdog_timeout_s, "')"]),
+                     'emit_catch_up': PythonExpression(
+                         ["'", emit_catch_up, "' == 'true'"])}],
         # THE node the cap exists for: it owns BOTH the planner (plan_cycle) and
         # the 40 Hz emitter thread the can-bridge's 250 ms SETPOINT_STALE watchdog
         # watches, so an uncapped BLAS pool here starves the wire from inside the
@@ -1166,6 +1179,7 @@ def generate_launch_description():
         stall_watchdog_timeout_arg,
         emitter_stall_watchdog_arg,   # trajectory_node emitter heartbeat
         emitter_stall_watchdog_timeout_arg,
+        emit_catch_up_arg,            # trajectory_node emitter overrun rule
         setpoint_stall_log_arg,
         gc_freeze_arg,      # BUG-58 gc_freeze (default ON since 2026-12-01)
         stream_forwarder_arg,  # I-STREAM-3 / U6b (default ON since 2026-12-06)
