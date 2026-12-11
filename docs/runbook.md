@@ -6,14 +6,13 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (23 Items, 676 min)
+## Robot  (22 Items, 646 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
 | BUG-111 Hand SPINOUT at the Throw peak after a setpoint 12.6 ms late (2026-11-18) | 150 | level, armed, bb-fed | `sitting/emit-lead-1` | - |
 | BUG-194 The bridge Activate ladder timed out on an unparked Hand and its return to Stow stepped all six Legs down at the drives' 12 rev/s limit | 45 | bridge-cycled | - | - |
 | BUG-58 Firmware scheduler STOPs a streamed lane while frames arrive on time and the host stream is clean: LANE_REFUSED ends, cause unseen | 40 | armed | - | - |
-| FEAT-31 Solver worker on SCHED_FIFO: take the CATCH solve out of the fair-share queue (wall ~= CPU at any box load) | 30 | level, armed, bb-fed | `night-shift/2026-11-29-FEAT-31` | - |
 | FEAT-32 Pre-release hold rung: release from a moving Platform (hold 0.100 → 0) | 45 | armed, bb-fed, bridge-cycled | - | - |
 | FEAT-39 P4 ramp Sitting: Columns canary at 600 / 8000 and 20 A, then the one-ball oval dwell ladder 0.40 / 0.35 / 0.30 | 50 | level, armed, bb-fed, bridge-cycled | - | - |
 | FEAT-79 Fly the emitter tick instruments and the catch-up rule A/B (emit_catch_up off against on) | 55 | level, armed, bb-fed | `offline/emit-catch-up` | - |
