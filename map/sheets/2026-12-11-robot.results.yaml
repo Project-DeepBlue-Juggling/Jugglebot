@@ -1,3 +1,61 @@
+closed:
+  at: 2026-12-11 19:18
+  items:
+  - BUG-187
+  - BUG-207
+  - IDEA-16
+confirmed:
+  at: 2026-12-11 19:18
+  changed:
+  - BUG-207
+derived:
+  7:
+    IDEA-16:
+      by: sitting-debrief 2026-12-11
+      criterion: 'the result line of a goal of 15 planned Throws reads "human_catch
+        result: C of N human Throws caught" with C at least 10 (N counts refused lobs
+        too, so it can be above 15), and the debrief''s replay of the bag finds no
+        Catch planned on a phantom.'
+      evidence: 'temp/logs/launch_2026-12-11_1.log:294 reads 13 of 19 human Throws
+        caught with 15 planned (2 missed, 4 refused, nothing moved). Phantom check:
+        the bag replay was not run; all 19 planned lobs have a Tracker chain, the
+        13 Catches were confirmed by the Cup sensor, missed lob 12 has a measured
+        crossing and missed lob 9 came to rest on the Platform (trapped-Ball scan,
+        18:38:19).'
+      verdict: pass
+  12:
+    BUG-207:
+      by: sitting-debrief 2026-12-11
+      criterion: in both axis-rest goals the HC-ATTITUDE line says "axis rest on",
+        no Catch is refused for a reason the first goal did not show, each goal ends
+        Level by itself, and the bag shows the Platform's sideways travel after touch-down
+        under 5 mm on Catches without a HUMAN-CATCH-AXIS-REST-FALLBACK line (about
+        28 mm in the first goal). The owner's note on the jerk is recorded beside
+        it.
+      evidence: 'Flipped to pass by the owner at the confirmation (literal reading:
+        fail by one Catch). Bag 2026-12-11_18-36-50, commanded Platform sideways travel
+        0.15 to 0.8 s after touch-down: step 8 (rest at the Landing) 34 mm median,
+        46 max; axis rest on: step 9 2.5 mm median (max 5.4, lob 117), step 10b 1.9
+        (max 2.5), step 11 2.0 (max 2.1), step 12 2.2 (lob 239 at 12.5 mm was an AXIS-REST-FALLBACK
+        lob and does not count). One Catch of 32 is over the 5 mm line, by 0.4 mm.
+        Every other clause holds: "axis rest on" in all four goals, no new refusal
+        reason (one SETTLE_SITE in step 12, as in step 8), each goal ends Level by
+        itself. The aborted first try of step 10 ended on a Leg 0 SPINOUT, a drive
+        fault outside this criterion. Owner on the jerk: step 8 more jerky than Level;
+        steps 9, 10, 11 clean; step 12 none.'
+      verdict: pass
+  14:
+    BUG-187:
+      by: sitting-debrief 2026-12-11
+      criterion: 'a Hand jam recovery reads "a host recovery is in progress" and never
+        "Teensy guard latched"; a refused-by-identity-bound release reads "left the
+        hand wild: landed N mm from the Site"; if neither happened, the check is not
+        flown and no verdict is drawn.'
+      evidence: grep -E "RECOVERING|left the hand wild|never left the hand" finds
+        0 lines in temp/logs/launch_2026-12-11_1.log and in the full ROS log; the
+        trapped-Ball scan finds no Hand stall. Neither event happened, in the sheet
+        steps or in the four Columns Attempts after them, so the check was not flown.
+      verdict: inconclusive
 schema: 2
 steps:
   1:

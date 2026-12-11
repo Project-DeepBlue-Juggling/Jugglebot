@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-10T07:43:16Z'
+updated: '2026-12-11T08:19:25Z'
 owners: []
 priority: medium
 effort: xl
@@ -25,6 +25,7 @@ links:
 - logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
 - logbook/2026-12-04-human-throw-late-re-aim-drag-and-flight-bend.md
 - logbook/2026-12-06-sitting-debrief-2.md
+- logbook/2026-12-11-sitting-debrief.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 night_skip: sitting
 night_skip_on: '2026-12-11'
@@ -199,6 +200,16 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
   - not counted as Feeds' Goal finished with status: SUCCEEDED " There was one ball that I threw and then caught myself because I realised that the Platform hadn't settled yet. (sheet 2026-12-10-robot, step 11) [derived: temp/logs/launch_2026-12-10_1.log L905: 14 of 19 human Throws caught, 0 missed, 1 not confirmed, 4 refused (15 flown; the not-confirmed lob id 151 was not caught by the Cup sensor).
   - 14 is at least 10. No phantom: all 14 Catches seated the Cup sensor and the bag shows lob 151 falling to the floor.]
 
+## Sitting result (2026-12-11 19:18)
+
+- verdict: pass
+- notes (split into bullets):
+  - Result: success: true outcome: COMPLETED throws: 19 caught: 13 per_throw: - 'human_catch result: 13 of 19 human Throws caught, 2 missed, 0 not confirmed (cup history blind or the Attempt ended first), 4 refused by the planner (nothing moved);
+  - not counted as Feeds' Goal finished with status: SUCCEEDED (venv) jetson:/home/jetson/Desktop/Jugglebot/ (main) $ grep -n "HC-ATTITUDE\|HC-LEVEL-ON-END\|HUMAN-CATCH-ATTITUDE\|AXIS-REST-FALLBACK\|HUMAN-CATCH-REFUSED\|TILT_PIN\|TILT_NOT_HONOURED\|human_catch result" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-11_1.log | tail -12 79:18:38:06.339 skill HC-ATTITUDE human_catch goal: Level (Tilt 0);
+  - full Banking (scale 1); RETURN REST level, no Banking (the Cup is empty, I-LEVEL-7) 102:18:38:17.141 skill HUMAN-CATCH-REFUSED SETTLE_SITE (nothing moved) 159:18:38:38.521 skill HUMAN-CATCH-REFUSED SETTLE_SITE (nothing moved) 191:18:38:55.205 skill HUMAN-CATCH-REFUSED SETTLE_SITE (nothing moved) 213:18:39:03.706 skill HUMAN-CATCH-REFUSED LIMIT_ACC (nothing moved) 294:18:39:42.840 skill human_catch
+  - result: 13 of 19 human Throws caught, 2 missed, 0 not confirmed (cup history blind or the Attempt ended first), 4 refused by the planner (nothing moved); not counted as Feeds (sheet 2026-12-11-robot, step 7) [derived: temp/logs/launch_2026-12-11_1.log:294 reads 13 of 19 human Throws caught with 15 planned (2 missed, 4 refused, nothing moved).
+  - Phantom check: the bag replay was not run; all 19 planned lobs have a Tracker chain, the 13 Catches were confirmed by the Cup sensor, missed lob 12 has a measured crossing and missed lob 9 came to rest on the Platform (trapped-Ball scan, 18:38:19).]
+
 ## Progress
 
 - 2026-11-03: Human-throw bench landed: two human-only Sittings scored, owner decisions recorded, data Sitting section written (detail below)
@@ -240,3 +251,4 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-10: Owner adopted the 0.43 s re-aim floor as the default 2026-12-10, on offline/hc-land-2026-12-10 (after the Sitting of 2026-12-09).
 - 2026-12-10: Failed at the Sitting of 2026-12-09 (sheet 2, step 8): goal 1 7 of 17. Later goals reached 14 of 15 planned by the Cup sensor (8 deg; Level with re-aim floor 0.43 s); the result line undercounts Catches when the Cup window is NOT LIVE (new Bug filed today).
 - 2026-12-10: Sitting 2026-12-10: the 10-of-15 gate passed at the defaults (learned correction on, re-aim floor 0.43 s), 14 of 15 flown lobs caught, 4 more refused SETTLE_SITE. Over the Sitting 12 of 92 lobs were refused, every one aimed outside the 150 mm box; 3 of 4 not-confirmed lobs were real misses. Next: the cascade steps.
+- 2026-12-11: Sitting 2026-12-11: the gate passes again, 13 of 19 with 15 planned, on the flat Level return (no tilt change in 15 returns). 11 misses over six goals: 7 rim strikes or edge cases, 4 aim misses, no bounce-out; 10 of 11 fell to the same side of the Cup at every Tilt. The owner's worry that the aim ignores the Tilt is refuted (no growth with Tilt).

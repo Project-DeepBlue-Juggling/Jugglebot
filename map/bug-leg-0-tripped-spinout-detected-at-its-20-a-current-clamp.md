@@ -2,9 +2,9 @@
 id: BUG-174
 kind: bug
 title: Leg 0 tripped SPINOUT_DETECTED at its 20 A current clamp during a Columns Catch
-status: complete
+status: in_progress
 created: '2026-12-02'
-updated: '2026-12-06T02:43:46Z'
+updated: '2026-12-11T08:19:21Z'
 owners: []
 priority: high
 effort: s
@@ -20,6 +20,7 @@ links:
 - logbook/2026-12-02-sitting-debrief.md
 - logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
 - logbook/2026-12-06-sitting-debrief.md
+- logbook/2026-12-11-sitting-debrief.md
 filed_by: claude
 ---
 
@@ -67,3 +68,4 @@ A comparison of Leg 0's ODrive configuration with its backup JSON is also worth 
 - 2026-12-03: Mocap against encoder, 2026-12-03: in the morning fault Leg 0's encoder stepped +0.090 rev (6.4 mm, about 20 sigma) in one step at the freeze, flat through the fast moves before it. That fits frozen or lost counts better than a slow slip. In the evening fault there is no step at the freeze; a 0.06 to 0.08 rev offset appears only in the recovery descent.
 - 2026-12-03: Same check, controls: no slow drift in the two fault-free launches (Leg 0 against the others' mean, 0.5 to 0.6 mm peak to peak). The morning step is 0.63 of a pole pair; a half pole pair is not excluded for the evening. Slip of the coupling against an electrical dropout is not separated: the paint mark and the cable-wiggle check decide it.
 - 2026-12-06: Closed as not reproduced at the Sitting of 2026-12-06 (owner ruling): encoder mount, coupling, cable and Base joints inspected, nothing found, paint line intact; Leg 0 then flew 571 Throws (peak 11.3 A) with no SPINOUT, MISSING_ESTIMATE or current-limit line. Reopen if Leg 0 faults again.
+- 2026-12-11: Reopened 2026-12-11: Leg 0 SPINOUT again (18:44, a mild Catch at 63 % of the acceleration limit). The position estimate stepped 31 mrev in one 10 ms sample with the Leg still; current followed to 20 A. After the power cycle Leg 0 held at 20 A (neighbours 1.8 to 3.2 A) until the owner recalibrated. CAN clean. Owed: read the new index_offset against the backup (slip or lost counts).
