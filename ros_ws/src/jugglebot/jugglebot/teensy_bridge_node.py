@@ -3087,6 +3087,8 @@ class TeensyBridgeNode(Node):
         self.declare_parameter('gc_freeze', False)
         if bool(self.get_parameter('gc_freeze').value):
             n, th = _tuning.freeze_gc()
+            if self._gc_probe is not None:
+                self._gc_probe.note_frozen(n)
             self.get_logger().info(
                 'BUG-58 gc_freeze ON: teensy_bridge_node froze %d objects, '
                 'gc thresholds %r' % (n, th))

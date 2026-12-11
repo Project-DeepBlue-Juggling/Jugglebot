@@ -122,3 +122,22 @@ def test_off_path_unchanged_no_callback_without_install():
     p = GcProbe()
     assert not p.installed and len(gc.callbacks) == n0
     assert p.objects_at_install == -1   # no get_objects() unless installed
+
+
+def test_state_never_walks_the_frozen_heap(monkeypatch):
+    """2026-12-11: ``state()`` (1 Hz) must not call ``gc.get_freeze_count()``; it
+    walks ~51,000 frozen objects holding the GIL (35 of 177 bridge stall dumps).
+    The count is read once at construction and refreshed by ``note_frozen``."""
+    p = GcProbe()
+    cached = p.frozen
+    assert cached >= 0
+
+    def boom():
+        raise AssertionError('get_freeze_count called on the 1 Hz path')
+    monkeypatch.setattr(gc, 'get_freeze_count', boom)
+    assert p.state()['frozen'] == cached
+    p.note_frozen(51234)
+    st = p.state()
+    assert st['frozen'] == 51234
+    assert ' gc_frozen=51234 ' in format_summary(
+        'x', {'count': 0, 'max_ms': 0.0, 'total_ms': 0.0, 'worst': None}, st) + ' '

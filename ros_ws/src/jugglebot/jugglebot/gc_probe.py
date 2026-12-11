@@ -50,6 +50,12 @@ class GcProbe:
         self._records: Deque[_Record] = collections.deque(maxlen=maxlen)
         self._t_start = 0.0
         self._installed = False
+        # Frozen-object count, read ONCE here and refreshed by note_frozen() at
+        # freeze time. It changes only when gc.freeze() runs, which is startup.
+        # state() used to call gc.get_freeze_count() at 1 Hz: that walks the
+        # whole permanent generation (about 51,000 objects) holding the GIL, and
+        # showed up in 35 of 177 bridge stall dumps (2026-12-06..10).
+        self.frozen = gc.get_freeze_count()
 
     @property
     def installed(self) -> bool:
@@ -73,6 +79,10 @@ class GcProbe:
                 self.objects_at_install = -1
             gc.callbacks.append(self._callback)
             self._installed = True
+
+    def note_frozen(self, n: int) -> None:
+        """Record the frozen-object count the node's ``freeze_gc()`` returned."""
+        self.frozen = int(n)
 
     def uninstall(self) -> None:
         if self._installed:
@@ -105,7 +115,8 @@ class GcProbe:
         }
 
     def state(self) -> dict:
-        """Collector state at call time (1 Hz path: a few microseconds).
+        """Collector state at call time (1 Hz path: a few microseconds; no
+        call here walks the heap -- ``frozen`` is the cached startup count).
         The tracked-object count is sampled only when the knob is on."""
         if self._objects_every_s > 0.0:
             now = time.perf_counter()
@@ -115,7 +126,7 @@ class GcProbe:
         return {
             'count': gc.get_count(),
             'colls': tuple(g['collections'] for g in gc.get_stats()),
-            'frozen': gc.get_freeze_count(),
+            'frozen': self.frozen,   # cached, see __init__
             'objects0': self.objects_at_install,
             'objects': self.objects_now,
         }
@@ -128,7 +139,7 @@ def format_summary(tag: str, s: dict, state: Optional[dict] = None) -> str:
     ``worst_wall`` is appended: ``worst_collected`` / ``worst_uncollectable``
     (-1 when no collection), ``gc_count`` (``gc.get_count()``), ``gc_colls``
     (cumulative collections per generation), ``gc_frozen`` (permanent
-    generation size), ``gc_objects0`` (tracked objects at install) and, only
+    generation size, read once at startup / freeze time, not per line), ``gc_objects0`` (tracked objects at install) and, only
     with the knob on, ``gc_objects`` (tracked objects now).  ``state`` is
     ``GcProbe.state()``; omitted, the original fields only are emitted.
     """
