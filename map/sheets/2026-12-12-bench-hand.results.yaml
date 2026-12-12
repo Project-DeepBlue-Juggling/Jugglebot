@@ -1,0 +1,83 @@
+schema: 2
+steps:
+  1:
+    comments: ''
+    saved_at: '2026-12-12 13:55:57'
+    status: done
+  2:
+    comments: ''
+    saved_at: '2026-12-12 13:55:58'
+    status: done
+  3:
+    comments: ''
+    saved_at: '2026-12-12 14:00:09'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-12 14:00:18'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-12 14:00:37'
+    status: done
+  6:
+    comments: 'This is what I got: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (offline/emit-catch-up) $ python tools/probes/fw54_bench_stall.py --dry-run
+      --top-stop $T --pattern both --pair-gap-ms 0,3 | tee -i ~/Desktop/Jugglebot/temp/logs/catchup_bench_dry.txt;
+      echo probe exit ${pipestatus[1]} stream_forwarder: scheduling class FIFO20 (pid
+      3052611) stroke: 0.30 -> 9.40 rev (top stop 10.40), peak 40.0 rev/s, 1.80 s;
+      phases {''peak-up'': 0.57, ''slow-top'': 0.763, ''down'': 1.068} preflight on
+      the synthetic good kv: clean pattern both, frame depth 3/3 (frame_knots/committed_knots),
+      36 cell(s) phase pattern D gap actual stop bad latch step/Knot peak-up skip
+      20 0.0 clean 0 0 1.0 peak-up skip 30 0.0 STOP 1 0 1.09 peak-up skip 40 0.0 STOP
+      1 0 1.09 peak-up skip 50 0.0 STOP 1 0 1.09 slow-top skip 20 0.0 clean 0 0 1.0
+      slow-top skip 30 0.0 STOP 1 0 1.0 slow-top skip 40 0.0 STOP 1 0 1.0 slow-top
+      skip 50 0.0 STOP 1 0 1.0 down skip 20 0.0 clean 0 0 1.0 down skip 30 0.0 STOP
+      1 0 1.096 down skip 40 0.0 STOP 1 0 1.096 down skip 50 0.0 STOP 1 0 1.096 peak-up
+      catchup 20 0.0 clean 0 0 1.0 peak-up catchup 20 3.0 clean 0 0 1.0 peak-up catchup
+      30 0.0 0.0 clean 0 0 1.0 peak-up catchup 30 3.0 3.0 clean 0 0 1.0 peak-up catchup
+      40 0.0 0.0 STOP 1 0 1.152 peak-up catchup 40 3.0 3.0 STOP 1 0 1.568 peak-up
+      catchup 50 0.0 0.0 STOP 1 0 1.09 peak-up catchup 50 3.0 3.0 STOP 1 0 1.09 slow-top
+      catchup 20 0.0 clean 0 0 1.0 slow-top catchup 20 3.0 clean 0 0 1.0 slow-top
+      catchup 30 0.0 0.0 clean 0 0 1.0 slow-top catchup 30 3.0 3.0 clean 0 0 1.0 slow-top
+      catchup 40 0.0 0.0 STOP 1 0 1.0 slow-top catchup 40 3.0 3.0 STOP 1 0 1.0 slow-top
+      catchup 50 0.0 0.0 STOP 1 0 1.0 slow-top catchup 50 3.0 3.0 STOP 1 0 1.0 down
+      catchup 20 0.0 clean 0 0 1.0 down catchup 20 3.0 clean 0 0 1.0 down catchup
+      30 0.0 0.0 clean 0 0 1.0 down catchup 30 3.0 3.0 clean 0 0 1.0 down catchup
+      40 0.0 0.0 STOP 1 0 1.158 down catchup 40 3.0 3.0 STOP 1 0 1.568 down catchup
+      50 0.0 0.0 STOP 1 0 1.096 down catchup 50 3.0 3.0 STOP 1 0 1.096 wire check:
+      96 datagrams, max gap 185 ms for a 120 ms request, forwarder fault_delays=1
+      refused=0 -> ok FW 56 bench stall verdict (dryrun_both, 36 of 36 planned cells,
+      pattern both, depth 3/3): FAIL PASS every one of the 36 planned cells ran OK
+      and its stroke ran (no ABORT, HIJACK, NO-STALL or missing cell) PASS no stall
+      STOP for D <= 120 ms at any phase with the plan unchanged PASS no MAX_DEVIATION
+      latch and no Fault in ANY cell PASS recovery by disarm and re-arm alone (no
+      CLEAR_ERRORS) in every cell FAIL no catch-up cell worse than its skip cell (STOP,
+      latch, Fault, twin_bad, Hand step at the pair) <- peak-up/D40/gap0.0 hand step
+      1.152 vs skip 1.090 rev; peak-up/D40/gap3.0 hand step 1.568 vs skip 1.090 rev;
+      down/D40/gap0.0 hand step 1.158 vs skip 1.096 rev; down/D40/gap3.0 hand step
+      1.568 vs skip 1.096 rev INFO pair coalesced by the forwarder''s newest-only
+      drain (fwd_drops_total delta > 0, so the firmware was sent one frame): not observable
+      (twin: gap 0 coalesces, >= 1 ms forwards both) INFO disarm-edge STOPs (non-RESUME,
+      entry after the disarm request: the firmware''s lane cover expiring at rest;
+      never counted as a stall STOP): n/a (twin) INFO RESUME events seen at an arm
+      (entry before the arm request: the previous period''s): n/a (twin) INFO arm
+      edges that released a hold/stop/pending group (fwd_hold_arm_releases): not reported
+      (twin, or a bridge build without the key) INFO forwarder holds with NO stall
+      STOP event (a predicted hold; its stroke stops short, so the peak check is waived):
+      none INFO Hand group refusal latch (resume refused after a STOP, cleared by
+      disarm/re-arm; NOT a MAX_DEVIATION latch, not a criterion): 16 cell(s): skip/peak-up/D30/gap0.0;
+      skip/peak-up/D40/gap0.0; skip/peak-up/D50/gap0.0; skip/down/D30/gap0.0; skip/down/D40/gap0.0;
+      skip/down/D50/gap0.0; catchup/peak-up/D40/gap0.0; catchup/peak-up/D40/gap3.0
+      INFO stall STOPs: 21; took a hold: 21; no hold: none (event->hold n/a; on the
+      bench only the forwarder-LIFETIME max, which also covers disarm-edge holds:
+      an upper bound, not a criterion) pattern cells: a STOP is DATA (compared cell
+      by cell above), not a criterion; the stall-grid bound applies to the stall pattern
+      only first stall STOP delay D (ms) per phase / plan change [BUG-182 pass: none
+      at D <= 120 with the plan unchanged; the other cells are data]: worst guard
+      deviation (twin, per-cell peak) 0.524 rev (offline worst with hold: 0.24; guard
+      2.5) -> /home/jetson/Desktop/Jugglebot/temp/probes/fw54_bench_stall_dryrun_both_20261212_140052.csv
+      probe exit 1 " But I continued anyway.'
+    saved_at: '2026-12-12 14:01:56'
+    status: done
+verdicts: {}
