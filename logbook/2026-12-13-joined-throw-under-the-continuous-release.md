@@ -56,7 +56,8 @@ The joined rehearsal of 2026-12-13 was refused on the robot (`2026-12-13-sitting
 
 ## Verification
 
-GATE_LINE
+- 2026-12-13, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full` on the code tip (run 1, before the two test-figure fixes): parallel 2 failed, 13549 passed, 67 skipped, 1 xfailed in 1029.77 s; serial 18 passed. The two failures asserted the old default stand (340, 225) and are fixed in the next commit.
+- 2026-12-13, same command on the tip with those fixes (run 2): parallel **1 failed, 13550 passed, 67 skipped, 1 xfailed in 1050.65 s**; serial **18 passed in 65.70 s**. The one failure is `tests/ros/test_ball_tracker_trapped_warn.py::test_warns_and_throttles_to_one_hertz`, a file this branch does not touch; it passed in run 1 and passes alone (`pytest -q tests/ros/test_ball_tracker_trapped_warn.py`, 3 runs, 6 passed each). The gate's own verdict for run 2 is FAIL on that one test; no run was fully green.
 
 ## Open
 
