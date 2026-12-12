@@ -190,28 +190,32 @@ def _check(rep, tmp_path):
 #: two days STALE, so the fixed 2026-11-17 literal these tests first carried made
 #: test_dead_claim_is_taken_over_and_read_once fail from 2026-11-19 15:00 AEDT on (a date bomb).
 def _claim_ts():
-    """A status stamp 6 h old, but never older than the latest 02:00 slot.
+    """A status stamp 6 h old, but never older than the 02:00 slot already past.
 
     BUG-100 (2026-11-24): the ticker reports STALE for a status from before the latest
     scheduled 02:00 slot (30 min grace), so a plain "now - 6 h" made these tests fail
     between 02:30 and 08:00 local. The claim-expiry behaviour under test does not depend
     on the stamp's age, only on it being current.
+
+    Computed per test, never at import: the stamp must stay current from the moment it is
+    made until the ticker reads it. An import-time stamp made at 02:04 (the 02:00 nightly
+    collects this file then) was yesterday's 20:04, and the same test running at 02:44, past
+    the slot's grace, read STALE (nightly 2026-12-12). The slot used is today's 02:00 as soon
+    as it has passed, not only once its grace is over, so a stamp made inside the grace window
+    stays current after it closes too.
     """
     now = dt.datetime.now().astimezone()
-    slot = (now - dt.timedelta(minutes=30)).replace(hour=2, minute=0, second=0, microsecond=0)
-    if slot > now - dt.timedelta(minutes=30):
+    slot = now.replace(hour=2, minute=0, second=0, microsecond=0)
+    if slot + dt.timedelta(minutes=1) > now:
         slot -= dt.timedelta(days=1)
     ts = max(now - dt.timedelta(hours=6), slot + dt.timedelta(minutes=1))
     return ts.astimezone(dt.timezone.utc).isoformat(timespec="seconds")
 
 
-_CLAIM_TS = _claim_ts()
-
-
-def _claim(rep, age_s, status=None, pid=99999):
-    status = status if status is not None else "RED 3/9 %s" % _CLAIM_TS
+def _claim(rep, age_s, ts, status=None, pid=99999):
+    status = status if status is not None else "RED 3/9 %s" % ts
     f = rep / f"ticker.claim.{pid}"
-    f.write_text(f"{_CLAIM_TS} {status}\n")
+    f.write_text(f"{ts} {status}\n")
     t = time.time() - age_s
     os.utime(f, (t, t))
     return f
@@ -219,24 +223,25 @@ def _claim(rep, age_s, status=None, pid=99999):
 
 def test_dead_claim_is_taken_over_and_read_once(tmp_path):
     rep = _ticker_dir(tmp_path)
-    _claim(rep, 3600)
+    ts = _claim_ts()
+    _claim(rep, 3600, ts)
     out = _check(rep, tmp_path)
-    assert out == "CLAIMED RED 3/9 %s" % _CLAIM_TS
-    assert (rep / "ticker.lowered").read_text().startswith("%s handled " % _CLAIM_TS)
+    assert out == "CLAIMED RED 3/9 %s" % ts
+    assert (rep / "ticker.lowered").read_text().startswith("%s handled " % ts)
     assert not list(rep.glob("ticker.claim.*"))
     assert _check(rep, tmp_path).startswith("LOWERED ")          # read exactly once
 
 
 def test_young_claim_still_reports_in_progress(tmp_path):
     rep = _ticker_dir(tmp_path)
-    f = _claim(rep, 10)
+    f = _claim(rep, 10, _claim_ts())
     assert _check(rep, tmp_path) == "LOWERED claim in progress by another session"
     assert f.exists() and not (rep / "ticker.lowered").exists()
 
 
 def test_dead_claim_plus_new_raise_claims_the_raised_status(tmp_path):
     rep = _ticker_dir(tmp_path)
-    _claim(rep, 3600, status="RED 1/9 old")
+    _claim(rep, 3600, _claim_ts(), status="RED 1/9 old")
     (rep / "ticker.raised").write_text("2026-11-18T04:00:00+00:00 GREEN 9/9 2026-11-18T04:00:00+00:00\n")
     assert _check(rep, tmp_path) == "CLAIMED GREEN 9/9 2026-11-18T04:00:00+00:00"
     assert not list(rep.glob("ticker.claim.*"))
