@@ -8,9 +8,9 @@ The most Catches in one continuous Attempt on the robot (never the sim), per Pat
 
 ## Drops to date
 
-<!-- drops: live=420 since=2026-11-11 caught=7848 history=819 history_caught=6485 history_from=2026-07-23 history_through=2026-11-10 -->
+<!-- drops: live=422 since=2026-11-11 caught=7888 history=819 history_caught=6485 history_from=2026-07-23 history_through=2026-11-10 -->
 
-Drops to date: 1239 (420 counted live since 2026-11-11; 819 from history, 2026-07-23 to 2026-11-10). 15,572 Throws and Feeds to catch, 92.0 % caught, 8.0 % dropped. A drop is a ball thrown to be caught by Jugglebot that was not caught.
+Drops to date: 1241 (422 counted live since 2026-11-11; 819 from history, 2026-07-23 to 2026-11-10). 15,614 Throws and Feeds to catch, 92.1 % caught, 7.9 % dropped. A drop is a ball thrown to be caught by Jugglebot that was not caught.
 
 ## 1 ball
 
@@ -62,7 +62,11 @@ Drops to date: 1239 (420 counted live since 2026-11-11; 819 from history, 2026-0
 <!-- pattern: human_exchange balls: 1 -->
 ### Human Throw — Catch and throw back
 
-_No record yet._
+| When | Throws | Catches | How it ended | Note | Parameters |
+|---|---:|---:|---|---|---|
+| 2026-12-12 16:26 | 1 | 1 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose; release_acc_step=false |
+| 2026-12-12 16:29 | 5 | 2 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose; release_acc_step=false |
+| 2026-12-12 16:31 | 15 | 11 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose; release_acc_step=false |
 
 <!-- pattern: oval_1ball balls: 1 -->
 ### Oval — Ball 1
@@ -715,6 +719,10 @@ A landing score is the distance in mm from the Fit's landing to the target Site,
 | 2026-12-11 18:55 | 10 | 24 | 1 | 35 26 26 16 27 22 42 18 19 20 |
 | 2026-12-11 18:55 | 2 | 38 | 0 | 34 42 |
 | 2026-12-11 18:56 | 100 | 27 | 0 | 17 24 35 22 33 33 17 41 15 1 27 14 36 11 35 14 14 18 25 42 18 22 8 17 51 25 29 27 35 53 34 10 26 19 37 52 11 9 54 20 24 10 39 26 30 37 24 23 6 33 21 36 44 44 22 31 39 29 43 8 40 25 7 6 31 40 24 43 41 43 13 35 49 19 21 13 48 34 14 27 40 55 18 16 35 24 22 19 51 18 35 29 27 46 19 33 33 33 1 37 |
+| 2026-12-12 16:34 | 4 | 22 | 0 | 22 17 46 22 |
+| 2026-12-12 16:35 | 20 | 22 | 0 | 13 27 23 16 36 10 11 31 12 9 6 15 32 15 27 20 32 40 26 59 |
+| 2026-12-12 16:35 | 3 | 32 | 0 | 28 32 39 |
+| 2026-12-12 16:36 | 11 | 31 | 0 | 22 44 21 29 41 25 12 31 41 32 41 |
 
 <!-- scores: pattern=columns_highlow -->
 ### Columns — high-low
@@ -1177,3 +1185,7 @@ A landing score is the distance in mm from the Fit's landing to the target Site,
 | 2026-12-11 18:55 | columns | 37 |
 | 2026-12-11 18:55 | columns | 20 |
 | 2026-12-11 18:56 | columns | 26 |
+| 2026-12-12 16:34 | columns | 31 |
+| 2026-12-12 16:35 | columns | 17 |
+| 2026-12-12 16:35 | columns | 12 |
+| 2026-12-12 16:36 | columns | 13 |
