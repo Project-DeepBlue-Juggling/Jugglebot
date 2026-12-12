@@ -7,6 +7,10 @@ verbatim from ``TrajectoryNode._stream_plan_locked`` and ``_install``. The
 node still owns the lock and the three attributes; it builds a
 :class:`StreamView` from them under ``_plan_lock`` and writes the result of
 :func:`apply` back inside the same lock block.
+
+I-WIRE-8 has its exact apply-time check in :func:`seam_clears_wire` (Phase
+E1b): the node evaluates it under the same ``_plan_lock`` the emitter claims
+its ticks under, so no tick can claim between the check and the swap.
 """
 from __future__ import annotations
 
@@ -62,3 +66,40 @@ def apply(view: StreamView, inst: Install, t_now: float
         if src is not None and src_t0 is not None:
             handoff = StreamHandoff(src, src_t0, inst.plan, inst.t0)
     return StreamView(inst.plan, inst.t0, handoff), True
+
+
+#: Float slack on the seam bound (s). A wire-horizon stop's seam is computed
+#: as ``claimed + dt + (W - 2)*dt`` and the bound as ``claimed + (W - 1)*dt``;
+#: the two sums may differ in the last bit, and a seam ON the bound must pass.
+SEAM_EPS_S = 1e-9
+
+
+def committed_end_t(claimed_t_k: Optional[float], lead_knots: int,
+                    committed_knots: int, dt: float) -> Optional[float]:
+    """The wire time of the LAST committed Knot of the frame of tick
+    ``claimed_t_k``: the frame is stamped ``t_k + L*dt`` and commits Knots
+    ``u0..u(C-1)``, so it ends at ``t_k + (L + C - 1)*dt``. ``None`` when no
+    tick has claimed yet (nothing is on the wire)."""
+    if claimed_t_k is None:
+        return None
+    return float(claimed_t_k) + float(int(lead_knots) + int(committed_knots)
+                                      - 1) * float(dt)
+
+
+def seam_clears_wire(seam_t: float, claimed_t_k: Optional[float],
+                     lead_knots: int, committed_knots: int, dt: float) -> bool:
+    """I-WIRE-8's exact apply-time check for a STRICT install (Phase E1b).
+
+    ``seam_t`` is the install's seam: the last wire instant at which the new
+    plan still equals what the wire plays (a Splice ``t0 + k_s*dt``, a bump
+    ``t0 + k_b*dt``, a fresh origin played through a StreamHandoff ``t0``);
+    every change is strictly later. ``claimed_t_k`` is the emitter's last
+    claimed tick, read under the lock it claims under: that tick's frame is
+    built from the view before this swap whatever happens next, so its
+    committed Knots are on the wire. The install keeps every one of them iff
+    ``seam_t >= committed_end_t(claimed_t_k, L, C, dt)``; equality passes (the
+    Knot AT the seam is unchanged, and a wire-horizon stop's seam lands exactly
+    there). Off-grid seams compare on continuous time.
+    """
+    end = committed_end_t(claimed_t_k, lead_knots, committed_knots, dt)
+    return end is None or float(seam_t) >= end - SEAM_EPS_S

@@ -3253,6 +3253,25 @@ class TrajectoryNode(Node):
             prev = (plan, h)
         return prev[0]
 
+    def _wire_committed_end_locked(self):
+        """Wire time of the last committed Knot of the newest CLAIMED frame
+        (``None`` before the first claim); caller holds ``_plan_lock``."""
+        return sv.committed_end_t(
+            self._emit_claimed_t_k, sk_exec.EMIT_LEAD_KNOTS,
+            self._emitter.committed_knots, float(self._limits.knot_dt_s))
+
+    def _seam_clears_wire_locked(self, seam_t: float) -> bool:
+        """I-WIRE-8's exact apply-time check (Phase E1b): does an install whose
+        seam is ``seam_t`` keep every committed Knot of the newest frame the
+        emitter has CLAIMED? Caller holds ``_plan_lock`` (it runs as, or
+        inside, an ``_install`` precondition), so the claim it reads is the
+        last one before the swap. The one call of
+        :func:`stream_view.seam_clears_wire`; ``L`` is the lead the emitter
+        stamps with, ``C`` its own committed depth, ``dt`` the live grid."""
+        return sv.seam_clears_wire(
+            seam_t, self._emit_claimed_t_k, sk_exec.EMIT_LEAD_KNOTS,
+            self._emitter.committed_knots, float(self._limits.knot_dt_s))
+
     def _install(self, plan, *, t0=None, require_follower_mode=False,
                  require_epoch=None, bump_epoch=False, cycle=_UNSET,
                  cycle_owner=_UNSET, reset_replans=False,
@@ -5633,13 +5652,52 @@ class TrajectoryNode(Node):
                 timing=self._refusal_timing(
                     'transit', reply, t_wall, deadline_s, new_record,
                     None if fresh else int(result.splice_k), fresh))
+        # EXACT APPLY-TIME CHECK (I-WIRE-8, Phase E1b), ON TOP of the transit
+        # guard above, never instead of it. That guard reads the WALL clock
+        # outside `_plan_lock`; if this thread stalls more than one Knot before
+        # `_install` takes the lock, the emitter claims more ticks from the
+        # running record, and an unchecked swap would rewrite committed Knots
+        # those frames already carried. So every STRICT install here (a
+        # Splice, and a fresh origin played through a StreamHandoff: a
+        # reserved-lead THROW/CATCH or a band REST) re-checks its seam against
+        # the emitter's actual last claim, under the lock the claim is made
+        # under. Refused: nothing installed, the running record plays on to its
+        # rest terminal, the same code the transit guard gives. A fresh REST
+        # without a handoff is FORCE (I-WIRE-8's un-rebased exception; a
+        # rebased one has no Knot of it on the wire): no seam check.
+        seam_t = (float(new_record.t0_s)
+                  + float(0 if fresh else int(result.splice_k))
+                  * float(new_record.plan.dt))
+        seam_why = []
+
+        def seam_fence():
+            # Under `_plan_lock` (via `_install`, after the epoch check, so a
+            # hold still wins as SUPERSEDED_BY_HOLD).
+            if self._seam_clears_wire_locked(seam_t):
+                return True
+            seam_why.append(self._wire_committed_end_locked() - seam_t)
+            return False
         if not self._install(new_record.plan, t0=new_record.t0_s,
                              require_epoch=epoch0,
                              cycle=(new_record.plan, new_record.meta,
                                     new_record.t0_s),
                              cycle_owner=_OWNER_SEGMENT,
                              reset_replans=True,
-                             stream_handoff=stream_handoff):
+                             stream_handoff=stream_handoff,
+                             precondition=(seam_fence if stream_handoff
+                                           else None)):
+            if seam_why:
+                return self._reject_segment(
+                    response,
+                    sk_exec.ORIGIN_TOO_LATE if fresh
+                    else sk_exec.SPLICE_TOO_LATE,
+                    'install flight outran the wire — the emitter claimed a '
+                    'frame whose committed Knots run %.1f ms past the seam; '
+                    'nothing installed' % (seam_why[0] * 1e3,),
+                    t_wall,
+                    timing=self._refusal_timing(
+                        'apply', reply, t_wall, deadline_s, new_record,
+                        None if fresh else int(result.splice_k), fresh))
             return self._reject_segment(
                 response, _SUPERSEDED_BY_HOLD,
                 'a trajectory/hold landed while this install_segment was '
@@ -5842,6 +5900,16 @@ class TrajectoryNode(Node):
                 why.append((sk_bump.BUMP_SPLICE_TOO_LATE, False,
                             'bump: k_b %d <= k_wire %d at the swap'
                             % (int(res.k_b), k_now)))
+                return False
+            # I-WIRE-8's exact check (Phase E1b), ANDed: the seam is knot k_b
+            # (knots 0..k_b bit-identical). Implied by the wall-clock test
+            # above whenever the last claim is not ahead of the wall clock;
+            # it is the same single check every STRICT install takes.
+            if not self._seam_clears_wire_locked(float(t0)
+                                                 + float(int(res.k_b)) * dt):
+                why.append((sk_bump.BUMP_SPLICE_TOO_LATE, False,
+                            'bump: k_b %d is behind the committed Knots of the '
+                            'last claimed frame' % (int(res.k_b),)))
                 return False
             return True
 
