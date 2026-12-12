@@ -28,13 +28,13 @@ tags:
 
 On 2026-12-11 (18:44) an Activate went wrong: Leg 0 never reached the pose and sat at its 20 A clamp (commutation reference wrong, 87 times the median of the others at worst) until the firmware's 10 s ladder timeout returned the Platform to Stow. The host saw nothing wrong until then. The check gives that failure a name and a hold.
 
-The rule (owner's numbers, module constants in `activate_current_check.py`, not parameters): a Leg whose current is above 3 times the median of the other five **and** above 8 A, for 2.0 s without a fresh sample under the rule, fails the Activate. Enforcement point: `teensy_bridge_node._run_activate` (six-Leg activates only; a one-Leg bench activate has no median of five). The failed Activate carries the reason `LEG_CURRENT_IMBALANCE: Leg N draws X A against a median of Y A: its commutation reference is suspect; recalibrate that drive ...` as the FAULT cause. FAULT then holds until a taken `clear_errors`, and nothing re-activates automatically (`state_machine.py`, same shape as the BUG-209 Homing hold). Stale, missing or non-finite current is unknown: it never trips and never reads as healthy, and a passing Activate says how long it could not read all six. Contract: I-ACT-1 in `ARMING_CONTRACT.md`.
+The rule (owner's numbers, module constants in `activate_current_check.py`, not parameters): a Leg whose current is above 3 times the median of the other five **and** above 8 A, for 2.0 s without a fresh sample under the rule, fails the Activate. Enforcement point: `teensy_bridge_node._run_activate` (six-Leg activates only; a one-Leg bench activate has no median of five). The failed Activate carries the reason `LEG_CURRENT_IMBALANCE: Leg N draws X A against a median of Y A: its commutation reference is suspect; recalibrate that drive ...` as the FAULT cause. FAULT then holds until a taken `clear_errors`, and nothing re-activates automatically (`state_machine.py`, same shape as the BUG-209 Homing hold). Stale, missing or non-finite current is unknown: it never trips and never reads as healthy, and a passing Activate says how long it could not read all six. (Correction, same day: "stale" was first a Diagnostic older than 0.5 s, which made the check blind on the robot; it is now 2.2 s while the Telemetry stream is live. See [2026-12-12-activate-current-check-could-not-see](2026-12-12-activate-current-check-could-not-see.md).) Contract: I-ACT-1 in `ARMING_CONTRACT.md`.
 
 ## Replay (2026-12-12, 100 Hz `/robot_state` `iq_measured` from the bags of 2026-12-10 and 2026-12-11)
 
 | Rise start (local) | What | Rise | max abs Iq (Leg) | Verdict |
 |---|---|---|---|---|
-| 12-11 18:44:40 | the bad Activate | never settled | 20.1 A (Leg 0) | **trips Leg 0 at 2.07 s** |
+| 12-11 18:44:40 | the bad Activate | never settled | 20.1 A (Leg 0) | **trips Leg 0 at 2.07 s** (with no freshness bound; under the 0.5 s bound as built it could not trip, see the correction below) |
 | 12-11 18:37:08 | `level` rise | 1.07 s | 5.1 A (Leg 2) | no trip |
 | 12-11 18:37:40 | Activate | 1.11 s | 4.8 A (Leg 2) | no trip |
 | 12-11 18:47:07 | Activate | 1.05 s | 4.9 A (Leg 2) | no trip |
@@ -42,6 +42,8 @@ The rule (owner's numbers, module constants in `activate_current_check.py`, not 
 | 12-10 17:48:13 | Activate | 1.03 s | 5.6 A (Leg 2) | no trip |
 | 12-10 18:04:12 | Activate | 1.11 s | 4.8 A (Leg 2) | no trip |
 | 12-10 18:05:19 | Activate | 1.14 s | 4.3 A (Leg 2) | no trip |
+
+Correction (same day): these samples are `/robot_state`'s held Diagnostic cache, fed as if every one were fresh. The bridge's 0.5 s freshness bound as first built would have marked most of them unknown, and replayed by frame arrival time the bad Activate does not trip under it. The replay by arrival time and the 2.2 s bound are in [2026-12-12-activate-current-check-could-not-see](2026-12-12-activate-current-check-could-not-see.md).
 
 The ratio alone passes 3 routinely on good rises (up to 6.24), so the 8 A floor is the margin that matters: largest good-rise current 5.6 A, 2.4 A under it. All Closed-loop time outside Activates (12-11: 760 s, 12-10: 905 s): no trip (report only; the check stays Activate-only).
 

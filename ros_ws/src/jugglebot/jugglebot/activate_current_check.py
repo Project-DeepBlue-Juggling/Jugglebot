@@ -21,18 +21,32 @@ The three numbers are the owner's (2026-12-12) and live here, and only here, as
 module constants: deliberately NOT launch parameters, so they cannot be changed
 casually at a Sitting. Changing one is a code change with its own review.
 
-Replay against the bags (scratchpad report iqcheck.md, 2026-12-12): the bad
-Activate of 2026-12-11 18:44:40 trips Leg 0 2.07 s after the rise starts (it was
-over from 0.07 s); six good rises on 2026-12-10/11 peak at 5.6 A on any Leg
-with no sample over, so the 8 A floor is the margin that matters (the ratio
-alone exceeds 3 routinely at 1 to 3 A).
+Replay against the bags (2026-12-12): six good rises on 2026-12-10/11 peak at
+5.6 A on any Leg with no sample over, so the 8 A floor is the margin that
+matters (the ratio alone exceeds 3 routinely at 1 to 3 A). The bad Activate of
+2026-12-11 18:44 trips Leg 0 about 2.05 s after it goes over, replayed by
+Diagnostic ARRIVAL time through :func:`reading_iq_abs` (fixture
+``tests/fixtures/activate_current/arrivals.csv``).
 
 Pure Python: no ROS, no clock, no I/O. The caller (teensy_bridge_node's
 ``_run_activate``) feeds it one sample per poll and enforces the outcome.
 
+Reading a Leg's current (:func:`reading_iq_abs`, logbook
+2026-12-12-activate-current-check-could-not-see). The only carrier of a Leg's
+measured Iq is the can-bridge's Diagnostic frame, and the firmware sends it ON
+CHANGE (iq_setpoint moved more than 0.5 A, or the state, errors, temperature or
+bus voltage changed) plus a forced refresh once a second per axis, which slips
+to two seconds when its slot is missed (``telemetry.cpp``
+``DIAG_FORCE_PERIOD_US``). A Leg at rest, or one pegged at its current clamp,
+therefore sends about once a second. While the 100 Hz Telemetry stream is live
+an unchanged cache means an unchanged setpoint, not an unknown one, so a
+reading is accepted up to ``DIAG_FRESH_S`` (two refresh periods plus a margin)
+old, and only while the stream is live. The first version of this check accepted 0.5 s, and at rest the six
+Legs were then never known together: it could not trip on the robot.
+
 Stale or missing current. A sample is a dict {leg: |Iq| in A, or None}. None
-(no Diagnostic yet, one older than the caller's freshness bound, a stale ODrive
-heartbeat, a non-finite value) is UNKNOWN, and unknown is never read as healthy
+(no Diagnostic yet, one older than ``DIAG_FRESH_S``, the Telemetry stream not
+live, a stale ODrive heartbeat, a non-finite value) is UNKNOWN, and unknown is never read as healthy
 and never trips by itself:
   * a Leg whose own reading is unknown, or for which any of the other five is
     unknown (no median of five), neither advances to a trip nor resets its
@@ -69,6 +83,48 @@ TRIP_TAG = 'LEG_CURRENT_IMBALANCE'
 # window. Derived from IQ_HOLD_S, not a new tunable.
 HOLD_OBSERVE_S = IQ_HOLD_S
 HOLD_OBSERVE_MAX_S = 2.0 * IQ_HOLD_S
+
+# ── Reading a Leg's |Iq|: plumbing, not one of the rule's numbers. ──
+# The can-bridge's forced Diagnostic refresh period per axis:
+# Teensy_code_canbridge/telemetry.cpp DIAG_FORCE_PERIOD_US = 1000000u (not in
+# generated config; tests/ros/test_activate_current_check.py reads the .cpp so
+# the two cannot drift). A slot missed by jitter slips one period, so the
+# longest gap between two Diagnostics of a quiet Leg is two periods (measured
+# on 2026-12-11: 2.00 to 2.02 s on every Leg).
+FW_DIAG_REFRESH_S = 1.0
+# Accept a Diagnostic up to two refresh periods plus 0.2 s of UDP and scheduling
+# margin old (2.2 s). 1.1 s is not enough: good Activates still read 0.3 to
+# 3.1 s unknown.
+DIAG_FRESH_S = 2.0 * FW_DIAG_REFRESH_S + 0.2
+# The 100 Hz Telemetry stream counts as live while its last frame is at most
+# this old (20 frame periods). Without it a dead link would freeze the cache
+# and read as current for DIAG_FRESH_S.
+TELEMETRY_LIVE_S = 0.2
+# A passing Activate whose check could not read all six Legs for longer than
+# this says so as an ERROR ("BLIND"), not a WARN: log wording only, never a
+# Fault. A quarter of the persistence window.
+UNKNOWN_LOUD_S = IQ_HOLD_S / 4.0
+
+
+def reading_iq_abs(iq_measured: float, diag_age_s: float, link_live: bool,
+                   hb_stale: bool, fresh_s: Optional[float] = None
+                   ) -> Optional[float]:
+    """One Leg's |Iq| (A) from its cached Diagnostic, or None (unknown).
+
+    ``diag_age_s``: now minus the frame's arrival. ``link_live``: the last
+    Telemetry frame is at most ``TELEMETRY_LIVE_S`` old. ``fresh_s`` defaults
+    to ``DIAG_FRESH_S``, read at call time. Unknown when the link is not live,
+    the frame is older than ``fresh_s``, the drive's heartbeat is stale, or the
+    value is not finite. Accepted risk: a change frame lost on UDP leaves the
+    previous value cached until the next change or forced refresh (at most
+    ``fresh_s``); a false trip would need that AND over 8 A AND over 3 times
+    the median of five for 2.0 s.
+    """
+    bound = DIAG_FRESH_S if fresh_s is None else fresh_s
+    if not link_live or hb_stale or diag_age_s > bound:
+        return None
+    iq = float(iq_measured)
+    return abs(iq) if math.isfinite(iq) else None
 
 
 def leg_over(iq_abs: Mapping[int, Optional[float]], leg: int) -> Optional[bool]:

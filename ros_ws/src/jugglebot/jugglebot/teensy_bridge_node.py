@@ -981,10 +981,10 @@ _T2J_BB_FLAG_HEARTBEAT_STALE = 0x4
 # Axis layout (from the generated protocol): legs 0..5, hand = 6, NUM_AXES = 7.
 _NUM_LEGS = p.NUM_LEGS
 _HAND_AXIS = p.NUM_LEGS         # 6
-# The Leg current check (I-ACT-1) reads a Leg's |Iq| as unknown when its
-# Diagnostic is older than this. Plumbing, not one of the rule's numbers (those
-# live in jugglebot.activate_current_check): a few Diagnostic periods.
-_ACTIVATE_IQ_FRESH_S = 0.5
+# The Leg current check (I-ACT-1) reads a Leg's |Iq| through
+# activate_current_check.reading_iq_abs: its freshness bound (DIAG_FRESH_S,
+# derived from the firmware's 1 s forced Diagnostic refresh) and the Telemetry
+# liveness condition live there, beside the rule's numbers.
 _NUM_AXES = p.NUM_AXES          # 7
 
 # Ball Butler ODrive axes (CAN1 node ids). NOT part of the 7-axis Telemetry
@@ -1781,6 +1781,11 @@ class TeensyBridgeNode(Node):
         # published, so equality means "nothing new arrived since". -1 seeds a
         # value no generation can equal, so the first real publish always goes.
         self._telemetry_gen = 0
+        # Monotonic receipt of the last TELEMETRY frame. The Leg current check
+        # (I-ACT-1) trusts an on-change Diagnostic only while this stream is
+        # live (activate_current_check.TELEMETRY_LIVE_S): a dead link must not
+        # freeze the cache into a reading.
+        self._latest_telemetry_mono: float | None = None
         self._robot_state_pub_gen = -1
         self._robot_state_stale_skips = 0
         self._robot_state_consec_skips = 0
@@ -3223,6 +3228,7 @@ class TeensyBridgeNode(Node):
             # with no clock read and no threshold to tune. See the honesty gate
             # there. Unbounded in Python, so no wrap case exists.
             self._telemetry_gen += 1
+            self._latest_telemetry_mono = time.monotonic()
         # The hand-jam detector is fed HERE, on the RX thread, not from an
         # executor timer: an executor thread blocked for seconds (`_park_hand`,
         # a cold-start verb) must not blind it. Non-blocking by contract.
@@ -10934,22 +10940,28 @@ class TeensyBridgeNode(Node):
 
     def _activate_leg_iq_abs(self, now_mono):
         """Per-Leg measured |Iq| (A) for the Leg current check (I-ACT-1), from the
-        Diagnostic cache. None (unknown, never read as healthy) when the Leg has
-        no Diagnostic, one older than ``_ACTIVATE_IQ_FRESH_S``, a stale ODrive
-        heartbeat flag, or a non-finite value."""
+        Diagnostic cache, through ``activate_current_check.reading_iq_abs``. None
+        (unknown, never read as healthy) when the Leg has no Diagnostic, one older
+        than ``DIAG_FRESH_S`` (2.2 s: the firmware sends a quiet Leg's Diagnostic
+        about once a second, so 0.5 s blinded the check), the Telemetry stream is
+        not live, a stale ODrive heartbeat flag,
+        or a non-finite value."""
         with self._lock:
             diag = dict(self._latest_diag)
             diag_mono = dict(self._latest_diag_mono)
+            t_tm = self._latest_telemetry_mono
+        link_live = (t_tm is not None
+                     and now_mono - t_tm <= _iq_check.TELEMETRY_LIVE_S)
         out = {}
         for leg in range(p.NUM_LEGS):
             d = diag.get(leg)
             t = diag_mono.get(leg)
-            if (d is None or t is None or now_mono - t > _ACTIVATE_IQ_FRESH_S
-                    or int(d.flags) & _DIAG_FLAG_HB_STALE):
+            if d is None or t is None:
                 out[leg] = None
                 continue
-            iq = float(d.iq_measured)
-            out[leg] = abs(iq) if math.isfinite(iq) else None
+            out[leg] = _iq_check.reading_iq_abs(
+                d.iq_measured, now_mono - t, link_live,
+                bool(int(d.flags) & _DIAG_FLAG_HB_STALE))
         return out
 
     def _deactivate_axis_status(self, axes):
@@ -11166,9 +11178,17 @@ class TeensyBridgeNode(Node):
         msg = f"activate complete on axes {mon.succeeded}"
         if iq_check is not None and iq_check.unknown_s > 0.0:
             # Unknown is never read as healthy: say what the check did not see.
+            # Past UNKNOWN_LOUD_S the check was blind for a real part of its
+            # window (2026-12-12: 1.5-1.8 s of every Activate, as a WARN nobody
+            # read), so it says so as an ERROR. Wording only, never a Fault.
             note = (f"Leg current check could not read all six Legs for "
                     f"{iq_check.unknown_s:.1f} s of the activate")
-            self.get_logger().warning(f"activate: {note}")
+            if iq_check.unknown_s > _iq_check.UNKNOWN_LOUD_S:
+                note = (f"Leg current check BLIND: {note[len('Leg current check '):]}"
+                        f"; I-ACT-1 was not enforced over that span")
+                self.get_logger().error(f"activate: {note}")
+            else:
+                self.get_logger().warning(f"activate: {note}")
             msg += f" ({note})"
         self.get_logger().info(
             f"activate: platform at active pose, {len(mon.succeeded)} legs "

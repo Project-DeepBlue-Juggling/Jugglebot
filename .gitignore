@@ -78,6 +78,9 @@ log/
 # Committed test fixtures decoded from bags (hand-jam event, 2026-10-04) are the
 # one CSV class that MUST ship: the test fails by name without them.
 !tests/motion/fixtures/*.csv
+# The I-ACT-1 replay fixture: per-Leg Diagnostic arrivals cut from the bags of
+# 2026-12-11/12; tests/ros/test_activate_current_check.py fails by name without it.
+!tests/fixtures/activate_current/*.csv
 # The frozen Item-ID crosswalk (plan item-id-per-kind P4): its presence is what
 # switches mapkit to per-kind IDs, so every clone must carry it.
 !mapkit/legacy_ids.csv

@@ -312,9 +312,18 @@ deliberately not launch parameters. The 2.0 s persistence covers the rise
 hold is watched for one more persistence window after every Leg arrives
 (`HOLD_OBSERVE_S`, extended while a run is pending, at most twice that), so a
 good Activate takes about 2 s longer than before. A single-Leg (bench)
-Activate is not checked: there is no median of five. Stale or missing |Iq| is
+Activate is not checked: there is no median of five. A Leg's |Iq| is read from
+its last Diagnostic, which the can-bridge sends on change (iq_setpoint moved
+more than 0.5 A) and otherwise once a second, slipping to two (`telemetry.cpp`
+`DIAG_FORCE_PERIOD_US`): it counts as current for up to **2.2 s**
+(`DIAG_FRESH_S`, two refresh periods plus 0.2 s) and only while the 100 Hz
+Telemetry stream is live (last frame at most 0.2 s old). The first version
+accepted 0.5 s, and at rest the six Legs were then never known together, so the
+check could not trip on the robot (logbook
+2026-12-12-activate-current-check-could-not-see). Stale or missing |Iq| is
 unknown: never read as healthy, never a trip by itself (the persistence run
-holds; the success message names the unknown time). **The host cannot abort
+holds; the success message names the unknown time, as an ERROR "BLIND" note
+past 0.5 s). **The host cannot abort
 the firmware ladder** (DEACTIVATE is refused while it runs and no RPC raises a
 Soft E-stop), so a trip during the rise waits for the ladder to end: if the
 Legs arrive, the bridge fails the activate at once and the FAULT exit stow
@@ -332,7 +341,7 @@ firmware Activate abort and is an owner decision, not part of I-ACT-1.
 |---|---|---|
 | A1 | `teensy_bridge_node.py` `_arm_setpoint_output` (sole 0→1 path); `__init__` boot-arm removed; `_park_hand_disarmed` + `_published_fault_state` (the recovery-park precondition) | `tests/ros/test_teensy_bridge_node_read.py` (boot-arm inert); `tests/ros/test_teensy_bridge_node_recover.py::test_arm_is_refused_while_the_recovery_park_runs`, `::test_fault_state_reads_recovering_only_while_the_park_runs` |
 | A2 | `state_machine.py` `ActiveHandler` arm phase; `FaultHandler.on_enter` disarm; `FaultHandler` real-fault exit stow and Homing hold (`fault_holds_for_homing`, BUG-209; choreography step 6); `orchestrator_node.py` `arm_setpoints`/`disarm_setpoints` dispatch and the `legs_closed_loop` derivation in `_on_robot_state` | `tests/ros/test_state_machine.py` arm-phase / retry / FAULT cases, `TestHomingFaultHold`, `TestFaultExitStow` and `TestFaultExitStowFromLevelling`; `tests/ros/test_orchestrator_node.py::TestLegsClosedLoop`, `TestFaultExitStowThroughTick` and `TestFaultExitStowFromLevellingThroughTick` and `TestHomingFaultHoldReplay` |
-| I-ACT-1 | the rule and its persistence timer: `activate_current_check.py` (`ActivateCurrentCheck`, `leg_over`, the three constants); the one enforcement point: `teensy_bridge_node.py` `_run_activate` (with `_activate_leg_iq_abs`); the hold: `state_machine.py` `note_activate_failure` + `FaultHandler` (`fault_holds_for_activate_current`), the remedy on the `orchestrator_node.py` FAULT cause line | `tests/ros/test_activate_current_check.py` (rule, persistence, unknown samples, the 2026-12-11 replay); `tests/ros/test_teensy_bridge_node_activate_current.py` (bridge abort and message); `tests/ros/test_state_machine.py::TestActivateCurrentHold` |
+| I-ACT-1 | the rule and its persistence timer: `activate_current_check.py` (`ActivateCurrentCheck`, `leg_over`, the three constants, and the reading rule `reading_iq_abs` with `DIAG_FRESH_S` and `TELEMETRY_LIVE_S`); the one enforcement point: `teensy_bridge_node.py` `_run_activate` (with `_activate_leg_iq_abs`); the hold: `state_machine.py` `note_activate_failure` + `FaultHandler` (`fault_holds_for_activate_current`), the remedy on the `orchestrator_node.py` FAULT cause line | `tests/ros/test_activate_current_check.py` (rule, persistence, unknown samples, the freshness bound against `telemetry.cpp`, the replay of seven real Activates by Diagnostic arrival time, `tests/fixtures/activate_current/arrivals.csv`); `tests/ros/test_teensy_bridge_node_activate_current.py` (bridge abort and message; the real reader at the firmware's Diagnostic cadence); `tests/ros/test_state_machine.py::TestActivateCurrentHold` |
 | A3 | `teensy_bridge_node.py` `_run_deactivate` head | disarm-before-DEACTIVATE order test |
 | A4 | `state_machine.py` `ActiveHandler.on_exit` (no blank) + `IdleHandler` deferred blank | mode-survives-deactivate ordering test |
 | A5 | `trajectory_node.py` wire-state WARN + response suffix + `is_homed` seed gate; `teensy_bridge_node.py` `teensy_mpc_active` KeyValue; `state_machine.py` `BootHandler` latch pre-flight | disarmed-accept, seed-gate, pre-flight tests |

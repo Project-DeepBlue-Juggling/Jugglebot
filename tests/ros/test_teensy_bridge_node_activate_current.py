@@ -11,13 +11,14 @@ tests run in well under a second; the numbers themselves are pinned in
 
 from __future__ import annotations
 
+import math
 import time
 
 import jugglebot.hardware_config as hw
 import jugglebot.teensy_bridge_node as tbn
 from jugglebot import activate_current_check as icc
 
-from teensy_link import RpcMethod, RpcStatus, Diagnostic
+from teensy_link import RpcMethod, RpcStatus, Diagnostic, Telemetry
 from teensy_link.activate import AxisStatus as ActivateAxisStatus
 
 from tests.ros._bridge_harness import _build_paired_node, _teardown
@@ -31,6 +32,7 @@ def _short_hold(monkeypatch, hold=0.15):
     monkeypatch.setattr(icc, 'IQ_HOLD_S', hold)
     monkeypatch.setattr(icc, 'HOLD_OBSERVE_S', hold)
     monkeypatch.setattr(icc, 'HOLD_OBSERVE_MAX_S', 2 * hold)
+    monkeypatch.setattr(icc, 'UNKNOWN_LOUD_S', hold / 4.0)
 
 
 def _run(node, monkeypatch, status_frames, iq_fn):
@@ -169,7 +171,8 @@ def test_unknown_current_passes_but_says_so(monkeypatch):
         ok, msg, _, _ = _run(node, monkeypatch, [_at_pose()],
                              lambda t: {i: None for i in LEGS})
         assert ok is True
-        assert 'Leg current check could not read all six Legs' in msg
+        # Unknown for the whole window (well past UNKNOWN_LOUD_S): the loud form.
+        assert 'Leg current check BLIND: could not read all six Legs' in msg
     finally:
         _teardown(teensy, client, node)
 
@@ -198,12 +201,167 @@ def test_leg_iq_source_reads_fresh_diagnostics_only():
             node._latest_diag = {i: Diagnostic(axis_id=i, axis_state=CLOSED_LOOP,
                                                iq_measured=-2.5 - i) for i in LEGS}
             node._latest_diag_mono = {i: now for i in LEGS}
-            node._latest_diag_mono[1] = now - 2 * tbn._ACTIVATE_IQ_FRESH_S  # stale
+            node._latest_diag_mono[1] = now - icc.DIAG_FRESH_S - 0.1        # stale
+            node._latest_telemetry_mono = now                                # link live
             node._latest_diag[2] = Diagnostic(axis_id=2, flags=tbn._DIAG_FLAG_HB_STALE,
                                               iq_measured=3.0)
             del node._latest_diag[5]                                         # missing
         out = node._activate_leg_iq_abs(now)
         assert out[0] == 2.5 and out[3] == 5.5 and out[4] == 6.5
         assert out[1] is None and out[2] is None and out[5] is None
+    finally:
+        _teardown(teensy, client, node)
+
+
+# ── The real reader at the firmware's real Diagnostic cadence ──────────────────
+# The tests above monkeypatch _activate_leg_iq_abs with a function that knows
+# all six Legs on every poll, and shorten the hold to 0.15 s: that is how the
+# first version of I-ACT-1 passed every test while it could not trip on the
+# robot (logbook 2026-12-12-activate-current-check-could-not-see). The tests
+# below run the real reader, the real receive handlers and the owner's full
+# 2.0 s window (about 3 s each).
+
+_RISE_S = 1.2                     # 2026-12-11/12: every Leg arrived at +1.16..1.27 s
+_REST_A = (1.0, 2.3, 1.6, 0.4, 1.5, 0.6)   # 2026-12-11 18:47, at rest
+
+
+class _FirmwareDiagnostics:
+    """The can-bridge's Leg Diagnostic emission at its real cadence
+    (``Teensy_code_canbridge/telemetry.cpp`` ``telemetry_step``), delivered into
+    the node's real receive handlers. At each 100 Hz tick: one Telemetry frame;
+    each Leg's Diagnostic when its iq_setpoint moved more than 0.5 A since the
+    last one sent, or its state changed, or as the forced refresh at its
+    stagger slot (``tick % 100 == leg * 14``) once more than 1 s has passed
+    since its last send. "More than", not the firmware's ">=": a refresh then
+    always slips to the next slot, so a quiet Leg sends every 2 s, the worst
+    gap the 2026-12-11 bag shows on every Leg.
+
+    Deterministic under load: :meth:`pump` runs inside the activate's own poll
+    (the status read, just before the reader) and emits every tick due by
+    then, so a frame is never older at a poll than its schedule makes it."""
+
+    def __init__(self, node, iq_fn):
+        self.node, self.iq_fn = node, iq_fn
+        self.t0 = time.monotonic()
+        self.tick = 0
+        self.last = {}                 # leg -> (t_sent, state, iq_setpoint)
+
+    def pump(self):
+        now = time.monotonic() - self.t0
+        while self.tick * 0.01 <= now:
+            t, slot = self.tick * 0.01, self.tick % 100
+            self.node._on_telemetry(0, self.tick, Telemetry(
+                t_teensy_us=1 + self.tick * 10_000).pack(), None)
+            for leg in LEGS:
+                state, sp = self.iq_fn(t, leg)
+                prev = self.last.get(leg)
+                changed = (prev is None or state != prev[1]
+                           or abs(sp - prev[2]) > 0.5)
+                forced = (prev is not None and t - prev[0] > 1.0 + 1e-9
+                          and slot == leg * 14)
+                if changed or forced:
+                    self.node._on_diagnostic(0, self.tick, Diagnostic(
+                        axis_id=leg, axis_state=state, iq_setpoint=sp,
+                        iq_measured=-sp).pack(), None)
+                    self.last[leg] = (t, state, sp)
+            self.tick += 1
+
+
+def _healthy(t, leg):
+    """IDLE at Stow, then a rise whose setpoints move (dense on-change frames),
+    a settle, and a quiet rest (setpoints steady: refresh frames only)."""
+    if t < 0.05:
+        return IDLE, 0.1
+    if t < 0.17:
+        return CLOSED_LOOP, 0.2
+    if t < _RISE_S + 0.4:
+        return CLOSED_LOOP, _REST_A[leg] + 2.0 * abs(math.sin(9.0 * t + leg))
+    return CLOSED_LOOP, _REST_A[leg] + 0.05 * math.sin(t)
+
+
+def _leg0_pegged(t, leg):
+    """2026-12-11: Leg 0 at its 20 A clamp from +0.3 s. A pegged setpoint does
+    not change, so its own frames come only at the refresh."""
+    if leg == 0 and t >= 0.3:
+        return CLOSED_LOOP, 20.0
+    return _healthy(t, leg)
+
+
+def _rising_status(t):
+    frac = min(1.0, t / _RISE_S)
+    vel = 0.0 if frac >= 1.0 else 1.5
+    return {a: ActivateAxisStatus(axis_state=CLOSED_LOOP if t >= 0.05 else IDLE,
+                                  pos_rev=TGT[a] * frac, vel_rps=vel) for a in LEGS}
+
+
+def _run_at_firmware_cadence(node, monkeypatch, iq_fn):
+    fw = _FirmwareDiagnostics(node, iq_fn)
+
+    def status(axes):
+        fw.pump()
+        if axes == [tbn._HAND_AXIS]:
+            return {}
+        return _rising_status(time.monotonic() - fw.t0)
+    monkeypatch.setattr(node, '_activate_axis_status', status)
+    ok, msg = node._run_activate(LEGS)          # the real 50 ms poll
+    return ok, msg, time.monotonic() - fw.t0
+
+
+def test_real_reader_healthy_activate_sees_every_leg_and_passes(monkeypatch):
+    """Firmware cadence, real reader, owner's 2.0 s window: no unreadable span.
+    Mutation: the old 0.5 s bound -> the next test's BLIND note."""
+    teensy, client, node = _node_with_activate_ok()
+    try:
+        ok, msg, dt = _run_at_firmware_cadence(node, monkeypatch, _healthy)
+        assert ok is True, msg
+        assert 'could not read' not in msg and 'BLIND' not in msg, msg
+        assert dt >= _RISE_S + icc.HOLD_OBSERVE_S
+    finally:
+        _teardown(teensy, client, node)
+
+
+def test_real_reader_with_the_old_half_second_bound_was_blind(monkeypatch):
+    """THE DEFECT at the enforcement point: with the first version's 0.5 s
+    bound the same healthy Activate cannot read all six Legs for most of the
+    hold (2026-12-12 launch log: 1.5 to 1.7 s), and now says so loudly."""
+    monkeypatch.setattr(icc, 'DIAG_FRESH_S', 0.5)
+    teensy, client, node = _node_with_activate_ok()
+    try:
+        ok, msg, _ = _run_at_firmware_cadence(node, monkeypatch, _healthy)
+        assert ok is True, msg
+        assert 'Leg current check BLIND: could not read all six Legs' in msg, msg
+        assert 'I-ACT-1 was not enforced over that span' in msg
+    finally:
+        _teardown(teensy, client, node)
+
+
+def test_real_reader_trips_a_pegged_leg_after_the_window(monkeypatch):
+    """Leg 0 at the 20 A clamp from +0.3 s, its frames only at the refresh:
+    the check trips about 2.0 s later (before the 2.0 s hold would have ended
+    a healthy Activate). Under the old 0.5 s bound this could not trip."""
+    teensy, client, node = _node_with_activate_ok()
+    try:
+        ok, msg, dt = _run_at_firmware_cadence(node, monkeypatch, _leg0_pegged)
+        assert ok is False, msg
+        assert f'{icc.TRIP_TAG}: Leg 0 draws 20.0 A' in msg, msg
+        assert 0.3 + icc.IQ_HOLD_S <= dt < _RISE_S + icc.HOLD_OBSERVE_S, dt
+    finally:
+        _teardown(teensy, client, node)
+
+
+def test_real_reader_reads_unknown_when_the_telemetry_stream_is_not_live():
+    """A dead link freezes the cache; it must not read as current."""
+    teensy, client, node = _build_paired_node()
+    try:
+        now = time.monotonic()
+        with node._lock:
+            node._latest_diag = {i: Diagnostic(axis_id=i, axis_state=CLOSED_LOOP,
+                                               iq_measured=-1.5) for i in LEGS}
+            node._latest_diag_mono = {i: now for i in LEGS}
+            node._latest_telemetry_mono = now - icc.TELEMETRY_LIVE_S - 0.05
+        assert all(v is None for v in node._activate_leg_iq_abs(now).values())
+        with node._lock:
+            node._latest_telemetry_mono = now
+        assert all(v == 1.5 for v in node._activate_leg_iq_abs(now).values())
     finally:
         _teardown(teensy, client, node)

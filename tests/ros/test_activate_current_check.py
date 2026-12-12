@@ -4,15 +4,21 @@
 ``test_teensy_bridge_node_activate_current.py``; the FAULT hold in
 ``test_state_machine.py::TestActivateCurrentHold``.
 
-The replay literals are measured |Iq| (A) for Legs 0..5 at 10 Hz from the
-rosbags ``2026-12-11_18-36-50`` and ``2026-12-10_17-47-13`` (``/robot_state``
-``motor_states[i].iq_measured``, the sample at or after each 0.1 s step from
-the rise start, rounded to 0.1 A).
+The replay fixture ``tests/fixtures/activate_current/arrivals.csv`` holds,
+per Activate and Leg, the ARRIVAL time and |Iq| of each Diagnostic frame (see
+``ARRIVAL_ACTIVATES``), so a replay sees the cache the bridge sees: a Leg at
+rest or pegged at its clamp sends about once a second. The first fixtures
+(10 Hz samples of ``/robot_state``'s held cache, every sample fed as fresh)
+hid that, and with it the defect: under the first 0.5 s freshness bound the
+check could not trip on the robot (logbook
+2026-12-12-activate-current-check-could-not-see).
 """
 
 from __future__ import annotations
 
 import math
+import re
+from pathlib import Path
 
 import pytest
 
@@ -22,42 +28,64 @@ from jugglebot.activate_current_check import (
     over_legs,
 )
 
-# 2026-12-11 18:44:40.84 (+0.0 s = all six Closed-loop at Stow): Leg 0 with
-# about 80 electrical degrees of commutation error. The rise took about 1.3 s.
-BAD_2026_12_11 = [
-    (0.1, 0.3, 0.1, 0.3, 0.0, 0.0), (19.9, 1.8, 3.6, 0.7, 3.3, 3.3),
-    (19.9, 2.7, 2.3, 2.5, 2.0, 1.5), (19.9, 1.8, 2.6, 1.7, 3.3, 1.1),
-    (19.9, 2.8, 2.6, 3.0, 1.6, 2.7), (19.9, 2.8, 1.9, 1.5, 2.8, 1.2),
-    (19.9, 1.8, 4.3, 2.9, 1.7, 2.2), (19.9, 3.0, 2.3, 1.6, 2.1, 1.4),
-    (19.9, 2.1, 4.1, 1.2, 2.0, 1.7), (19.9, 3.5, 3.2, 1.7, 1.7, 0.9),
-    (19.9, 2.5, 1.3, 0.4, 1.4, 0.6), (19.9, 2.5, 1.7, 1.3, 1.4, 0.1),
-    (10.8, 2.5, 1.7, 0.8, 1.4, 0.5), (11.9, 2.5, 1.7, 0.8, 1.4, 0.5),
-    (13.4, 2.5, 1.7, 0.8, 1.4, 0.5), (14.4, 2.5, 1.7, 0.8, 1.4, 0.5),
-    (15.6, 2.5, 1.1, 0.8, 1.4, 0.5), (17.0, 2.5, 1.1, 0.8, 1.4, 0.5),
-    (18.0, 2.5, 1.1, 0.8, 1.4, 0.1), (19.4, 2.5, 1.1, 0.8, 1.4, 0.1),
-    (20.0, 2.5, 1.1, 0.8, 1.4, 0.1), (20.0, 2.5, 0.6, 0.8, 1.1, 0.1),
-    (20.0, 2.5, 0.6, 0.0, 1.1, 0.1), (20.0, 2.5, 0.6, 0.0, 1.1, 0.1),
-    (20.0, 3.0, 0.6, 0.0, 1.1, 0.1), (20.0, 3.0, 0.6, 0.0, 1.1, 0.1),
-]
+# Re-cut 2026-12-12 from the bags 2026-12-11_18-36-50 and 2026-12-12_16-22-40.
+# Arrival = the first /robot_state whose motor_states[i] Diagnostic tuple
+# (state, iq_setpoint, iq_measured, temperatures, bus V and I, errors) changes:
+# within about 10 ms of the frame, and it reproduces the launch log's "could not
+# read all six Legs for 1.5 / 1.7 / 1.7 / 1.7 s" under the old bound. t is from
+# the Activate start t0 (rounded to 10 ms, |Iq| to 0.1 A), with 3 s before t0
+# to seed the cache, thinned to the last arrival per Leg per 50 ms poll cell
+# (exact for the replay grid below). id -> (t0 local, replay span s, verdict).
+ARRIVAL_ACTIVATES = {
+    # Leg 0 with about 80 electrical degrees of commutation error; it pegs at
+    # its 20 A clamp at +1.43 s and its frames then come only at the refresh.
+    'bad_1211_1844': ('2026-12-11 18:44:39.500', 15.5, 'trip'),
+    'good_1211_1837': ('2026-12-11 18:37:40.336', 3.3, 'pass'),
+    'good_1211_1847': ('2026-12-11 18:47:07.544', 3.3, 'pass'),
+    'good_1212_1622': ('2026-12-12 16:22:58.892', 3.2, 'pass'),
+    'good_1212_1623': ('2026-12-12 16:23:06.814', 3.3, 'pass'),
+    'good_1212_1625': ('2026-12-12 16:25:10.877', 3.3, 'pass'),
+    'good_1212_1628': ('2026-12-12 16:28:32.962', 3.2, 'pass'),
+}
+GOOD = [k for k, v in ARRIVAL_ACTIVATES.items() if v[2] == 'pass']
+_FIXTURE = (Path(__file__).resolve().parents[1] / 'fixtures' / 'activate_current'
+            / 'arrivals.csv')
+_FW_TELEMETRY_CPP = (Path(__file__).resolve().parents[2] / 'ros_ws' / 'src'
+                     / 'jugglebot' / 'Teensy_code_canbridge' / 'telemetry.cpp')
 
-# Good Activates: 2026-12-10 17:48:13.69 and 2026-12-11 18:47:07.64 (after the
-# owner's recalibration of Leg 0): rise and 2.4 s of the hold.
-GOOD_2026_12_10 = [
-    (0.1, 0.0, 0.3, 0.2, 0.2, 0.0), (1.2, 1.9, 2.8, 1.2, 1.8, 2.3),
-    (1.7, 2.4, 2.2, 1.6, 1.7, 1.9), (1.8, 3.7, 2.9, 1.5, 2.8, 1.7),
-    (3.2, 2.3, 1.9, 1.0, 1.7, 1.5), (1.9, 3.3, 4.7, 1.2, 1.7, 2.4),
-    (3.0, 1.7, 3.0, 2.1, 2.9, 1.6), (1.6, 4.1, 3.8, 2.2, 2.6, 2.0),
-    (1.8, 1.7, 3.2, 1.6, 3.2, 2.5), (2.6, 2.8, 2.0, 2.0, 0.3, 0.2),
-    (0.3, 0.8, 1.2, 1.2, 2.0, 1.1), (0.6, 1.9, 1.3, 0.5, 1.7, 0.4),
-] + [(0.3, 2.0, 1.1, 0.3, 1.6, 0.7)] * 24
-GOOD_2026_12_11 = [
-    (2.6, 1.3, 3.1, 2.7, 1.9, 2.3), (2.8, 2.7, 2.0, 1.9, 2.9, 1.3),
-    (1.9, 2.8, 2.2, 1.5, 2.3, 1.4), (2.6, 2.1, 3.0, 1.5, 2.6, 2.0),
-    (1.4, 3.3, 3.0, 1.3, 1.8, 1.5), (2.8, 3.1, 3.0, 1.4, 2.1, 1.9),
-    (2.7, 1.9, 4.3, 2.8, 1.7, 1.2), (2.4, 3.3, 2.0, 1.3, 3.1, 1.4),
-    (1.7, 2.0, 3.9, 3.0, 2.0, 2.4), (1.7, 2.9, 3.0, 2.9, 0.5, 0.5),
-    (0.9, 2.7, 1.9, 0.6, 1.3, 1.0), (0.9, 2.0, 1.6, 0.2, 1.4, 0.7),
-] + [(1.0, 2.3, 1.6, 0.4, 1.5, 0.6)] * 24
+
+def _arrivals():
+    out = {}
+    for line in _FIXTURE.read_text().splitlines():
+        if not line or line.startswith('#'):
+            continue
+        aid, leg, pairs = line.split(',', 2)
+        out.setdefault(aid, {})[int(leg)] = [
+            tuple(float(x) for x in pr.split(':')) for pr in pairs.split()]
+    return out
+
+
+ARRIVALS = _arrivals()
+
+
+def _replay_arrivals(aid, fresh_s, dt=0.05):
+    """The bridge's 50 ms poll over the recorded arrivals: each poll reads
+    every Leg's latest Diagnostic through ``reading_iq_abs`` (the link live
+    throughout: /robot_state was publishing). Returns (check, t_trip)."""
+    end_s = ARRIVAL_ACTIVATES[aid][1]
+    legs = ARRIVALS[aid]
+    check = ActivateCurrentCheck()
+    for k in range(int(round(end_s / dt)) + 1):
+        t = round(k * dt, 6)
+        sample = {}
+        for i in range(6):
+            seen = [a for a in legs[i] if a[0] <= t + 1e-9]
+            sample[i] = (icc.reading_iq_abs(seen[-1][1], t - seen[-1][0], True,
+                                            False, fresh_s=fresh_s)
+                         if seen else None)
+        if check.step(t, sample):
+            return check, t
+    return check, None
 
 
 def _sample(row):
@@ -76,21 +104,73 @@ def test_the_owner_numbers_are_module_constants():
     assert (IQ_RATIO, IQ_FLOOR_A, IQ_HOLD_S) == (3.0, 8.0, 2.0)
 
 
-def test_replay_2026_12_11_trips_leg_0_after_the_hold():
-    check, t_trip = _replay(BAD_2026_12_11)
+def test_fixture_covers_seven_activates_and_every_leg():
+    assert set(ARRIVALS) == set(ARRIVAL_ACTIVATES)
+    assert all(sorted(ARRIVALS[a]) == list(range(6)) for a in ARRIVALS)
+
+
+def test_replay_2026_12_11_old_half_second_bound_could_not_trip():
+    """THE DEFECT, pinned: under the first freshness bound (0.5 s) the real
+    fault of 2026-12-11 never trips. Leg 0's frames stop once it pegs at the
+    clamp, every quiet Leg reads unknown 0.5 s after its last frame, and the
+    six are never known together at rest: the over run reaches 1.45 s and
+    the ladder's return (Leg 0 at 7.9 A, under the floor) breaks it."""
+    check, t_trip = _replay_arrivals('bad_1211_1844', fresh_s=0.5)
+    assert not check.tripped and t_trip is None
+    assert check.max_over_s < IQ_HOLD_S
+    assert check.unknown_s > 10.0
+
+
+def test_replay_2026_12_11_trips_leg_0_with_the_firmware_refresh_bound():
+    """The real fault of 2026-12-11 trips Leg 0 one persistence window after
+    it goes over (2.00 s on this 50 ms grid; t0 + 3.45 s, 18:44:42.95), with
+    Leg 0 still at the clamp, long before the ladder's return at t0 + 11.2 s."""
+    check, t_trip = _replay_arrivals('bad_1211_1844', fresh_s=None)
     assert check.tripped and check.trip_leg == 0
-    # Over from the 0.1 s sample on, so the trip lands 2.0 s later.
-    assert t_trip == pytest.approx(2.1)
-    assert check.trip_after_s == pytest.approx(IQ_HOLD_S)
+    assert IQ_HOLD_S <= check.trip_after_s <= IQ_HOLD_S + 0.1
+    assert t_trip == pytest.approx(3.45, abs=0.11)
+    assert check.trip_iq_a > 19.0
+    assert check.unknown_s == 0.0
     assert check.reason.startswith(f'{TRIP_TAG}: Leg 0 draws ')
     assert 'against a median of' in check.reason
     assert 'recalibrate that drive (encoder offset calibration)' in check.reason
 
 
-@pytest.mark.parametrize('rows', [GOOD_2026_12_10, GOOD_2026_12_11])
-def test_replay_good_activates_never_trip(rows):
-    check, _ = _replay(rows)
+@pytest.mark.parametrize('aid', GOOD)
+def test_replay_good_activates_never_trip_and_see_every_leg(aid):
+    check, _ = _replay_arrivals(aid, fresh_s=None)
     assert not check.tripped and check.max_over_s == 0.0
+    assert check.unknown_s == 0.0
+
+
+@pytest.mark.parametrize('aid', [a for a in GOOD if a.startswith('good_1212')])
+def test_replay_2026_12_12_old_bound_was_blind_as_the_launch_log_said(aid):
+    """The launch log of 2026-12-12 printed 1.5 to 1.7 s unknown on all four."""
+    check, _ = _replay_arrivals(aid, fresh_s=0.5)
+    assert 1.3 <= check.unknown_s <= 2.0
+
+
+def test_the_freshness_bound_is_derived_from_the_firmware_refresh():
+    """The bound must cover a quiet Leg's longest gap: two forced-refresh
+    periods (a missed slot slips one). The period is read from the firmware
+    source so the two cannot drift."""
+    m = re.search(r'DIAG_FORCE_PERIOD_US\s*=\s*(\d+)u?;', _FW_TELEMETRY_CPP.read_text())
+    assert m, 'DIAG_FORCE_PERIOD_US not found in telemetry.cpp'
+    assert icc.FW_DIAG_REFRESH_S == int(m.group(1)) / 1e6
+    assert 2.0 * icc.FW_DIAG_REFRESH_S < icc.DIAG_FRESH_S <= 2.5 * icc.FW_DIAG_REFRESH_S
+    assert icc.TELEMETRY_LIVE_S < icc.DIAG_FRESH_S
+    assert icc.UNKNOWN_LOUD_S == IQ_HOLD_S / 4.0
+
+
+def test_reading_is_unknown_on_a_dead_link_a_stale_heartbeat_or_an_old_frame():
+    r = icc.reading_iq_abs
+    assert r(-2.5, 1.9, True, False) == 2.5
+    assert r(-2.5, icc.DIAG_FRESH_S, True, False) == 2.5
+    assert r(-2.5, icc.DIAG_FRESH_S + 0.01, True, False) is None
+    assert r(-2.5, 0.0, False, False) is None          # the Telemetry stream is not live
+    assert r(-2.5, 0.0, True, True) is None            # stale ODrive heartbeat
+    assert r(math.nan, 0.0, True, False) is None
+    assert r(-2.5, 0.6, True, False, fresh_s=0.5) is None
 
 
 def test_even_load_never_trips():
@@ -159,7 +239,7 @@ def test_a_fresh_under_sample_breaks_the_run():
 
 
 def test_the_first_trip_is_the_verdict():
-    check, _ = _replay(BAD_2026_12_11)
+    check, _ = _replay_arrivals('bad_1211_1844', fresh_s=None)
     leg, iq = check.trip_leg, check.trip_iq_a
     check.step(100.0, _sample((1.0, 1.0, 1.0, 1.0, 1.0, 30.0)))
     assert (check.trip_leg, check.trip_iq_a) == (leg, iq)
