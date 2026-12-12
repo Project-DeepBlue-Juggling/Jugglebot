@@ -318,7 +318,15 @@ cannot land on main before FEAT-79 flies. Branch `offline/emitter-core`, held, u
   936 s, serial 37 s); one audit pass over the four commits, no behaviour findings.
 - **M2 on the extracted tick (2026-12-12, loaded box):** p50 per tick rose 12 to 24 us (hold 888 to 908,
   moving REST 1202 to 1214, Throw 1045 to 1069); p99 on the quieter runs 0.96 to 1.49 ms with no
-  separation between trees. The tail is unmeasured: load 15 to 19 spoiled it. Rerun on an idle box.
+  separation between trees. The tail was unmeasured: load 15 to 19 spoiled it.
+- **M2 on the extracted tick, idle box (2026-12-12 23:23, load 0.16, no live Sitting, five alternating
+  rounds of 2,100 ticks each, one BLAS thread, pre-extraction `ec3ed7ad` against `offline/emitter-core`):**
+  median of the five rounds, p50 / p99 per tick in us: hold 884 / 925 before, 904 / 965 after; moving
+  REST 1215 / 1320 before, 1231 / 1356 after; Throw 1057 / 1189 before, 1073 / 1237 after. The extraction
+  costs +16 to +20 us at the median (+1.3 to +2.3 percent). The p99 reads +36 to +48 us but the rounds
+  overlap (the pre-extraction hold p99 alone spans 908 to 968), so no tail difference is claimed. The
+  slowest single tick in any round was 1.59 ms, against the 25 ms grid. Raw rows are in a scratchpad
+  file and not kept; the harness is the loop of `emitter_frame_replay_identity` with the tick timed.
 - Not verified: no sim or robot run; emit lead 1 and 7/4 frames; the `timed_target` exemption rests on
   reading. Lands with PE0 after FEAT-79.
 

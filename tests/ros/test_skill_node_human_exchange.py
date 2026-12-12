@@ -391,28 +391,64 @@ def test_a_not_confirmed_catch_is_never_thrown(tmp_path):
     assert node._goal_hx.not_thrown['NOT_CONFIRMED'] == 1
 
 
-def test_a_point_beyond_the_bound_holds_the_ball_and_says_how_much_closer(
+def test_a_point_beyond_the_reach_limit_is_thrown_at_the_limit_and_counted(
         tmp_path):
+    """FEAT-83 (owner 2026-12-13): the owner lobs from 750.5 mm, the mean of
+    one origin is beyond 700: the Throw goes to the point at 700 mm on the
+    same bearing, one CLAMPED line, no refusal, counted on the result line."""
     node, client, clock, cup = _hx_node(tmp_path)
     log = _lines(node)
     _start(node, clock)
-    # the owner lobs from 750.5 mm: the mean of one origin is beyond 700
     land = _catch(node, clock, vel=_lob_from(750.5))
     _seat(node, cup)
     _tick_until(node, clock, land + 0.40)
-    assert _mags(client) == [] and _phase(node) == hcp.HOLDING
-    ref = [t for t in _texts(log)
-           if t.startswith('HUMAN-EXCHANGE-THROW-REFUSED '
-                           + xc.POINT_TOO_FAR)]
-    assert len(ref) == 1 and 'Ball held' in ref[0]
-    assert 'stand about 51 mm closer' in ref[0], ref[0]
-    # no retry for this Ball; taking it out returns as rule F
-    _tick_until(node, clock, clock.t + 1.0)
-    assert _mags(client) == []
+    assert len(_mags(client)) == 1
+    texts = _texts(log)
+    assert not [t for t in texts if 'THROW-REFUSED' in t]
+    clamp = [t for t in texts if t.startswith('HUMAN-EXCHANGE-POINT-CLAMPED')]
+    assert len(clamp) == 1 and 'aiming 700 mm along the same bearing' in clamp[0]
+    thr = node._reload_ctx.hx.throw
+    w = np.asarray(node._reload_ctx.policy.wait_xy_mm, dtype=float)
+    assert math.hypot(thr.point_mm[0] - w[0],
+                      thr.point_mm[1] - w[1]) == pytest.approx(700.0, abs=1e-3)
+    assert thr.requested_mm is not None
+    assert node._goal_hx.clamped == 1 and node._goal_hx.thrown == 1
+    assert not node._goal_hx.not_thrown
+    assert '1 of them clamped to the reach limit' in node._hx_result_text(1)
+
+
+def test_the_miss_of_a_clamped_throw_is_scored_against_the_clamped_aim(
+        tmp_path):
+    """FEAT-83: a flight that crosses the CLAMPED aim point 20 / -10 mm off
+    scores (20, -10) (about 50 mm from the unclamped Partner point), and the
+    logged miss line names the clamp."""
+    node, client, clock, cup = _hx_node(tmp_path)
+    log = _lines(node)
+    _start(node, clock)
+    land = _catch(node, clock, vel=_lob_from(750.5))
+    _throw_installed(node, client, clock, cup, land)
+    hx = node._reload_ctx.hx
+    thr = hx.throw
+    assert thr.requested_mm is not None
+    v0 = sn.sk_mag.takeoff_velocity(thr.release_site_mm, thr.point_mm,
+                                    thr.flight_s)
+    g = np.array([0.0, 0.0, -9810.0])
+    off = np.array([20.0, -10.0, 0.0])
+    for k in range(1, 100):
+        t = hx.t_rel + 0.01 * k
+        if t > hx.t_rel + thr.flight_s + 0.2:
+            break
+        s = t - hx.t_rel
+        p = (np.asarray(thr.release_site_mm) + v0 * s + 0.5 * g * s * s
+             + off * s / thr.flight_s)
+        node._on_magazine_balls(_balls_msg([(5, t, p)]))
     cup[0] = _EMPTY
-    _tick_until(node, clock, clock.t + 0.5)
-    assert _phase(node) in (hcp.RETURNING, hcp.WAITING)
-    assert node._goal_hx.not_thrown[xc.POINT_TOO_FAR] == 1
+    _tick_until(node, clock, hx.t_score + 0.05)
+    miss = [t for t in _texts(log) if t.startswith('HUMAN-EXCHANGE-MISS')]
+    assert len(miss) == 1 and 'clamped aim point' in miss[0], miss
+    dx, dy = node._goal_hx.misses[0]
+    assert dx == pytest.approx(20.0, abs=1.5)
+    assert dy == pytest.approx(-10.0, abs=1.5)
 
 
 @pytest.mark.parametrize('code', ['MAGAZINE_TILT', 'HAND_LIMIT_C2',
@@ -591,6 +627,10 @@ def test_an_unseen_flight_is_not_measured_and_books_no_drop(tmp_path):
     text = node._hx_result_text(caught=3)
     assert text == ('1 thrown back (miss not measured: the Tracker saw no '
                     'flight), 2 not thrown (EXCHANGE_POINT_TOO_FAR 2)')
+    node._goal_hx.clamped = 1
+    assert node._hx_result_text(caught=3).startswith(
+        '1 thrown back (miss not measured: the Tracker saw no flight), '
+        '1 of them clamped to the reach limit, 2 not thrown')
 
 
 # -- Stop, Fault and mode change while THROWING ----------------------------------

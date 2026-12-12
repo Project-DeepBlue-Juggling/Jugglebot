@@ -4,7 +4,7 @@ kind: feature
 title: 'Joined exchange Throw: the Throw back is committed with the Catch, so Catch to release is the Dwell'
 status: in_progress
 created: '2026-12-12'
-updated: '2026-12-12T08:54:03Z'
+updated: '2026-12-12T14:54:29Z'
 owners: []
 priority: high
 effort: l
@@ -15,6 +15,7 @@ area: skill-stack
 blocked_by: []
 links:
 - logbook/2026-12-12-sitting-debrief-2.md
+- logbook/2026-12-13-sitting-debrief.md
 parent: human-partner-juggling
 filed_by: claude
 ---
@@ -39,6 +40,12 @@ Owner 2026-12-12: the 1.92 s from Catch to Throw back is too long. Design A (agr
 - minutes: 30
 - branch: offline/joined-exchange
 
+## Sitting result (2026-12-13 01:53)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-13-robot, step 13) [derived: Not flown: step skipped. temp/logs/launch_2026-12-13_2.log: the joined rehearsal was refused by the planner at the wait Site and 6 of 8 offsets; 0 HUMAN-EXCHANGE-JOINED lines.]
+
 ## Progress
 
 - 2026-12-12: 2026-12-12: built on offline/joined-exchange (stage 2 of the design), switch default off. Sim gate: 40 of 40 Catches, Catch to release within 0.018 s of the Dwell, own Ball never planned; but only 19 of 50 lobs went joined and release to ready is 2.27 s (BUG-222). Unflown.
+- 2026-12-13: Not flown 2026-12-13: the joined rehearsal was refused on the robot. Cause: the robot plans the continuous Hand release, every offline check planned stepped. Continuous: 0 of 39 real lobs plan joined; stepped 20 of 39. Owner: keep continuous and make it work; release near the Catch position, aimed to arrive at the target.

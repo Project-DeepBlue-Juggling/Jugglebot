@@ -1349,6 +1349,28 @@ def test_an_out_of_bounds_partner_point_is_a_per_throw_refusal_ball_held():
         thr.terminal(12.0)
 
 
+def test_a_point_beyond_the_reach_limit_is_clamped_before_the_bounds_check():
+    """FEAT-83: 747 mm from W is aimed at 700 mm on the same bearing and
+    height; the Throw is OK and carries the original point and the log line."""
+    p = _exchanging()
+    _caught(p)
+    p.observe_cup('SEATED', 11.0)
+    w = p.wait_xy_mm
+    ang = math.radians(40.0)
+    far = (w[0] + 747.0 * math.cos(ang), w[1] + 747.0 * math.sin(ang), 1050.0)
+    p.partner.point_mm = lambda: far
+    thr = p.begin_throw(11.0 + p.exchange.dwell_s)
+    assert thr.ok and thr.code == 'OK' and p.phase == hc.THROWING
+    assert thr.requested_mm == pytest.approx(far)
+    assert math.hypot(thr.point_mm[0] - w[0],
+                      thr.point_mm[1] - w[1]) == pytest.approx(700.0, abs=1e-4)
+    assert thr.point_mm[2] == 1050.0
+    assert thr.clamp_log == ('HUMAN-EXCHANGE-POINT-CLAMPED: Partner point 747 '
+                             'mm from the wait Site, aiming 700 mm along the '
+                             'same bearing (47 mm short)')
+    thr.terminal(12.0)       # plannable: a normal terminal, no new shape
+
+
 def _thrown(p, t_install=11.2, t_release=12.35):
     _caught(p)
     p.observe_cup('SEATED', 11.0)

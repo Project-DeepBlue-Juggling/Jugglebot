@@ -302,6 +302,38 @@ def partner_point_refusal(point_mm, wait_xy_mm, apex_m: float,
     return None
 
 
+#: The clamp aims this far inside ``point_max_mm`` (mm) so the clamped point
+#: passes :func:`partner_point_refusal`'s ``dist > point_max_mm`` test despite
+#: float rounding in the hypot.
+CLAMP_INSIDE_MM = 1e-6
+
+
+def clamp_partner_point(point_mm, wait_xy_mm,
+                        bounds: ExchangeBounds = ExchangeBounds()
+                        ) -> Tuple[Tuple[float, float, float], Optional[float]]:
+    """FEAT-83: a Partner point farther than ``bounds.point_max_mm`` from the
+    wait Site is replaced by the point on the line from the wait Site toward it
+    at ``point_max_mm`` (same z): the Throw goes as far as the planner admits
+    along the person's bearing instead of holding the Ball.  Returns
+    ``(point, requested_dist_mm)``: ``requested_dist_mm`` is the original
+    distance when the point was clamped, else ``None`` and the point is
+    returned unchanged (inside the limit, non-finite and too-near points are
+    never touched; the bounds check still refuses those).  The result is a
+    point at the limit distance, one the bounds check and the planner already
+    admit for a person standing exactly there (no new envelope)."""
+    p = np.asarray(point_mm, dtype=float).reshape(3)
+    w = np.asarray(wait_xy_mm, dtype=float).reshape(-1)[:2]
+    out = (float(p[0]), float(p[1]), float(p[2]))
+    if not np.all(np.isfinite(p)):
+        return out, None
+    d = p[:2] - w
+    dist = float(np.hypot(d[0], d[1]))
+    if not dist > bounds.point_max_mm:
+        return out, None
+    r = (float(bounds.point_max_mm) - CLAMP_INSIDE_MM) / dist
+    return (float(w[0] + d[0] * r), float(w[1] + d[1] * r), float(p[2])), dist
+
+
 def flight_to_point_s(release_z_mm: float, point_z_mm: float, apex_m: float,
                       catch_plane_z_mm: float = st.CATCH_CUP_Z_MM) -> float:
     """Release-to-point flight (s) of a Throw whose Apex is ``apex_m`` above
@@ -503,6 +535,11 @@ class ExchangeThrow:
     n_origins: int
     log: str
     flight_s: float = float('nan')
+    #: FEAT-83: the Partner point as estimated when it was clamped to the
+    #: reach limit (``point_mm`` is then the clamped aim), else ``None``
+    requested_mm: Optional[Tuple[float, float, float]] = None
+    #: the clamped Throw's ``HUMAN-EXCHANGE-POINT-CLAMPED`` line, else ''
+    clamp_log: str = ''
 
     def terminal(self, t_now_s: float) -> mt.MagazineTerminal:
         """The MAGAZINE terminal with the release ``release_lead_s`` after

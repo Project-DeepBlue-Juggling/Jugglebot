@@ -1713,7 +1713,20 @@ class HumanCatchPolicy:
         w = self.wait_xy_mm
         rel = (float(w[0]), float(w[1]), float(xc.st.RELEASE_CUP_Z_MM))
         rest = (float(w[0]), float(w[1]), float(xc.st.REST_CUP_Z_MM))
-        pt = (float(point[0]), float(point[1]), float(point[2]))
+        # FEAT-83: a point beyond the reach limit is aimed at the limit along
+        # the same bearing (same z) BEFORE the bounds check and the planner,
+        # so the Throw is the one already admitted for a person standing
+        # exactly at the limit; every other bound still refuses by name.
+        req = (float(point[0]), float(point[1]), float(point[2]))
+        pt, req_dist = xc.clamp_partner_point(req, w, x.bounds)
+        point = pt
+        clamp_log = ''
+        if req_dist is not None:
+            lim = float(x.bounds.point_max_mm)
+            clamp_log = ('HUMAN-EXCHANGE-POINT-CLAMPED: Partner point %.0f mm '
+                         'from the wait Site, aiming %.0f mm along the same '
+                         'bearing (%.0f mm short)'
+                         % (req_dist, lim, req_dist - lim))
         bad = xc.partner_point_refusal(point, w, x.apex_m, x.bounds,
                                        self._plane_z_mm)
         if bad is not None:
@@ -1733,7 +1746,9 @@ class HumanCatchPolicy:
                              x.release_lead_s))
         self.current_throw = xc.ExchangeThrow(
             True, 'OK', pt, x.apex_m, rel, rest, x.release_lead_s,
-            self.partner.n, line, flight_s=flight)
+            self.partner.n, line, flight_s=flight,
+            requested_mm=(req if req_dist is not None else None),
+            clamp_log=clamp_log)
         self.phase = THROWING
         return self.current_throw
 

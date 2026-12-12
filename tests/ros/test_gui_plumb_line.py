@@ -105,47 +105,46 @@ def test_parse_reads_numbers_and_positions(out):
     assert g["suspension"] is None and g["tip"] is None
 
 
-def test_tilt_and_exaggerated_direction(out):
+def test_tilt_and_true_scale_direction(out):
     t = out["tiltConfig"]
     assert t["x"] == pytest.approx(1000 * 43 / GRAVITY_MMPS2) and t["y"] == pytest.approx(1000 * 83 / GRAVITY_MMPS2)
     assert t["total"] == pytest.approx(math.hypot(t["x"], t["y"]))
     assert out["dirZero"] == [0, 0, -1]
-    gain = out["constants"]["LEAN_GAIN"]
-    d1, d = out["dirConfigGain1"], out["dirConfig"]
-    for v in (d1, d):
-        assert math.sqrt(sum(c * c for c in v)) == pytest.approx(1.0)
-        assert v[2] < 0 and v[0] > 0 and v[1] > 0          # down, leaning +x +y as the vector does
-    # Gain multiplies the slope, not the angle; the true direction is the Fit's own.
-    assert d1[0] / -d1[2] == pytest.approx(43 / GRAVITY_MMPS2)
-    assert d[0] / -d[2] == pytest.approx(gain * 43 / GRAVITY_MMPS2)
-    assert d[1] / -d[2] == pytest.approx(gain * 83 / GRAVITY_MMPS2)
+    d = out["dirConfig"]
+    assert math.sqrt(sum(c * c for c in d)) == pytest.approx(1.0)
+    assert d[2] < 0
+    # True scale: the drawn slope is the vector's own, not exaggerated.
+    assert d[0] / -d[2] == pytest.approx(43 / GRAVITY_MMPS2)
+    assert d[1] / -d[2] == pytest.approx(83 / GRAVITY_MMPS2)
 
 
-def test_not_seen_stands_at_the_default_with_one_arrow(out):
+def test_not_seen_stands_at_the_default_with_one_lean_line(out):
     s, c = out["notSeen"], out["constants"]
     assert s["seen"] is False and s["string"] is None
     assert s["anchor"] == c["DEFAULT_ANCHOR_MM"] and s["lengthMm"] == c["DEFAULT_LENGTH_MM"]
     assert s["inForce"]["dir"] == out["dirConfig"] and s["measured"] is None
-    assert s["lines"][0] == "Plumb line: line not seen"
-    assert not any(line.startswith("line ") for line in s["lines"])
+    p = s["placard"]
+    assert p["title"] == "line not seen" and p["length"] == "—" and p["swing"] == "—"
+    assert [r["name"] for r in p["rows"]] == ["Tracker uses"]
 
 
-def test_pending_shows_the_real_string_and_both_arrows(out):
+def test_pending_shows_the_real_string_and_both_lean_lines(out):
     s, c = out["pending"], out["constants"]
     assert s["seen"] is True
     assert s["string"] == {"from": [-729.9, 214.0, 2288.5], "to": [-727.6, 217.2, 700.3]}
     assert s["anchor"] == [-729.9, 214.0, 2288.5] and s["lengthMm"] == 1588.2
     assert s["measured"]["colour"] == c["MEASURED_COLOUR"] != s["inForce"]["colour"]
     assert s["measured"]["dir"] != s["inForce"]["dir"]
-    assert s["lines"][1].startswith("in force  x +4.4  y +8.5 mrad")
-    assert s["lines"][2].startswith("measured  x +1.4  y +2.0 mrad")
-    assert "line 1.59 m, swing 0.6 mm" in s["lines"] or "line 1.59 m, swing 0.5 mm" in s["lines"]
-    # The floor ring is RING_MRAD of lean at the arrows' exaggeration, seen from the suspension height.
-    assert s["ringRadiusMm"] == pytest.approx(2288.5 * c["LEAN_GAIN"] * c["RING_MRAD"] / 1000)
+    p = s["placard"]
+    assert [(r["name"], r["x"], r["y"]) for r in p["rows"]] == [
+        ("Tracker uses", "+4.39", "+8.46"), ("Latest reading", "+1.45", "+2.02")]
+    assert p["length"] == "1.59 m" and p["swing"] in ("±0.5 mm", "±0.6 mm")
 
 
-def test_adopted_draws_one_arrow_when_measured_equals_in_force(out):
+def test_adopted_draws_one_lean_line_when_measured_equals_in_force(out):
     s = out["adopted"]
     assert s["measured"] is None and s["inForce"] is not None
-    assert s["lines"][0] == "Plumb line: adopted this launch"
-    assert not any(line.startswith("measured") for line in s["lines"])
+    assert s["placard"]["title"] == "adopted this launch"
+    # One drawn line, but both readings stay in the label so agreement is visible.
+    used, read = s["placard"]["rows"]
+    assert (used["x"], used["y"]) == (read["x"], read["y"])

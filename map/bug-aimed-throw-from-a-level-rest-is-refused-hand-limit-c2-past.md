@@ -4,7 +4,7 @@ kind: bug
 title: Aimed Throw from a level rest is refused HAND_LIMIT_C2 past about 6.3 deg of release tilt
 status: in_progress
 created: '2026-11-26'
-updated: '2026-12-12T08:54:24Z'
+updated: '2026-12-12T14:54:58Z'
 owners:
 - night-shift
 priority: medium
@@ -15,7 +15,8 @@ radius: subsystem
 diagnosis: confirmed
 area: skill-stack
 blocked_by: []
-links: []
+links:
+- logbook/2026-12-13-sitting-debrief.md
 parent: human-partner-juggling
 filed_by: claude
 ---
@@ -65,9 +66,15 @@ Recommendation: 1, with knot 0 clamped to the seed's Hand rate so splice seams a
 - minutes: 15
 - branch: offline/joined-exchange
 
+## Sitting result (2026-12-13 01:53)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-13-robot, step 7) [derived: temp/logs/launch_2026-12-13_1.log: launch 1 ran main, so the clamped-spline fix (only on offline/joined-exchange) was not flown. On main code: 3 Columns Attempts 24/24 caught (lines 151, 239, 322), 0 HAND_LIMIT_C2, no Hand Fault.]
+
 ## Progress
 
 - 2026-11-28: Night Shift 2026-11-28: held on night-shift/2026-11-28-BUG-146: clamped spline drop rates built per TKT-98; 1 audit finding open (no direct solver unit test); unblocked by a Sitting
 - 2026-11-29: Night Shift 2026-11-29: held on night-shift/2026-11-28-BUG-146: solver test added; merged main fails BUG-152's knot-0 test by 1e-5 rev/s; unblocked by TKT-109 then a Sitting
 - 2026-12-01: Night Shift 2026-12-01: held on night-shift/2026-11-28-BUG-146: knot-0 test relaxed per TKT-109, 0 findings open; gate held at the base check after a main write, (c) needs a Sitting; unblocked by a Sitting pass
 - 2026-12-12: 2026-12-12: ported onto main's tip as part of held branch offline/joined-exchange (the old night-shift branch was 489 commits behind). New solver test: peak Hand knot-acceleration step 1.38 / 2.05 / 1.54 rev/s2 at 7 / 9 / 11 deg (main: refused at 5.64 / 9.35 / 6.43). Columns Knot rates change by at most 0.0042 rev/s. Unflown.
+- 2026-12-13: Flown at the Sitting of 2026-12-13, verdict unresolved: launch 1 ran main, so the branch fix was not flown. Main's Columns was clean (3 x 24/24, 0 HAND_LIMIT_C2).
