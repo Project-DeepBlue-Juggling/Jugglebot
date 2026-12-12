@@ -214,3 +214,26 @@ def test_a_zero_offset_goal_logs_no_offset_warn(tmp_path):
         resp = node._start_pattern(_self_toss_goal(apex_m=1.0, num_cycles=1))
     assert resp.success is True, resp.message
     assert not any('LANDING OFFSET' in str(w) for w in warnings)
+
+
+def test_the_end_line_names_the_start_the_goal_flew_empty_start_or_nothing(
+        tmp_path):
+    """2026-12-12 debrief: the ` · Empty start` suffix rides `_attempt_fed`, which
+    goal accept derives from the Cup decision (EMPTY Cup -> Ball Butler Feed first
+    = Empty start; SEATED Cup -> Throw of the held ball = Holding start, no
+    suffix). Pins both starts through accept and the end line, so a Holding start
+    never reads as an Empty start (GLOSSARY: Empty start, Holding start)."""
+    held, _ = _ready_node('end_held')                 # SEATED Cup
+    empty = _empty_cup_node('end_empty')              # EMPTY Cup
+    for node, fed in ((held, False), (empty, True)):
+        with patch.object(sn, '_REPO_ROOT', str(tmp_path)):
+            resp = node._start_pattern(_self_toss_goal(apex_m=1.0,
+                                                       num_cycles=1))
+        assert resp.success is True, resp.message
+        assert node._attempt_fed is fed
+        errors = []
+        node.get_logger().error = errors.append
+        node._executor = None
+        node._end_attempt('MISSED_CATCH', '')
+        assert len(errors) == 1, errors
+        assert errors[0].endswith(' · Empty start') is fed, errors
