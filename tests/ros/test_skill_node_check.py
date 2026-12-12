@@ -158,7 +158,13 @@ def _expected(**over):
         release_acc_step='true',
         # I-LEVEL-4 (2026-12-06): written only for a human_catch REST, so
         # every other request leaves it at its rosidl default.
-        rest_frame_at_site=False)
+        rest_frame_at_site=False,
+        # FEAT-82 (2026-12-13, joined human_exchange Throw): written only for
+        # a CATCH whose CatchTerminal carries a rest_tail_s (the joined
+        # Throw's per-request SETTLE tail), so every other request leaves the
+        # pair at its rosidl defaults, which trajectory_node decodes as "not
+        # given" (`_wire_rest_tail_s` -> None -> SegmentConfig.rest_tail_s).
+        rest_tail_s_set=False, rest_tail_s=0.0)
     base.update(over)
     return base
 

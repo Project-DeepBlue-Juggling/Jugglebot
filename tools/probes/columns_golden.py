@@ -74,7 +74,11 @@ _SKIPPED = {('Schedule', 'source')}
 #: shows up as a difference: a Columns Schedule that started setting it would
 #: fail the golden, which is the point.
 _OMITTED_WHEN_NONE = {('Skill', 'catch_open_abs_s'),
-                      ('Skill', 'fixed_tilt')}   # IDEA-16, 2026-12-01: human_catch's constant-attitude Catch
+                      ('Skill', 'fixed_tilt'),   # IDEA-16, 2026-12-01: human_catch's constant-attitude Catch
+                      # FEAT-82, 2026-12-13: the joined human_exchange Throw's
+                      # carried release, set only by
+                      # ``schedule.compile_human_catch(point_throw=...)``.
+                      ('Skill', 'point_throw')}
 
 #: The same rule for a field whose "unset" is a value, not ``None``: omitted
 #: only while it equals that default, so any Columns Skill that started

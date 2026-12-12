@@ -23,6 +23,10 @@ files_changed:
   - tests/ros/test_install_segment.py
   - tests/ros/test_skill_node_joined_exchange.py
   - tests/motion/test_joined_exchange.py
+  - tests/ros/test_skill_node.py
+  - tests/ros/test_skill_node_check.py
+  - tests/sim/test_skills_gate_online.py
+  - tools/probes/columns_golden.py
   - plans/active/human-partner-juggling.md
   - logbook/2026-12-13-joined-exchange-throw.md
 subsystem:
@@ -139,6 +143,8 @@ What the numbers say:
 **Tests:**
 - 2026-12-12, `python -m pytest -q tests/ros/test_skill_node_joined_exchange.py`: **15 passed** in 2.59 s.
 - 2026-12-12, `python -m pytest -q tests/motion/test_joined_exchange.py tests/ros/test_skill_node_human_exchange.py`: **50 passed** in 552.67 s, with the node wiring in. This is the parameter-off path; the existing human_exchange node tests were not edited.
+
+**Full gate (2026-12-12, `./run_tests.sh --full`: 227 failed, 13296 passed).** The new `Skill.point_throw` and the two `InstallSegment` fields broke the Columns golden (218) and the installer-request pin (4); both were resolved by those tests' own procedure (`point_throw` joins `_OMITTED_WHEN_NONE` in `tools/probes/columns_golden.py`, the fixture untouched and every case still bit for bit; the request pair is listed at its rosidl defaults), so Columns records are unchanged. The other four were the 270 mm Hop and the +30 mm biased-plant hop no longer refusing: bisected to the BUG-146 port (cc602c10), every refusal on main was `HAND_LIMIT_C2` (5.09 and about 4.9 rev/s^2 over the 4.5 tolerance, jerk margins +0.25 and +0.32), the drop-rate kink that commit removes, so the tests now use a 290 mm Hop refused on real Leg limits and pin that no gate refusal is `HAND_LIMIT_C2`.
 
 ## Unflown
 

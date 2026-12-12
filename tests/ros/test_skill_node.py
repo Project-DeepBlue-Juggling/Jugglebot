@@ -4751,14 +4751,19 @@ class TestJuggleAction:
         points the operator at the wrong knob. The nomination's one-line
         refusal carries the configuration it judged (separation included) and
         the nearest viable value of the parameter to change: a 270 mm hop is
-        refused and the message names separation 270 mm and a smaller viable
+        refused and the message names separation 290 mm and a smaller viable
         separation (`.scratch/r4-throw-precision/issues/04-plain-language-
-        refusal-messages.md`)."""
+        refusal-messages.md`).
+
+        290 mm, not the 270 mm this was written at: 270 mm was refused only
+        HAND_LIMIT_C2, the drop-rate kink BUG-146 removed (2026-12-12), and now
+        flies. 290 mm is refused on real Leg limits (LIMIT_ACC 9534 > 5200
+        mm/s^2, measured 2026-12-12), nearest viable separation 265 mm."""
         node, _client = _node_with_client()
         _prelevel_ready(node)
-        resp = node._start_pattern(_hop_goal(separation_mm=270.0, apex_m=0.9))
+        resp = node._start_pattern(_hop_goal(separation_mm=290.0, apex_m=0.9))
         assert resp.success is False
-        assert 'separation 270 mm' in resp.message
+        assert 'separation 290 mm' in resp.message
         assert re.search(r'nearest viable: .*separation \d+ mm', resp.message), \
             resp.message
 
@@ -6948,13 +6953,15 @@ def test_oval_at_exact_workspace_equality_passes_the_workspace_rule():
 
 
 def test_accept_reports_every_refusal_of_the_nomination_at_once():
-    """Every refusal at once: a 270 mm hop is refused with MORE than one
+    """Every refusal at once: a 290 mm hop is refused with MORE than one
     refusal line (each Segment that fails), all kept on the node and all in
-    the one WARN line, while the goal message is the one-line summary."""
+    the one WARN line, while the goal message is the one-line summary.
+    (Was 270 mm, refused only HAND_LIMIT_C2 until BUG-146 removed that
+    artefact, 2026-12-12; 290 mm is refused on Leg limits with 8 lines.)"""
     node, _client = _node_with_client()
     _prelevel_ready(node)
     rec = _rec_logger(node)
-    resp = node._start_pattern(_hop_goal(separation_mm=270.0, apex_m=0.9))
+    resp = node._start_pattern(_hop_goal(separation_mm=290.0, apex_m=0.9))
     assert resp.success is False
     assert len(node._last_nomination_lines) >= 2
     [(sev, warn)] = [(s, m) for s, m in rec.lines
@@ -7064,20 +7071,28 @@ def test_hop_at_135_passes_the_zero_half_extent_workspace_rule():
     """Was `135 + 20 > 150` refused by name. P3b rule (decided without the
     owner, 2026-11-06; open question 3 in the P3b logbook entry):
     half-extent ZERO, so Sites at +-135 mm (separation 270) are inside the
-    150 mm workspace and the workspace code is NOT in the refusal; the
-    NOMINATION still refuses this hop (the planner cannot fly it at the live
-    limits) and says so in its own words."""
+    150 mm workspace and the workspace code is NOT in the message.
+
+    Until BUG-146 (2026-12-12) the NOMINATION then refused this hop, but
+    every one of its five refusals was HAND_LIMIT_C2 (knot-acceleration
+    step 5.094 > 4.5 rev/s^2, jerk margin +0.25): the 3-knot Hand drop
+    rate's kink at tilted interior knots, the artefact the clamped spline
+    removes (measured 2026-12-12 on main 76af2cbb). With it gone the planner
+    flies the +-135 mm Sites, so the hop is accepted outright -- the
+    strongest form of "the workspace rule lets it through". A real-limit
+    refusal of a wider hop is pinned by
+    `test_hop_refusal_names_the_parameter_and_the_nearest_viable_value`."""
     node, _client = _node_with_client()
     _prelevel_ready(node)
+    node._params['plant_id'] = 'test_hop270_%s' % id(node)
     calls = []
     real = sn.nom.nominate
     with patch.object(sn.nom, 'nominate',
                       lambda *a, **k: calls.append(a) or real(*a, **k)):
         resp = node._start_pattern(_hop_goal(separation_mm=270.0, apex_m=0.9))
     assert len(calls) >= 1          # inside the workspace: the solve ran
-    assert resp.success is False
     assert ex.REJECTED_SITE_OUTSIDE_WORKSPACE not in resp.message
-    assert resp.message.startswith('nomination REFUSED: hop')
+    assert resp.success is True, resp.message
 
 
 def test_stop_mid_carry_logs_why_only_the_after_rest_was_offered():
