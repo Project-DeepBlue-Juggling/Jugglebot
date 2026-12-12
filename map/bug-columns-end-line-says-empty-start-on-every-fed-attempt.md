@@ -4,10 +4,13 @@ kind: bug
 title: Columns end line says Empty start on every fed Attempt, Holding starts included
 status: complete
 created: '2026-12-12'
-updated: '2026-12-12T06:18:31Z'
+updated: '2026-12-12T07:08:28Z'
 owners: []
 priority: low
+effort: xs
 hardware: none
+owner: none
+radius: local
 diagnosis: confirmed
 area: skill-stack
 blocked_by: []

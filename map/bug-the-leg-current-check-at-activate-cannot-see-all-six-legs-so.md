@@ -4,10 +4,13 @@ kind: bug
 title: The Leg current check at Activate cannot see all six Legs, so it can never trip
 status: complete
 created: '2026-12-12'
-updated: '2026-12-12T06:37:09Z'
+updated: '2026-12-12T07:08:22Z'
 owners: []
 priority: high
+effort: s
 hardware: none
+owner: none
+radius: local
 diagnosis: confirmed
 area: can-bridge
 blocked_by: []

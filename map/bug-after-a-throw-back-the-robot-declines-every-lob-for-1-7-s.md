@@ -4,10 +4,13 @@ kind: bug
 title: After a Throw back the robot declines every lob for 1.7 s while at rest
 status: complete
 created: '2026-12-12'
-updated: '2026-12-12T06:37:11Z'
+updated: '2026-12-12T07:08:30Z'
 owners: []
 priority: high
+effort: s
 hardware: none
+owner: none
+radius: subsystem
 diagnosis: confirmed
 area: skill-stack
 blocked_by: []

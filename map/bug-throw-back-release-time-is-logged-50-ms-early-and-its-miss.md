@@ -4,10 +4,13 @@ kind: bug
 title: Throw back release time is logged 50 ms early and its miss scores phantom tracks
 status: complete
 created: '2026-12-12'
-updated: '2026-12-12T06:37:12Z'
+updated: '2026-12-12T07:08:26Z'
 owners: []
 priority: medium
+effort: s
 hardware: none
+owner: none
+radius: local
 diagnosis: confirmed
 area: skill-stack
 blocked_by: []
