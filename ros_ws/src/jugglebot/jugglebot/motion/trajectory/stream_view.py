@@ -53,7 +53,8 @@ def wire_plan(view: StreamView) -> Tuple[object, Optional[float]]:
 def apply(view: StreamView, inst: Install, t_now: float
           ) -> Tuple[StreamView, bool]:
     """The install swap: the view after ``inst``, and ``accepted`` (always
-    True in E1a; the apply-time STRICT check is E1b).
+    True: the apply-time STRICT check is ``seam_clears_wire``, which the node
+    runs as the ``_install`` precondition before calling this).
 
     A handoff is armed iff ``inst.stream_handoff`` and the new origin is still
     ahead of ``t_now`` (``inst.t0 > t_now``) and the running view has a plan and
