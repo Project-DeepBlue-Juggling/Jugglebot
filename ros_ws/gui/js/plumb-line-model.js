@@ -8,9 +8,9 @@
  * plumb_line_monitor.py, mocap_status.py; the key strings below are the contract).
  * Everything is in the Mocap frame, mm, which is the scene's world.
  *
- * The real lean of gravity in the Mocap frame is a few mrad, about a hair's width
- * on screen, so the arrows exaggerate it by LEAN_GAIN. The string, when the line
- * is seen, is drawn where it really is.
+ * Everything is drawn at true scale. The real lean of gravity off the Mocap z
+ * axis is a few mrad (millimetres over the line), so the label carries the
+ * numbers and the lines are only a few pixels apart until zoomed in.
  */
 
 export const KEY_STATE = 'plumb_line_state';
@@ -27,18 +27,12 @@ export const KEY_TIP_MM = 'plumb_line_tip_mm';
 /** jugglebot/tracking/ballistics.py GRAVITY_MMPS2. */
 export const GRAVITY_MMPS2 = 9806.0;
 
-/** The arrows' lean is the real lean times this (4.4 mrad draws as 6.3 deg). */
-export const LEAN_GAIN = 25;
-
 /** Where the layer stands until the line has been measured this launch: the
  *  suspension point and line length read from bag 2026-11-29_23-35-21. */
 export const DEFAULT_ANCHOR_MM = [-730.0, 214.0, 2288.0];
 export const DEFAULT_LENGTH_MM = 1588.0;
 
-/** The floor ring marks this much lean, at the same exaggeration as the arrows. */
-export const RING_MRAD = 5.0;
-
-/** Two vectors closer than this draw as one arrow (the adopt band is 1 mrad). */
+/** Two vectors closer than this draw as one line (the adopt band is 1 mrad). */
 export const SAME_VECTOR_MRAD = 0.05;
 
 const STATE_STYLE = {
@@ -97,19 +91,19 @@ export function tiltMrad(v) {
     return { x, y, total: Math.hypot(x, y) };
 }
 
-/** Unit vector, Mocap frame, pointing down along gravity with the lean times `gain`. */
-export function leanDirection(v, gain = LEAN_GAIN) {
-    const x = gain * v.gx / GRAVITY_MMPS2;
-    const y = gain * v.gy / GRAVITY_MMPS2;
+/** Unit vector, Mocap frame, pointing down along gravity. */
+export function leanDirection(v) {
+    const x = v.gx / GRAVITY_MMPS2;
+    const y = v.gy / GRAVITY_MMPS2;
     const n = Math.hypot(x, y, 1);
     return [x / n, y / n, -1 / n];
 }
 
-function fmt(v) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(1); }
+function fmt(v) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2); }
 
-function tiltText(v) {
+function row(name, note, colour, v) {
     const t = tiltMrad(v);
-    return `x ${fmt(t.x)}  y ${fmt(t.y)} mrad`;
+    return { name, note, colour, x: fmt(t.x), y: fmt(t.y) };
 }
 
 /**
@@ -118,11 +112,12 @@ function tiltText(v) {
  *   anchor        [x,y,z] mm, the suspension point (measured, else the default)
  *   lengthMm      suspension to tip (measured, else the default)
  *   string        { from, to } the real line, only while it has been measured
- *   inForce       { dir, colour } the big arrow: the vector the Tracker's Fit uses
- *   measured      { dir, colour } a second arrow, only when the line measures
+ *   inForce       { dir, colour } a line along the vector held for the Tracker's Fit
+ *   measured      { dir, colour } a second line, only when the plumb line measures
  *                 something other than the vector in force
- *   ringRadiusMm  floor ring: RING_MRAD of lean at the arrows' exaggeration
- *   lines         label text, top to bottom
+ *   placard       what plumb-line-label.js writes: title, the lean table's rows
+ *                 ("Tracker uses" = the vector in force, "Latest reading" = the
+ *                 newest good measurement), line length and swing (half-range)
  */
 export function plumbScene(status) {
     if (!status) return null;
@@ -135,13 +130,15 @@ export function plumbScene(status) {
         anchor, lengthMm, seen,
         string: seen ? { from: status.suspension, to: status.tip } : null,
         inForce: null, measured: null,
-        ringRadiusMm: anchor[2] * LEAN_GAIN * RING_MRAD / 1000,
         colour: style.colour,
-        lines: [`Plumb line: ${style.text}`],
+        placard: {
+            title: style.text, colour: style.colour, rows: [],
+            length: '—', swing: '—',
+        },
     };
     if (status.inForce) {
         out.inForce = { dir: leanDirection(status.inForce), colour: style.colour };
-        out.lines.push(`in force  ${tiltText(status.inForce)}`);
+        out.placard.rows.push(row('Tracker uses', 'for its flight Fit', style.colour, status.inForce));
     }
     if (status.measured) {
         const d = status.inForce
@@ -150,13 +147,12 @@ export function plumbScene(status) {
             : Infinity;
         if (d > SAME_VECTOR_MRAD) {
             out.measured = { dir: leanDirection(status.measured), colour: MEASURED_COLOUR };
-            out.lines.push(`measured  ${tiltText(status.measured)}`);
         }
+        out.placard.rows.push(row('Latest reading', 'from the hanging line', MEASURED_COLOUR, status.measured));
     }
     if (seen) {
-        const swing = Number.isFinite(status.swingMm) ? `, swing ${status.swingMm.toFixed(1)} mm` : '';
-        out.lines.push(`line ${(lengthMm / 1000).toFixed(2)} m${swing}`);
+        out.placard.length = `${(lengthMm / 1000).toFixed(2)} m`;
+        if (Number.isFinite(status.swingMm)) out.placard.swing = `±${status.swingMm.toFixed(1)} mm`;
     }
-    out.lines.push(`lean drawn ×${LEAN_GAIN}; ring = ${RING_MRAD} mrad`);
     return out;
 }

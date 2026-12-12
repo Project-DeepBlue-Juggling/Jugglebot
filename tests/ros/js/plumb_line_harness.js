@@ -1,7 +1,7 @@
 // plumb_line_harness.js — the REAL ros_ws/gui/js/plumb-line-model.js under node. Prints one JSON object.
 import {
     parsePlumbStatus, plumbScene, tiltMrad, leanDirection, stateStyle,
-    LEAN_GAIN, RING_MRAD, GRAVITY_MMPS2, DEFAULT_ANCHOR_MM, DEFAULT_LENGTH_MM, MEASURED_COLOUR,
+    GRAVITY_MMPS2, DEFAULT_ANCHOR_MM, DEFAULT_LENGTH_MM, MEASURED_COLOUR,
 } from './plumb-line-model.js';
 
 function status(kv) {
@@ -26,7 +26,7 @@ const adopted = {
 };
 
 console.log(JSON.stringify({
-    constants: { LEAN_GAIN, RING_MRAD, GRAVITY_MMPS2, DEFAULT_ANCHOR_MM, DEFAULT_LENGTH_MM, MEASURED_COLOUR },
+    constants: { GRAVITY_MMPS2, DEFAULT_ANCHOR_MM, DEFAULT_LENGTH_MM, MEASURED_COLOUR },
     noPlumbKeys: parsePlumbStatus(status({ qtm_receiving: '1' })),
     nullMsg: parsePlumbStatus(null),
     sceneOfNull: plumbScene(null),
@@ -36,7 +36,6 @@ console.log(JSON.stringify({
     tiltConfig: tiltMrad({ gx: 43, gy: 83 }),
     dirZero: leanDirection({ gx: 0, gy: 0 }),
     dirConfig: leanDirection({ gx: 43, gy: 83 }),
-    dirConfigGain1: leanDirection({ gx: 43, gy: 83 }, 1),
     notSeen: plumbScene(parsePlumbStatus(status(base))),
     pending: plumbScene(parsePlumbStatus(status(pending))),
     adopted: plumbScene(parsePlumbStatus(status(adopted))),
