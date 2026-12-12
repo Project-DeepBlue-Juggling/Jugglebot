@@ -20,6 +20,10 @@ knot-0 ``ry`` +0.0087..+0.0214 rad/s and ``x`` -0.016..+0.039 mm/s against a
 tilt series that starts 0, -0.00024, -0.00156 rad (the stencil's sign is
 opposite to the motion), and exactly zero with ``seed_at_rest``.
 
+Knot 0 is the only Platform knot that seeding from rest changes. The Hand's
+tilt-drop rates are a clamped cubic spline (BUG-146) pinned at Knot 0, so the
+later Hand rates move too, by about 1e-5 rev/s; they are held to a tolerance.
+
 Without the change, ``test_a_rest_seeded_plan_opens_at_zero_rate`` fails on the
 three cross-site cases and ``test_the_pre_start_hold_streams_zero_rate`` fails on
 the twist; the decompose-level tests fail on the unknown keyword.
@@ -109,7 +113,19 @@ def test_decompose_seed_at_rest_changes_knot_zero_only():
     assert np.array_equal(rest.pose_vel[0], np.zeros(6))
     assert rest.slider_vel_rev_s[0] == 0.0
     assert np.array_equal(rest.pose_vel[1:], base.pose_vel[1:])
-    assert np.array_equal(rest.slider_vel_rev_s[1:], base.slider_vel_rev_s[1:])
+    # The Hand's tilt-drop rates are a clamped cubic spline pinned at both ends (BUG-146), which couples the
+    # whole series to its start rate: seeding from rest moves the later Hand rates by ~1e-5 rev/s (Knot 1:
+    # 8.5e-6 vs -1.7e-6, measured 2026-11-29). I-PLAN-17 asks only that Knot 0 be zero, so the later rates
+    # are held to a tolerance (owner answer TKT-109, option 1) and the series must stay C2 from that zero start.
+    assert np.allclose(rest.slider_vel_rev_s[1:], base.slider_vel_rev_s[1:], rtol=0.0, atol=1e-4)
+    assert not np.array_equal(rest.slider_vel_rev_s[1:], base.slider_vel_rev_s[1:])   # the spline did couple them
+    # Valid here because the fixture neither saturates the stroke (a saturated knot's rate is forced to 0) nor floats z
+    # (dz_dot would enter the slider rate): change the fixture and this check has to change with it.
+    p, v = rest.slider_rev, rest.slider_vel_rev_s
+    # every interior knot satisfies the clamped-spline relation: the Hermite cubics meeting there share an acceleration
+    lhs = v[:-2] + 4.0 * v[1:-1] + v[2:]
+    rhs = 3.0 * (p[2:] - p[:-2]) / dt
+    assert np.allclose(lhs, rhs, rtol=0.0, atol=1e-9)
     assert np.array_equal(rest.pose, base.pose)
 
 
