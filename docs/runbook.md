@@ -6,7 +6,7 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (25 Items, 717 min)
+## Robot  (26 Items, 722 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
@@ -17,6 +17,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | FEAT-39 P4 ramp Sitting: Columns canary at 600 / 8000 and 20 A, then the one-ball oval dwell ladder 0.40 / 0.35 / 0.30 | 50 | level, armed, bb-fed, bridge-cycled | - | - |
 | FEAT-79 Fly the emitter tick instruments and the catch-up rule A/B (emit_catch_up off against on) | 55 | level, armed, bb-fed | `offline/emit-catch-up` | - |
 | FEAT-82 Joined exchange Throw: the Throw back is committed with the Catch, so Catch to release is the Dwell | 30 | level, armed | `offline/joined-exchange` | - |
+| FEAT-83 A Partner point beyond reach is thrown toward, as far as the Throw reaches | 5 | level, armed | - | - |
 | BUG-140 Fresh REST rebases outside the band are uncapped (up to 1.0 s logged) and land off the knot grid | 10 | level, armed, bb-fed | `night-shift/2026-11-27-BUG-140` | - |
 | BUG-144 Juggle action feedback and status topics are in the bag record list but have never been recorded | 5 | level, armed, bridge-cycled | `night-shift/2026-11-26-BUG-144` | - |
 | BUG-146 Aimed Throw from a level rest is refused HAND_LIMIT_C2 past about 6.3 deg of release tilt | 15 | level, armed, bb-fed | `offline/joined-exchange` | - |
@@ -79,7 +80,6 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 - FEAT-4 [Robot] Magazine feed-tuning loop (`magazine` + `reload` patterns, hand-only throw): no ## Sitting section
 - FEAT-57 [Robot] Archive the SpaceMouse follower under a tag: no ## Sitting section
 - FEAT-64 [Robot] Can-bridge FW 50 exports the per-axis encoder sample age: no ## Sitting section
-- FEAT-83 [Robot] A Partner point beyond reach is thrown toward, as far as the Throw reaches: no ## Sitting section
 - IDEA-13 [Robot] JP-13 Rising and sinking columns: the whole Pattern rides the Platform in z: no ## Sitting section
 - IDEA-14 [Robot] JP-14 Centre and orbit: Ball 1 in a column, Ball 2 on a circle of radius 100 mm: no ## Sitting section
 - IDEA-15 [Robot] JP-15 Over the top: Ball 1 straight up, Ball 2 arcs over it (needs P4): no ## Sitting section
