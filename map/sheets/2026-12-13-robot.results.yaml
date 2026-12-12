@@ -4,4 +4,155 @@ steps:
     comments: ''
     saved_at: '2026-12-13 01:10:34'
     status: done
-verdicts: {}
+  2:
+    comments: ''
+    saved_at: '2026-12-13 01:10:49'
+    status: done
+  3:
+    comments: ''
+    saved_at: '2026-12-13 01:11:27'
+    status: done
+  4:
+    comments: 'Hmm, I got: "$ ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString
+      "{data: ''human_exchange,joined=1,dwell_s=0.70''}" [1:11:37] waiting for service
+      to become available... requester: making request: jugglebot_interfaces.srv.SetString_Request(data=''human_exchange,joined=1,dwell_s=0.70'')
+      response: jugglebot_interfaces.srv.SetString_Response(success=False, message="nominate
+      request refused: unknown token ''joined=1'' in ''human_exchange,joined=1,dwell_s=0.70''")
+      " I realised later that I didn''t checkout the branch. The second launch file
+      has a _2 at the end of its title. Unfortunately, even after checking out and
+      rebuilding, it still failed: " (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (offline/joined-exchange) $ ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString
+      "{data: ''human_exchange,joined=1,dwell_s=0.70''}" [1:25:16] requester: making
+      request: jugglebot_interfaces.srv.SetString_Request(data=''human_exchange,joined=1,dwell_s=0.70'')
+      response: jugglebot_interfaces.srv.SetString_Response(success=False, message=''nomination
+      REFUSED: human_exchange: a Ball arriving at the wait Site (-50, 0) mm vertically,
+      Apex 1.90 m absolute (PROPOSED D9), planned 0.55 s before touch-down, pose,
+      continuous release (release_acc_step=false); 7 refusals\nskill 200 CATCH Ball
+      1 at W -> Partner point, rung 0 %: EXCHANGE_JOINED_PLAN [joined W: Catch-to-release
+      (Dwell) 0.70 s, release Tilt 7.1 deg, margin nan, tail 0.40 s, lead 0.62 s,
+      450 mm release to point: EXCHANGE_JOINED_PLAN: the joined Segment is refused
+      INFEASIBLE: REJECTED_CYCLE_INFEASIBLE(INFEASIBLE: QP infeasible: unbounded dual
+      step admitting inequality 105 (working set size 14))]\nskill 202 CATCH Ball
+      1 at away 60 -> Partner point, rung 0 %: EXCHANGE_JOINED_PLAN [joined away 60:
+      Catch-to-release (Dwell) 0.70 s, release Tilt 8.0 deg, margin nan, tail 0.40
+      s, lead 0.62 s, 510 mm release to point: EXCHANGE_JOINED_PLAN: the joined Segment
+      is refused INFEASIBLE: REJECTED_CYCLE_INFEASIBLE(INFEASIBLE: QP infeasible:
+      unbounded dual step admitting inequality 129 (working set size 3))]\nskill 203
+      CATCH Ball 1 at left 60 -> Partner point, rung 0 %: EXCHANGE_JOINED_PLAN [joined
+      left 60: Catch-to-release (Dwell) 0.70 s, release Tilt 7.1 deg, margin nan,
+      tail 0.40 s, lead 0.62 s, 454 mm release to point: EXCHANGE_JOINED_PLAN: the
+      joined Segment is refused INFEASIBLE: REJECTED_CYCLE_INFEASIBLE(INFEASIBLE:
+      QP infeasible: unbounded dual step admitting inequality 104 (working set size
+      14))]\nskill 204 CATCH Ball 1 at right 60 -> Partner point, rung 0 %: EXCHANGE_JOINED_PLAN
+      [joined right 60: Catch-to-release (Dwell) 0.70 s, release Tilt 7.1 deg, margin
+      nan, tail 0.40 s, lead 0.62 s, 454 mm release to point: EXCHANGE_JOINED_PLAN:
+      the joined Segment is refused INFEASIBLE: REJECTED_CYCLE_INFEASIBLE(INFEASIBLE:
+      QP infeasible: unbounded dual step admitting inequality 97 (working set size
+      7))]\nskill 206 CATCH Ball 1 at away 100 -> Partner point, rung 0 %: EXCHANGE_JOINED_PLAN
+      [joined away 100: Catch-to-release (Dwell) 0.70 s, release Tilt 8.6 deg, margin
+      nan, tail 0.40 s, lead 0.62 s, 550 mm release to point: EXCHANGE_JOINED_PLAN:
+      the joined Segment is refused INFEASIBLE: REJECTED_CYCLE_INFEASIBLE(INFEASIBLE:
+      QP did not converge in 300 iterations (working set size 114) — the solution
+      is NOT verified feasible and is deliberately not returned)]\nskill 207 CATCH
+      Ball 1 at left 100 -> Partner point, rung 0 %: EXCHANGE_JOINED_PLAN [joined
+      left 100: Catch-to-release (Dwell) 0.70 s, release Tilt 7.3 deg, margin nan,
+      tail 0.40 s, lead 0.62 s, 461 mm release to point: EXCHANGE_JOINED_PLAN: the
+      joined Segment is refused INFEASIBLE: REJECTED_CYCLE_INFEASIBLE(INFEASIBLE:
+      QP infeasible: unbounded dual step admitting inequality 129 (working set size
+      3))]\nskill 208 CATCH Ball 1 at right 100 -> Partner point, rung 0 %: EXCHANGE_JOINED_PLAN,
+      margin -0.017 [joined right 100: Catch-to-release (Dwell) 0.70 s, release Tilt
+      7.3 deg, margin -0.017, tail 0.40 s, lead 0.62 s, 461 mm release to point: EXCHANGE_JOINED_PLAN:
+      the joined Segment is refused HAND_LIMIT_ACC: REJECTED_CYCLE_INFEASIBLE(HAND_LIMIT_ACC:
+      peak hand acceleration 4559.23 rev/s^2 > 4500.00 rev/s^2 [trajectory_op.hand_acc_limit_rps2])
+      [binding: leg jerk, max over the 6 Legs: peak 1.831e+05 vs 0.9 x]\nREFUSED joined
+      W: Catch-to-release (Dwell) 0.70 s, release Tilt 7.1 deg, margin nan, tail 0.40
+      s, lead 0.62 s, 450 mm release to point: EXCHANGE_JOINED_PLAN: the joined Segment
+      is refused INFEASIBLE: REJECTED_CYCLE_INFEASIBLE(INFEASIBLE: QP infeasible:
+      unbounded dual step admitting inequality 105 (working set size 14))\nOK joined
+      toward 60: Catch-to-release (Dwell) 0.70 s, release Tilt 6.1 deg, margin 0.291,
+      tail 0.40 s, lead 0.62 s, 390 mm release to point\nREFUSED joined away 60: Catch-to-release
+      (Dwell) 0.70 s, release Tilt 8.0 deg, margin nan, tail 0.40 s, lead 0.62 s,
+      510 mm release to point: EXCHANGE_JOINED_PLAN: the joined Segment is refused
+      INFEASIBLE: REJECTED_CYCLE_INFEASIBLE(INFEASIBLE: QP infeasible: unbounded dual
+      step admitting inequality 129 (working set size 3))\nREFUSED joined left 60:
+      Catch-to-release (Dwell) 0.70 s, release Tilt 7.1 deg, margin nan, tail 0.40
+      s, lead 0.62 s, 454 mm release to point: EXCHANGE_JOINED_PLAN: the joined Segment
+      is refused INFEASIBLE: REJECTED_CYCLE_INFEASIBLE(INFEASIBLE: QP infeasible:
+      unbounded dual step admitting inequality 104 (working set size 14))\nREFUSED
+      joined right 60: Catch-to-release (Dwell) 0.70 s, release Tilt 7.1 deg, margin
+      nan, tail 0.40 s, lead 0.62 s, 454 mm release to point: EXCHANGE_JOINED_PLAN:
+      the joined Segment is refused INFEASIBLE: REJECTED_CYCLE_INFEASIBLE(INFEASIBLE:
+      QP infeasible: unbounded dual step admitting inequality 97 (working set size
+      7))\nOK joined toward 100: Catch-to-release (Dwell) 0.70 s, release Tilt 5.5
+      deg, margin 0.462, tail 0.40 s, lead 0.62 s, 350 mm release to point\nREFUSED
+      joined away 100: Catch-to-release (Dwell) 0.70 s, release Tilt 8.6 deg, margin
+      nan, tail 0.40 s, lead 0.62 s, 550 mm release to point: EXCHANGE_JOINED_PLAN:
+      the joined Segment is refused INFEASIBLE: REJECTED_CYCLE_INFEASIBLE(INFEASIBLE:
+      QP did not converge in 300 iterations (working set size 114) — the solution
+      is NOT verified feasible and is deliberately not returned)\nREFUSED joined left
+      100: Catch-to-release (Dwell) 0.70 s, release Tilt 7.3 deg, margin nan, tail
+      0.40 s, lead 0.62 s, 461 mm release to point: EXCHANGE_JOINED_PLAN: the joined
+      Segment is refused INFEASIBLE: REJECTED_CYCLE_INFEASIBLE(INFEASIBLE: QP infeasible:
+      unbounded dual step admitting inequality 129 (working set size 3))\nREFUSED
+      joined right 100: Catch-to-release (Dwell) 0.70 s, release Tilt 7.3 deg, margin
+      -0.017, tail 0.40 s, lead 0.62 s, 461 mm release to point: EXCHANGE_JOINED_PLAN:
+      the joined Segment is refused HAND_LIMIT_ACC: REJECTED_CYCLE_INFEASIBLE(HAND_LIMIT_ACC:
+      peak hand acceleration 4559.23 rev/s^2 > 4500.00 rev/s^2 [trajectory_op.hand_acc_limit_rps2])
+      [binding: leg jerk, max over the 6 Legs: peak 1.831e+05 vs 0.9 x'') "'
+    saved_at: '2026-12-13 01:26:13'
+    status: problem
+  5:
+    comments: ''
+    saved_at: '2026-12-13 01:12:28'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-13 01:12:31'
+    status: done
+  7:
+    comments: 'Attempts: 1 - Clean finish 2 - Clean finish 3 - Clean finish'
+    saved_at: '2026-12-13 01:16:02'
+    status: null
+  8:
+    comments: ''
+    saved_at: '2026-12-13 01:16:12'
+    status: done
+  9:
+    comments: ''
+    saved_at: '2026-12-13 01:16:42'
+    status: done
+  11:
+    comments: ''
+    saved_at: '2026-12-13 01:20:30'
+    status: skipped
+  12:
+    comments: ''
+    saved_at: '2026-12-13 01:20:33'
+    status: skipped
+  13:
+    comments: ''
+    saved_at: '2026-12-13 01:20:35'
+    status: skipped
+  17:
+    comments: ''
+    saved_at: '2026-12-13 01:26:51'
+    status: skipped
+  18:
+    comments: ''
+    saved_at: '2026-12-13 01:26:52'
+    status: skipped
+verdicts:
+  7:
+    BUG-174:
+      notes: No obvious fault found, but this seems to have passed, for now...
+      saved_at: '2026-12-13 01:16:02'
+  10:
+    IDEA-16:
+      notes: 'Decent! I was a bit confused why some catches weren''t returned, though.
+        Result: success: true outcome: COMPLETED throws: 17 caught: 11 per_throw:
+        - ''human_catch result: 11 of 17 human Throws caught, 3 missed, 1 not confirmed
+        (cup history blind or the Attempt ended first), 2 refused by the planner (nothing
+        moved); not counted as Feeds; 7 thrown back (miss at the Partner point p50
+        42 / max 83 mm over 7 seen flights), 4 not thrown (EXCHANGE_POINT_TOO_FAR
+        4, NOT_CONFIRMED 1)'' Goal finished with status: SUCCEEDED'
+      saved_at: '2026-12-13 01:19:51'
