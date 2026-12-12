@@ -4,7 +4,7 @@ kind: feature
 title: Fly the emitter tick instruments and the catch-up rule A/B (emit_catch_up off against on)
 status: inbox
 created: '2026-12-11'
-updated: '2026-12-12T03:36:02Z'
+updated: '2026-12-12T10:04:25Z'
 owners: []
 priority: high
 effort: s
@@ -53,3 +53,4 @@ Open question for the owner's physical judgement: in arm B two frames can reach 
 
 - 2026-12-11: Owner 2026-12-11: the catch-up arm flies on the bench Hand first (FEAT-80), then this Sitting.
 - 2026-12-12: FEAT-80 passed on the bench Hand 2026-12-12, so this Item is clear to fly. Open owner question: fly offline/emit-catch-up as written here, or offline/emitter-core (the same rule plus the EmitterCore extraction and the exact apply-time check, gated 2026-12-12, unflown).
+- 2026-12-12: Owner decided 2026-12-12: fly offline/emit-catch-up first, as this Item is written; offline/emitter-core (EmitterCore extraction and the exact apply-time check, gated 2026-12-12, unflown) follows as its own flight afterwards. FEAT-80 passed the same day, so the block on this Item is gone.

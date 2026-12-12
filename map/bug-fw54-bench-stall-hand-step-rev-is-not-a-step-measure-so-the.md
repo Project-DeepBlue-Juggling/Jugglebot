@@ -25,7 +25,7 @@ That column is the largest difference between consecutive /hand_telemetry positi
 
 It also marks catch-up as worse wherever catch-up finished the stroke and skip stopped short.
 
-Fix:
+## Fix
 
 - Judge the pair by something that does not depend on sample pairing: peak measured velocity over the nominal 40 rev/s, or position error against the commanded stroke.
 - Compare only cells where neither stroke stopped.
