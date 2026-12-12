@@ -1,0 +1,655 @@
+schema: 1
+date: '2026-12-13'
+rig: robot
+omitted:
+- item: BUG-174
+  do:
+  - 0
+  - 1
+  - 2
+  - 3
+  reason: The inspection of Leg 0's encoder, coupling and cable was done on 2026-12-12 (nothing loose; the paint lines were aligned after that Sitting). The index offset was read over USB on 2026-12-11 (2.9308, against 1.7471 earlier), and turning the motor by hand needs the drive logic on USB in the ODrive GUI, which a launch does not allow.
+- item: IDEA-16
+  do:
+  - 6
+  reason: The 5-Throw goal where you do not catch the returns was flown on 2026-12-12; this Sitting flies the 15-Throw goal that counts the run of 10 and the Stop rehearsal.
+- item: IDEA-34
+  reason: Flown and passed on 2026-12-10 (the adaptive held Tilt); it is not re-flown on this sheet.
+- item: BUG-178
+  reason: Its pass needs at least 8 Attempts of each kind after a failure, about 16 failed Attempts; this sheet flies up to three Columns Attempts.
+- item: BUG-179
+  reason: Its do 0 starts only once the owner's fix to the base is in place and none is recorded; the Robot frame line at launch is still read in step 2 and the debrief reads the bag.
+- item: BUG-213
+  reason: The firmware command does not exist yet; it needs a firmware flash and the bench Leg rig first, not a robot Sitting.
+- item: BUG-212
+  reason: A low-priority Cup seat measurement (three hand-placed Ball placements with the bag recording); the Sitting's plan is offline for it, and this sheet does not schedule it.
+- item: BUG-111
+  reason: Its paired emit-lead A/B flies a different branch (sitting/emit-lead-1) against main in three launches over about 150 minutes. This Sitting is one launch on offline/joined-exchange.
+- item: BUG-194
+  reason: FW 57 is unflown and needs the bench first (do 0 and 1); the board stays on FW 56 with the precautions of step 5.
+- item: BUG-58
+  reason: 'Its gc_freeze A/B was decided: gc_freeze has been the launch default since 2026-12-01. Its open question (pauses and LANE_REFUSED ends) is read from this Sitting''s logs at the debrief.'
+- item: FEAT-32
+  reason: It needs a bridge-cycled start and two oval arms of its own (about 45 minutes), and its do 0 names an older bridge firmware than the board now runs. This Sitting is one launch of the exchange goals and fed Columns.
+- item: FEAT-39
+  reason: Its Columns canary and one-ball oval ladder need a bridge-cycled start and about 50 minutes, and its do 1 names an older bridge firmware than the board now runs. This Sitting is one launch of the exchange goals and fed Columns.
+- item: BUG-140
+  reason: Its change is on its own held branch (night-shift/2026-11-27-BUG-140), which this Sitting does not check out.
+- item: BUG-144
+  reason: Its change is on its own held branch (night-shift/2026-11-26-BUG-144), which this Sitting does not check out.
+- item: BUG-173
+  reason: Its change is on its own held branch (night-shift/2026-12-04-BUG-173), which this Sitting does not check out.
+- item: BUG-75
+  reason: It needs five turned Columns Attempts at 90 and 45 degrees (about 20 minutes) with columns_angle_deg changed. This Sitting is one launch of the exchange goals and fed Columns.
+- item: BUG-95
+  reason: It needs a launch with auto_arm:=false, a /hand_move_to call and twenty columns_1ball_fed Attempts (about 35 minutes). This Sitting's launch arms on entry and flies the exchange goals and fed Columns.
+- item: FEAT-49
+  reason: 'Its precondition is not met: FEAT-45 rungs B and C have not passed with the fixed scope tool.'
+- item: FEAT-50
+  reason: It needs a Ball rolled by hand into the tube under the Cup beside the Active Platform, a trapped Ball made on purpose. This Sitting does not schedule that.
+- item: IDEA-27
+  reason: It needs four oval_1ball_fed Attempts on its own plant_id with the IMU upload (about 15 minutes), fed by Ball Butler. This Sitting is one launch of the exchange goals and fed Columns.
+- item: FEAT-79
+  reason: 'Blocked by FEAT-80: the owner decided on 2026-12-11 that the catch-up rule flies on the bench Hand first; its branch offline/emit-catch-up is not checked out here.'
+- item: IDEA-32
+  reason: Its Banking A/B was flown on 2026-12-09 (data, not significant). A second pass would add 30 lobs to a Sitting whose question is the rest after a tilted Catch.
+steps:
+- n: 1
+  kind: setup
+  title: Check out the held branch offline/joined-exchange and build both packages (launch down)
+  from: []
+  to: []
+  actions:
+  - where: Hands
+    text: 'Drive power may be on or off (step 2 needs it on); nothing is launched and no other Sitting or bench sheet is in progress (one bridge board serves both rigs). Platform down on its stops, Cup empty, Ball Butler OFF until step 6. Terminal 1 will hold the launch. Terminal 2 is the command terminal for the whole sheet. Terminal 3 is opened in step 2 for reads while a goal holds Terminal 2. No flash: the board stays can-bridge v56.'
+  - where: Hands
+    text: 'Things to know for the whole Sitting. (1) The order matters: fed Columns first (it shows that the Hand change on this branch is clean), then the stand-still exchange as flown yesterday, then the new joined exchange Throw. (2) Release the Ball about 580 mm from the Cup''s waiting spot, as yesterday; a ''stand about N mm closer'' line means move in. (3) Hands off the Cup once the Platform starts to tilt, and keep the E-stop button in reach. (4) Click into Terminal 2 before any Ctrl-C on a goal: a Ctrl-C in Terminal 1 kills the launch with the Platform up. (5) The robot code that flies is not yesterday''s: every exchange goal now tells the robot''s own Ball from your lobs by where its flight began, and the Hand''s rates on every tilted Throw changed (BUG-146). If your physical intuition disagrees with anything on this sheet, stop and say so to a Session.'
+  - where: Terminal 2
+    command: cd ~/Desktop/Jugglebot && source ~/Desktop/PDJ_venv/venv/bin/activate && git fetch && git status -sb && git log --oneline -1
+    text: 'Before the checkout: the branch must be main and clean.'
+  - where: Terminal 2
+    command: bash -c 'source tools/lib/live_session.sh && live_session; echo rc=$?'
+    text: rc=1 is the good result (no robot launch is live); anything else is a stop.
+  - where: Terminal 2
+    command: systemctl --user is-active jugglebot-night-shift.service jugglebot-nightly.service; pgrep -f '[p]ytest' > /dev/null && echo TESTS RUNNING || echo no test run
+    text: The Night Shift and test runs load the box and would spoil the timing of the flights.
+  - where: Terminal 2
+    command: git checkout offline/joined-exchange && git log --oneline -1
+    text: 'The log line must start with c4e1710b (Merge main into offline/joined-exchange). Any other start: stop and tell a Session.'
+  - where: Terminal 2
+    command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && colcon build --packages-select jugglebot_interfaces jugglebot
+    text: 'Both packages: the branch changed the InstallSegment service, so a build of jugglebot alone is not enough. It takes a few minutes.'
+  - where: Terminal 2
+    command: source /opt/ros/foxy/setup.zsh && source ~/Desktop/Jugglebot/ros_ws/install/setup.zsh && cd ~/Desktop/Jugglebot
+    text: Terminal 2 is sourced by this line for every later command.
+  - where: Terminal 2
+    command: grep -c human_exchange_joined ~/Desktop/Jugglebot/ros_ws/install/jugglebot/lib/python3.8/site-packages/jugglebot/skill_node.py
+    text: 'The installed build must hold the joined exchange: a count of 1 or more.'
+  see: '''## main...origin/main'' before the checkout, nothing ahead or behind, no modified files (untracked temp/ entries are fine). rc=1 on the live-session line. Both services inactive (or failed, which also means not running), then ''no test run''. The checkout log line starts with c4e1710b. The build ends ''Summary: 2 packages finished'' with no error. The grep count is 1 or more.'
+  stop_if: 'Not on main, files modified, or behind origin/main: do not check out; tell a Session. rc=0 (a launch is live), a service ''activating'' or ''active'', or TESTS RUNNING: do not build; wait until it has finished and run the line again, or tell a Session. The build fails, or the grep prints 0: stop and tell a Session; nothing has been launched yet, so go straight to step 18.'
+  record: The log line after the checkout, whether the build finished clean, and the grep count.
+  serves:
+  - item: FEAT-82
+    do:
+    - 0
+  - item: IDEA-16
+    do:
+    - 0
+- n: 2
+  kind: run
+  title: Launch the branch (stall watchdog 30 ms, stream forwarder on by default; the bridge is can-bridge v56) and home
+  new_launch: true
+  from: []
+  to:
+  - launched
+  actions:
+  - where: Hands
+    text: Platform down on its stops, Cup empty. Ball Butler OFF and empty until step 6. Mocap on, tracking the robot base markers. Drive power ON (48 V), E-stop button released. Note which windows and programs are open on the Jetson and change nothing there until the end (the debrief compares box load against that list).
+  - where: Hands
+    text: 'Stand clear of the Platform and the Hand''s stroke, with the E-stop button within reach of Terminal 1, BEFORE you press Enter on the launch line: Homing starts by itself and moves the Legs and the Hand.'
+  - where: Terminal 1
+    command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && source install/setup.zsh && ros2 launch jugglebot jugglebot_launch.py stall_watchdog_timeout_s:=0.03 2>&1 | tee -ia ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_1.log
+    text: 'The same launch line as the last Sitting, with a new log file (the first of 2026-12-13; if launch_2026-12-13_1.log already exists on this box, a Session names the next number). No stream_forwarder argument: the forwarder is on by default; do not add stream_forwarder:=false without asking a Session. The bag records by default. This sheet has ONE launch and every grep reads this one log file.'
+  - where: Hands
+    text: Homing starts by itself once the nodes are up (the Legs turn briefly for the index search first). In the GUI wait until it shows 7 axes homed with no Fault (a minute or two). Run the Terminal 2 commands below only after that.
+  - where: Terminal 2
+    command: grep -nE "BRIDGE_FW_CHECK|PLATFORM_FW_CHECK|stream forwarder started|wire budget:|SCHED_FIFO|Traceback|REFUSING TO START" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_1.log
+    text: Read-only. Expect no SCHED_FIFO line and no Traceback.
+  - where: Terminal 2
+    command: python3 -c "import sys,rclpy; from diagnostic_msgs.msg import DiagnosticStatus as D; rclpy.init(); n=rclpy.create_node('ls_peek'); m=[]; n.create_subscription(D,'/link_status',m.append,10); any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print({k.key:k.value for k in m[0].values if k.key in sys.argv[1:]} if m else 'NO /link_status message in 20 s (launch not up, or not yet discovered)')" bridge_fw_version rig_bench fwd_fault_injection stream_forwarder fwd_alive fault_state
+    text: 'One dict, up to 20 s wait. Do not use ros2 topic echo | head or | grep: one message is about 280 lines and the pipe breaks.'
+  - where: Terminal 2
+    command: ros2 param get /skill_node human_catch_reaim_min_lead_s
+  - where: Terminal 2
+    command: ros2 param get /skill_node hop_outward_bias_mm
+    text: It must read 15.0. Only the fed Columns Attempts of step 7 use the Hop.
+  - where: Terminal 2
+    command: grep -n "Robot frame" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_1.log | tail -3
+    text: 'The Robot frame line at the start of the launch (BUG-179: the debrief reads whether the Base moved).'
+  - where: Terminal 3
+    command: source ~/Desktop/PDJ_venv/venv/bin/activate && source /opt/ros/foxy/setup.zsh && source ~/Desktop/Jugglebot/ros_ws/install/setup.zsh && ros2 param get /skill_node plant_id
+    text: 'Open a third terminal now and run this once: it is the check that skill_node answers while a goal holds Terminal 2. Keep Terminal 3 open.'
+  - where: GUI
+    text: Check the Hand ball sensor is answering (Cup empty).
+  see: '''BRIDGE_FW_CHECK: OK'' and PLATFORM_FW_CHECK OK, naming can-bridge v56. A line ''stream forwarder started (pid ..., ...)''. Two ''wire budget:'' lines (trajectory_node and skill_node) reading emit_lead_knots=0 WIRE_READ_KNOTS=3. The dict reads bridge_fw_version ''56 (proto 15)'', rig_bench ''0'', fwd_fault_injection ''0'', stream_forwarder ''1'', fwd_alive ''1'', fault_state NONE. 7 axes homed, no Fault, no Traceback. The Hand ball sensor answers. The two parameter reads print 0.43 and 15.0. A ''Robot frame OK'' line with an origin. Terminal 3 prints jugglebot (the check that skill_node answers while a goal holds Terminal 2; keep Terminal 3 open).'
+  stop_if: '''REFUSING TO START'' (the forwarder did not come up: do NOT add stream_forwarder:=false), bridge_fw_version anything but ''56 (proto 15)'' (or the NO /link_status line twice, 20 s apart), rig_bench or fwd_fault_injection not ''0'', no ''stream forwarder started'' line, a wire budget line that does not read WIRE_READ_KNOTS=3, a firmware check that is not OK, no Hand ball sensor, or a Traceback: Ctrl-C the launch, then do steps 17 and 18 and tell a Session. A parameter read with another value (the re-aim floor must read 0.43): note it, fly nothing, and do steps 17 and 18 and tell a Session. A ''NOT running SCHED_FIFO'' line in the grep: tell a Session and wait for the answer before step 3. No Robot frame line: mocap is not tracking the base markers; bring mocap up and grep again before step 3. Homing not finished after 3 minutes with no Fault: Ctrl-C the launch and do steps 17 and 18 and tell a Session. Homing ends in a FAULT (''FAULT holds: send clear_errors to try Homing again''): read the cause line, press Clear Errors once; a second failure: step 17 from its Ctrl-C line, step 18, tell a Session.'
+  record: The bag directory (the newest folder under ~/Desktop/rosbags), the BRIDGE_FW_CHECK line, the wire budget lines, the dict and the Robot frame line.
+  serves:
+  - item: IDEA-16
+    do:
+    - 1
+  - item: FEAT-82
+    do:
+    - 1
+- n: 3
+  kind: setup
+  title: Level the Platform
+  from:
+  - launched
+  to:
+  - launched
+  - level
+  actions:
+  - where: Hands
+    text: 'Stand clear of the Platform: it rises. E-stop button in reach. Cup empty.'
+  - where: GUI
+    text: 'State minimap: hold LEVELLING to confirm. The Platform rises, levels and comes back down.'
+  - where: Terminal 2
+    command: grep -n "levelled:" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_1.log
+  see: 'LEVELLING finishes with no Fault and the grep prints a ''levelled: ...'' line. The way down is a return to Stow: all six Legs arrive level and together.'
+  stop_if: 'A refused or failed rise: note the text word for word, hold IDLE if the Platform is up, then do steps 17 and 18 and tell a Session. A Leg that lags or a Platform that sags on the way down: support it, press the E-stop button, then do step 17 (start at its Ctrl-C line) and step 18, and tell a Session.'
+  serves:
+  - item: IDEA-16
+    do:
+    - 1
+  - item: FEAT-82
+    do:
+    - 1
+- n: 4
+  kind: setup
+  title: Rehearse the three Patterns of this Sitting; nothing moves
+  from:
+  - launched
+  - level
+  to:
+  - launched
+  - level
+  actions:
+  - where: Terminal 2
+    command: 'ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: ''human_exchange''}"'
+    text: The stand-still exchange of step 10. Write down its Partner point, release Tilt and Catch-to-release.
+  - where: Terminal 2
+    command: 'ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: ''human_exchange,joined=1,dwell_s=0.70''}"'
+    text: The joined exchange of steps 12 and 13. Write down how many of the 9 cells read OK joined, the release Tilt and the smallest margin.
+  - where: Terminal 2
+    command: 'ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: ''columns,apex_m=0.95,separation_mm=125,dwell_s=0.27''}"'
+    text: The Columns working point of step 7.
+  see: 'All three replies read success: True with no refusal line, and nothing moves. The first reply names the Partner point (340, 225, 1100) mm, a release Tilt of 7.08 deg and a Catch-to-release of 1.888 s (the seed used before your first lob). The joined reply reads 7 to 9 cells OK joined, a release Tilt of about 10 deg and a smallest margin above 0.14.'
+  stop_if: 'A call does not answer success: True: note the reply word for word and do NOT fly that Pattern. Columns reply fails: skip step 7. human_exchange reply fails: skip steps 9 to 13. Joined reply fails: skip steps 11 to 13. Then go on at the next step that is left. A reply that times out or names an unknown pattern: a node is stale; do steps 17 and 18 and tell a Session.'
+  record: 'Each reply: success, any refusal text; for the first, the Partner point, release Tilt and Catch-to-release; for the joined reply, the OK joined cells out of 9, the release Tilt and the smallest margin.'
+  serves:
+  - item: IDEA-16
+    do:
+    - 2
+  - item: FEAT-82
+    do:
+    - 2
+- n: 5
+  kind: setup
+  title: 'Activate (this arms): read the Hand, stand clear, and stay clear for 15 seconds after'
+  from:
+  - launched
+  - level
+  to:
+  - launched
+  - level
+  - armed
+  actions:
+  - where: Terminal 2
+    command: python3 -c "import rclpy; from jugglebot_interfaces.msg import RobotState as R; rclpy.init(); n=rclpy.create_node('hand_peek'); m=[]; n.create_subscription(R,'/robot_state',m.append,10); any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print('Hand %.4f rev' % m[0].motor_states[6].pos_estimate if m else 'NO /robot_state message in 20 s')"
+    text: 'The Hand must be near its park before the Platform rises (BUG-194). Where the limits come from: clean rises on 2026-12-07 and 2026-12-08 started from -0.10 (just homed) and from -0.013 to 0.008 (after Level); the one that dropped started from 0.061. After Level expect about -0.01.'
+  - where: Hands
+    text: 'Only if the Hand read between -0.12 and 0.02 rev. Stand clear of the Platform BEFORE you hold the button: it rises. E-stop button in reach. Cup empty. Nobody reaches toward the Platform until 15 seconds after you release the ACTIVE:TRAJECTORY hold.'
+  - where: GUI
+    text: 'State minimap: hold ACTIVE:TRAJECTORY to confirm. The launch''s auto_arm arms on entry.'
+  - where: Hands
+    text: 'Count 15 seconds from the moment you release the ACTIVE:TRAJECTORY hold, standing clear, and send nothing. Watch the Platform and the Hand as the Mode reaches ACTIVE and arms: neither may jump toward an old position. If the bridge''s Activate is going to fail, it drops the Platform about 10 seconds after the hold; a Platform still up and still at 15 seconds is through it.'
+  - where: Terminal 2
+    command: python3 -c "import rclpy; from jugglebot_interfaces.msg import RobotState as R; rclpy.init(); n=rclpy.create_node('hand_peek'); m=[]; n.create_subscription(R,'/robot_state',m.append,10); any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print('Hand %.4f rev' % m[0].motor_states[6].pos_estimate if m else 'NO /robot_state message in 20 s')"
+    text: 'After the 15 seconds. For the record only: once armed the Hand may sit a few hundredths of a rev off zero.'
+  - where: Hands
+    text: Note the clock times of the hold and of the Mode reaching ACTIVE. The Activate takes about 2 s longer than before (the Leg current check); say in the record how long it took from your hold to Armed.
+  - where: Terminal 2
+    command: grep -nE "could not read|BLIND|LEG_CURRENT|draws" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_1.log
+    text: After the 15 seconds. Read-only. It must print NOTHING (yesterday every Activate printed "could not read all six Legs"; the fix is on this branch).
+  see: The first Hand read is between -0.12 and 0.02 rev. Mode ACTIVE:TRAJECTORY, Armed, no Fault; at the arm edge nothing jumps; at 15 seconds the Platform is still up and holding still. The grep prints nothing.
+  stop_if: 'The first Hand read is outside -0.12 to 0.02 rev: do not Activate. With the Platform down at Stow, home again from the GUI, Level again (step 3), and read again; still outside: do steps 17 and 18 and tell a Session. The Platform drops by itself in the 15 seconds (all six Legs, fast): stay clear, press the E-stop button, do NOT Activate again, do step 17 from its Ctrl-C line, then step 18, and tell a Session (BUG-194). Any refusal or Fault on activation: note the text word for word, hold IDLE if the Platform is up, then do steps 17 and 18 and tell a Session. The Platform or the Hand moves toward a stale position at the arm edge: press the E-stop button, then step 17 (from its Ctrl-C line), step 18, and tell a Session. A Fault ''Leg N draws X A against a median of Y A'' (LEG_CURRENT_IMBALANCE): the robot Faults by itself; do NOT press Clear Errors and do NOT Activate again; hold IDLE if the Platform is up, note the Leg, then do steps 17 and 18 and tell a Session. A grep line with ''could not read'' or ''BLIND'': carry on, but write the line down (the check did not see).'
+  record: Both Hand reads, how long the Activate took, the output of the grep (write 'nothing' if empty), and anything seen at the arm edge (write 'nothing moved' if so).
+  serves:
+  - item: IDEA-16
+    do:
+    - 4
+  - item: BUG-174
+    do:
+    - 5
+  - item: FEAT-82
+    do:
+    - 3
+    reorder: the sheet turns detection on (step 8) and joined mode on (step 11) after this Activate
+- n: 6
+  kind: setup
+  title: Bring up Ball Butler
+  from:
+  - launched
+  - level
+  - armed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Hands
+    text: No Ball in the Cup. Stand clear of Ball Butler's line and of the Platform during Ball Butler's calibration.
+  - where: Hands
+    text: Confirm no goal is running (the Terminal 2 prompt is free). E-stop button in reach. Power Ball Butler, calibrate it as you usually do, and feed it for Columns. Cup empty. Reach toward the Platform or the Cup only while the Platform holds still in the Active pose.
+  see: Ball Butler powered and loaded. Mode still ACTIVE:TRAJECTORY, Armed, no Fault.
+  stop_if: '''Fatal CAN bus issue'' or ''Jugglebot core bus (CAN3) degraded'': do not clear it and do not Activate again; do steps 17 and 18 and tell a Session. Any other refusal or Fault: clear it as you usually do; if it will not clear, do steps 17 and 18 and tell a Session. If the Platform has to be Activated again, do it exactly as in step 5.'
+  serves: []
+- n: 7
+  kind: run
+  title: 'Fed two-ball Columns first, up to three Attempts of 21 Throws, Dwell 0.27 (the working point flown on 2026-12-12) (BUG-146: the Hand must stay clean; BUG-174: watch Leg 0)'
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Hands
+    text: 'Flying condition (BUG-174): the inspection of Leg 0''s encoder was done on 2026-12-12 and found nothing loose, and the paint lines were aligned after that Sitting; the offset was read over USB on 2026-12-11. The Activate current check of step 5 catches a wrong commutation reference at Activate but not a slip in flight; a slip in flight ends as before, in a Leg dropout (the stop text says what to do). BUG-174''s hand-turn and offset checks were not repeated; the owner accepted flying Columns on 2026-12-12.'
+  - where: Hands
+    text: Stand outside the Platform's reach and Ball Butler's line, on the side with a view of Leg 0.
+  - where: Hands
+    text: 'Note the clock time now. Keep a tally on paper: per Attempt, caught of thrown and how it ended. Up to three Attempts is this sheet''s choice; ONE complete Attempt of 21 Throws is enough for BUG-146. Between Attempts feed Ball Butler while the Platform holds still. Reach into the Cup only when the Platform holds still, never while it moves back to its wait Site. Do not change plant_id. LISTEN AND WATCH the Hand for a knock at release or just after (BUG-146). WATCH LEG 0 throughout (BUG-174): if it drops out, support the Platform and press the E-stop button without Ctrl-C, do not use Clear Errors on it, and note the time and what the Leg was doing. The Hand motor overheated on 2026-11-20: between Attempts, with no goal running and the Platform holding still at its wait Site, feel it; if it is hot to the touch, rest five minutes.'
+  - where: Hands
+    text: Also watch the Legs, the Leg Base joints and the base's feet on the floor. Cancelling a goal means Ctrl-C on its send_goal in Terminal 2.
+  - where: Terminal 2
+    command: 'ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: columns, apex_m: 0.95, separation_mm: 125.0, dwell_s: 0.27, num_cycles: 21}" --feedback'
+    text: 'One Attempt per send, the working point of the Item (GUI: Columns, Sep. 125, Apex 0.95, Dwell 0.27, Throws 21; the dispatch line of the last launch read ''dwell 0.27 s · sep 125 mm''). It holds Terminal 2 until the Attempt ends. When it returns, write the end code it printed on the tally, then send again.'
+  - where: Terminal 2
+    command: grep -c HAND_LIMIT_C2 ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_1.log
+    text: 'After EACH Attempt, before you send the next: it must print 0. If it prints more than 0, send no more Columns goals, skip steps 11 to 13 and go on at step 8.'
+  - where: Terminal 2
+    command: grep -nE "emitter (hand )?step|LANE_REFUSED|firmware scheduler STOP|MAX_DEVIATION|SPINOUT_DETECTED|NO_ADMISSIBLE_COMMAND|LIMIT_|REJECTED|core bus" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_1.log
+    text: Once, after the last Attempt. Read-only. An empty result is the good result. The debrief reads the full list of refusal codes in the launch log.
+  - where: Hands
+    text: After the last Attempt and the reads, wait for the Platform to hold still, empty the Cup (a ball may be left in it), and go on to step 8.
+  see: Each Attempt ends COMPLETED (21 of 21 caught) or is noted. No audible or visible Hand knock at release or in the SETTLE tail, the HAND_LIMIT_C2 count is 0, no Hand Fault or Guard trip. Leg 0 flies the Attempts with no drive fault. The last grep prints nothing, or only lines whose times you noted.
+  stop_if: 'Any HAND_LIMIT_C2 line (the count after an Attempt is not 0), a Hand Fault, or an audible Hand knock: send no more Columns goals, SKIP steps 11 to 13 (the joined exchange Throw builds on this Hand change) and say so; the stand-still exchange of steps 8 to 10 may still fly. If any Leg drops out (a Leg SPINOUT_DETECTED) while the others hold: support the Platform and press the E-stop button; do NOT Ctrl-C the launch and do not run clear_errors. If the Platform comes down to Stow by itself, let it finish; once it is down on its stops, do step 17 from its Ctrl-C line, then step 18, tell a Session, and step 18 powers the drive off; power it on again and re-home before any further launch. After a Hand SPINOUT_DETECTED or MISSING_ESTIMATE: hold IDLE, home again from the GUI once the Platform is Stowed (never Home from the Active pose), then Level and Activate again (steps 3 and 5) before the next goal; a second time: do steps 17 and 18 and tell a Session. A Leg Base joint separates or a Leg guard latches: cancel the goal, fly no more today, do steps 17 and 18 and tell a Session. A Hand jam (a Ball trapped under the Hand): wait until the Platform holds still, take the Ball out, note the clock time (step 15 reads its end line), and carry on only if no Fault is latched, otherwise hold IDLE, do steps 17 and 18 and tell a Session. An immediate mid-air collision is data, not a stop: note the Attempt number and fly on. An end with ''emitter ... froze to hold'', LANE_REFUSED, a firmware STOP, a Hand MAX_DEVIATION, a LIMIT_ code or NO_ADMISSIBLE_COMMAND: note its clock time and carry on once the GUI is clear; a Guard latch after a STOP, or two such ends in a row: cancel the goal, do steps 17 and 18 and tell a Session. The Platform or the Hand moves less smoothly than in earlier launches: cancel the goal, note it, do steps 17 and 18 and tell a Session. The Platform comes down by itself, or the GUI or the launch log says ''Fatal CAN bus issue'' or ''Jugglebot core bus (CAN3) degraded'': stay clear and let it finish; do NOT clear the Fault to fly on and do NOT Activate again; once it is down, do step 17 from its Ctrl-C line, then step 18, and tell a Session.'
+  record: The start and end clock times; per Attempt caught of thrown and the end code; the HAND_LIMIT_C2 count; whether any Hand knock was heard or seen at release or in the SETTLE tail; any Leg 0 event with the time and what the Leg was doing; the clock time of every freeze, LANE_REFUSED, STOP, MAX_DEVIATION, LIMIT_ end, SPINOUT and Hand jam; the bag directory.
+  serves:
+  - item: BUG-146
+    do:
+    - 0
+    pass: true
+  - item: BUG-174
+    do:
+    - 4
+    - 6
+    pass: true
+    reorder: its do 5 is the first Activate of the Sitting (step 5), which comes before the Columns Attempts of its do 4
+- n: 8
+  kind: setup
+  title: Turn human Throw detection on and read the human Catch and joined settings (Ball Butler idle)
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Hands
+    text: Take every Ball out of Ball Butler now and leave it powered and idle while the exchange goals fly. The Cup is empty and the Platform holds still at the Active pose.
+  - where: Terminal 2
+    command: ros2 param set /ball_tracker_node detect_human_throws true
+  - where: Terminal 2
+    command: ros2 param get /skill_node human_catch_tilt_deg
+  - where: Terminal 2
+    command: ros2 param get /skill_node human_catch_tilt_az_deg
+  - where: Terminal 2
+    command: ros2 param get /skill_node human_catch_adaptive_tilt
+  - where: Terminal 2
+    command: ros2 param get /skill_node human_catch_learned_landing
+  - where: Terminal 2
+    command: ros2 param get /skill_node human_catch_banking_scale
+  - where: Terminal 2
+    command: ros2 param get /skill_node human_catch_axis_rest
+  - where: Terminal 2
+    command: ros2 param get /skill_node human_exchange_joined
+    text: 'Must read False: the stand-still exchange of steps 9 and 10 flies with the joined mode off.'
+  see: The set prints 'Set parameter successful'. The reads print 0.0, 36.0, False, True, 1.0 and True (Level, the Tilt direction toward your usual spot, the adaptive Tilt OFF, the learned Landing correction ON, full Banking, the axis-line rest ON), and then False for human_exchange_joined. The Platform is already Active and armed (step 5).
+  stop_if: 'human_exchange_joined is not False: set it (''ros2 param set /skill_node human_exchange_joined false'') and read it back. human_catch_axis_rest or human_catch_adaptive_tilt is unknown: the build is not the branch''s; do steps 17 and 18 and tell a Session. human_catch_axis_rest or human_catch_learned_landing reads False: note it and fly on as it is (do not set it). The Tilt direction is not 36.0, the Tilt is not 0.0, the adaptive switch is not False or the Banking scale is not 1.0: set it (''ros2 param set /skill_node human_catch_tilt_az_deg 36.0'', ''ros2 param set /skill_node human_catch_tilt_deg 0.0'', ''ros2 param set /skill_node human_catch_adaptive_tilt false'', ''ros2 param set /skill_node human_catch_banking_scale 1.0'') and read it back. detect_human_throws cannot be set: skip steps 9 to 15, do step 16, and go on at step 17. Any other set refused: note it and do steps 17 and 18 and tell a Session.'
+  record: Every value read back, and any value you had to set. If lines reading HUMAN-THROW-REJECTED appear later, note how many.
+  serves:
+  - item: IDEA-16
+    do:
+    - 3
+    reorder: the sheet Activates (step 5) before detection is turned on, as the last five sheets did
+  - item: FEAT-82
+    do:
+    - 3
+    reorder: the sheet Activates (step 5) before detection is turned on; the joined mode itself is switched on in step 11
+- n: 9
+  kind: run
+  title: 'Stop rehearsal: Ctrl-C a human_exchange goal as the Platform starts to tilt, then Stow and Activate again (IDEA-16)'
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Hands
+    text: 'Nobody else near the Platform, unless a second person sits at the keyboard. Platform Level at rest, Cup empty, a few Balls within reach at your spot. E-stop button in reach. Yesterday the first 1-Throw goal completed before the Ctrl-C and the second was refused TOO_FAR, so the Stop during the tilt is still unflown: the Platform holds where it is, possibly tilted, with the Ball in the Cup; the Stow from that state has not flown either. Arrange it so that Terminal 2''s keyboard AND the E-stop button are within one step of where you end up after stepping aside from the line between you and the robot, or have the second person at the keyboard. If you cannot get to Terminal 2 in time, let the Throw complete; that is fine. Do not rush toward the keyboard past the Platform. Two tries at most, then go on.'
+  - where: Terminal 2
+    command: 'ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_exchange, num_cycles: 1}" --feedback'
+    text: 'Note the clock time. A one-planned-Throw goal. The Platform moves to its wait Site and waits for your lob; Terminal 2 is busy until the goal ends. BEFORE the lob, click into Terminal 2 and check that the cursor is there: a Ctrl-C typed in Terminal 1 would kill the launch.'
+  - where: Hands
+    text: 'Lob ONE Ball at the Cup, Apex about 1.8 m or more, your hand releasing it about 580 mm from the Cup''s waiting spot (a lob from arm''s length would be refused TOO_FAR: no Catch, no tilt). Then at once step sideways, out of the line between you and the robot. About 0.7 s after the Catch the Platform starts to tilt toward where you stood (the tilt lasts about 0.8 s and the Ball leaves about 1.9 s after the Catch): press Ctrl-C in Terminal 2 as it starts to tilt. If no tilt has started 3 s after the Catch, or the lob missed or was refused and no Catch came within 10 s: Ctrl-C anyway, note it, and go on (at most two lobs in this step). If the Ball has already left the Cup when you press, the Stop came too late: write that down and do not repeat it.'
+  - where: Hands
+    text: 'After the Ctrl-C stay clear of the Platform and out of the tilt direction, and watch the Platform and the Hand for 5 seconds. The expected result: the Platform stops and holds where it is, possibly tilted, with the Ball still in the Cup. If the Ball rolls out of the tilted Cup, leave it until the Platform is down.'
+  - where: GUI
+    text: THEN, straight after the 5 seconds, hold IDLE in the GUI (stand clear while the Platform Stows from its tilt; no refusal is expected) and wait until the Mode reads IDLE and the Platform is down on its stops. Do not send another goal.
+  - where: Terminal 2
+    command: grep -n "HUMAN-EXCHANGE" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_1.log | tail -12
+    text: 'Only now that the Platform is down. If the output has a HUMAN-EXCHANGE-THROW-REFUSED line and no HUMAN-EXCHANGE-THROW installed line, no tilt ran: say so in the record and go on.'
+  - where: Hands
+    text: With the Platform down on its stops, take the Ball out of the Cup and pick up anything on the floor.
+  - where: Terminal 2
+    command: python3 -c "import rclpy; from jugglebot_interfaces.msg import RobotState as R; rclpy.init(); n=rclpy.create_node('hand_peek'); m=[]; n.create_subscription(R,'/robot_state',m.append,10); any(rclpy.spin_once(n,timeout_sec=0.5) or m for _ in range(40)); print('Hand %.4f rev' % m[0].motor_states[6].pos_estimate if m else 'NO /robot_state message in 20 s')"
+    text: 'Read the Hand before the Activate: it must be between -0.12 and 0.02 rev (BUG-194).'
+  - where: Hands
+    text: Only if the Hand read between -0.12 and 0.02 rev. Stand clear, E-stop button in reach, Cup empty. In the GUI hold ACTIVE:TRAJECTORY, and stay clear for 15 s, exactly as in step 5. The levelling of step 3 is kept, so no new Level is needed.
+  - where: Terminal 2
+    command: grep -nE "could not read|BLIND|LEG_CURRENT|draws" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_1.log
+    text: After the 15 s. Still nothing new may print (step 5 printed nothing).
+  see: After the Ctrl-C the Platform stops and holds where it is (tilted or not), the Ball stays in the Cup, and nothing moves toward you. The grep shows HUMAN-EXCHANGE-GOAL and, if the Throw was installed, HUMAN-EXCHANGE-THROW. After IDLE the Platform Stows, and after the Activate the Mode is ACTIVE:TRAJECTORY, Armed, no Fault, the Platform up and holding still.
+  stop_if: 'The Platform keeps moving after the Ctrl-C, jerks, or a Leg drops out: press the E-stop button; if one Leg dropped and the others hold, support the Platform and do not Ctrl-C the launch; once it is down do step 17 from its Ctrl-C line, then step 18, and tell a Session. The Platform does not Stow after the IDLE hold: hold IDLE once more; if it still stays up, support it, press the E-stop button, then do steps 17 and 18 and tell a Session. The Hand read is outside -0.12 to 0.02 rev: do not Activate; home again from the GUI with the Platform Stowed, Level again (step 3), and read again; still outside: do steps 17 and 18 and tell a Session. A Fault on the Activate: note it word for word, hold IDLE, do steps 17 and 18 and tell a Session. Do not send step 10''s goal until the Activate has finished.'
+  record: What the Platform and the Hand did when you pressed Ctrl-C (held where, tilted by about how much, Ball still seated or not, anything abrupt), the clock times, whether the Ball had already left the Cup, the HUMAN-EXCHANGE lines word for word, whether a HUMAN-EXCHANGE-THROW-REFUSED line appeared instead (no tilt ran), and what you saw on the way down to Stow. How you recovered and the Activate's duration.
+  serves:
+  - item: IDEA-16
+    do:
+    - 5
+- n: 10
+  kind: run
+  title: 'Stand-still exchange, 15 planned Throws: you catch the returned Ball at the spot you lobbed from (IDEA-16 pass)'
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Hands
+    text: 'Platform Level at rest, Cup empty, a few Balls within reach at your spot, your hand releasing the Ball about 580 mm from the Cup''s waiting spot. Rule: hands off the Cup once the Platform starts to tilt. E-stop button in reach. Ball Butler idle.'
+  - where: Terminal 2
+    command: 'ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_exchange, num_cycles: 15}" --feedback'
+    text: Note the clock time. Terminal 2 is busy until the goal ends; run the grep below after it.
+  - where: Hands
+    text: 'NEW since yesterday: the robot is ready about 0.9 s after its release. Lob again once you have caught its Throw, and no sooner than about 1.5 s after the release; an earlier lob is declined and falls on the Platform. Once the Platform is at its wait Site, lob one Ball at the Cup, Apex about 1.8 m or more, one Ball in the air at a time, all from your usual spot, your hand releasing about 580 mm from the Cup''s waiting spot. Catch the returned Ball where you released it: hold your hand out over that spot, at about the same height; a ''stand about N mm closer to the robot'' line means move that far in. Count every lob and every Ball you caught. Reach into the Cup only when the Platform holds still at its wait Site, never while it moves or leans toward a Catch, with the E-stop button in reach; hands off the Cup once the Platform starts to tilt. A Ball the robot holds because its Throw back was refused stays in the Cup: take it out only when the Platform holds still. The goal ends by itself after 15 planned Throws. If you have thrown 25 lobs and it has not ended, Ctrl-C the goal and record the count. When it has ended and the Platform holds still, empty the Cup.'
+  - where: Terminal 2
+    command: grep -n "HUMAN-EXCHANGE\|HUMAN-CATCH-DECLINED\|HUMAN-CATCH-PLANNED\|human_catch result" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_1.log | tail -60
+    text: After the goal. Read from the last HUMAN-EXCHANGE-GOAL line down. No HUMAN-CATCH-PLANNED line may follow a HUMAN-EXCHANGE-THROWN line before your next lob.
+  see: 'Per Catch: HUMAN-EXCHANGE-ORIGIN, HUMAN-EXCHANGE-THROW, HUMAN-EXCHANGE-THROWN and HUMAN-EXCHANGE-MISS lines. The result line reads ''human_catch result: C of N human Throws caught, M missed, ..., B thrown back (...), K not thrown''. The Platform is Level after the goal. IDEA-16''s pass is 10 consecutive exchanges in one Attempt: a Catch by the robot followed by a Throw back that you catch.'
+  stop_if: 'The Platform stays tilted and still for more than 5 s, no Throw back comes within 5 s of a Catch that the log does not show as refused, or a Throw back goes at your body or head or lands more than about 500 mm from where you released: Ctrl-C the goal, stay clear, hold IDLE in the GUI, wait for the Mode to read IDLE and the Platform to be down, note the clock time, then go to step 16 and from there to step 17. A HUMAN-EXCHANGE-INSTALL-ERROR line, or the Throw back goes somewhere other than toward the Partner point: Ctrl-C the goal, note the clock time, step 16, then step 17. A Throw back refused with ''stand about N mm closer to the robot'': move that far closer and carry on; three such refusals in a row: Ctrl-C the goal and note them. The Platform is not Level after the goal ended: do not send another goal; hold IDLE, then do steps 17 and 18 and tell a Session. The Platform moves in a way you do not expect, or moves with no Ball in the air: Ctrl-C the goal; if it does not stop at once, press the E-stop button; then step 16 and step 17. A Hand jam: Ctrl-C the goal, wait until the Platform holds still, take the Ball out, note the clock time, and carry on only if no Fault is latched, otherwise hold IDLE, do steps 17 and 18 and tell a Session. If any Leg drops out (a Leg SPINOUT_DETECTED) while the others hold: support the Platform and press the E-stop button; do NOT Ctrl-C the launch and do not run clear_errors. If the Platform comes down to Stow by itself, let it finish; once it is down on its stops, do step 17 from its Ctrl-C line, then step 18, tell a Session, and step 18 powers the drive off; power it on again and re-home before any further launch. After a Hand SPINOUT_DETECTED or MISSING_ESTIMATE: hold IDLE, home again from the GUI once the Platform is Stowed (never Home from the Active pose), then Level and Activate again (steps 3 and 5) before the next goal; a second time: do steps 17 and 18 and tell a Session. The Platform comes down by itself, or the GUI or the launch log says ''Fatal CAN bus issue'' or ''Jugglebot core bus (CAN3) degraded'': stay clear and let it finish; do NOT clear the Fault to fly on and do NOT Activate again; once it is down, do step 17 from its Ctrl-C line, then step 18, and tell a Session. The goal stops reacting (lobs go by with no Catch move and the GUI feedback stops changing): in Terminal 3 run ''ros2 param get /skill_node plant_id''. No answer within 10 s means skill_node has hung: in the GUI hold IDLE (the Stow does not go through skill_node), Ctrl-C the goal, do NOT relaunch, do steps 17 and 18 and tell a Session.'
+  record: The result line word for word, the lobs thrown, the Balls you caught, where each returned Ball arrived against your hand, the HUMAN-EXCHANGE lines the grep printed, the clock times and where you stood. The bag directory.
+  serves:
+  - item: IDEA-16
+    do:
+    - 7
+    - 8
+    - 9
+    pass: true
+    reorder: the rule of its do 8 is given in this step before the goal; its do 6 (the 5-Throw no-catch goal) is left out
+- n: 11
+  kind: setup
+  title: Joined mode on (only if step 7 was clean)
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Hands
+    text: Only if step 7 was clean (no HAND_LIMIT_C2, no Hand Fault, no knock). If it was not, or step 7 was not flown, skip steps 11 to 13 and go on at step 14. Detection is already on (step 8).
+  - where: Terminal 2
+    command: ros2 param set /skill_node human_exchange_joined true
+  - where: Terminal 2
+    command: ros2 param get /skill_node human_exchange_joined
+  - where: Terminal 2
+    command: ros2 param get /skill_node human_exchange_joined_dwell_s
+    text: 'The Dwell: the time the robot holds the Ball before the tilt Throw.'
+  - where: Terminal 2
+    command: ros2 param get /skill_node human_exchange_joined_rest_tail_s
+  see: The set prints 'Set parameter successful'. The reads print True, 0.7 and 0.4.
+  stop_if: 'The set is refused or a read differs: set it again and read it back; if it still differs, leave joined mode OFF, skip steps 12 and 13, and go on at step 14. human_exchange_joined is unknown: the build is not the branch''s; do steps 17 and 18 and tell a Session.'
+  record: The three values read back.
+  serves:
+  - item: FEAT-82
+    do:
+    - 3
+    reorder: the sheet Activates (step 5) and turns detection on (step 8) before joined mode is switched on
+- n: 12
+  kind: run
+  title: 'Joined exchange, first goal, 5 planned Throws: you do NOT catch the returned Ball'
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Hands
+    text: 'Platform Level at rest, Cup empty, a few Balls within reach at your spot, your hand releasing the Ball about 580 mm from the Cup''s waiting spot. E-stop button in reach. Ball Butler idle. What is different from step 10: the Platform tilts and throws within 0.7 s of the Catch, with no pause first. HANDS AWAY from the Cup the moment you release.'
+  - where: Terminal 2
+    command: 'ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_exchange, num_cycles: 5}" --feedback'
+    text: Note the clock time. Terminal 2 is busy until the goal ends.
+  - where: Hands
+    text: 'Once the Platform is at its wait Site, lob one Ball at the Cup, Apex about 1.8 m or more, one Ball in the air at a time, from your usual spot. After each lob step half a pace aside and do NOT catch the returned Ball: let it drop and watch where it lands against where your hand released. WATCH WHETHER THE BALL STAYS IN THE CUP through the tilt. Lob again no sooner than 3 s after each release (in joined mode the robot needs about 2.3 s; known, BUG-222). A lob that lands more than about 100 mm from the Cup''s waiting spot is caught and thrown back the old way (a pause, then the Throw): that is the fallback, expected for perhaps half the lobs. A missed Catch makes the Hand stroke empty and the goal carries on. Pick a dropped Ball up only when it is clear of the Platform, otherwise after the goal ends. Count every lob. The goal ends by itself after 5 planned Throws; if you have thrown 12 lobs and it has not ended, Ctrl-C the goal and record the count. When it has ended and the Platform holds still, empty the Cup.'
+  - where: Terminal 2
+    command: grep -n "HUMAN-EXCHANGE-JOINED\|HUMAN-CATCH-PLANNED\|human_catch result" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_1.log | tail -40
+    text: After the goal.
+  see: HUMAN-EXCHANGE-JOINED lines for the lobs that went joined (a result line 'CAUGHT and thrown'), and REFUSED lines for the lobs that fell back. The Ball stays in the Cup through the tilt, then leaves on the Throw back. The Platform is Level after the goal.
+  stop_if: 'The Ball leaves the Cup during the tilt on two lobs, any Fault, or a Throw back that comes at you hard or wide (landing more than about 500 mm from where you released): Ctrl-C the goal in Terminal 2 (click into it first), stay clear, hold IDLE, and skip the rest of the joined steps (go on at step 14). The Platform stays tilted and still for more than 5 s: Ctrl-C the goal, hold IDLE, wait for IDLE and the Platform to be down, then step 16 and step 17. The Platform moves in a way you do not expect, or moves with no Ball in the air: Ctrl-C the goal; if it does not stop at once, press the E-stop button; then step 16 and step 17. A Hand jam: Ctrl-C the goal, wait until the Platform holds still, take the Ball out, and carry on only if no Fault is latched, otherwise hold IDLE, do steps 17 and 18 and tell a Session. If any Leg drops out (a Leg SPINOUT_DETECTED) while the others hold: support the Platform and press the E-stop button; do NOT Ctrl-C the launch and do not run clear_errors. If the Platform comes down to Stow by itself, let it finish; once it is down on its stops, do step 17 from its Ctrl-C line, then step 18, tell a Session, and step 18 powers the drive off; power it on again and re-home before any further launch. The Platform comes down by itself, or the GUI or the launch log says ''Fatal CAN bus issue'' or ''Jugglebot core bus (CAN3) degraded'': stay clear and let it finish; do NOT clear the Fault to fly on and do NOT Activate again; once it is down, do step 17 from its Ctrl-C line, then step 18, and tell a Session.'
+  record: The result line word for word, the lobs thrown, per lob whether it went joined or fell back, whether the Ball moved in the Cup during the tilt (the Ball staying seated is the main thing to see), where each returned Ball landed against where you released, and the clock times.
+  serves:
+  - item: FEAT-82
+    do:
+    - 4
+- n: 13
+  kind: run
+  title: 'Joined exchange, second goal, 15 planned Throws: you catch the returns (FEAT-82 pass)'
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Hands
+    text: Only if step 12 ended with no stop. Platform Level at rest, Cup empty, a few Balls within reach at your spot, your hand releasing about 580 mm from the Cup's waiting spot. E-stop button in reach. Hands away from the Cup the moment you release.
+  - where: Terminal 2
+    command: 'ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_exchange, num_cycles: 15}" --feedback'
+    text: Note the clock time. Terminal 2 is busy until the goal ends.
+  - where: Hands
+    text: 'Same as step 12, but catch the returned Ball where you released it: hold your hand out over that spot, at about the same height. Lob again no sooner than 3 s after each release. Count your lobs and the Balls you caught, and notice how the faster Throw feels to catch. Reach into the Cup only when the Platform holds still at its wait Site. The goal ends by itself after 15 planned Throws; if you have thrown 25 lobs and it has not ended, Ctrl-C the goal and record the count. When it has ended and the Platform holds still, empty the Cup.'
+  - where: Terminal 2
+    command: grep -n "HUMAN-EXCHANGE-JOINED\|human_catch result" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_1.log | tail -60
+    text: After the goal.
+  see: At least 5 lobs end 'HUMAN-EXCHANGE-JOINED-RESULT ... CAUGHT and thrown' and you catch those returns. Every HUMAN-EXCHANGE-JOINED-REFUSED lob falls back with no Fault; an empty stroke raises no Fault. If fewer than 5 lobs went joined, write the count down and go on; this is data.
+  stop_if: 'The Ball leaves the Cup during the tilt on two lobs, any Fault, or a Throw back that comes at you hard or wide (landing more than about 500 mm from where you released): Ctrl-C the goal in Terminal 2 (click into it first), stay clear, hold IDLE, and skip the rest of the joined steps (go on at step 14). The Platform stays tilted and still for more than 5 s: Ctrl-C the goal, hold IDLE, wait for IDLE and the Platform to be down, then step 16 and step 17. The Platform moves in a way you do not expect, or moves with no Ball in the air: Ctrl-C the goal; if it does not stop at once, press the E-stop button; then step 16 and step 17. A Hand jam: Ctrl-C the goal, wait until the Platform holds still, take the Ball out, and carry on only if no Fault is latched, otherwise hold IDLE, do steps 17 and 18 and tell a Session. If any Leg drops out (a Leg SPINOUT_DETECTED) while the others hold: support the Platform and press the E-stop button; do NOT Ctrl-C the launch and do not run clear_errors. If the Platform comes down to Stow by itself, let it finish; once it is down on its stops, do step 17 from its Ctrl-C line, then step 18, tell a Session, and step 18 powers the drive off; power it on again and re-home before any further launch. After a Hand SPINOUT_DETECTED or MISSING_ESTIMATE: hold IDLE, home again from the GUI once the Platform is Stowed (never Home from the Active pose), then Level and Activate again (steps 3 and 5) before the next goal; a second time: do steps 17 and 18 and tell a Session. The Platform comes down by itself, or the GUI or the launch log says ''Fatal CAN bus issue'' or ''Jugglebot core bus (CAN3) degraded'': stay clear and let it finish; do NOT clear the Fault to fly on and do NOT Activate again; once it is down, do step 17 from its Ctrl-C line, then step 18, and tell a Session. The goal stops reacting (lobs go by with no Catch move and the GUI feedback stops changing): in Terminal 3 run ''ros2 param get /skill_node plant_id''. No answer within 10 s means skill_node has hung: in the GUI hold IDLE (the Stow does not go through skill_node), Ctrl-C the goal, do NOT relaunch, do steps 17 and 18 and tell a Session.'
+  record: The result line word for word, the lobs thrown and the Balls you caught, the lines the grep printed, whether the Ball moved in the Cup during the tilt, where each return arrived against your hand, how the faster Throw felt to catch, and the clock times.
+  serves:
+  - item: FEAT-82
+    do:
+    - 5
+    - 6
+    pass: true
+- n: 14
+  kind: run
+  title: Read the own-Throw identity lines (BUG-214)
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Terminal 2
+    command: grep -n "OWN-THROW-BACKSTOP\|rule identity\|rule window" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_1.log | tail -40
+    text: Read-only; nothing moves. It reads the exchange goals of steps 9 to 13.
+  see: Every decline of the robot's own Ball names 'rule identity'. No line shows an own Ball caught only by 'rule window'. The OWN-THROW-BACKSTOP count (a lob of yours that the old time window declined) is small.
+  stop_if: 'Nothing here is a stop. A line that shows an own Ball declined by ''rule window'' only, or a HUMAN-CATCH-PLANNED line right after a HUMAN-EXCHANGE-THROWN line: note it word for word with its clock time.'
+  record: 'Every line the grep printed, word for word, and the OWN-THROW-BACKSTOP count on each result line (type pending: the verdict is derived at the debrief over at least 15 Throws back). Write ''none'' if the grep printed nothing.'
+  serves:
+  - item: BUG-214
+    do:
+    - 0
+    - 1
+    pass: true
+- n: 15
+  kind: run
+  title: Read the end lines of any Hand jam or wild release (BUG-187)
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Terminal 2
+    command: grep -nE "RECOVERING|left the hand wild|never left the hand" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_1.log
+    text: Read-only; nothing moves. It reads the whole launch so far.
+  see: 'Either nothing (no Hand jam and no wild release happened: the check is not flown, which is fine), or end lines in the new wording: a Hand jam recovery says ''a host recovery is in progress'' or ''host recovery in progress (... RECOVERING ...)'' and never ''Teensy guard latched''; a wild release says ''left the hand wild: landed N mm from the Site''.'
+  stop_if: 'Nothing here is a stop: a line that says ''Teensy guard latched'' or ''LATCHED'' next to RECOVERING, or ''never left the hand'' for a Ball you saw leave the Hand: note it word for word with its clock time.'
+  record: Every line the grep printed, word for word, or 'neither event happened'.
+  serves:
+  - item: BUG-187
+    do:
+    - 0
+    pass: true
+- n: 16
+  kind: restore
+  title: Put joined mode and human Throw detection back off
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  actions:
+  - where: Terminal 2
+    command: ros2 param set /skill_node human_exchange_joined false
+  - where: Terminal 2
+    command: ros2 param set /ball_tracker_node detect_human_throws false
+  - where: Terminal 2
+    command: ros2 param get /skill_node human_exchange_joined
+  - where: Terminal 2
+    command: ros2 param get /ball_tracker_node detect_human_throws
+  see: Both reads print False.
+  stop_if: 'A read still prints True after two sets: note it and go on (the end of the launch in step 17 resets every parameter, including any value set in step 8).'
+  serves:
+  - item: FEAT-82
+    do:
+    - 7
+  - item: IDEA-16
+    do:
+    - 10
+- n: 17
+  kind: restore
+  title: Stand down the launch (IDLE and Stow, Ctrl-C, Ball Butler off, Cup empty)
+  from:
+  - launched
+  - level
+  - armed
+  - bb-fed
+  to: []
+  actions:
+  - where: Hands
+    text: This step can be entered from any state in which the launch is up (Level or not, armed or not, Ball Butler up or not). No goal may be running.
+  - text: 'State minimap: hold IDLE to confirm. Wait until the Platform is down and the Mode reads IDLE. If the Platform is already down (after an E-stop button press), do not hold IDLE: go straight to the Ctrl-C.'
+    where: GUI
+  - text: 'Ctrl-C the launch and wait for the shell prompt. Never Ctrl-C while one Leg has dropped out and the others hold the Platform up: press the E-stop button first. Terminal 3 may be closed now.'
+    where: Terminal 1
+  - where: Hands
+    text: Cup empty, Ball Butler OFF, no balls on the Platform.
+  see: The Platform descends to Stow, all six Legs arriving together, and the launch exits. The bag closes.
+  stop_if: 'The Platform stays up after IDLE: hold IDLE once more; if it still stays up, support it and press the E-stop button, then Ctrl-C the launch. A Leg lags or the Platform sags on the way down: support it, press the E-stop button, note it, go on to step 18 and tell a Session.'
+  record: The clock time of the Stow and anything seen or heard on the way down. Write 'nothing unusual' if so.
+  serves: []
+- n: 18
+  kind: restore
+  title: Back to main and rebuild both packages (always, even after an abort), then power down
+  from: []
+  to: []
+  actions:
+  - where: Hands
+    text: 'No launch running. Platform down on its stops, Cup empty, Ball Butler powered down. Drive power off now, before the build. The checkout is still on the held branch: it must not stay there.'
+  - where: Terminal 2
+    command: cd ~/Desktop/Jugglebot && git checkout main && git pull --ff-only && git log --oneline -1
+    text: If the checkout refuses because of changes, stop and tell a Session. If you came here before step 1 changed anything, the checkout does nothing.
+  - where: Terminal 2
+    command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && colcon build --packages-select jugglebot_interfaces jugglebot
+    text: 'Both packages again: the install must match main before anything else launches.'
+  - where: Hands
+    text: 'Drive power is off now, so it is safe to look at Leg 0: look at the paint lines on its encoder hub, the motor shaft and the coupling, and write down whether each is continuous.'
+  - where: Hands
+    text: Close Terminals 1, 2 and 3.
+  - where: Claude Session
+    text: In a Session in the live checkout, run /sitting-debrief 2026-12-13. Say which steps were left out. The code flown was the held branch offline/joined-exchange. If you came here before step 2 (nothing was launched), skip the debrief and tell the Session why.
+  see: 'The git log line names main''s tip, the build ends ''Summary: 2 packages finished'' with no error, and drive power is off.'
+  stop_if: 'A launch is still running: do step 17 first. The checkout or the pull refuses, or the build fails: stop and tell a Session; do not launch again. A Leg or the Hand drive is hot to the touch or smells: leave it off and tell a Session.'
+  record: The git log line, whether the build finished clean, and for Leg 0 whether the paint line on the encoder hub, on the shaft and on the coupling is continuous (BUG-174).
+  serves: []

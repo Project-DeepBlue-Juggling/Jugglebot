@@ -11,27 +11,27 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
 | BUG-111 Hand SPINOUT at the Throw peak after a setpoint 12.6 ms late (2026-11-18) | 150 | level, armed, bb-fed | `sitting/emit-lead-1` | - |
-| BUG-174 Leg 0 tripped SPINOUT_DETECTED at its 20 A current clamp during a Columns Catch | 20 | level, armed, bb-fed | - | - |
+| BUG-174 Leg 0 tripped SPINOUT_DETECTED at its 20 A current clamp during a Columns Catch | 20 | level, armed, bb-fed | - | 2026-12-13-robot |
 | BUG-194 The bridge Activate ladder timed out on an unparked Hand and its return to Stow stepped all six Legs down at the drives' 12 rev/s limit | 45 | bridge-cycled | - | - |
 | BUG-58 Firmware scheduler STOPs a streamed lane while frames arrive on time and the host stream is clean: LANE_REFUSED ends, cause unseen | 40 | armed | - | - |
 | FEAT-32 Pre-release hold rung: release from a moving Platform (hold 0.100 → 0) | 45 | armed, bb-fed, bridge-cycled | - | - |
 | FEAT-39 P4 ramp Sitting: Columns canary at 600 / 8000 and 20 A, then the one-ball oval dwell ladder 0.40 / 0.35 / 0.30 | 50 | level, armed, bb-fed, bridge-cycled | - | - |
 | FEAT-79 Fly the emitter tick instruments and the catch-up rule A/B (emit_catch_up off against on) | 55 | level, armed, bb-fed | `offline/emit-catch-up` | - |
-| FEAT-82 Joined exchange Throw: the Throw back is committed with the Catch, so Catch to release is the Dwell | 30 | level, armed | `offline/joined-exchange` | - |
+| FEAT-82 Joined exchange Throw: the Throw back is committed with the Catch, so Catch to release is the Dwell | 30 | level, armed | `offline/joined-exchange` | 2026-12-13-robot |
 | BUG-140 Fresh REST rebases outside the band are uncapped (up to 1.0 s logged) and land off the knot grid | 10 | level, armed, bb-fed | `night-shift/2026-11-27-BUG-140` | - |
 | BUG-144 Juggle action feedback and status topics are in the bag record list but have never been recorded | 5 | level, armed, bridge-cycled | `night-shift/2026-11-26-BUG-144` | - |
-| BUG-146 Aimed Throw from a level rest is refused HAND_LIMIT_C2 past about 6.3 deg of release tilt | 15 | level, armed, bb-fed | `offline/joined-exchange` | - |
+| BUG-146 Aimed Throw from a level rest is refused HAND_LIMIT_C2 past about 6.3 deg of release tilt | 15 | level, armed, bb-fed | `offline/joined-exchange` | 2026-12-13-robot |
 | BUG-173 A Hand SPINOUT_DETECTED leaves the Hand homed, so nothing forces a re-home after it strikes the top stop | 5 | level, armed | `night-shift/2026-12-04-BUG-173` | - |
 | BUG-178 Columns Attempts with a Holding start complete far less often than those with an Empty start | 5 | level, armed, bb-fed | - | - |
 | BUG-179 The Robot frame moved 146 mm and 10.6 deg through two Columns launches: the base may be creeping on the floor | 2 | level, armed, bb-fed | - | 2026-12-04-robot |
-| BUG-187 Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand | 2 | level | - | - |
+| BUG-187 Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand | 2 | level | - | 2026-12-13-robot |
 | BUG-213 The host cannot abort the firmware Activate ladder: a Leg with a wrong commutation reference sits at its current cap until the 10 s timeout | 30 | bridge-cycled | - | - |
-| BUG-214 The robot's stand-still Throw back is not announced to the Tracker, so its own Ball can be promoted to a human Throw | 5 | level, armed | `offline/joined-exchange` | - |
+| BUG-214 The robot's stand-still Throw back is not announced to the Tracker, so its own Ball can be promoted to a human Throw | 5 | level, armed | `offline/joined-exchange` | 2026-12-13-robot |
 | BUG-75 Catch re-aim refused INFEASIBLE on 8.4 % of Throws at the P2 Sitting, 15 of 69 on the turned pair | 20 | level, armed, bb-fed | - | - |
 | BUG-95 A long REST can be refused SPLICE_TOO_LATE: the fresh decision and the Knot choice use different leads | 35 | level, bb-fed | - | - |
 | FEAT-49 Arm a power capture with the fault trigger on the robot Hand to catch a BUG-57 fault | 60 | armed | - | - |
 | FEAT-50 Live warning when a marker dwells under the Hand | 10 | armed | - | - |
-| IDEA-16 JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them | 45 | level, armed | - | - |
+| IDEA-16 JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them | 45 | level, armed | - | 2026-12-13-robot |
 | IDEA-34 Owner design view: orient each human Catch per Throw so the Cup axis is colinear with the ball velocity at the Catch | 18 | level, armed | - | - |
 | BUG-212 The Cup seat constant used by the probes is about 19 mm off the measured capture centre | 10 | level | - | - |
 | IDEA-27 Measure the Platform ring at Dwell 0.40 with the IMU | 15 | level, armed, bb-fed | - | 2026-12-04-robot |
