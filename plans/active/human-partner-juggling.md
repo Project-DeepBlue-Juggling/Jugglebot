@@ -11,10 +11,10 @@ scope: >-
   (JP-17), one capability per rung: catch one pass, catch and throw back, hold the Platform tilted
   toward the owner, then three Balls. Eight steps, four of them offline.
 steps:
-  - {id: P1, title: Human Throw event, kind: phase, status: in_progress, effort: m, hardware: none}
-  - {id: P2, title: Reactive Catch, kind: phase, status: in_progress, effort: l, hardware: none}
+  - {id: P1, title: Human Throw event, kind: phase, status: complete, effort: m, hardware: none}
+  - {id: P2, title: Reactive Catch, kind: phase, status: complete, effort: l, hardware: none}
   - {id: P3, title: Catch one pass, kind: rung, status: complete, effort: s, hardware: robot}
-  - {id: P4, title: Throw back to a fixed hand point, kind: phase, status: complete, effort: m, hardware: none}
+  - {id: P4, title: Throw back to a fixed hand point, kind: phase, status: in_progress, effort: m, hardware: none}
   - {id: P5, title: Catch and throw back, kind: rung, status: not_started, effort: s, hardware: robot}
   - {id: P6, title: Held tilt, kind: phase, status: not_started, effort: l, hardware: none}
   - {id: P7, title: Exchange at a held tilt, kind: rung, status: not_started, effort: s, hardware: robot}
@@ -71,6 +71,7 @@ Every Rung needs its Sitting section dress-rehearsed on the loaded Jetson, `./ru
 
 - Adds: a message the skill stack can anchor a Catch to, published by the Tracker for a human ball once its Fit is usable: track id, fitted landing position and time at the Catch plane, the Fit's age and sample count, and a quality flag. Plus the phantom rule decided in section 2, and the Ball Butler box of BUG-92.
 - Status: built (`2026-11-18-human-throw-event.md`). Kept `in_progress`, not `complete`: the Phase check passes every D10 criterion except the first-event accuracy on the 2026-11-18 bag (2 of 11 within 50 mm / 30 ms against the 70 % bar), and the owner has not yet chosen between revising the criterion to "first good revision lead at least 0.60 s" (met: 0.70 / 0.72 / 0.59 s, the 11-02 cascade marginal), waiting on a better first estimate, or holding the first aim for the first revision (about 0.05 s).
+  Owner, 2026-12-12: marked `complete`. Its offline criterion was never met as written; the flights of P3 overtook it (the Rung gate passed on the robot on 2026-12-10 and 2026-12-11), so the criterion is retired, not met.
 - Gate (Phase check): (2026-11-18, `python tools/probes/human_throw_bench.py --events --out-dir temp/probes/p1 [--t-start 11:34:18 --t-end 11:37:30] <bag>` on the three bags, BUG-92 box on, proposed D1/D2) events for 11/11, 39/44 and 58/82 real Throws; first-event lead p50 0.75, 0.73 and 0.60 s; first-event xy error p50 70, 22 and 28 mm; first event within 50 mm / 30 ms 2/11, 33/37, 49/53; phantom event streams 0.0, 0.0 and 1.0 per minute. Verdict: first-event criterion fails on 11-18, all others pass (`p1-gate.md`).
 - Depends on: nothing. Items consumed: BUG-92.
 
@@ -79,6 +80,7 @@ Every Rung needs its Sitting section dress-rehearsed on the loaded Jetson, `./ru
 - Adds: a Pattern, provisional label `human_catch`, Platform level, Cup waiting at a wait Site. On a human Throw event with enough lead it plans a Catch at the fitted landing through the existing command-time admissibility check, re-aims as the Fit refines, and does nothing when no admissible Catch exists (the Ball falls; the Attempt goes on). The Cup's wait Site follows the running mean of the owner's landings.
 - Design questions for the unit that builds it: the re-aim authority for this Pattern (the 35/10/30 mm clamps are sized for a Learner correction, not a 150 mm human scatter) as an owner decision with the reach numbers; the latest lead at which a first plan is accepted; what "caught" means with no announced Throw (the Cup sensor); how Memory is kept out of it (a human Throw must not train the Learner's plant).
 - Status: built and audited (`2026-11-18-human-catch-compile.md`): `compile_human_catch`, `HumanCatchPolicy`, the node lifecycle, nomination, its own records row and Catch booking; one audit pass, nine new-Pattern items fixed in `c11137ba`. Its offline gate is not met on the existing bags, hence `in_progress`.
+  Owner, 2026-12-12: marked `complete`. Its offline criterion was never met as written; the flights of P3 overtook it (the Rung gate passed on the robot on 2026-12-10 and 2026-12-11), so the criterion is retired, not met.
 - Gate (Phase check): (2026-11-18, `python -u tools/probes/human_catch_replay.py <bag> --frames-pkl <cached> --sweep` on the three bags, `hand` frame, plan window 0.62 s, authority 50 mm) plans admitted 5/11, 6/44, 13/82 Throws; planned Cup vs real crossing xy p50 / p90 28 / 52, 18 / 33 and 30 / 46 mm; D10 good (30 mm, 20 ms) over in-reach Throws 1/11, 4/21, 5/46 against the 80 % bar: no-go as written; 0 plans on phantoms. The bags are multi-Ball cascades and passes and cannot score a one-Ball Pattern; every re-aim at the plan window was refused (15 of 15). Transport delay and skid not modelled (`p2-gate.md`).
 - Depends on: P1.
 
@@ -95,7 +97,7 @@ Every Rung needs its Sitting section dress-rehearsed on the loaded Jetson, `./ru
 ### P4: Throw back to a fixed hand point
 
 - Adds: after the Catch and a Dwell, a Throw aimed at a fixed point where the owner's hand waits. Platform level first: the aimed-throw reach inside a catch-and-throw window was measured at 250 to 300 mm (IDEA-16, untraced), so the hand point sits beside the Cup.
-- Status: complete (built offline, unflown). Pattern `human_exchange`: after a CAUGHT verdict and a Dwell of 0.1 s the robot makes a stand-still (MAGAZINE-shape) Throw to the Partner point, then returns level to the wait Site. The Partner point is the running mean of the last 4 origins of the owner's lobs, seeded at (340, 225) mm; Level only. Narrative, numbers and what the sim cannot show: `2026-12-12-human-exchange-throw-back.md`.
+- Status: in progress (owner, 2026-12-12: built and its offline gate met, but not `complete` until it has flown; P5's first Sitting decides it). Pattern `human_exchange`: after a CAUGHT verdict and a Dwell of 0.1 s the robot makes a stand-still (MAGAZINE-shape) Throw to the Partner point, then returns level to the wait Site. The Partner point is the running mean of the last 4 origins of the owner's lobs, seeded at (340, 225) mm; Level only. Narrative, numbers and what the sim cannot show: `2026-12-12-human-exchange-throw-back.md`.
 - Gate (Phase check): (2026-12-12, `python sim/skills_gate.py --pattern human_exchange --seeds 0 1 2 3 4 --n-throws 10`, lobs from 580 mm) 50 of 50 Catches, 50 Throws installed, 0 refused, crossing at the Partner point's z p50 7.85 mm and max 8.77 mm, time 3.7 ms, 0 own Throws planned, back at rest at W 50 of 50 (the p50 line was moved from 8 to 10 mm after the first run, for the sim Hand's 7 ms release lag; max line 15 mm). (2026-12-12, `python sim/skills_gate.py --nominate --pattern human_exchange`) rc 0, nomination OK, worst Leg margin 0.413, Catch-to-release 1.788 s; after the audit's release-lead fix (1.15 to 1.25 s) both reran the same day: the gate 50 of 50, 0 refused, p50 7.85 mm, max 8.77 mm, PASS; the nomination OK, margin 0.413, Catch-to-release 1.888 s. `./run_tests.sh --full` is owed before the P5 Sitting.
 - Depends on: P3.
 
