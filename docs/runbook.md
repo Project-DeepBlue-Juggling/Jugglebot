@@ -45,7 +45,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
-| FEAT-80 Bench Hand: a late Setpoint frame followed at once by its successor (the catch-up pattern) against a skipped frame | 60 | armed, bridge-cycled | `offline/emit-catch-up` | 2026-12-12-bench-hand |
+| FEAT-80 Bench Hand: a late Setpoint frame followed at once by its successor (the catch-up pattern) against a skipped frame | 60 | armed, bridge-cycled | `offline/emit-catch-up` | 2026-12-12-bench-hand-2 |
 | BUG-180 hand_move_to is sent before the wire reads disarmed, so a move right after a disarm can be rejected | 10 | armed | `night-shift/2026-12-06-BUG-180` | - |
 
 ## Needs a Sitting section
