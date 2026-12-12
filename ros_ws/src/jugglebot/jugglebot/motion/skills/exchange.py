@@ -515,8 +515,9 @@ def pick_flight_track(tracks, t_release_s: float, release_site_mm,
 
     1. A track the policy declined as the robot's own Ball for this Throw
        (``own_ids``, rule H's OWN_THROW keys' track ids): exact, already in
-       hand.  With several, the plausible one, else the one with the most
-       distinct samples.
+       hand, when it is a plausible free flight.  An implausible own id
+       (a phantom born after the install is declined OWN_THROW as well)
+       yields to rule 2 and is used only when rule 2 finds nothing.
     2. Otherwise the plausible free flight (:func:`flight_refusal`) with the
        most distinct samples; NEVER a track by raw sample count alone: on
        2026-12-12 the seated Ball's PRE track and a static object, both
@@ -530,12 +531,19 @@ def pick_flight_track(tracks, t_release_s: float, release_site_mm,
     if own:
         ok = [k for k in own if flight_refusal(
             tracks[k], t_release_s, release_site_mm, t_until_s) is None]
-        best = max(ok or own, key=n_distinct)
-        return best, 'the OWN_THROW track id %d' % best
+        if ok:
+            best = max(ok, key=n_distinct)
+            return best, 'the OWN_THROW track id %d' % best
     why = {k: flight_refusal(tracks[k], t_release_s, release_site_mm,
                              t_until_s) for k in tracks}
-    ok =[k for k, r in why.items() if r is None]
+    ok = [k for k, r in why.items() if r is None]
     if ok:
         best = max(ok, key=n_distinct)
         return best, 'the plausible flight id %d' % best
+    if own:
+        # No plausible flight anywhere: an OWN_THROW id is still the Ball
+        # (a phantom born after the install is declined OWN_THROW too, so an
+        # implausible own id never outranks a plausible flight above).
+        best = max(own, key=n_distinct)
+        return best, 'the OWN_THROW track id %d' % best
     return None, '; '.join('id %d: %s' % (k, r) for k, r in sorted(why.items()))

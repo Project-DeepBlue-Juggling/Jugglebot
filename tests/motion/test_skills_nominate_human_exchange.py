@@ -346,6 +346,12 @@ def test_the_miss_scores_the_real_flight_not_the_phantom(name, tracks, real):
     assert bid == real, how
     assert xc.flight_refusal(tracks[real], 0.0, _REL, _T_UNTIL) is None
     assert xc.flight_refusal(tracks[phantom], 0.0, _REL, _T_UNTIL) is not None
+    # a phantom declined OWN_THROW too must not outrank the real flight,
+    # whether or not the real one is among the own ids (audit 2026-12-12)
+    assert xc.pick_flight_track(tracks, 0.0, _REL, own_ids=(phantom,),
+                                t_until_s=_T_UNTIL)[0] == real
+    assert xc.pick_flight_track(tracks, 0.0, _REL, own_ids=(phantom, real),
+                                t_until_s=_T_UNTIL)[0] == real
 
 
 def test_only_phantoms_is_no_track_with_the_reasons():
