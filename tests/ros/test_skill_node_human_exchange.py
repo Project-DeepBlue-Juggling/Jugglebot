@@ -506,8 +506,13 @@ def test_own_throw_is_declined_forgotten_and_writes_nothing(tmp_path):
     assert (99, 0) not in learn.recorder
     assert ctx.plan_due is None and _phase(node) == hcp.THROWING
     assert any('HUMAN-CATCH-DECLINED id 99 seq 0' in t
-               and 'its own Ball, declined for good' in t
+               and 'rule identity (I-HX-OWN-1)' in t
+               and 'at the Cup' in t and 'declined for good' in t
                for t in _texts(log))
+    # I-HX-OWN-1: the result line names the rule that declined it
+    assert node._goal_hx.own == {hcp.OWN_RULE_IDENTITY: 1}
+    assert node._hx_result_text(caught=1).endswith(
+        '; own Balls declined: identity 1')
     # its truth: no row, no worker job
     from jugglebot_interfaces.msg import HumanThrowTruth
     m = HumanThrowTruth()

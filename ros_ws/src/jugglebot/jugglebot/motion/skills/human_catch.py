@@ -59,11 +59,15 @@ node runs.
   (``exchange.PartnerPointEstimator``), frozen at ``begin_throw`` and
   bounds-checked there (``exchange.partner_point_refusal``).  Any refusal
   holds the Ball (one try per Catch, then rule F); a code outside
-  :data:`EXCHANGE_HOLD_CODES` ends the Attempt.  OWN_THROW: a key whose first
-  event arrives between the Throw's install and its release + the own Ball's
+  :data:`EXCHANGE_HOLD_CODES` ends the Attempt.  OWN_THROW (I-HX-OWN-1): a
+  key whose first event's Fit began at the robot's Cup or at the floor
+  (``exchange.flight_origin``, WHERE, not when) is declined permanently
+  (:data:`OWN_THROW`); behind it, as a backstop while
+  ``ExchangeConfig.own_throw_window`` is on, so is a key whose first event
+  arrives between the Throw's install and its release + the own Ball's
   flight to the floor + ``own_throw_tail_s`` (``exchange.
-  own_throw_window_end_s``) is declined permanently (:data:`OWN_THROW`); the
-  node forgets it from the I-LEARN-3 rows.  A Throw back whose record ends at
+  own_throw_window_end_s``), logged ``OWN-THROW-BACKSTOP`` when its origin
+  said PERSON.  The node forgets an OWN_THROW key from the I-LEARN-3 rows.  A Throw back whose record ends at
   rest, Level, at the wait Site with the Hand at REST goes straight to
   WAITING, with no RETURN REST (:meth:`HumanCatchPolicy.throw_done`, owner
   2026-12-12).  Level only: a held or adaptive Tilt is refused at
@@ -121,6 +125,11 @@ KEY_CLAIMED = 'KEY_CLAIMED'            # a later revision of the claimed key
 #: (install .. release + flight to the floor + own_throw_tail_s): the robot's own Ball,
 #: declined for good, every revision; the node forgets it (I-LEARN-3)
 OWN_THROW = 'OWN_THROW'
+#: Which rule declined a key OWN_THROW (:meth:`HumanCatchPolicy.own_rule`):
+#: I-HX-OWN-1's identity (the flight's origin, ``exchange.flight_origin``),
+#: or the time window backstop (``ExchangeConfig.own_throw_window``)
+OWN_RULE_IDENTITY = 'identity'
+OWN_RULE_WINDOW = 'window'
 
 # -- per-Throw end codes ---------------------------------------------------
 
@@ -438,6 +447,10 @@ class HumanThrowEvt:
     final: bool = False
     span_s: float = float('nan')
     t_last_s: float = float('nan')
+    #: the flight's first admitted sample (``HumanThrowEvent.flight_start``,
+    #: same clock as ``landing_time_s``): I-HX-OWN-1's floor test; NaN when
+    #: not known, and then only the Cup test can say "the robot's"
+    flight_start_s: float = float('nan')
 
     @property
     def key(self) -> Tuple[int, int]:
@@ -860,6 +873,14 @@ class HumanCatchPolicy:
         self.current_throw: Optional[xc.ExchangeThrow] = None
         self._own_window: Optional[Tuple[float, float]] = None
         self._own_keys: 'collections.OrderedDict' = collections.OrderedDict()
+        #: key -> (rule, FlightOrigin) for every key in ``_own_keys``
+        self._own_rules: Dict[Tuple[int, int], Tuple[str, xc.FlightOrigin]] = {}
+        #: I-HX-OWN-1 counts this goal: declined by identity, by the window
+        #: with no origin to judge, and by the window although the origin
+        #: said PERSON (``OWN-THROW-BACKSTOP``: what the window adds)
+        self.own_identity = 0
+        self.own_window = 0
+        self.own_backstop = 0
         #: Throws installed; per-Throw refusals (code, log), bounded
         self.thrown = 0
         self.throw_refusals: 'collections.deque' = collections.deque(
@@ -963,29 +984,88 @@ class HumanCatchPolicy:
         return self._claim(evt, lead, dist)
 
     def _own_throw(self, evt, now, lead, dist) -> Optional[Decision]:
-        """Rule H's OWN_THROW: IGNORE when ``evt``'s key is the robot's own
-        Throw (already marked, or its FIRST event arrives inside the window),
-        else None.  Checked before association: the robot's Ball lands at
-        the person, far from W, and must not inform anything."""
+        """Rule H's OWN_THROW, I-HX-OWN-1's ONE enforcement point: IGNORE
+        when ``evt``'s key is the robot's own Throw, else None.  Decided once,
+        at the key's FIRST event, and sticky for every revision.  Checked
+        before association: the robot's Ball lands at the person, far from
+        W, and must not inform anything.
+
+        1. Identity (the contract): ``exchange.flight_origin`` of the event's
+           Fit says CUP (the flight began at the robot's Cup) or FLOOR (a
+           bounce).  WHERE the flight began, never WHEN: a partner lob in the
+           air during the robot's Throw is judged by its own origin.
+        2. Window (BACKSTOP, ``ExchangeConfig.own_throw_window``, owner not
+           yet asked to remove it): a first event inside the robot's own
+           Throw window (install .. release + flight to the floor +
+           ``own_throw_tail_s``).  When the origin said PERSON the line
+           carries ``OWN-THROW-BACKSTOP`` and ``own_backstop`` counts it."""
         key = evt.key
+        x = self.exchange
         if key not in self._own_keys:
-            w = self._own_window
             first = (key not in self._first_lead and key not in self._seen
                      and key != self.claimed_key
                      and (self.pending is None or self.pending.key != key))
-            if not (first and w is not None and w[0] <= now <= w[1]):
+            if not first:
+                return None
+            org = xc.flight_origin(
+                evt.landing_mm, evt.landing_vel_mm_s, evt.landing_time_s,
+                getattr(evt, 'flight_start_s', float('nan')),
+                x.own_origin_margin_mm, x.own_floor_z_mm,
+                self.workspace_half_mm)
+            w = self._own_window
+            in_window = (x.own_throw_window and w is not None
+                         and w[0] <= now <= w[1])
+            if org.robot:
+                rule = OWN_RULE_IDENTITY
+                self.own_identity += 1
+            elif in_window:
+                rule = OWN_RULE_WINDOW
+                if org.kind == xc.ORIGIN_PERSON:
+                    self.own_backstop += 1
+                else:
+                    self.own_window += 1
+            else:
                 return None
             self._own_keys[key] = now
+            self._own_rules[key] = (rule, org)
             while len(self._own_keys) > 64:
-                self._own_keys.popitem(last=False)
+                old, _ = self._own_keys.popitem(last=False)
+                self._own_rules.pop(old, None)
         return self._decline(evt, OWN_THROW, now, lead, dist,
-                             'first seen %.3f s into the robot\'s own Throw '
-                             'window (install .. release + flight to the '
-                             'floor + %.1f s): '
-                             'its own Ball, declined for good'
-                             % (self._own_keys[key] - self._own_window[0]
-                                if self._own_window is not None else 0.0,
-                                self.exchange.own_throw_tail_s))
+                             self._own_text(key))
+
+    def _own_text(self, key) -> str:
+        """The OWN_THROW decline's text: which rule fired, and the origin."""
+        rule, org = self._own_rules[key]
+        if org.origin_mm is not None:
+            where = ('origin (%.0f, %.0f) %.0f mm outside the Cup box, Fit z '
+                     '%.0f mm at its first sample'
+                     % (org.origin_mm[0], org.origin_mm[1], org.box_excess_mm,
+                        org.start_z_mm))
+        else:
+            where = 'no origin from the Fit'
+        if rule == OWN_RULE_IDENTITY:
+            return ('rule identity (I-HX-OWN-1): the flight began %s (%s, '
+                    'margin %.0f mm, floor %.0f mm): the robot\'s Ball, '
+                    'declined for good'
+                    % ('at the Cup' if org.kind == xc.ORIGIN_CUP
+                       else 'at the floor', where,
+                       self.exchange.own_origin_margin_mm,
+                       self.exchange.own_floor_z_mm))
+        w0 = self._own_window[0] if self._own_window is not None else 0.0
+        return ('rule window: first seen %.3f s into the robot\'s own Throw '
+                'window (install .. release + flight to the floor + %.1f s)%s: '
+                'taken as its own Ball, declined for good'
+                % (self._own_keys[key] - w0, self.exchange.own_throw_tail_s,
+                   (' OWN-THROW-BACKSTOP: the identity rule says a person\'s '
+                    'Throw, %s' % where) if org.kind == xc.ORIGIN_PERSON
+                   else ' (identity %s: %s)' % (org.kind, where)))
+
+    def own_rule(self, key) -> Optional[str]:
+        """:data:`OWN_RULE_IDENTITY` or :data:`OWN_RULE_WINDOW` for a key
+        declined OWN_THROW, else None."""
+        r = self._own_rules.get(tuple(key))
+        return r[0] if r is not None else None
 
     def is_own_throw(self, key) -> bool:
         """True for a key rule H declined as the robot's own Throw."""
@@ -1695,9 +1775,13 @@ class HumanCatchPolicy:
     def own_track_ids(self, since_s: float) -> List[int]:
         """Track ids of the keys declined OWN_THROW at or after ``since_s``
         (the node passes this Throw's install instant): the Throw back's own
-        Ball as the Tracker saw it, the track its miss is scored on."""
+        Ball as the Tracker saw it, the track its miss is scored on.  A key
+        only the window declined although its origin said PERSON
+        (``OWN-THROW-BACKSTOP``) is a partner lob, not the robot's Ball, and
+        is left out."""
         return sorted({int(k[0]) for k, t in self._own_keys.items()
-                       if t >= float(since_s)})
+                       if t >= float(since_s)
+                       and self._own_rules[k][1].kind != xc.ORIGIN_PERSON})
 
     def mean_landing_xy(self) -> Optional[np.ndarray]:
         """The mean of the last ``mean_n`` recorded Landings, or None."""

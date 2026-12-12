@@ -178,6 +178,87 @@ def _dist_outside_box(xy, half: float) -> float:
     return float(np.hypot(d[0], d[1]))
 
 
+# -- I-HX-OWN-1: a flight's origin decides whose Throw it is ----------------------
+
+#: :func:`flight_origin` classes.  CUP: the flight began at the robot's Cup
+#: (the robot's own Throw, or a Ball the Cup carried); FLOOR: it began below
+#: the floor height (a bounce); PERSON: neither, a human Throw; UNKNOWN: the
+#: Fit gives no origin (not finite, or not descending at the Landing).
+ORIGIN_CUP = 'CUP'
+ORIGIN_FLOOR = 'FLOOR'
+ORIGIN_PERSON = 'PERSON'
+ORIGIN_UNKNOWN = 'UNKNOWN'
+
+
+#: A ``flight_start`` more than this before the Landing (or after it) is not
+#: a real first sample (an unset stamp reads 0): the floor test is skipped.
+FLIGHT_START_MAX_AGE_S = 5.0
+
+
+@dataclasses.dataclass(frozen=True)
+class FlightOrigin:
+    """Where one Tracker flight began (:func:`flight_origin`)."""
+
+    kind: str
+    #: the Fit's ascending crossing of the Landing's height (xyz), or None
+    origin_mm: Optional[Tuple[float, float, float]]
+    #: distance of ``origin_mm`` outside the Cup box (0 inside, NaN unknown)
+    box_excess_mm: float
+    #: the Fit's height at the flight's first admitted sample (NaN unknown)
+    start_z_mm: float
+
+    @property
+    def robot(self) -> bool:
+        """True when the origin says the flight is not a human Throw."""
+        return self.kind in (ORIGIN_CUP, ORIGIN_FLOOR)
+
+
+def flight_origin(landing_mm, landing_vel_mm_s, landing_time_s: float,
+                  flight_start_s: float, margin_mm: float, floor_z_mm: float,
+                  workspace_half_mm: float = ExchangeBounds.workspace_half_mm
+                  ) -> FlightOrigin:
+    """I-HX-OWN-1's classifier: WHERE a Tracker flight began, from the Fit the
+    event carries (schedule frame; pure, so the bag probe
+    ``tools/probes/own_throw_origin_replay.py`` replays exactly this).
+
+    The origin is the Fit's ASCENDING crossing of its own Landing height (the
+    Catch plane, :func:`lob_origin_xy`): every Fit crosses that plane twice,
+    going up where the Ball was launched and coming down at the Landing.  The
+    robot's Cup can only stand inside the ``+-workspace_half_mm`` box (the
+    planner refuses every Site outside it, ``SETTLE_SITE``) and releases at
+    about 950 mm, above the plane, so the back-extrapolated crossing of a
+    Ball the Cup launched lies at the Cup, inside the box.  A person throws
+    from the Partner point, at least ``ExchangeBounds.keepout_mm`` outside it.
+
+    CUP when the origin is at most ``margin_mm`` outside the box; else FLOOR
+    when the Fit's height at ``flight_start_s`` is below ``floor_z_mm`` (a
+    bounce: it rose from the floor); else PERSON.  UNKNOWN when the Fit is
+    not finite or not descending at the Landing (no origin to judge)."""
+    p = np.asarray(landing_mm, dtype=float).reshape(3)
+    v = np.asarray(landing_vel_mm_s, dtype=float).reshape(3)
+    start_z = float('nan')
+    ts, tl = float(flight_start_s), float(landing_time_s)
+    if (math.isfinite(ts) and math.isfinite(tl) and np.all(np.isfinite(p))
+            and np.all(np.isfinite(v))
+            and 0.0 <= tl - ts <= FLIGHT_START_MAX_AGE_S):
+        s = ts - tl
+        start_z = float(p[2] + v[2] * s - 0.5 * G_MM_S2 * s * s)
+    if not v[2] < 0.0:
+        return FlightOrigin(ORIGIN_UNKNOWN, None, float('nan'), start_z)
+    o = lob_origin_xy(LobFit(tuple(p), tuple(v)), float(p[2]))
+    if o is None:
+        return FlightOrigin(ORIGIN_UNKNOWN, None, float('nan'), start_z)
+    origin = (float(o[0]), float(o[1]), float(p[2]))
+    out = _dist_outside_box(o, workspace_half_mm)
+    if out <= float(margin_mm):
+        kind = ORIGIN_CUP
+    elif math.isfinite(start_z) and start_z < float(floor_z_mm):
+        kind = ORIGIN_FLOOR
+    else:
+        kind = ORIGIN_PERSON
+    return FlightOrigin(kind, origin, out, start_z)
+
+
 def partner_point_refusal(point_mm, wait_xy_mm, apex_m: float,
                           bounds: ExchangeBounds = ExchangeBounds(),
                           catch_plane_z_mm: float = st.CATCH_CUP_Z_MM,
@@ -352,6 +433,22 @@ class ExchangeConfig:
     :param release_lead_s: install to release (:data:`SHORTEST_RELEASE_LEAD_S`).
     :param own_throw_tail_s: OWN_THROW window past release + the own Ball's
         flight to the floor (0.3 s, :func:`own_throw_window_end_s`).
+    :param own_origin_margin_mm: I-HX-OWN-1: a flight whose origin
+        (:func:`flight_origin`) is at most this far outside the Cup box is the
+        robot's (CUP).  75 mm PROPOSED: half the confirmed 150 mm Partner
+        keep-out, midway between where the Cup can be and where a person may
+        throw from (2026-12-12 replay: robot origins 0 mm outside, human
+        lobs 327 mm or more (571 mm from W), logbook
+        2026-12-12-own-throws-are-never-human-throws).
+    :param own_floor_z_mm: I-HX-OWN-1: a flight whose Fit is below this height
+        at its first sample began at the floor (a bounce, FLOOR).  500 mm
+        PROPOSED: below the 800 mm Partner point floor, above any bounce.
+    :param own_throw_window: keep the OWN_THROW time window as a BACKSTOP
+        behind the identity rule (True, the owner has not approved removing
+        it).  A window decline of a flight whose origin says PERSON logs
+        ``OWN-THROW-BACKSTOP`` and is counted
+        (``HumanCatchPolicy.own_backstop``): the data that decides whether
+        the window can go.  False: identity alone (the three-Ball cascade).
     """
 
     point_xy_mm: Tuple[float, float] = (340.0, 225.0)
@@ -361,11 +458,15 @@ class ExchangeConfig:
     dwell_s: float = 0.1
     release_lead_s: float = SHORTEST_RELEASE_LEAD_S
     own_throw_tail_s: float = 0.3
+    own_origin_margin_mm: float = 75.0
+    own_floor_z_mm: float = 500.0
+    own_throw_window: bool = True
     bounds: ExchangeBounds = ExchangeBounds()
 
     def __post_init__(self):
         for name in ('point_z_mm', 'apex_m', 'dwell_s', 'release_lead_s',
-                     'own_throw_tail_s'):
+                     'own_throw_tail_s', 'own_origin_margin_mm',
+                     'own_floor_z_mm'):
             v = float(getattr(self, name))
             if not (math.isfinite(v) and v >= 0.0):
                 raise ValueError('%s must be finite and >= 0, got %r'

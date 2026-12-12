@@ -1226,7 +1226,8 @@ def test_a_caught_ball_is_thrown_after_the_seated_dwell_and_the_record_end():
     assert thr.release_site_mm == (-50.0, 0.0, 860.0)
     assert 'HUMAN-EXCHANGE-THROW' in thr.log
     # events during THROWING are BUSY (outside the own window: not installed)
-    assert p.on_event(_evt(-50.0, 0.0, 14.0, tid=9), 12.0).reason == hc.BUSY
+    assert p.on_event(_lob_to((340.0, 225.0), (-50.0, 0.0), 14.0, tid=9),
+                      12.0).reason == hc.BUSY
     p.throw_installed(11.2, 12.35)
     assert p.thrown == 1
     assert p.throw_done().next == hc.TO_RETURNING
@@ -1335,12 +1336,14 @@ def test_the_partner_point_follows_the_latest_revision_of_each_planned_lob():
 
 def test_an_out_of_bounds_partner_point_is_a_per_throw_refusal_ball_held():
     p = _exchanging()
-    _caught(p, evt=_lob_to((100.0, 200.0), (-40.0, 10.0), 10.8))
+    # (-50, 290) is 290 mm from W: too near (checked before the keep-out).
+    # Not (100, 200) as before 2026-12-12: a lob from 50 mm outside the Cup
+    # box is now the robot's own Ball by I-HX-OWN-1 and is never claimed
+    _caught(p, evt=_lob_to((-50.0, 290.0), (-40.0, 10.0), 10.8))
     p.observe_cup('SEATED', 11.0)
     thr = p.begin_throw(11.0 + p.exchange.dwell_s)
-    # (100, 200) is 250 mm from W: too near (checked before the keep-out)
     assert not thr.ok and thr.code == xc.POINT_TOO_NEAR
-    assert '(100, 200, 1100)' in thr.log and 'Ball held' in thr.log
+    assert '(-50, 290, 1100)' in thr.log and 'Ball held' in thr.log
     assert p.phase == hc.HOLDING and not p.exchange_due(99.0, True)
     with pytest.raises(ValueError):
         thr.terminal(12.0)
@@ -1370,18 +1373,20 @@ def test_a_key_first_seen_in_the_own_throw_window_is_declined_for_good():
     d2 = p.on_event(_evt(-50.0, 0.0, t_end + 2.0, tid=7, rev=1), t_end + 1.0)
     assert d2.reason == hc.OWN_THROW and d2.log is None
     # a fresh key after the window is an ordinary event again
-    assert p.on_event(_evt(-50.0, 0.0, t_end + 2.0, tid=8),
-                      t_end + 1.0).kind == hc.PLAN
+    assert p.on_event(_lob_to((340.0, 225.0), (-50.0, 0.0), t_end + 2.0,
+                              tid=8), t_end + 1.0).kind == hc.PLAN
 
 
 def test_a_key_seen_before_the_install_is_not_the_robots_own_throw():
     p = _exchanging()
     _caught(p)
     p.observe_cup('SEATED', 11.0)
-    p.on_event(_evt(-50.0, 0.0, 13.0, tid=5), 11.05)     # BUSY, before install
+    p.on_event(_lob_to((340.0, 225.0), (-50.0, 0.0), 13.0, tid=5),
+               11.05)                                  # BUSY, before install
     p.begin_throw(11.0 + p.exchange.dwell_s)
     p.throw_installed(11.2, 12.35)
-    d = p.on_event(_evt(-50.0, 0.0, 13.0, tid=5, rev=1), 12.5)
+    d = p.on_event(_lob_to((340.0, 225.0), (-50.0, 0.0), 13.0, tid=5, rev=1),
+                   12.5)
     assert d.reason == hc.KEY_DECLINED and not p.is_own_throw((5, 0))
 
 
@@ -1396,6 +1401,126 @@ def test_the_own_throw_window_closes_at_release_flight_and_tail():
                       t_end + 1e-6).reason == hc.NOT_AT_ROBOT
     assert p.on_event(_evt(400.0, 300.0, t_end + 1.0, tid=12),
                       t_end).reason == hc.OWN_THROW
+
+
+# -- I-HX-OWN-1: an own Throw is never a human Throw, by WHERE it began ------------
+
+#: The shapes of the 2026-12-12 Sitting (bag 2026-12-12_16-22-40, replayed by
+#: tools/probes/own_throw_origin_replay.py): the robot's Throw back left the
+#: Cup at the wait Site at about z 950 rising about 4.2 m/s, first seen about
+#: 0.15 s later at z about 1090, its origin 4-7 mm from W; the owner's lobs
+#: began 571-900 mm from W at z 1200-1440 (2026-12-11 and -12, 103 keys).
+CUP_RELEASE_Z = 950.0
+
+
+def _flight(origin_xyz, land_xy, t_land, vz0, tid=1, seq=0, rev=0,
+            first_after_s=0.15):
+    """A HumanThrowEvt for a drag-free flight from ``origin_xyz`` rising at
+    ``vz0`` to ``land_xy`` on the Catch plane at ``t_land``; the Tracker's
+    first sample ``first_after_s`` after the launch (``flight_start_s``)."""
+    z0 = float(origin_xyz[2])
+    t = (vz0 + math.sqrt(vz0 * vz0 + 2.0 * G * (z0 - 830.0))) / G
+    vx = (land_xy[0] - origin_xyz[0]) / t
+    vy = (land_xy[1] - origin_xyz[1]) / t
+    return hc.HumanThrowEvt(tid, seq, rev, (land_xy[0], land_xy[1], 830.0),
+                            (vx, vy, vz0 - G * t), t_land,
+                            flight_start_s=t_land - t + first_after_s)
+
+
+def _own_ball(t_land, tid=40, **kw):
+    """The robot's Throw back: from the Cup at W toward the Partner point."""
+    return _flight((HOME[0], HOME[1], CUP_RELEASE_Z), (380.0, 250.0), t_land,
+                   4200.0, tid=tid, **kw)
+
+
+def _partner_lob(t_land, tid=50, **kw):
+    """An owner lob: from about 650 mm from W at z 1250, landing near W."""
+    return _flight((450.0, 380.0, 1250.0), (-40.0, 10.0), t_land, 3400.0,
+                   tid=tid, **kw)
+
+
+def test_the_origin_classifier_separates_cup_floor_and_person():
+    cfg = xc.ExchangeConfig()
+
+    def cls(evt):
+        return xc.flight_origin(evt.landing_mm, evt.landing_vel_mm_s,
+                                evt.landing_time_s, evt.flight_start_s,
+                                cfg.own_origin_margin_mm, cfg.own_floor_z_mm)
+
+    own = cls(_own_ball(13.3))
+    assert own.kind == xc.ORIGIN_CUP and own.robot
+    assert math.hypot(own.origin_mm[0] - HOME[0],
+                      own.origin_mm[1] - HOME[1]) < 30.0
+    lob = cls(_partner_lob(13.3))
+    assert lob.kind == xc.ORIGIN_PERSON and not lob.robot
+    assert lob.box_excess_mm > 300.0
+    # a bounce: up from the floor 600 mm out, over the Catch plane
+    bounce = cls(_flight((600.0, 0.0, 30.0), (450.0, 0.0), 13.3, 4500.0,
+                         first_after_s=0.02))
+    assert bounce.kind == xc.ORIGIN_FLOOR and bounce.robot
+    # no origin to judge: rising at the Landing, or not finite
+    up = hc.HumanThrowEvt(1, 0, 0, (0.0, 0.0, 830.0), (0.0, 0.0, 100.0), 13.0)
+    assert cls(up).kind == xc.ORIGIN_UNKNOWN
+    nan = hc.HumanThrowEvt(1, 0, 0, (math.nan, 0.0, 830.0), VEL, 13.0)
+    assert cls(nan).kind == xc.ORIGIN_UNKNOWN
+    # the margin is the only boundary: just inside / just outside it
+    edge = cfg.bounds.workspace_half_mm + cfg.own_origin_margin_mm
+    for dx, kind in ((-1.0, xc.ORIGIN_CUP), (1.0, xc.ORIGIN_PERSON)):
+        e = _flight((edge + dx, 0.0, 830.0), (edge + dx + 300.0, 0.0), 13.3,
+                    4000.0, first_after_s=0.0)
+        assert cls(e).kind == kind
+
+
+@pytest.mark.parametrize('t_first', [11.0, 12.6, 20.0])
+def test_own_throws_are_never_human_throws_whenever_first_seen(t_first):
+    """I-HX-OWN-1: a flight that began at the Cup is declined OWN_THROW by
+    identity before the install (the seated Ball the PRE carry makes
+    visible), inside the window, and long after it."""
+    p = _exchanging()
+    _thrown(p)
+    d = p.on_event(_own_ball(t_first + 1.0), t_first)
+    assert d.kind == hc.IGNORE and d.reason == hc.OWN_THROW
+    assert p.own_rule((40, 0)) == hc.OWN_RULE_IDENTITY
+    assert 'rule identity (I-HX-OWN-1)' in d.log and 'at the Cup' in d.log
+    assert (p.own_identity, p.own_window, p.own_backstop) == (1, 0, 0)
+
+
+def test_a_partner_lob_in_the_air_during_the_robots_throw_is_caught_without_the_window():
+    """The cascade: with the window off, a partner lob first seen inside the
+    robot's own Throw window is judged by its origin alone and planned."""
+    p = _exchanging(hx=xc.ExchangeConfig(own_throw_window=False))
+    t_end = _thrown(p)
+    p.throw_done(ready_at_w=True)        # straight to WAITING (Level, at W)
+    assert p.phase == hc.WAITING
+    d = p.on_event(_partner_lob(t_end - 0.2), t_end - 1.0)
+    assert d.kind == hc.PLAN and not p.is_own_throw((50, 0))
+    # the robot's own Ball in the same window is still its own, by identity
+    d = p.on_event(_own_ball(t_end + 0.5), t_end - 0.9)
+    assert d.reason == hc.OWN_THROW
+    assert p.own_rule((40, 0)) == hc.OWN_RULE_IDENTITY
+
+
+def test_the_window_backstop_names_itself_and_is_counted():
+    """With the window on (the default, owner not yet asked), a partner lob
+    first seen inside it is still declined, but the line says which rule
+    fired, carries OWN-THROW-BACKSTOP, and its track is not scored as the
+    robot's Throw."""
+    p = _exchanging()
+    t_end = _thrown(p)
+    d = p.on_event(_partner_lob(t_end + 0.5, tid=51), 12.5)
+    assert d.reason == hc.OWN_THROW and p.own_rule((51, 0)) == hc.OWN_RULE_WINDOW
+    assert d.log.startswith('HUMAN-CATCH-DECLINED id 51 seq 0: rule window')
+    assert 'OWN-THROW-BACKSTOP' in d.log and 'own Ball' in d.log
+    assert (p.own_identity, p.own_window, p.own_backstop) == (0, 0, 1)
+    assert p.own_track_ids(11.2) == []
+    p.on_event(_own_ball(13.4), 12.6)
+    assert p.own_track_ids(11.2) == [40]
+    # a window decline with no origin to judge is a plain window decline
+    up = hc.HumanThrowEvt(52, 0, 0, (400.0, 300.0, 830.0), (0.0, 0.0, 1.0),
+                          13.0)
+    d = p.on_event(up, 12.7)
+    assert d.reason == hc.OWN_THROW and 'OWN-THROW-BACKSTOP' not in d.log
+    assert p.own_window == 1
 
 
 # -- the Throw back's end: no padded RETURN REST (owner, 2026-12-12) ------------------
@@ -1435,8 +1560,8 @@ def test_a_wait_site_about_to_move_keeps_the_return_rest():
 def test_own_track_ids_are_this_throws_own_ball():
     p = _exchanging()
     _thrown(p, t_install=11.2, t_release=12.35)
-    p.on_event(_evt(400.0, 300.0, 13.3, tid=7), 12.5)
-    p.on_event(_evt(400.0, 300.0, 13.3, tid=8, rev=0), 12.6)
+    p.on_event(_own_ball(13.3, tid=7), 12.5)
+    p.on_event(_own_ball(13.3, tid=8), 12.6)
     assert p.own_track_ids(11.2) == [7, 8]
     assert p.own_track_ids(12.55) == [8]
     assert p.own_track_ids(13.0) == []

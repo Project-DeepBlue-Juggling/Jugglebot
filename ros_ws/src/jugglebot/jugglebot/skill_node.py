@@ -802,14 +802,27 @@ _HX_PARAMS = (
     ('point_z_min_mm', float(_HX_CFG.bounds.point_z_min_mm)),
     ('point_z_max_mm', float(_HX_CFG.bounds.point_z_max_mm)),
     ('apex_max_m', float(_HX_CFG.bounds.apex_max_m)),
+    # I-HX-OWN-1 (2026-12-12): the identity rule's margin and floor, and the
+    # OWN_THROW time window kept as a backstop behind it
+    ('own_origin_margin_mm', float(_HX_CFG.own_origin_margin_mm)),
+    ('own_floor_z_mm', float(_HX_CFG.own_floor_z_mm)),
+    ('own_throw_window', bool(_HX_CFG.own_throw_window)),
 )
+
+
+def _stamp_or_nan(stamp) -> float:
+    """A ``builtin_interfaces/Time`` as seconds; NaN for an unset (zero)
+    stamp (I-HX-OWN-1: an unknown first sample, never a floor start)."""
+    t = float(stamp.sec) + float(stamp.nanosec) * 1e-9
+    return t if t > 0.0 else float('nan')
 
 
 def _hx_new_tally() -> SimpleNamespace:
     """A goal's `human_exchange` tally: Throws back installed, each one's
     measured miss at the Partner point (``(dx, dy)`` mm, None = the Tracker did
     not see the flight), and why a Ball was not thrown back (reason -> count)."""
-    return SimpleNamespace(thrown=0, misses=[], not_thrown=collections.Counter())
+    return SimpleNamespace(thrown=0, misses=[], not_thrown=collections.Counter(),
+                           own=collections.Counter())
 
 
 #: The Throw back's record has ended this long before the RETURN REST is
@@ -7290,7 +7303,10 @@ class SkillNode(Node):
             point_xy_mm=(float(v['point_x_mm']), float(v['point_y_mm'])),
             point_z_mm=float(v['point_z_mm']), mean_n=int(v['mean_n']),
             apex_m=float(v['apex_m']), dwell_s=float(v['dwell_s']),
-            release_lead_s=float(v['release_lead_s']), bounds=bounds)
+            release_lead_s=float(v['release_lead_s']),
+            own_origin_margin_mm=float(v['own_origin_margin_mm']),
+            own_floor_z_mm=float(v['own_floor_z_mm']),
+            own_throw_window=bool(v['own_throw_window']), bounds=bounds)
 
     def _hx_accept_refusal(self) -> Optional[str]:
         """The ``human_exchange`` goal's own accept refusals, or None:
@@ -7775,7 +7791,8 @@ class SkillNode(Node):
             span_s=float(msg.span_s),
             t_last_s=(float(msg.header.stamp.sec)
                       + float(msg.header.stamp.nanosec) * 1e-9
-                      - float(msg.fit_age_s)))
+                      - float(msg.fit_age_s)),
+            flight_start_s=_stamp_or_nan(msg.flight_start))
         now = self.get_clock().now().nanoseconds / 1e9
         edge_line = None
         with self._reload_lock:
@@ -7811,6 +7828,13 @@ class SkillNode(Node):
                 # revision above was not kept; a key first marked by THIS
                 # event is dropped here, before any truth can arrive).
                 learn.recorder.forget(evt.key)
+            if d.reason == hcp.OWN_THROW and d.log:
+                # I-HX-OWN-1: which rule declined the own Ball (the first
+                # decline of its key only), for the result line
+                rule = ctx.policy.own_rule(evt.key)
+                if 'OWN-THROW-BACKSTOP' in d.log:
+                    rule = 'OWN-THROW-BACKSTOP'
+                self._goal_hx.own[rule or 'unknown'] += 1
         if edge_line:
             self.get_logger().info(edge_line)
         if d.log:
@@ -8265,8 +8289,16 @@ class SkillNode(Node):
         k = max(0, int(caught) - int(t.thrown))
         reasons = ', '.join('%s %d' % (r, n)
                             for r, n in sorted(t.not_thrown.items()))
-        return ('%d thrown back (%s), %d not thrown%s'
-                % (t.thrown, miss, k, ' (%s)' % reasons if reasons else ''))
+        own = getattr(t, 'own', None) or {}
+        own_text = ''
+        if own:
+            # I-HX-OWN-1: the own Balls by the rule that declined them; any
+            # OWN-THROW-BACKSTOP is a partner lob only the window declined
+            own_text = '; own Balls declined: %s' % ', '.join(
+                '%s %d' % (r, n) for r, n in sorted(own.items()))
+        return ('%d thrown back (%s), %d not thrown%s%s'
+                % (t.thrown, miss, k, ' (%s)' % reasons if reasons else '',
+                   own_text))
 
     def _hc_service(self, now: float):
         """The Attempt's between-executor step, every tick under

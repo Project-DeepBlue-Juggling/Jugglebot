@@ -36,7 +36,9 @@ order ``p4/u1.md`` gives the node:
    ``thr.terminal(now)`` is installed through the MAGAZINE branch of the
    installer, ``throw_installed``;
 5. the robot's own Ball is fed through the SAME ``on_event`` path as a Fit
-   0.15 s after its release (OWN_THROW must decline it, rule H);
+   0.15 s after its release (OWN_THROW must decline it, rule H, and by
+   I-HX-OWN-1's identity rule: its Fit's origin is at the Cup, never by the
+   time window alone);
 6. the Ball's descending crossing at the Partner point's z is measured against
    the frozen point (xy, mm) and the planned time (ms);
 7. ``throw_done(ready_at_w=...)``: the Throw back's record ended at rest,
@@ -353,6 +355,8 @@ class CycleResult:
     cross_dxy_mm: Tuple[float, float] = (float('nan'), float('nan'))
     time_err_ms: float = float('nan')
     own_declined: int = 0
+    #: of ``own_declined``: by I-HX-OWN-1's identity rule (the flight's origin)
+    own_identity: int = 0
     own_planned: int = 0
     own_reasons: Tuple[str, ...] = ()
     at_rest_at_w: Optional[bool] = None
@@ -722,6 +726,8 @@ class ExchangeDriver:
                 self.cur.own_planned += 1
             elif d.reason == hcp.OWN_THROW:
                 self.cur.own_declined += 1
+                if pol.own_rule(evt.key) == hcp.OWN_RULE_IDENTITY:
+                    self.cur.own_identity += 1
             if d.log:
                 self._log(t, d.log)
             self.own_sent += 1
@@ -907,6 +913,7 @@ class SeedReport:
     final_phase: str
     own_declined: int
     own_planned: int
+    own_identity: int
     end_code: str
     pump_rejects: int
     drops: int
@@ -949,6 +956,7 @@ def run_seed(seed: int, n_throws: int, hx: xc.ExchangeConfig,
         at_rest=sum(1 for r in res if r.at_rest_at_w),
         final_phase=drv.pol.phase, own_declined=sum(r.own_declined for r in res),
         own_planned=sum(r.own_planned for r in res), end_code=drv.end_code,
+        own_identity=sum(r.own_identity for r in res),
         pump_rejects=int(loop['pump_rejects']), drops=int(loop['drops']),
         wall_s=time.time() - t0, results=res, lines=lines)
 
@@ -974,7 +982,8 @@ def run_gate(seeds, n_throws: int, hx: xc.ExchangeConfig, **lob) -> dict:
         time_max_ms=max(terrs) if terrs else float('nan'),
         at_rest=sum(rep.at_rest for rep in reports),
         own_declined=sum(rep.own_declined for rep in reports),
-        own_planned=sum(rep.own_planned for rep in reports))
+        own_planned=sum(rep.own_planned for rep in reports),
+        own_identity=sum(rep.own_identity for rep in reports))
     ready = [r.ready_after_release_s for r in allr
              if math.isfinite(r.ready_after_release_s)]
     summary['ready_p50_s'] = float(np.median(ready)) if ready else float('nan')
@@ -991,6 +1000,9 @@ def run_gate(seeds, n_throws: int, hx: xc.ExchangeConfig, **lob) -> dict:
         and all(rep.final_phase == hcp.WAITING for rep in reports)
         and summary['own_planned'] == 0
         and summary['own_declined'] >= summary['thrown']
+        # I-HX-OWN-1: every own Ball is declined by WHERE its flight began,
+        # none by the time window alone
+        and summary['own_identity'] == summary['own_declined']
         and len(ready) == summary['thrown']
         and summary['ready_max_s'] <= PASS_READY_S)
     return dict(reports=reports, summary=summary)
@@ -1016,14 +1028,15 @@ def print_report(rep: dict, verbose: bool = False) -> None:
     print('[human_exchange] TOTAL %d/%d Catches, %d Throws installed, '
           '%d refused by the bounds, %d refused otherwise; crossing p50 %.2f '
           'mm max %.2f mm (pass: %.0f / %.0f), time max %.2f ms (pass: %.0f); '
-          'at rest at W in WAITING %d/%d; OWN_THROW declined %d, planned %d; '
+          'at rest at W in WAITING %d/%d; OWN_THROW declined %d (by identity '
+          '%d), planned %d; '
           'release to WAITING p50 %.3f s max %.3f s (pass: %.1f), RETURN '
           'REST skipped %d/%d -> %s'
           % (s['catches'], s['cycles'], s['thrown'], s['bounds_refused'],
              s['other_refused'], s['cross_p50_mm'], s['cross_max_mm'],
              PASS_CROSS_P50_MM, PASS_CROSS_MAX_MM, s['time_max_ms'],
              PASS_TIME_MS, s['at_rest'], s['cycles'], s['own_declined'],
-             s['own_planned'], s['ready_p50_s'], s['ready_max_s'],
+             s['own_identity'], s['own_planned'], s['ready_p50_s'], s['ready_max_s'],
              PASS_READY_S, s['skipped_return'], s['cycles'],
              'PASS' if s['passed'] else 'FAIL'))
 
