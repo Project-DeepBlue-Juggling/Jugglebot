@@ -2,9 +2,9 @@
 id: BUG-174
 kind: bug
 title: Leg 0 tripped SPINOUT_DETECTED at its 20 A current clamp during a Columns Catch
-status: in_progress
+status: complete
 created: '2026-12-02'
-updated: '2026-12-12T06:12:01Z'
+updated: '2026-12-12T14:54:25Z'
 owners: []
 priority: high
 effort: s
@@ -22,10 +22,8 @@ links:
 - logbook/2026-12-06-sitting-debrief.md
 - logbook/2026-12-11-sitting-debrief.md
 - logbook/2026-12-12-sitting-debrief-2.md
+- logbook/2026-12-13-sitting-debrief.md
 filed_by: claude
-night_skip: owner-session
-night_skip_on: '2026-12-12'
-night_skip_note: 'Reopened 2026-12-11: the Leg 0 index_offset readback reads as the encoder slipping on its shaft. The mechanical fix and its check are yours.'
 ---
 
 At the Sitting of 2026-12-02 (sheet 2026-12-01-robot, second launch, 08:50:51) Leg 0 tripped SPINOUT_DETECTED alone during a two-ball Columns Attempt at 14/14 caught. It was back-driven at its 20 A current clamp near the end of a routine fast move, during a Catch re-aim planned at 5054 mm/s^2 (97.2 % of the 5200 limit).
@@ -73,6 +71,11 @@ A comparison of Leg 0's ODrive configuration with its backup JSON is also worth 
   - Attempts: 1 - ended WINDOW_TOO_SHORT 2 - clean finish 3 - Ended with a messy Ball1 throw 4 - Delibrately caused a hand jam for BUG-187 (sheet 2026-12-12-robot, step 14) [derived: No cause was found or fixed (owner: nothing loose at the step 1 inspection; paint lines still aligned after the Sitting).
   - Leg 0 flew four Columns Attempts (lines 1469-1640) and four Activates with no drive fault, SPINOUT or MISSING_ESTIMATE. The Leg current check printed 'could not read all six Legs' at every Activate (lines 907, 916, 958, 1056), so the absence of a 'Leg N draws' line is no evidence.]
 
+## Sitting result (2026-12-13 01:53)
+
+- verdict: pass
+- notes: No obvious fault found, but this seems to have passed, for now... (sheet 2026-12-13-robot, step 7) [derived: Owner flipped inconclusive to pass at the confirmation (not reproduced). temp/logs/launch_2026-12-13_1.log: no cause found or fixed. Leg 0 flew 72 Columns Throws with no drive fault; grep could not read|BLIND|LEG_CURRENT|draws|SPINOUT empty in both launch logs.]
+
 ## Progress
 
 - 2026-12-03: Failed at the Sitting of 2026-12-02: Columns flew clean (Leg 0 peak 10.1 A) but Leg 0 faulted again in launch 3, CURRENT_LIMIT_VIOLATION then SPINOUT_DETECTED. In both events of the day its position estimate froze mid-move at 3.2 to 3.7 rev/s before the current rose.
@@ -84,3 +87,4 @@ A comparison of Leg 0's ODrive configuration with its backup JSON is also worth 
 - 2026-12-11: 2026-12-11 USB readback (temp/odrive_configs/20261211_readback): Leg 0 commutation index_offset 2.9308, was 1.7471 on 2026-11-08 and 0.4770 on 2026-08-12; the other five Legs are unchanged to the last digit. If the unit is electrical radians the shift is 68 deg, 27 mrev of shaft, against the 31 mrev estimate step at the trip. Reads as the encoder slipping on its shaft, twice.
 - 2026-12-12: Leg current check at Activate built 2026-12-12, unflown: a Leg above 3x the median of the others and above 8 A for 2.0 s fails the Activate by name and holds FAULT. Replay trips the bad rise at 2.07 s and spares 7 good ones (max 5.6 A). Every Activate takes about 2 s longer. The host cannot abort the 10 s firmware ladder (logbook 2026-12-12-activate-current-check).
 - 2026-12-12: Sitting 2026-12-12: inconclusive. Inspection found nothing loose; paint lines still aligned after four Columns Attempts and four Activates with no drive fault. The Activate current check was blind (could not read all six Legs, 1.5 to 1.7 s each time), so it gave no evidence; its fix is approved.
+- 2026-12-13: Passed at the Sitting of 2026-12-13 by owner flip (not reproduced): Leg 0 flew 72 Columns Throws and the exchange goals with no drive fault; no cause was found. Reopen on the next SPINOUT or index_offset move.

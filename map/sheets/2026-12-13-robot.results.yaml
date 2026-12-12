@@ -1,3 +1,80 @@
+closed:
+  at: 2026-12-13 01:53
+  items:
+  - BUG-146
+  - BUG-174
+  - BUG-187
+  - BUG-214
+  - FEAT-82
+  - IDEA-16
+confirmed:
+  at: 2026-12-13 01:53
+  changed:
+  - BUG-174
+derived:
+  7:
+    BUG-146:
+      by: sitting-debrief 2026-12-13
+      criterion: at least 20 consecutive Columns Catches, no HAND_LIMIT_C2 refusal
+        in the launch log, no Hand Fault or Guard trip, and no audible or visible
+        Hand knock at release or in the SETTLE tail.
+      evidence: 'temp/logs/launch_2026-12-13_1.log: launch 1 ran main, so the clamped-spline
+        fix (only on offline/joined-exchange) was not flown. On main code: 3 Columns
+        Attempts 24/24 caught (lines 151, 239, 322), 0 HAND_LIMIT_C2, no Hand Fault.'
+      verdict: inconclusive
+    BUG-174:
+      by: sitting-debrief 2026-12-13
+      criterion: a cause is found at the encoder, its coupling or its cable and is
+        fixed, and Leg 0 then flies the Sitting's Columns Attempts with no drive fault.
+        The Activate also completes with no `Leg N draws` Fault line on a healthy
+        robot.
+      evidence: 'Owner flipped inconclusive to pass at the confirmation (not reproduced).
+        temp/logs/launch_2026-12-13_1.log: no cause found or fixed. Leg 0 flew 72
+        Columns Throws with no drive fault; grep could not read|BLIND|LEG_CURRENT|draws|SPINOUT
+        empty in both launch logs.'
+      verdict: pass
+  10:
+    IDEA-16:
+      by: sitting-debrief 2026-12-13
+      criterion: 10 consecutive exchanges in one Attempt (a Catch by the robot followed
+        by a Throw back that you catch), and no Catch planned on the robot's own Throw
+        (no `HUMAN-CATCH-PLANNED` line follows a `HUMAN-EXCHANGE-THROWN` line before
+        your next lob).
+      evidence: 'temp/logs/launch_2026-12-13_1.log lines 370-664: 11 of 17 lobs caught,
+        7 thrown back; longest run caught and thrown back 4 (lobs 98, 101, 104, 107);
+        4 Catches not returned, EXCHANGE_POINT_TOO_FAR 705-747 mm against 700 mm.
+        No HUMAN-CATCH-PLANNED on an own Ball.'
+      verdict: fail
+  13:
+    FEAT-82:
+      by: sitting-debrief 2026-12-13
+      criterion: in the 15-Throw goal at least 5 lobs end `HUMAN-EXCHANGE-JOINED-RESULT
+        ... CAUGHT and thrown` and you catch those returns; every `HUMAN-EXCHANGE-JOINED-REFUSED`
+        lob falls back with no Fault; an empty stroke raises no Fault; no `HUMAN-CATCH-PLANNED`
+        on the robot's own Ball.
+      evidence: 'Not flown: step skipped. temp/logs/launch_2026-12-13_2.log: the joined
+        rehearsal was refused by the planner at the wait Site and 6 of 8 offsets;
+        0 HUMAN-EXCHANGE-JOINED lines.'
+      verdict: inconclusive
+  14:
+    BUG-214:
+      by: sitting-debrief 2026-12-13
+      criterion: over at least 15 Throws back, every decline of the robot's own Ball
+        names `rule identity`, none is caught only by `rule window`, and no `HUMAN-CATCH-PLANNED`
+        follows on an own Ball.
+      evidence: 'Not flown: step skipped; the identity rule is only on the branch
+        and the exchange flew on main.'
+      verdict: inconclusive
+  15:
+    BUG-187:
+      by: sitting-debrief 2026-12-13
+      criterion: 'a Hand jam recovery reads "a host recovery is in progress" and never
+        "Teensy guard latched"; a refused-by-identity-bound release reads "left the
+        hand wild: landed N mm from the Site"; if neither happened, the check is not
+        flown and no verdict is drawn.'
+      evidence: 'Not flown: step skipped; no Hand jam recovery and no wild release
+        in either launch log.'
+      verdict: inconclusive
 schema: 2
 steps:
   1:

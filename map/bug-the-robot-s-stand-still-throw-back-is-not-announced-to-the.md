@@ -4,7 +4,7 @@ kind: bug
 title: The robot's stand-still Throw back is not announced to the Tracker, so its own Ball can be promoted to a human Throw
 status: in_progress
 created: '2026-12-12'
-updated: '2026-12-12T08:53:59Z'
+updated: '2026-12-12T14:54:31Z'
 owners: []
 priority: medium
 effort: m
@@ -17,6 +17,7 @@ blocked_by: []
 links:
 - logbook/2026-12-12-human-exchange-throw-back.md
 - logbook/2026-12-12-sitting-debrief-2.md
+- logbook/2026-12-13-sitting-debrief.md
 filed_by: claude
 ---
 
@@ -45,7 +46,13 @@ The robot's stand-still Throw back (Pattern `human_exchange`) is not announced t
 - minutes: 5
 - branch: offline/joined-exchange
 
+## Sitting result (2026-12-13 01:53)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-13-robot, step 14) [derived: Not flown: step skipped; the identity rule is only on the branch and the exchange flew on main.]
+
 ## Progress
 
 - 2026-12-12: Sitting 2026-12-12: the Tracker reported the robot's own Throw back as a human lob 14 times; the skill's OWN_THROW window declined all 14 (first event 1.44 to 1.50 s in, about 0.9 s margin). No Catch was planned on an own Ball. The seated Ball seen during the PRE also becomes a phantom track.
 - 2026-12-12: 2026-12-12: identity rule I-HX-OWN-1 built on offline/joined-exchange: a flight that began within 75 mm of the Cup box or below 500 mm is the robot's. Replay: 14 of 14 robot Throws and 103 of 103 owner lobs classed right. The time window stays as a backstop (human_exchange_own_throw_window). Unflown.
+- 2026-12-13: Flown at the Sitting of 2026-12-13, verdict unresolved: step skipped, the identity rule is only on the branch and the exchange flew on main (7 own Balls, all declined by main's window).
