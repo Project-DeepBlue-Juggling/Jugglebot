@@ -8,9 +8,9 @@ The most Catches in one continuous Attempt on the robot (never the sim), per Pat
 
 ## Drops to date
 
-<!-- drops: live=422 since=2026-11-11 caught=7888 history=819 history_caught=6485 history_from=2026-07-23 history_through=2026-11-10 -->
+<!-- drops: live=422 since=2026-11-11 caught=7963 history=819 history_caught=6485 history_from=2026-07-23 history_through=2026-11-10 -->
 
-Drops to date: 1241 (422 counted live since 2026-11-11; 819 from history, 2026-07-23 to 2026-11-10). 15,614 Throws and Feeds to catch, 92.1 % caught, 7.9 % dropped. A drop is a ball thrown to be caught by Jugglebot that was not caught.
+Drops to date: 1241 (422 counted live since 2026-11-11; 819 from history, 2026-07-23 to 2026-11-10). 15,689 Throws and Feeds to catch, 92.1 % caught, 7.9 % dropped. A drop is a ball thrown to be caught by Jugglebot that was not caught.
 
 ## 1 ball
 
@@ -723,6 +723,9 @@ A landing score is the distance in mm from the Fit's landing to the target Site,
 | 2026-12-12 16:35 | 20 | 22 | 0 | 13 27 23 16 36 10 11 31 12 9 6 15 32 15 27 20 32 40 26 59 |
 | 2026-12-12 16:35 | 3 | 32 | 0 | 28 32 39 |
 | 2026-12-12 16:36 | 11 | 31 | 0 | 22 44 21 29 41 25 12 31 41 32 41 |
+| 2026-12-13 01:13 | 24 | 25 | 0 | 12 34 20 11 9 26 26 34 27 28 36 23 20 23 20 33 42 16 35 22 30 14 33 17 |
+| 2026-12-13 01:14 | 24 | 25 | 0 | 3 18 18 32 26 17 26 43 36 12 41 17 7 30 25 25 41 35 26 10 18 46 22 15 |
+| 2026-12-13 01:15 | 24 | 24 | 0 | 9 17 39 11 46 24 24 11 34 32 30 17 18 42 19 18 46 34 49 14 12 38 53 24 |
 
 <!-- scores: pattern=columns_highlow -->
 ### Columns — high-low
@@ -1189,3 +1192,6 @@ A landing score is the distance in mm from the Fit's landing to the target Site,
 | 2026-12-12 16:35 | columns | 17 |
 | 2026-12-12 16:35 | columns | 12 |
 | 2026-12-12 16:36 | columns | 13 |
+| 2026-12-13 01:13 | columns | 11 |
+| 2026-12-13 01:14 | columns | 4 |
+| 2026-12-13 01:15 | columns | 22 |
