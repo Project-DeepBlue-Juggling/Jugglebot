@@ -3,7 +3,7 @@
 
 Probed 2026-12-11 (``nominate.default_limits()``, the generated launch
 constants; W = (-50, 0); the default Partner point (340, 225, 1100) mm, 450 mm
-from W at bearing 30 deg; Apex 1.0 m above the Catch plane; release 1.25 s
+from W at bearing 30 deg (the default stand is now (550, 300): 671 mm, 27 deg); Apex 1.0 m above the Catch plane; release 1.25 s
 after the install, i.e. 1.025 s after the MAGAZINE's origin; was 1.15 s until
 the audit of 2026-12-12, which left a live install 24 ms of slack), the five
 seeds:
@@ -61,19 +61,19 @@ def test_the_default_is_nominated_with_its_figures(default_report):
         'corner (-150, +150)', 'corner (-150, -150)']
     assert all(v.ok and v.margin > 0.3 for v in mags)
     x = rep.exchange
-    assert x.point_mm == (340.0, 225.0, 1100.0)
-    assert x.distance_mm == pytest.approx(450.0, abs=0.5)
-    assert x.bearing_deg == pytest.approx(30.0, abs=0.1)
-    assert x.tilt_deg == pytest.approx(7.08, abs=0.05)
+    assert x.point_mm == (550.0, 300.0, 1100.0)     # the measured stand, 2026-12-13
+    assert x.distance_mm == pytest.approx(670.8, abs=0.5)
+    assert x.bearing_deg == pytest.approx(26.57, abs=0.1)
+    assert x.tilt_deg == pytest.approx(10.49, abs=0.05)
     assert x.flight_s == pytest.approx(0.8307, abs=1e-3)
-    assert x.arrival_mm_s == pytest.approx(3820.0, abs=20.0)
-    assert x.margin == pytest.approx(0.413, abs=0.02)
+    assert x.arrival_mm_s == pytest.approx(3869.0, abs=20.0)
+    assert x.margin == pytest.approx(0.363, abs=0.02)
     assert x.worst_seed == 'corner (+150, -150)'
     assert x.catch_to_release_s == pytest.approx(1.888, abs=0.002)
     text = rep.summary()
-    for part in ('Partner point (340, 225, 1100) mm', '450 mm from W',
-                 'bearing 30 deg', 'release Tilt 7.08 deg', 'flight 0.831 s',
-                 'Apex 1.00 m', 'Leg margin 0.413', 'Catch-to-release 1.888 s'):
+    for part in ('Partner point (550, 300, 1100) mm', '671 mm from W',
+                 'bearing 27 deg', 'release Tilt 10.49 deg', 'flight 0.831 s',
+                 'Apex 1.00 m', 'Leg margin 0.363', 'Catch-to-release 1.888 s'):
         assert part in text, (part, text)
 
 
