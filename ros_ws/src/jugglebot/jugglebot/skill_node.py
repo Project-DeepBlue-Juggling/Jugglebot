@@ -1151,6 +1151,8 @@ class SkillNode(Node):
         # release announced for it — `_maybe_announce`'s de-duplication key
         # for a CATCH re-send (see that method's docstring).
         self._announced_release_s = {}
+        self._announced_jx_site = {}
+        self._announced_jx_latch = {}
         # The hand's live possession evidence (ball_possession.EVIDENCE_*) —
         # the R3 ladder's `ball_evidence` field (item 6) AND outcome capture's
         # `observer` read (`_ball_evidence`), one value, one writer
@@ -3588,9 +3590,31 @@ class SkillNode(Node):
                 % (ball_label(ball_id),))
             return
         release_abs_s, site_mm, target_mm, flight_s_ = physics
+        # The JOINED exchange Catch (and only it) rebuilds the release Site
+        # (and so the launch velocity) from the re-aimed Landing on every
+        # install while the release INSTANT stays frozen, so its dedup key
+        # also carries the Site (1 mm): a re-aim re-announces. The Tracker
+        # has no update path (every announcement mints a new track;
+        # `match_announced_track` tolerates duplicates and takes the nearest
+        # throw_time), so the stale unresolved latch is replaced below.
+        # Columns keeps the release-instant key (its carried Throw is
+        # bit-identical across re-sends).
+        jx_ctx = self._reload_ctx
+        jx_hx = getattr(jx_ctx, 'hx', None) if jx_ctx is not None else None
+        joined_ann = bool(jx_hx is not None
+                          and getattr(jx_hx, 'joined', False))
+        jx_site_key = (tuple(int(round(float(v))) for v in site_mm)
+                       if joined_ann else None)
         if self._announced_release_s.get(int(ball_id)) == release_abs_s:
-            return
+            if (not joined_ann
+                    or self._announced_jx_site.get(int(ball_id))
+                    == jx_site_key):
+                return
         self._announced_release_s[int(ball_id)] = release_abs_s
+        if joined_ann:
+            self._announced_jx_site[int(ball_id)] = jx_site_key
+        else:
+            self._announced_jx_site.pop(int(ball_id), None)
         vel = ballistics_bc.launch_velocity(site_mm, target_mm, flight_s_)
         lv = ballistics_bc.arrival_velocity(vel, flight_s_)
         # The announcement is a WORLD message (frame_id 'world'; the tracker
@@ -3640,8 +3664,19 @@ class SkillNode(Node):
         # match_announced_track`) — never to whichever of our balls happens
         # to be IN_FLIGHT when the release comes due.
         with self._correlation_lock:
+            stale_t = self._announced_jx_latch.pop(int(ball_id), None)
+            prior = tuple(self._correlation.get(int(ball_id), ()))
+            if joined_ann:
+                if stale_t is not None:
+                    # a re-aim's re-announcement supersedes the unresolved
+                    # latch of the first one (same release, older Site)
+                    prior = tuple(l for l in prior
+                                  if not (l.announced_id is None
+                                          and abs(l.t_release_s - stale_t)
+                                          < 0.05))
+                self._announced_jx_latch[int(ball_id)] = t_release_ros_s
             self._correlation[int(ball_id)] = (
-                tuple(self._correlation.get(int(ball_id), ()))
+                prior
                 + (FlightLatch(t_release_s=t_release_ros_s,
                                preexisting=preexisting,
                                thrower=announced_source(self._robot_name)),))
@@ -8175,8 +8210,17 @@ class SkillNode(Node):
                     point_throw=pt)
                 executor = self._build_hc_executor(sched, pol)
                 executor.lob_label = 'id %d seq %d' % (d.key[0], d.key[1])
-            except ValueError as exc:
-                # the window ran out during the check: nothing was sent
+            except Exception as exc:  # noqa: BLE001 -- ValueError: the
+                # window ran out during the check; anything else is an
+                # unexpected plan/build error. Either way nothing was sent
+                # and nothing swapped in: the refused-plan fallback, with
+                # one ERROR line naming an unexpected exception.
+                if not isinstance(exc, ValueError):
+                    self.get_logger().error(
+                        'HUMAN-EXCHANGE-JOINED-ERROR id %d seq %d: %s: %s '
+                        'in the joined plan; falling back to the plain '
+                        'Catch' % (d.key[0], d.key[1], type(exc).__name__,
+                                   exc))
                 out = pol.on_executor_done(ex.WINDOW_TOO_SHORT, moved=False)
                 lines.append('HUMAN-EXCHANGE-JOINED-REFUSED id %d seq %d: %s '
                              'after the check (%s); falling back to the '
@@ -8189,58 +8233,75 @@ class SkillNode(Node):
                         return self._hc_end_in_lock(ctx, lines, HC_PLAN_ERROR,
                                                     now=now)
                 return None
-            ctx.executor = executor
-            ctx.key = d.key
-            ctx.latest = evt
-            ctx.last_fit = None
-            ctx.plan_lead_s = float(evt.landing_time_s) - now
-            sk0 = sched.skills[0]
-            ctx.cup_tilt = sk0.receive_tilt
-            ctx.decision = d
-            ctx.jx_counted_key = d.key
-            self._executor = executor
-            self._goal_human_claimed += 1
-            # the OWN_THROW backstop opens at the commit (I-HX-OWN-1's
-            # identity rule already declines a flight that began at the Cup)
-            pol.joined_installed(now)
-            rel = np.asarray(jc.terminal.then_throw.site_mm, dtype=float)
-            tail = float(pt.rest_tail_s if pt.rest_tail_s is not None
-                         else sk_seg.REST_TAIL_S)
-            t_rel = float(pt.t_release_abs_s)
-            old = getattr(ctx, 'hx', None)
-            if old is not None and not old.scored:
-                self._goal_hx.misses.append(None)
-            # the miss at the Partner point is measured exactly as the
-            # MAGAZINE Throw back's (`_hx_collect` / `_hx_poll_miss`)
-            ctx.hx = SimpleNamespace(
-                throw=SimpleNamespace(point_mm=np.asarray(pt.target_mm,
-                                                          dtype=float),
-                                      release_site_mm=rel,
-                                      flight_s=float(pt.flight_s),
-                                      rest_site_mm=np.asarray(
-                                          pt.rest_site_mm, dtype=float)),
-                t_install=now, t_rel=t_rel, t_end=t_rel + tail,
-                t_score=t_rel + float(pt.flight_s) + _HX_MISS_TAIL_S,
-                samples={},
-                preexisting=frozenset(int(b.id) for b in self._raw_balls),
-                scored=False, joined=True, retired=None,
-                margin=float(verdict.margin))
-            p3 = ctx.hx.throw.point_mm
-            lines.append(
-                'HUMAN-EXCHANGE-JOINED-PLANNED id %d seq %d rev %d: lead %.3f '
-                's, Catch at (%.0f, %.0f) mm; Throw back to the Partner point '
-                '(%.0f, %.0f, %.0f) mm, %.0f mm from the release xy, release '
-                'Tilt %.1f deg, Dwell (Catch-to-release) %.2f s, tail %.2f s, '
-                'margin %.3f; release at t=%.3f, at rest at W (%.0f, %.0f) mm '
-                'at t=%.3f'
-                % (d.key[0], d.key[1], evt.revision, ctx.plan_lead_s, rel[0],
-                   rel[1], p3[0], p3[1], p3[2],
-                   float(np.hypot(p3[0] - rel[0], p3[1] - rel[1])),
-                   self._hx_release_tilt_deg(rel, p3, pt.flight_s),
-                   t_rel - float(evt.landing_time_s), tail,
-                   float(verdict.margin), t_rel, pt.rest_site_mm[0],
-                   pt.rest_site_mm[1], t_rel + tail))
-            return None
+            try:
+                ctx.executor = executor
+                ctx.key = d.key
+                ctx.latest = evt
+                ctx.last_fit = None
+                ctx.plan_lead_s = float(evt.landing_time_s) - now
+                sk0 = sched.skills[0]
+                ctx.cup_tilt = sk0.receive_tilt
+                ctx.decision = d
+                ctx.jx_counted_key = d.key
+                self._executor = executor
+                self._goal_human_claimed += 1
+                # the OWN_THROW backstop opens at the commit (I-HX-OWN-1's
+                # identity rule already declines a flight that began at the Cup)
+                pol.joined_installed(now)
+                rel = np.asarray(jc.terminal.then_throw.site_mm, dtype=float)
+                tail = float(pt.rest_tail_s if pt.rest_tail_s is not None
+                             else sk_seg.REST_TAIL_S)
+                t_rel = float(pt.t_release_abs_s)
+                old = getattr(ctx, 'hx', None)
+                if old is not None and not old.scored:
+                    self._goal_hx.misses.append(None)
+                # the miss at the Partner point is measured exactly as the
+                # MAGAZINE Throw back's (`_hx_collect` / `_hx_poll_miss`)
+                ctx.hx = SimpleNamespace(
+                    throw=SimpleNamespace(point_mm=np.asarray(pt.target_mm,
+                                                              dtype=float),
+                                          release_site_mm=rel,
+                                          flight_s=float(pt.flight_s),
+                                          rest_site_mm=np.asarray(
+                                              pt.rest_site_mm, dtype=float)),
+                    t_install=now, t_rel=t_rel, t_end=t_rel + tail,
+                    t_score=t_rel + float(pt.flight_s) + _HX_MISS_TAIL_S,
+                    samples={},
+                    preexisting=frozenset(int(b.id) for b in self._raw_balls),
+                    scored=False, joined=True, retired=None,
+                    margin=float(verdict.margin))
+                p3 = ctx.hx.throw.point_mm
+                lines.append(
+                    'HUMAN-EXCHANGE-JOINED-PLANNED id %d seq %d rev %d: lead %.3f '
+                    's, Catch at (%.0f, %.0f) mm; Throw back to the Partner point '
+                    '(%.0f, %.0f, %.0f) mm, %.0f mm from the release xy, release '
+                    'Tilt %.1f deg, Dwell (Catch-to-release) %.2f s, tail %.2f s, '
+                    'margin %.3f; release at t=%.3f, at rest at W (%.0f, %.0f) mm '
+                    'at t=%.3f'
+                    % (d.key[0], d.key[1], evt.revision, ctx.plan_lead_s, rel[0],
+                       rel[1], p3[0], p3[1], p3[2],
+                       float(np.hypot(p3[0] - rel[0], p3[1] - rel[1])),
+                       self._hx_release_tilt_deg(rel, p3, pt.flight_s),
+                       t_rel - float(evt.landing_time_s), tail,
+                       float(verdict.margin), t_rel, pt.rest_site_mm[0],
+                       pt.rest_site_mm[1], t_rel + tail))
+                return None
+            except Exception as exc:  # noqa: BLE001 -- fail closed
+                # BUG: an unexpected error after the swap-in must not strand
+                # the policy in JOINED with a half-built goal. Nothing has
+                # been installed yet (the executor installs on a later
+                # tick), but fail closed: never plan a second Segment on
+                # top of a possibly installed one -- end the goal cleanly.
+                self.get_logger().error(
+                    'HUMAN-EXCHANGE-JOINED-ERROR id %d seq %d: %s: %s after '
+                    'the swap-in; ending the goal' % (
+                        d.key[0], d.key[1], type(exc).__name__, exc))
+                self._executor = None
+                ctx.executor = None
+                ctx.plan_error = '%s: %s' % (type(exc).__name__, exc)
+                pol.on_executor_done(HC_PLAN_ERROR, moved=False)
+                return self._hc_end_in_lock(ctx, lines, HC_PLAN_ERROR,
+                                            now=now)
 
     # ── human_exchange (PWAY-11 P4, I-EXCH-1): the Throw back ────────────
     #

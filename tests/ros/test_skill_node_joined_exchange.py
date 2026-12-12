@@ -373,3 +373,91 @@ def test_nominate_joined_lists_every_cell_with_tilt_and_margin(tmp_path):
         assert 'Catch-to-release (Dwell) 0.70 s' in ln and 'release Tilt' \
             in ln and 'margin' in ln, ln
     assert client.calls == []
+
+
+# ── audit fixes (2026-12-13): stale re-aim announcement, stuck JOINED ────
+
+def test_a_re_aimed_joined_catch_re_announces_and_replaces_the_stale_latch():
+    """The joined CATCH rebuilds its release Site from the re-aimed Landing
+    while the release instant stays frozen: the announcement's dedup key
+    carries the Site (1 mm), so a re-aim re-announces, and the unresolved
+    latch of the first announcement is replaced (the Tracker mints a track
+    per announcement; `match_announced_track` takes the nearest throw_time).
+    An identical re-send stays silent; Columns (no joined hx) keeps the
+    release-instant key."""
+    from types import SimpleNamespace
+
+    from jugglebot.motion.skills.segments import CatchTerminal, ThrowAfterCatch
+    from tests.ros.test_skill_node import _node_with_client
+
+    def terminal(x):
+        then = ThrowAfterCatch(t_release_s=101.0, site_mm=[x, 0.0, 860.0],
+                               target_mm=[10.0, -5.0, 830.0], flight_s=0.6)
+        return CatchTerminal(landing_mm=[x, 0.0, 830.0],
+                             landing_vel_mm_s=[0.0, 0.0, -2500.0],
+                             t_land_s=100.0, rest_site_mm=[0.0, 0.0, 750.0],
+                             then_throw=then)
+
+    node, _c = _node_with_client(response=_response(t_release_mono=50.0))
+    node._reload_ctx = SimpleNamespace(hx=SimpleNamespace(joined=True))
+    pub = node._announce_pub.published
+    node._installer('CATCH', terminal(0.0), 99.0, ball_id=0)
+    assert len(pub) == 1
+    node._installer('CATCH', terminal(0.0), 99.5, ball_id=0)
+    assert len(pub) == 1                                  # identical: silent
+    node._installer('CATCH', terminal(40.0), 99.6, ball_id=0)   # re-aim
+    assert len(pub) == 2
+    assert pub[1].initial_position.x == pytest.approx(40.0)
+    assert len(node._correlation[0]) == 1                 # stale latch gone
+    node._installer('CATCH', terminal(40.0), 99.7, ball_id=0)
+    assert len(pub) == 2
+
+    # Columns (no joined hx): the release-instant key alone, as before
+    col, _c2 = _node_with_client(response=_response(t_release_mono=50.0))
+    col._installer('CATCH', terminal(0.0), 99.0, ball_id=0)
+    col._installer('CATCH', terminal(40.0), 99.6, ball_id=0)
+    assert len(col._announce_pub.published) == 1
+
+
+def test_an_error_in_the_joined_plan_falls_back_to_the_plain_catch(
+        tmp_path, monkeypatch):
+    node, client, clock, _cup = _jnode(tmp_path)
+
+    real = node._build_hc_executor
+
+    def boom(sched, *a, **k):
+        # only the joined plan (its CATCH carries a point_throw) fails
+        if any(getattr(sk, 'point_throw', None) is not None
+               for sk in sched.skills):
+            raise RuntimeError('boom-build')
+        return real(sched, *a, **k)
+    monkeypatch.setattr(node, '_build_hc_executor', boom)
+    log = _lines(node)
+    _start(node, clock)
+    _claim(node, clock)
+    texts = _texts(log)
+    assert any(t.startswith('HUMAN-EXCHANGE-JOINED-ERROR')
+               and 'RuntimeError: boom-build' in t for t in texts), texts
+    assert _phase(node) != hcp.JOINED
+    assert not _joined_installs(client)
+
+
+def test_an_error_after_the_swap_ends_the_goal_not_stuck_in_joined(
+        tmp_path, monkeypatch):
+    node, client, clock, _cup = _jnode(tmp_path)
+
+    def boom(*_a, **_k):
+        raise TypeError('boom-log')
+    monkeypatch.setattr(node, '_hx_release_tilt_deg', boom)
+    log = _lines(node)
+    _start(node, clock)
+    _claim(node, clock)
+    texts = _texts(log)
+    assert any(t.startswith('HUMAN-EXCHANGE-JOINED-ERROR')
+               and 'TypeError: boom-log' in t for t in texts), texts
+    # never JOINED without an executor; nothing installed; no second plan
+    # (the goal closed: no ctx, no executor)
+    ctx = node._reload_ctx
+    assert ctx is None or ctx.policy.phase != hcp.JOINED
+    assert node._executor is None
+    assert not _joined_installs(client)
