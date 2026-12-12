@@ -584,6 +584,19 @@ def _wire_banking_scale(request) -> float:
     return float(getattr(request, 'banking_scale', 1.0))
 
 
+def _wire_rest_tail_s(request):
+    """``InstallSegment.Request.rest_tail_s`` + its ``rest_tail_s_set`` flag
+    (joined human_exchange Throw, 2026-12-13) -> ``segments.CatchTerminal.
+    rest_tail_s``: ``None`` (the emitter's ``SegmentConfig.rest_tail_s``)
+    unless the flag is set, so a request built before the field, or one
+    that leaves it at its rosidl defaults, plans bit for bit as before.  A
+    set value outside the allowed range is passed through so
+    ``CatchTerminal`` refuses it by name rather than being clamped."""
+    if not bool(getattr(request, 'rest_tail_s_set', False)):
+        return None
+    return float(getattr(request, 'rest_tail_s', 0.0))
+
+
 # C-LEVEL-2 — how far a loaded map's capture height may sit from the standard
 # active plane (hw.JB_OP_DEFAULT_ACTIVE_Z_MM) before the load WARNs. Deliberately
 # a few mm and not zero: the acquisition tool's `--z` is a float the operator
@@ -5145,7 +5158,8 @@ class TrajectoryNode(Node):
                 fixed_tilt=_wire_tilt(
                     getattr(request, 'fixed_tilt_rad', (0.0, 0.0)),
                     getattr(request, 'fixed_tilt_set', False)),
-                banking_scale=_wire_banking_scale(request))
+                banking_scale=_wire_banking_scale(request),
+                rest_tail_s=_wire_rest_tail_s(request))
         terminal = sk_seg.RestTerminal(
             rest_site_mm=np.asarray(request.rest_site_mm, dtype=float),
             t_rest_s=float(t_event_perf),
@@ -5226,6 +5240,12 @@ class TrajectoryNode(Node):
             response.message = str(response.message) + sk_seg.honoured_suffix(
                 _wire_tilt(request.fixed_tilt_rad, request.fixed_tilt_set),
                 _wire_banking_scale(request))
+        if (int(request.kind) == InstallSegment.Request.KIND_CATCH
+                and bool(response.accepted)
+                and bool(getattr(request, 'rest_tail_s_set', False))):
+            response.message = (str(response.message)
+                                + sk_seg.tail_honoured_suffix(
+                                    _wire_rest_tail_s(request)))
         return response
 
     def _svc_install_segment_impl(self, request, response):

@@ -735,6 +735,10 @@ class InstallSegment:
             # FEAT-77 (2026-12-05): the asserted release shape; '' = not
             # asserted (rosidl string default).
             self.release_acc_step = ''
+            # joined human_exchange Throw (2026-12-13): the per-request
+            # SETTLE tail, flag-gated, rosidl defaults (false / 0.0).
+            self.rest_tail_s_set = False
+            self.rest_tail_s = 0.0
 
     Response = _make_service(
         resp_fields={'accepted': False, 'code': '', 'message': '',

@@ -62,6 +62,23 @@ KINDS = (THROW, CATCH, REST)
 #: needs it yet.
 REST_TAIL_S = 0.30
 
+#: The range a per-request SETTLE tail (``CatchTerminal.rest_tail_s``) may
+#: take: from the global default up to a full second (the 0.60 s BUG-146
+#: stopgap tail and the 0.40 s joined exchange tail both inside it).  A value
+#: outside it is a malformed request, refused by name before any solve.
+REST_TAIL_MIN_S = REST_TAIL_S
+REST_TAIL_MAX_S = 1.0
+
+
+def tail_honoured_suffix(rest_tail_s) -> str:
+    """The fixed text trajectory_node appends to the ``message`` of an
+    ACCEPTED install or check reply whose CATCH request set
+    ``rest_tail_s_set``, naming the tail it DECODED (the FEAT-74 P6
+    version-skew shape, :func:`honoured_suffix`): skill_node compares it
+    with what it sent, so an emitter built before the field (which would
+    plan the global 0.30 s tail) is caught by name."""
+    return ' [tail honoured: rest_tail_s %r]' % (float(rest_tail_s),)
+
 
 def _hold_knots(cfg: 'SegmentConfig', seed: 'uc.CycleState') -> int:
     """``cfg.post_release_hold_s`` on the knot grid, or 0 off a non-release seed.
@@ -207,9 +224,30 @@ class CatchTerminal:
     #: ``banking_scale``; the flag false decodes as 1.0).
     #: Excludes ``then_throw`` (the folded STEADY + SETTLE tail is not scaled).
     banking_scale: float = 1.0
+    #: The SETTLE tail (s) of the carried release, overriding
+    #: ``SegmentConfig.rest_tail_s`` for THIS Segment only (the joined
+    #: ``human_exchange`` Throw, 2026-12-13: its ~10 deg release Tilt needs a
+    #: 0.40 s un-tilt to stay admissible, while every Columns plan keeps the
+    #: global 0.30 s).  ``None`` (the default) is every catch planned before
+    #: it, bit for bit.  On the InstallSegment wire as ``rest_tail_s_set`` /
+    #: ``rest_tail_s``.  Requires ``then_throw`` (a standalone LANDING's tail
+    #: is not a release's un-tilt), and lies in
+    #: ``[REST_TAIL_MIN_S, REST_TAIL_MAX_S]``.
+    rest_tail_s: Optional[float] = None
 
     def __post_init__(self):
         object.__setattr__(self, 'landing_mm', _vec3(self.landing_mm, 'landing_mm'))
+        if self.rest_tail_s is not None:
+            tail = float(self.rest_tail_s)
+            if not (np.isfinite(tail)
+                    and REST_TAIL_MIN_S <= tail <= REST_TAIL_MAX_S):
+                raise ValueError('rest_tail_s must be in [%.2f, %.2f] s, got '
+                                 '%r' % (REST_TAIL_MIN_S, REST_TAIL_MAX_S,
+                                         self.rest_tail_s))
+            if self.then_throw is None:
+                raise ValueError('rest_tail_s is the carried release\'s SETTLE '
+                                 'tail: it needs then_throw')
+            object.__setattr__(self, 'rest_tail_s', tail)
         scale = float(self.banking_scale)
         if not (np.isfinite(scale) and 0.0 <= scale <= 1.0):
             raise ValueError('banking_scale must be in [0, 1], got %r'
@@ -542,7 +580,11 @@ def _plan_catch_throw(seed, terminal: CatchTerminal, cfg: SegmentConfig,
                                     warm_start=warm_start,
                                     cup_cfg=_cup_cfg(cfg))
     seed_b = uc.release_state_from_meta(meta_a, plan_a)
-    goals_b = uc.CycleGoals(period_s=cfg.rest_tail_s,
+    # The per-request tail (the joined human_exchange Throw) or the config's:
+    # ``None`` reads ``cfg.rest_tail_s`` exactly as before the field existed.
+    tail_s = (cfg.rest_tail_s if terminal.rest_tail_s is None
+              else float(terminal.rest_tail_s))
+    goals_b = uc.CycleGoals(period_s=tail_s,
                             settle_site_mm=terminal.rest_site_mm,
                             hold_platform_knots=_hold_knots(cfg, seed_b))
     plan_b, meta_b = uc.plan_settle(goals_b, seed_b, limits, geom,

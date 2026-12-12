@@ -61,6 +61,11 @@ float64 banking_scale          # CATCH only: the fraction of the default Banking
 # is refused by name (code RELEASE_ACC_STEP, both values in the message) BEFORE any solve.
 string release_acc_step
 bool rest_frame_at_site         # REST only (I-LEVEL-4, 2026-12-06): level this REST at the Site it ends at (human_catch's opening, return and re-seat RESTs); false = the lookup at the seed, every other REST bit for bit
+# Joined human_exchange Throw (2026-12-13), appended LAST. Same flag discipline as FEAT-74 P6:
+# the rosidl default (false) is "not given" and decodes as the emitter's SegmentConfig.rest_tail_s
+# (0.30 s), so every request built before the field plans bit for bit as before.
+bool rest_tail_s_set           # CATCH-with-throw only: rest_tail_s is given
+float64 rest_tail_s            # CATCH-with-throw only: the carried release's SETTLE tail (s) for THIS Segment (CatchTerminal.rest_tail_s, in [0.30, 1.0]); the joined exchange Throw sends 0.40
 ---
 bool accepted
 string code                    # OK, or the refusal code: the layer's own (SPLICE_TOO_LATE, WINDOW_TOO_SHORT, STALE_STATE, WRONG_MODE, GUARD_LATCHED, SUPERSEDED_BY_HOLD, IN_MOTION, PLANNER_MODE) or the bare CycleInfeasible subcode (LIMIT_JERK, TILT_PIN, HAND_STROKE, ...); `message` carries the full REJECTED_CYCLE_INFEASIBLE(...) text

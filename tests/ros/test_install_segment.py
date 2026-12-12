@@ -1674,6 +1674,8 @@ _CATCH_WIRE_MAP = {
     # scale, flag-gated like the tilts (the flag false = None / 1.0).
     'fixed_tilt': ('fixed_tilt_set', 'fixed_tilt_rad'),
     'banking_scale': ('banking_scale_set', 'banking_scale'),
+    # joined human_exchange Throw (2026-12-13): the per-request SETTLE tail
+    'rest_tail_s': ('rest_tail_s_set', 'rest_tail_s'),
 }
 
 _REST_WIRE_MAP = {
@@ -3203,3 +3205,119 @@ def test_the_release_shape_round_trips_skill_node_to_trajectory_node(live):
     # between Attempts the live value is read again
     skill._goal_starting = False
     assert skill._release_acc_step() is (not live)
+
+
+# ── joined human_exchange Throw (2026-12-13): the per-request SETTLE tail ──
+
+def _jx_terminal(tail):
+    """The design's W cell (``joined-throw-design.md`` section 3): a Level
+    Catch at W carrying the Throw to the Partner point 650 mm away at bearing
+    33 deg, z 1100, Apex 1.0 m, Dwell 0.70 s."""
+    from jugglebot.motion.skills import exchange as xc
+    import math
+    w = np.array([-50.0, 0.0])
+    b = math.radians(33.0)
+    point = np.array([w[0] + 650.0 * math.cos(b), w[1] + 650.0 * math.sin(b),
+                      1100.0])
+    rel = np.array([w[0], w[1], 860.0])
+    tt = sk_seg.ThrowAfterCatch(
+        t_release_s=0.47 + 0.70, site_mm=rel, target_mm=point,
+        flight_s=xc.flight_to_point_s(860.0, 1100.0, 1.0))
+    return sk_seg.CatchTerminal(
+        landing_mm=np.array([w[0], w[1], 830.0]),
+        landing_vel_mm_s=np.array([-611.0, -397.0, -4791.0]), t_land_s=0.47,
+        rest_site_mm=np.array([w[0], w[1], 750.0]), then_throw=tt,
+        receive_tilt=(0.0, 0.0), rest_tail_s=tail)
+
+
+def test_an_unset_rest_tail_decodes_as_none_and_a_set_one_round_trips():
+    """The flag, not the number, says whether a tail was given: a CATCH
+    request that never set it (rosidl zeros) decodes as ``None`` (the
+    emitter's ``SegmentConfig.rest_tail_s``); the joined exchange terminal
+    encodes 0.40 and decodes it unchanged; a request type built before the
+    field decodes as today."""
+    node = _perf_node()
+    req = _catch_req(10.0)
+    assert req.rest_tail_s_set is False and req.rest_tail_s == 0.0
+    assert node._segment_terminal_from_request(
+        'CATCH', req, 10.0).rest_tail_s is None
+    delattr(req, 'rest_tail_s_set')
+    delattr(req, 'rest_tail_s')
+    assert node._segment_terminal_from_request(
+        'CATCH', req, 10.0).rest_tail_s is None
+    for tail in (None, 0.40):
+        sent = _jx_terminal(tail)
+        wire = _p6_skill_side_request(sent)
+        assert wire.rest_tail_s_set is (tail is not None)
+        got = node._segment_terminal_from_request('CATCH', wire,
+                                                  sent.t_land_s,
+                                                  sent.then_throw.t_release_s)
+        assert got.rest_tail_s == tail
+
+
+def test_a_tail_on_a_plain_catch_or_out_of_range_is_refused_by_name():
+    with pytest.raises(ValueError, match='needs then_throw'):
+        dataclasses.replace(_jx_terminal(None), then_throw=None,
+                            rest_tail_s=0.40)
+    for bad in (0.2, 1.5, float('nan')):
+        with pytest.raises(ValueError, match='rest_tail_s must be in'):
+            _jx_terminal(bad)
+
+
+def test_the_reply_names_the_decoded_tail_only_when_the_flag_is_set():
+    """Version-skew guard, both halves: trajectory_node appends
+    ``segments.tail_honoured_suffix`` to an accepted CATCH that set the
+    flag, and skill_node's ``_honour_error`` refuses an accepted reply that
+    does not end with it (an emitter built before the field plans 0.30 s)."""
+    sent = _jx_terminal(0.40)
+    req = _p6_skill_side_request(sent)
+
+    def reply(ok, msg='installed'):
+        r = InstallSegment.Response()
+        r.accepted, r.message = ok, msg
+        return r
+    out = tn.TrajectoryNode._honoured(req, reply(True)).message
+    assert out == 'installed' + sk_seg.tail_honoured_suffix(0.40)
+    assert sn._honour_error(req, reply(True, out), sent) is None
+    assert 'SETTLE tail' in sn._honour_error(req, reply(True), sent)
+    assert sn._honour_error(req, reply(False), sent) is None
+    plain = _p6_skill_side_request(_jx_terminal(None))
+    assert tn.TrajectoryNode._honoured(plain, reply(True)).message == \
+        'installed'
+    assert sn._honour_error(plain, reply(True), _jx_terminal(None)) is None
+
+
+def _jx_plan(terminal):
+    from jugglebot.motion.skills import nominate as nm
+    cfg = sk_seg.SegmentConfig(planner_mode='pose')
+    limits = nm.sitting_limits(600.0, 5200.0, 200000.0, 4500.0)
+    seed = nm.rest_state(np.array([-50.0, 0.0, 750.0]))
+    return sk_seg.plan_segment(sk_seg.CATCH, seed, terminal, cfg, limits,
+                               nm._default_geom())
+
+
+def test_no_tail_field_plans_a_carried_catch_bit_identically():
+    """A CATCH carrying a Throw without the field plans EXACTLY as the
+    global ``REST_TAIL_S`` (what every Columns fold sends), and setting the
+    field to that same value changes nothing either: the field is inert
+    unless a caller asks for a different tail."""
+    a = _jx_plan(_jx_terminal(None))
+    b = _jx_plan(_jx_terminal(sk_seg.REST_TAIL_S))
+    for name in ('pose', 'pose_vel', 'hand_rev', 'hand_vel_rps'):
+        assert np.array_equal(getattr(a.plan, name), getattr(b.plan, name)), name
+
+
+def test_a_040_s_tail_plans_the_longer_un_tilt_inside_the_admissible_box():
+    """Real planner output (design probe, W cell, Dwell 0.70): the 0.30 s
+    tail un-tilts 10.2 deg at 178k-183k mm/s^3 of Leg jerk (within 1 % of
+    the 90 % admissibility line of the 200k cap; the design's check_segment
+    margin was -0.018), the 0.40 s tail at about 108k; the Segment is
+    exactly 0.10 s (4 knots) longer and ends Level at rest."""
+    short = _jx_plan(_jx_terminal(None))
+    long_ = _jx_plan(_jx_terminal(0.40))
+    dt = float(short.plan.dt)
+    assert long_.plan.n_knots - short.plan.n_knots == round(0.10 / dt)
+    js, jl = (float(s.meta.report.peak_leg_jerk_mmps3) for s in (short, long_))
+    assert js > 0.85 * 200000.0 and jl < 0.6 * 200000.0
+    tilt = np.degrees(np.hypot(*np.asarray(long_.plan.pose)[:, 3:5].T))
+    assert 9.5 < tilt.max() < 11.0 and tilt[-1] < 1e-6

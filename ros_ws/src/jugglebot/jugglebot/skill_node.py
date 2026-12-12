@@ -572,7 +572,8 @@ def _request_fields(request_cls) -> frozenset:
     request asks for FEAT-77's ``release_acc_step`` (one cached probe)."""
     probe = request_cls()
     return frozenset(n for n in ('fixed_tilt_set', 'banking_scale_set',
-                                 'release_acc_step', 'rest_frame_at_site')
+                                 'release_acc_step', 'rest_frame_at_site',
+                                 'rest_tail_s_set')
                      if hasattr(probe, n))
 
 
@@ -582,6 +583,20 @@ def _honour_error(req, resp, terminal) -> Optional[str]:
     ACCEPTED, the reply must end with the values the emitter decoded
     (``segments.honoured_suffix``); ``None`` when it does or when neither flag
     was set, else the error text."""
+    if (bool(getattr(req, 'rest_tail_s_set', False))
+            and bool(resp.accepted)):
+        # the joined exchange Throw's per-request SETTLE tail (2026-12-13):
+        # an emitter built before the field would plan the global 0.30 s
+        tail = sk_seg.tail_honoured_suffix(getattr(terminal, 'rest_tail_s',
+                                                   req.rest_tail_s))
+        if not str(resp.message).endswith(tail):
+            return ('the emitter accepted a CATCH carrying a SETTLE tail but '
+                    'did not confirm it (expected%s): a trajectory_node older '
+                    'than jugglebot_interfaces may have planned it with the '
+                    'default tail -- rebuild jugglebot_interfaces and '
+                    'jugglebot and relaunch the whole stack' % (tail,))
+        # a carried release excludes fixed_tilt and a partial Banking
+        # (CatchTerminal), so the P6 suffix below is never also due
     if not (bool(getattr(req, 'fixed_tilt_set', False))
             or bool(getattr(req, 'banking_scale_set', False))):
         return None
@@ -3272,6 +3287,17 @@ class SkillNode(Node):
             return None
         if kind != CATCH:
             return None
+        if (getattr(terminal, 'rest_tail_s', None) is not None
+                and 'rest_tail_s_set' not in _request_fields(
+                    InstallSegment.Request)):
+            # dropping it would plan the joined Throw's 10 deg un-tilt in the
+            # global 0.30 s tail, the plan the design measured inadmissible
+            return InstallResult(
+                False, 'REST_TAIL_NOT_ON_WIRE',
+                'a CATCH with a %.2f s SETTLE tail cannot be installed: the '
+                'built InstallSegment type has no rest_tail_s field (rebuild '
+                'jugglebot_interfaces and jugglebot, relaunch; nothing was '
+                'sent)' % (float(terminal.rest_tail_s),), 0.0)
         tilted = getattr(terminal, 'fixed_tilt', None) is not None
         scaled = float(getattr(terminal, 'banking_scale', 1.0)) != 1.0
         if not (tilted or scaled):
@@ -3345,6 +3371,11 @@ class SkillNode(Node):
                 req.release_site_mm = [float(v) for v in tt.site_mm]
                 req.target_mm = [float(v) for v in tt.target_mm]
                 req.flight_s = float(tt.flight_s)
+            # joined exchange Throw: written ONLY when given, so every other
+            # CATCH leaves both fields at their rosidl defaults
+            if getattr(terminal, 'rest_tail_s', None) is not None:
+                req.rest_tail_s_set = True
+                req.rest_tail_s = float(terminal.rest_tail_s)
         else:
             req.t_event_s = float(terminal.t_rest_s)
             req.rest_site_mm = [float(v) for v in terminal.rest_site_mm]
