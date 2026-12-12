@@ -164,7 +164,9 @@ def _expected(**over):
         # Throw's per-request SETTLE tail), so every other request leaves the
         # pair at its rosidl defaults, which trajectory_node decodes as "not
         # given" (`_wire_rest_tail_s` -> None -> SegmentConfig.rest_tail_s).
-        rest_tail_s_set=False, rest_tail_s=0.0)
+        rest_tail_s_set=False, rest_tail_s=0.0,
+        # I-EXCH-3 (2026-12-13): only the joined terminal sets it
+        lateral_lever_box=False)
     base.update(over)
     return base
 

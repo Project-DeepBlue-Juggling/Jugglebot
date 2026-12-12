@@ -65,7 +65,7 @@ def test_the_nominate_reply_line_carries_the_throw_back_figures(capsys):
                             '--no-search'])
     assert rc == 0
     assert out.startswith('nomination OK: human_exchange')
-    assert 'Throw back to the Partner point (340, 225, 1100) mm' in out
+    assert 'Throw back to the Partner point (550, 300, 1100) mm' in out
 
 
 def test_a_point_beyond_the_reach_limit_is_nominated_clamped_not_refused(capsys):

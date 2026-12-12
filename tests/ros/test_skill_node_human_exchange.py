@@ -207,7 +207,7 @@ def test_accept_opens_on_a_rest_and_prints_the_goal_line(tmp_path):
     assert x == xc.ExchangeConfig()             # the parameter defaults
     goal = [t for t in _texts(log) if t.startswith('HUMAN-EXCHANGE-GOAL')]
     assert len(goal) == 1
-    for words in ('(340, 225, 1100) mm', '450 mm from the wait Site',
+    for words in ('(550, 300, 1100) mm', '671 mm from the wait Site',
                   'bearing 30 deg', 'release Tilt 7.1 deg', 'flight 0.831 s',
                   'arrival 3.82 m/s', 'Apex 1.00 m', 'Catch-to-release about',
                   'Level only'):

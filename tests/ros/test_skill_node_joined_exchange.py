@@ -35,7 +35,8 @@ from tests.ros.test_skill_node_human_exchange import (_LOB_VEL, _KindClient,
 
 assert _stop_root_patches        # the autouse fixture, re-exported here
 
-_TAIL = sg.tail_honoured_suffix(0.40)
+#: an emitter built with the fields confirms the lever box, then the tail
+_TAIL = sg.lever_honoured_suffix() + sg.tail_honoured_suffix(0.40)
 
 
 class _JoinedClient(_KindClient):
