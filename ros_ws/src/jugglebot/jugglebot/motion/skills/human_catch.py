@@ -903,6 +903,9 @@ class HumanCatchPolicy:
         self.joined_planned = 0
         self.joined_caught = 0
         self.empty_strokes = 0
+        #: a joined Segment that ended COMPLETED with no CAUGHT verdict (the
+        #: cup history never confirmed a seat): stroked, Ball unknown
+        self.joined_unconfirmed = 0
         self.joined_fallbacks: 'collections.deque' = collections.deque(
             maxlen=256)
 
@@ -1877,8 +1880,9 @@ class HumanCatchPolicy:
         verdict).  Never a partial plan: nothing of the joined Throw is
         kept."""
         cj = self.current_joined
-        line = ('HUMAN-EXCHANGE-JOINED-REFUSED id %d seq %d: %s; this lob '
-                'gets the plain Catch and the Throw back'
+        line = ('HUMAN-EXCHANGE-JOINED-REFUSED id %d seq %d: %s; falling '
+                'back to the stand-still Throw back (this lob: the plain '
+                'Catch, then the MAGAZINE Throw back on a CAUGHT verdict)'
                 % (key[0], key[1], xc.format_joined_refusals(reasons)))
         self.joined_fallbacks.append((tuple(r[0] for r in reasons), line))
         self.current_joined = None
@@ -1913,6 +1917,10 @@ class HumanCatchPolicy:
         self.current_joined = None
         if not moved and code in CONTINUE_CODES:
             self.phase = CATCHING
+            # nothing was installed: the OWN_THROW window the commit opened
+            # has no Throw behind it (the fallback opens its own at the
+            # MAGAZINE install)
+            self._own_window = None
             key = (-1, -1) if self.claimed_key is None else self.claimed_key
             self.current_joined = cj
             self._joined_fallback(key, ((xc.JOINED_PLAN, 'the joined install '
@@ -1923,9 +1931,14 @@ class HumanCatchPolicy:
             return Outcome(END_ATTEMPT, code,
                            'HUMAN-EXCHANGE-ENDED %s: not an allowlisted joined '
                            'code (rule E)' % code)
-        if code in CAUGHT_CODES or bool(caught):
+        if bool(caught) or (caught is None and code in CAUGHT_CODES):
             self.joined_caught += 1
             tag = 'JOINED_THROWN'
+        elif code in CAUGHT_CODES:
+            # COMPLETED with the node's verdict False: the Hand stroked; a
+            # Ball, if one seated unseen, was thrown
+            self.joined_unconfirmed += 1
+            tag = 'JOINED_NOT_CONFIRMED'
         else:
             self.empty_strokes += 1
             tag = 'JOINED_EMPTY'

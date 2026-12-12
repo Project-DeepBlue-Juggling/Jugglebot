@@ -7,7 +7,8 @@ Pure Python (no ROS2).  One definition, two readers: the orchestrator's relay
 
 ``<pattern>[,apex_m=<f>][,separation_mm=<f>][,dwell_s=<f>][,num_cycles=<n>]``
 (``skills/nominate`` only: ``[,apex_m_ball2=<f>][,columns_angle_deg=<f>][,step_deg=<f>]``
-``[,tilt_deg=<f>][,tilt_az_deg=<f>][,banking_scale=<f>]``).
+``[,tilt_deg=<f>][,tilt_az_deg=<f>][,banking_scale=<f>]``
+``[,joined=<0|1>][,tail_s=<f>]``).
 """
 from __future__ import annotations
 
@@ -41,6 +42,12 @@ NOMINATE_EXTRA_FIELDS = {
     'tilt_deg': float,
     'tilt_az_deg': float,
     'banking_scale': float,
+    # human_exchange only (I-EXCH-2): ``joined=1`` rehearses the joined
+    # Throw (then ``dwell_s=`` is its Catch-to-release, not the MAGAZINE's
+    # seat Dwell) and ``tail_s=`` its SETTLE tail; PRESENT overrides the
+    # node parameter for this nomination only
+    'joined': int,
+    'tail_s': float,
 }
 
 

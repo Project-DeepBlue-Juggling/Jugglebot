@@ -842,7 +842,15 @@ def _hx_new_tally() -> SimpleNamespace:
     measured miss at the Partner point (``(dx, dy)`` mm, None = the Tracker did
     not see the flight), and why a Ball was not thrown back (reason -> count)."""
     return SimpleNamespace(thrown=0, misses=[], not_thrown=collections.Counter(),
-                           own=collections.Counter())
+                           own=collections.Counter(),
+                           # I-EXCH-2 (joined mode only): joined Segments
+                           # installed; of them caught and thrown, missed
+                           # (the Hand stroked empty) and not confirmed by
+                           # the cup history; lobs that fell back to the
+                           # flown path, by reason code
+                           joined=0, joined_caught=0, empty_strokes=0,
+                           joined_unconfirmed=0,
+                           joined_fallbacks=collections.Counter())
 
 
 #: The Throw back's record has ended this long before the RETURN REST is
@@ -5404,7 +5412,8 @@ class SkillNode(Node):
     def _nomination_config(self, pattern, apex_m, separation_mm, dwell_s, *,
                            apex_m_ball2=None, angle_deg=0.0, feed_site=None,
                            polygon_n=None, orbit_n=None, step_deg=None,
-                           n_throws=None, hc_overrides=None):
+                           n_throws=None, hc_overrides=None,
+                           hx_overrides=None):
         """The :class:`nominate.NominationConfig` for one goal: the goal /
         resolved fields plus the node parameters that shape the plan
         (``planner_mode``, ``carry_zvd``, ``columns_feed_site``,
@@ -5454,7 +5463,8 @@ class SkillNode(Node):
             # PWAY-11 P4: the Throw back (I-ADMIT-2: the nominal CATCH plus
             # the five-seed MAGAZINE to the seed Partner point); only that
             # Pattern reads it, every other keeps the default.
-            **({'hx': self._hx_config()} if pattern == 'human_exchange'
+            **({'hx': self._hx_config(hx_overrides)}
+               if pattern == 'human_exchange'
                else {}))
 
     def _hc_nomination_fields(self, overrides=None) -> dict:
@@ -7322,12 +7332,15 @@ class SkillNode(Node):
                     % (ex.REJECTED_NOT_LEVELLED,))
         return None
 
-    def _hx_config(self) -> 'xc.ExchangeConfig':
+    def _hx_config(self, overrides=None) -> 'xc.ExchangeConfig':
         """The ``human_exchange`` goal's `exchange.ExchangeConfig` from the
         ``human_exchange_*`` parameters (raises ``ValueError`` on a bad value:
-        the goal is refused before motion)."""
+        the goal is refused before motion). ``overrides`` (``skills/nominate``
+        only: ``joined``, ``joined_dwell_s``, ``joined_rest_tail_s``) replace
+        a parameter for that nomination."""
         v = {name: self.get_parameter('human_exchange_' + name).value
              for name, _d in _HX_PARAMS}
+        v.update(overrides or {})
         bounds = xc.ExchangeBounds(
             point_min_mm=float(v['point_min_mm']),
             point_max_mm=float(v['point_max_mm']),
@@ -7362,11 +7375,39 @@ class SkillNode(Node):
                     'again; nothing moves'
                     % (tilt, 'true' if adaptive else 'false'))
         try:
-            self._hx_config()
+            hx = self._hx_config()
         except (ValueError, TypeError) as exc:
             return ('human_exchange refused: a human_exchange_* parameter is '
                     'bad (%s); nothing moves' % (exc,))
+        if hx.joined and not (sk_seg.REST_TAIL_MIN_S
+                              <= hx.joined_rest_tail_s
+                              <= sk_seg.REST_TAIL_MAX_S):
+            # I-EXCH-2: every joined install would be refused by name
+            # (CatchTerminal's range): refuse once, before motion
+            return ('human_exchange refused: human_exchange_joined_rest_'
+                    'tail_s is %g s, outside the per-request SETTLE tail '
+                    'range %.2f-%.2f s; nothing moves'
+                    % (hx.joined_rest_tail_s, sk_seg.REST_TAIL_MIN_S,
+                       sk_seg.REST_TAIL_MAX_S))
         return None
+
+    def _jx_goal_line(self, policy) -> str:
+        """``HUMAN-EXCHANGE-JOINED`` at goal start (I-EXCH-2, joined mode
+        on): the Dwell (= Catch-to-release), the SETTLE tail, the seed
+        Partner point and the fallback rule."""
+        x = policy.exchange
+        pt = policy.partner.point_mm()
+        w = policy.wait_xy_mm
+        return ("HUMAN-EXCHANGE-JOINED mode on: each lob's Level Catch "
+                'carries the Throw back as ONE Segment; Dwell (Catch-to-'
+                'release) %.2f s, SETTLE tail %.2f s, rest at W (%.0f, %.0f) '
+                'mm; Partner point seed (%.0f, %.0f, %.0f) mm, %.0f mm from '
+                'W, frozen per lob at its claim; a missed Catch strokes '
+                'empty; a refused joined plan falls back, for that lob, to '
+                'the plain Catch then the stand-still Throw back'
+                % (x.joined_dwell_s, x.joined_rest_tail_s, w[0], w[1], pt[0],
+                   pt[1], pt[2], float(np.hypot(pt[0] - w[0],
+                                                pt[1] - w[1]))))
 
     def _hx_goal_line(self, policy) -> str:
         """``HUMAN-EXCHANGE-GOAL``: the Throw back this goal starts with, in
@@ -7781,6 +7822,8 @@ class SkillNode(Node):
                                % (label, policy.attitude_text()))
         if policy.exchange is not None:
             self.get_logger().info(self._hx_goal_line(policy))
+            if policy.joined_mode:
+                self.get_logger().info(self._jx_goal_line(policy))
         return SimpleNamespace(
             success=True,
             message=('%s started: waiting at (%.0f, %.0f) mm for a '
@@ -7938,13 +7981,32 @@ class SkillNode(Node):
                          else hcp.cup_residual_deg(ctx.cup_tilt,
                                                    last.landing_vel_mm_s)))
 
-    def _hc_plan(self, ctx, d, now: float) -> List[str]:
+    def _hc_plan(self, ctx, d, now: float, plain: bool = False) -> List[str]:
         """Compile and swap in the per-Throw CATCH for PLAN decision ``d``
         (caller holds `_tick_lock` and `_reload_lock`). A window too short to
         compile moves nothing and continues (WINDOW_TOO_SHORT). Returns the
-        lines to log."""
+        lines to log.
+
+        I-EXCH-2 (``human_exchange_joined`` on, and not ``plain``): the lob
+        first tries the JOINED Catch (`_jx_prepare`): its claim-time reasons
+        fall back here at once (the plain Catch below, then the flown
+        MAGAZINE Throw back); otherwise the joined Segment's check is left
+        pending in ``ctx.jx_check`` for `_hc_service` to run OUTSIDE
+        `_reload_lock` (`_jx_check_and_install`) and nothing is swapped in
+        yet. ``plain`` (or ``ctx.jx_plain_key == d.key``): the plain Catch
+        of a lob the joined path already handed back."""
         evt = d.evt
         lead = float(evt.landing_time_s) - now
+        pre: List[str] = []
+        plain = plain or getattr(ctx, 'jx_plain_key', None) == d.key
+        if (ctx.policy.joined_mode and not plain
+                and ctx.policy.phase == hcp.CATCHING):
+            pending, pre = self._jx_prepare(ctx, d, now, lead)
+            if pending:
+                return pre
+        # a lob the joined path already counted (its joined CATCH was
+        # swapped in, then refused with nothing moved) is not counted again
+        counted = getattr(ctx, 'jx_counted_key', None) == d.key
         try:
             sched = compile_human_catch(evt.landing_mm, evt.landing_vel_mm_s,
                                         evt.landing_time_s, now,
@@ -7962,7 +8024,9 @@ class SkillNode(Node):
             executor.lob_label = 'id %d seq %d' % (d.key[0], d.key[1])
         except ValueError as exc:
             ctx.policy.on_executor_done(ex.WINDOW_TOO_SHORT, moved=False)
-            return ['HUMAN-CATCH-REFUSED %s id %d seq %d: dist %.0f mm lead '
+            if counted:
+                self._goal_human_refused += 1
+            return pre + ['HUMAN-CATCH-REFUSED %s id %d seq %d: dist %.0f mm lead '
                     '%.3f s -- nothing moved (%s)'
                     % (ex.WINDOW_TOO_SHORT, d.key[0], d.key[1], d.dist_mm,
                        lead, exc),
@@ -7997,10 +8061,186 @@ class SkillNode(Node):
                         else sk0.receive_tilt)
         ctx.decision = d
         self._executor = executor
-        self._goal_human_claimed += 1
-        return ['HUMAN-CATCH-PLANNED id %d seq %d rev %d: lead %.3f s, %.0f mm '
-                'from the wait Site' % (d.key[0], d.key[1], evt.revision,
-                                         lead, d.dist_mm)]
+        if not counted:
+            self._goal_human_claimed += 1
+        return pre + ['HUMAN-CATCH-PLANNED id %d seq %d rev %d: lead %.3f s, '
+                      '%.0f mm from the wait Site'
+                      % (d.key[0], d.key[1], evt.revision, lead, d.dist_mm)]
+
+    # ── human_exchange joined mode (I-EXCH-2, owner 2026-12-12) ──────────
+    #
+    # With ``human_exchange_joined`` on, a claimed lob's Level Catch carries
+    # the Throw back as ONE Segment (STEADY window + per-request SETTLE tail,
+    # the Columns fold): released ``joined_dwell_s`` after touch-down from
+    # the caught xy to the Partner point frozen at the claim, at rest at W at
+    # the end. Order per lob: `_jx_prepare` (claim-time reasons) ->
+    # `_jx_check_and_install` (the whole Segment through the P3a checker,
+    # THE verdict `exchange.joined_refusals`, then the swap or the
+    # fallback) -> the executor streams it (the install announces the
+    # carried release, `_maybe_announce`) -> `_jx_on_retire` (the per-lob
+    # result) -> `_hc_service`'s JOINED branch at the record end (WAITING,
+    # or the RETURN REST). Any refusal falls back FOR THAT LOB to the flown
+    # path: the plain Catch, then the stand-still MAGAZINE Throw back.
+
+    def _jx_prepare(self, ctx, d, now: float, lead: float):
+        """``(pending, lines)``: freeze this lob's joined Throw
+        (`HumanCatchPolicy.begin_joined`) and compile its CATCH for the
+        check. ``pending`` True = the check is queued in ``ctx.jx_check``;
+        False = the lob falls back now (``lines`` carry the refusal) and
+        `_hc_plan` plans the plain Catch."""
+        pol = ctx.policy
+        evt = d.evt
+        j = pol.begin_joined(evt)
+        if not j.ok:
+            self._goal_hx.joined_fallbacks.update(c for c, _t in j.refusals)
+            return False, [j.log]
+        try:
+            sched = compile_human_catch(
+                evt.landing_mm, evt.landing_vel_mm_s, evt.landing_time_s, now,
+                _DISPATCH_LOOKAHEAD_S, banking_scale=pol.banking_scale,
+                axis_rest=pol.axis_rest, point_throw=j.point_throw)
+            sk = sched.skills[0]
+            lp = sk.landing_prior
+            term = ex.joined_exchange_terminal(
+                sk, Landing(pos_mm=lp.pos_mm, vel_mm_s=lp.vel_mm_s,
+                            t_land_abs_s=lp.t_land_abs_s))
+        except ValueError as exc:
+            # the plain Catch below meets the same window and refuses it
+            # by name (WINDOW_TOO_SHORT); the joined path records why
+            j = pol.joined_checked(d.key, SimpleNamespace(
+                planned=False, margin=math.nan, code=ex.WINDOW_TOO_SHORT,
+                message=str(exc)))
+            self._goal_hx.joined_fallbacks.update(c for c, _t in j.refusals)
+            return False, [j.log]
+        ctx.jx_check = SimpleNamespace(d=d, cj=j, terminal=term, lead=lead)
+        return True, []
+
+    def _jx_check_and_install(self, ctx, jc, lines: list):
+        """The pending joined check ``jc`` (`_jx_prepare`'s), run by
+        `_hc_service` under `_tick_lock` and NOT `_reload_lock` (the check
+        blocks on the planner service, as `_hx_install` does). The whole
+        Segment is PLANNED by trajectory_node from the live record
+        (`_checker`, ``check_only``: the same seed, limits and fresh-origin
+        lead the install meets) and nothing is installed. Then, under the
+        lock: THE I-EXCH-2 verdict (`HumanCatchPolicy.joined_checked` ->
+        `exchange.joined_refusals`: Level, the bounds from the release xy,
+        planned, margin >= 0; not evaluated = fail closed) and either the
+        joined CATCH is swapped in, or the lob's plain Catch is planned now
+        with one ``HUMAN-EXCHANGE-JOINED-REFUSED`` line naming every
+        reason. Returns None or an end for `_hc_finish`."""
+        d = jc.d
+        t_chk = self._now_s()
+        try:
+            verdict = self._checker(CATCH, jc.terminal, t_chk, ball_id=0)
+        except Exception as exc:  # noqa: BLE001 -- fail closed, never leak
+            verdict = adm.CommandVerdict(ok=False, margin=math.nan,
+                                         code='CHECK_ERROR', evaluated=False,
+                                         detail='%s: %s'
+                                         % (type(exc).__name__, exc))
+        check = (SimpleNamespace(planned=verdict.code in ('OK', 'MARGIN'),
+                                 margin=float(verdict.margin),
+                                 code=str(verdict.code),
+                                 message=str(getattr(verdict, 'detail', '')))
+                 if verdict.evaluated else None)
+        now = self._now_s()
+        with self._reload_lock:
+            if (self._reload_ctx is not ctx or self._executor is not None
+                    or getattr(ctx, 'closing', None) is not None
+                    or ctx.policy.phase != hcp.CATCHING
+                    or ctx.policy.claimed_key != d.key):
+                lines.append('HUMAN-EXCHANGE-JOINED id %d seq %d: the goal '
+                             'moved on during the check (a Stop or an end); '
+                             'nothing installed' % (d.key[0], d.key[1]))
+                return None
+            pol = ctx.policy
+            res = pol.joined_checked(d.key, check)
+            if not res.ok:
+                why = ('' if verdict.evaluated else
+                       ' (the check was not evaluated: %s)' % (verdict.code,))
+                lines.append(res.log + why)
+                self._goal_hx.joined_fallbacks.update(
+                    c for c, _t in res.refusals)
+                lines.extend(self._hc_plan(ctx, d, now, plain=True))
+                if ctx.plan_error:
+                    return self._hc_end_in_lock(ctx, lines, HC_PLAN_ERROR,
+                                                now=now)
+                return None
+            evt = d.evt
+            pt = res.point_throw
+            try:
+                sched = compile_human_catch(
+                    evt.landing_mm, evt.landing_vel_mm_s, evt.landing_time_s,
+                    now, _DISPATCH_LOOKAHEAD_S,
+                    banking_scale=pol.banking_scale, axis_rest=pol.axis_rest,
+                    point_throw=pt)
+                executor = self._build_hc_executor(sched, pol)
+                executor.lob_label = 'id %d seq %d' % (d.key[0], d.key[1])
+            except ValueError as exc:
+                # the window ran out during the check: nothing was sent
+                out = pol.on_executor_done(ex.WINDOW_TOO_SHORT, moved=False)
+                lines.append('HUMAN-EXCHANGE-JOINED-REFUSED id %d seq %d: %s '
+                             'after the check (%s); falling back to the '
+                             'stand-still Throw back'
+                             % (d.key[0], d.key[1], ex.WINDOW_TOO_SHORT, exc))
+                self._goal_hx.joined_fallbacks[ex.WINDOW_TOO_SHORT] += 1
+                if out.next == hcp.TO_PLAIN:
+                    lines.extend(self._hc_plan(ctx, d, now, plain=True))
+                    if ctx.plan_error:
+                        return self._hc_end_in_lock(ctx, lines, HC_PLAN_ERROR,
+                                                    now=now)
+                return None
+            ctx.executor = executor
+            ctx.key = d.key
+            ctx.latest = evt
+            ctx.last_fit = None
+            ctx.plan_lead_s = float(evt.landing_time_s) - now
+            sk0 = sched.skills[0]
+            ctx.cup_tilt = sk0.receive_tilt
+            ctx.decision = d
+            ctx.jx_counted_key = d.key
+            self._executor = executor
+            self._goal_human_claimed += 1
+            # the OWN_THROW backstop opens at the commit (I-HX-OWN-1's
+            # identity rule already declines a flight that began at the Cup)
+            pol.joined_installed(now)
+            rel = np.asarray(jc.terminal.then_throw.site_mm, dtype=float)
+            tail = float(pt.rest_tail_s if pt.rest_tail_s is not None
+                         else sk_seg.REST_TAIL_S)
+            t_rel = float(pt.t_release_abs_s)
+            old = getattr(ctx, 'hx', None)
+            if old is not None and not old.scored:
+                self._goal_hx.misses.append(None)
+            # the miss at the Partner point is measured exactly as the
+            # MAGAZINE Throw back's (`_hx_collect` / `_hx_poll_miss`)
+            ctx.hx = SimpleNamespace(
+                throw=SimpleNamespace(point_mm=np.asarray(pt.target_mm,
+                                                          dtype=float),
+                                      release_site_mm=rel,
+                                      flight_s=float(pt.flight_s),
+                                      rest_site_mm=np.asarray(
+                                          pt.rest_site_mm, dtype=float)),
+                t_install=now, t_rel=t_rel, t_end=t_rel + tail,
+                t_score=t_rel + float(pt.flight_s) + _HX_MISS_TAIL_S,
+                samples={},
+                preexisting=frozenset(int(b.id) for b in self._raw_balls),
+                scored=False, joined=True, retired=None,
+                margin=float(verdict.margin))
+            p3 = ctx.hx.throw.point_mm
+            lines.append(
+                'HUMAN-EXCHANGE-JOINED-PLANNED id %d seq %d rev %d: lead %.3f '
+                's, Catch at (%.0f, %.0f) mm; Throw back to the Partner point '
+                '(%.0f, %.0f, %.0f) mm, %.0f mm from the release xy, release '
+                'Tilt %.1f deg, Dwell (Catch-to-release) %.2f s, tail %.2f s, '
+                'margin %.3f; release at t=%.3f, at rest at W (%.0f, %.0f) mm '
+                'at t=%.3f'
+                % (d.key[0], d.key[1], evt.revision, ctx.plan_lead_s, rel[0],
+                   rel[1], p3[0], p3[1], p3[2],
+                   float(np.hypot(p3[0] - rel[0], p3[1] - rel[1])),
+                   self._hx_release_tilt_deg(rel, p3, pt.flight_s),
+                   t_rel - float(evt.landing_time_s), tail,
+                   float(verdict.margin), t_rel, pt.rest_site_mm[0],
+                   pt.rest_site_mm[1], t_rel + tail))
+            return None
 
     # ── human_exchange (PWAY-11 P4, I-EXCH-1): the Throw back ────────────
     #
@@ -8335,9 +8575,23 @@ class SkillNode(Node):
             # OWN-THROW-BACKSTOP is a partner lob only the window declined
             own_text = '; own Balls declined: %s' % ', '.join(
                 '%s %d' % (r, n) for r, n in sorted(own.items()))
-        return ('%d thrown back (%s), %d not thrown%s%s'
+        joined_text = ''
+        if t.joined or t.joined_fallbacks:
+            # I-EXCH-2: the joined Throws, the empty strokes and the lobs
+            # that fell back to the flown path (by reason)
+            fb = sum(t.joined_fallbacks.values())
+            joined_text = (
+                '; joined: %d Segments flown, %d caught and thrown, %d empty '
+                'strokes (missed), %d not confirmed; %d fallback%s to the '
+                'stand-still Throw back%s'
+                % (t.joined, t.joined_caught, t.empty_strokes,
+                   t.joined_unconfirmed, fb, '' if fb == 1 else 's',
+                   ' (%s)' % ', '.join('%s %d' % (r, n) for r, n in
+                                       sorted(t.joined_fallbacks.items()))
+                   if fb else ''))
+        return ('%d thrown back (%s), %d not thrown%s%s%s'
                 % (t.thrown, miss, k, ' (%s)' % reasons if reasons else '',
-                   own_text))
+                   own_text, joined_text))
 
     def _hc_service(self, now: float):
         """The Attempt's between-executor step, every tick under
@@ -8519,6 +8773,35 @@ class SkillNode(Node):
                                      'returning (%s)'
                                      % (rx, ry, why_not or 'the wait Site '
                                         'moves'))
+            elif pol.phase == hcp.JOINED:
+                # I-EXCH-2: the joined CATCH's executor has retired
+                # (`_jx_on_retire`) but its Segment may still be streaming
+                # (a CAUGHT verdict can come before the release): nothing is
+                # planned or installed until its record has ended at rest at
+                # W (plus the fresh-origin margin, as after the MAGAZINE);
+                # then WAITING at once when ready at W, else the RETURN REST
+                hx = getattr(ctx, 'hx', None)
+                if (hx is not None and getattr(hx, 'retired', None) is not None
+                        and now >= hx.t_end + _HX_END_MARGIN_S):
+                    ready, why_not = self._hx_ready_at_w(hx, pol)
+                    code_, caught_ = hx.retired
+                    out = pol.on_executor_done(code_, True, caught=caught_,
+                                               ready_at_w=ready)
+                    if out.next == hcp.END_ATTEMPT:
+                        return self._hc_end_in_lock(ctx, lines, code_,
+                                                    now=now)
+                    if out.next == hcp.TO_WAITING:
+                        lines.append('HUMAN-EXCHANGE-JOINED-DONE: the joined '
+                                     'Segment ended at rest, Level, at W with '
+                                     'the Hand at REST; ready, no RETURN REST')
+                        lines.append('HUMAN-CATCH-WAITING at (%.0f, %.0f) mm'
+                                     % (pol.wait_xy_mm[0], pol.wait_xy_mm[1]))
+                    else:
+                        ctx.return_due = True
+                        lines.append('HUMAN-EXCHANGE-JOINED-DONE: the joined '
+                                     'Segment ended at rest at W; returning '
+                                     '(%s)' % (why_not or 'the wait Site '
+                                               'moves'))
             if pol.phase == hcp.RETURNING and ctx.return_due:
                 ctx.return_due = False
                 # Any REST to W re-levels the Platform there (I-LEVEL-4), so
@@ -8595,6 +8878,12 @@ class SkillNode(Node):
                                         if moved else ''))
         if throw_go is not None:
             end = self._hx_install(ctx, throw_go, now, lines)
+        jc = getattr(ctx, 'jx_check', None)
+        if jc is not None and end is None:
+            # I-EXCH-2: the joined Segment's check blocks on the planner
+            # service, so it runs here, after `_reload_lock` is released
+            ctx.jx_check = None
+            end = self._jx_check_and_install(ctx, jc, lines)
         for line in lines:
             self.get_logger().info(line)
         return end
@@ -8929,6 +9218,87 @@ class SkillNode(Node):
             return (kind, report[1], note)
         return (kind, report[1], report[2], note)
 
+    def _jx_on_retire(self, ctx, pol, executor, code: str, lines: list):
+        """The joined CATCH's executor retired (caller holds `_reload_lock`,
+        phase JOINED). Nothing moved (the install refused): the lob falls
+        back NOW to its plain Catch (``TO_PLAIN``: `_hc_service` plans it on
+        this tick). A code outside the allowlist ends the Attempt (rule E).
+        Otherwise the per-lob result is logged now (caught and thrown, or
+        missed: the Hand stroked empty, owner decision 2) and the policy's
+        decision waits for the record end (`_hc_service`'s JOINED branch).
+        Returns None or an end tuple for `_hc_finish`."""
+        final_aim = ctx.latest
+        ctx.latest = None
+        moved = any(bool(r.accepted) for _i, _s, r in executor.results)
+        caught = bool(getattr(executor, 'human_caught', 0))
+        code_ = code or 'COMPLETED'
+        hx = getattr(ctx, 'hx', None)
+        d = getattr(ctx, 'decision', None)
+        key = d.key if d is not None else (-1, -1)
+        allowed = code_ in hcp.CONTINUE_CODES or code_ in hcp.CAUGHT_CODES
+        if not moved or not allowed:
+            if hx is not None and getattr(hx, 'joined', False):
+                hx.scored = True          # no Throw flew: nothing to score
+            out = pol.on_executor_done(code_, moved=moved, caught=caught)
+            if out.next == hcp.TO_PLAIN:
+                lines.append(pol.joined_fallbacks[-1][1])
+                self._goal_hx.joined_fallbacks[code_] += 1
+                self._goal_end_code = ''
+                ctx.jx_plain_key = key
+                ctx.plan_due = d
+                return None
+            lob_line = self._hc_lob_line(ctx, executor, 'JOINED_%s' % code_,
+                                         final_aim)
+            if lob_line:
+                lines.append(lob_line)
+            if out.log:
+                lines.append(out.log)
+            closing, note = self._hc_close(
+                ctx, code_, getattr(executor, 'end_message', ''),
+                report=('report', executor))
+            if not closing and note:
+                return ('report', executor, note)
+            return None
+        self._goal_end_code = ''
+        self._goal_hx.joined += 1
+        if caught:
+            outcome, truth = 'JOINED_THROWN', 'CAUGHT'
+            self._goal_hx.joined_caught += 1
+            self._goal_hx.thrown += 1
+            text = ('CAUGHT and thrown to the Partner point (the miss is '
+                    'scored once the Ball is past it)')
+        elif code_ in hcp.CAUGHT_CODES:
+            outcome, truth = 'JOINED_NOT_CONFIRMED', 'NOT_CONFIRMED'
+            self._goal_hx.joined_unconfirmed += 1
+            text = ('NOT CONFIRMED by the cup history: the Hand stroked; a '
+                    'Ball, if one seated unseen, was thrown')
+        else:
+            outcome, truth = 'JOINED_EMPTY', 'MISSED'
+            self._goal_hx.empty_strokes += 1
+            text = ('MISSED (%s): the Hand stroked empty and the goal carries '
+                    'on' % code_)
+            if hx is not None:
+                hx.scored = True          # no Ball flew
+        if hx is not None:
+            hx.retired = (code_, caught)
+        lines.append('HUMAN-EXCHANGE-JOINED-RESULT id %d seq %d: %s; the '
+                     'Segment ends at rest at W at t=%.3f'
+                     % (key[0], key[1], text,
+                        hx.t_end if hx is not None else math.nan))
+        lob_line = self._hc_lob_line(ctx, executor, outcome, final_aim)
+        if lob_line:
+            lines.append(lob_line)
+        arr = getattr(ctx, 'last_fit', None) or final_aim
+        if arr is not None:
+            pol.observe_arrival(arr.landing_vel_mm_s)
+        learn = getattr(ctx, 'learn', None)
+        if (learn is not None and learn.recording and d is not None
+                and final_aim is not None):
+            learn.recorder.note_end(d.key, hcl.ThrowEnd(
+                tuple(float(v) for v in final_aim.landing_mm[:2]), truth,
+                pol.corrections.get(d.key)))
+        return None
+
     def _hc_on_retire(self, executor) -> Optional[tuple]:
         """A ``human_catch`` executor retired (`_on_tick`'s ``done`` block,
         under `_tick_lock`, BEFORE `_log_attempt_end`). A per-Throw CATCH's
@@ -9089,6 +9459,8 @@ class SkillNode(Node):
                                         % pol.exchange.dwell_s))
                 if out.log:
                     lines.append(out.log)
+            elif pol.phase == hcp.JOINED:
+                end = self._jx_on_retire(ctx, pol, executor, code, lines)
             elif code:
                 # I-LEVEL-5 Rollback (owner, 2026-12-10): the planner refused
                 # a retilted RETURN REST and NOTHING was commanded (no
@@ -9947,6 +10319,19 @@ class SkillNode(Node):
                                'Platform from its Tilt first '
                                '(HC-LEVEL-ON-END); the goal ends after that '
                                'level REST' % hc_phase)
+                elif hc_phase == hcp.JOINED:
+                    # I-EXCH-2, the joined CATCH's executor already retired
+                    # (a live one takes the executor Stop path:
+                    # `_stop_with_rest`, the 'before' REST while the
+                    # release is far enough ahead, else 'after'): a release
+                    # still ahead is cancelled by the same hold as THROWING
+                    hx_hold = True
+                    message = ('human_exchange stopped while JOINED -- a '
+                               'release still ahead is cancelled by a hold '
+                               '(the Ball stays in the Cup and the Platform '
+                               'holds where it is; go_home after); a Ball '
+                               'already released flies, and its Segment ends '
+                               'at rest at the wait Site')
                 elif hc_phase == hcp.THROWING:
                     # PWAY-11 P4: the Throw back streams with no executor. A
                     # Stop is a stop of the MACHINE: a release still ahead is
@@ -10459,6 +10844,33 @@ class SkillNode(Node):
                                    'applies' if len(hc_keys) == 1 else 'apply',
                                    pattern, request.data))
             return response
+        hx_keys = sorted(k for k in ('joined', 'tail_s') if k in vals)
+        if hx_keys and pattern != 'human_exchange':
+            response.success = False
+            response.message = ('nominate request refused: %s only for '
+                                'human_exchange, not %s, in %r'
+                                % (', '.join(hx_keys), pattern, request.data))
+            return response
+        hx_over = {}
+        if pattern == 'human_exchange':
+            # I-EXCH-2 rehearsal: joined=1 nominates the joined Throw;
+            # under it dwell_s= is its Catch-to-release and tail_s= its
+            # SETTLE tail (both refused without joined)
+            if 'joined' in vals:
+                hx_over['joined'] = bool(int(vals['joined']))
+            joined_on = bool(hx_over.get('joined', self.get_parameter(
+                'human_exchange_joined').value))
+            if joined_on and float(vals.get('dwell_s', 0.0) or 0.0) > 0.0:
+                hx_over['joined_dwell_s'] = float(vals['dwell_s'])
+            if 'tail_s' in vals:
+                if not joined_on:
+                    response.success = False
+                    response.message = ('nominate request refused: tail_s '
+                                        'is the joined Throw\'s SETTLE tail; '
+                                        'add joined=1, in %r'
+                                        % (request.data,))
+                    return response
+                hx_over['joined_rest_tail_s'] = float(vals['tail_s'])
         if pattern in nom.NOT_NOMINATED_PATTERNS:
             response.success = True
             response.message = ('%s: not nominated (%s); goal acceptance '
@@ -10525,11 +10937,18 @@ class SkillNode(Node):
             step_deg=step_deg, n_throws=n_nom,
             hc_overrides={k: vals[k] for k in ('tilt_deg', 'tilt_az_deg',
                                                'banking_scale')
-                          if k in vals}),
+                          if k in vals},
+            hx_overrides=hx_over),
             with_aim=True)
         response.success = res.ok
         response.message = '\n'.join([res.summary] + (
-            [] if res.ok else list(res.lines)))
+            [] if res.ok else list(res.lines)) + [
+                # I-EXCH-2: every joined cell, passed or refused, with its
+                # Catch-to-release, release Tilt and margin
+                '%s %s' % ('OK' if v.ok else 'REFUSED', v.message)
+                for v in getattr(getattr(res, 'report', None), 'verdicts',
+                                 None) or ()
+                if v.idx >= 200 and str(v.message).startswith('joined ')])
         self.get_logger().debug(
             'skills/nominate %r: %s (%.1f s)' % (request.data, res.summary,
                                                  res.seconds))

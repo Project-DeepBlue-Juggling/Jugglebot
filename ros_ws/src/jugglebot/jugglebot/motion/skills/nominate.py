@@ -1704,14 +1704,25 @@ def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
             reasons = reasons + ((xc.JOINED_CONFIG, msg),)
         ok = not reasons
         margin = float('nan') if check is None else float(check.margin)
+        try:
+            # the release Tilt: the Cup axis along the take-off velocity
+            rel3 = np.array([xy[0], xy[1], st.RELEASE_CUP_Z_MM])
+            v = mt.takeoff_velocity(rel3, point, xc.flight_to_point_s(
+                st.RELEASE_CUP_Z_MM, point[2], hx.apex_m))
+            tilt = '%.1f deg' % math.degrees(math.atan2(
+                float(np.hypot(v[0], v[1])), float(v[2])))
+        except ValueError:
+            tilt = 'n/a'
         out.append(SegmentVerdict(
             idx=200 + i, kind=CATCH, ball='Ball 1', site=name,
             target='Partner point', flight_frac=0.0, ok=ok,
             code='OK' if ok else reasons[0][0], margin=margin, binding=None,
             leg=None, t_s=None,
-            message=('joined Dwell %.2f s, tail %.2f s, lead %.2f s, %.0f mm '
+            message=('joined %s: Catch-to-release (Dwell) %.2f s, release '
+                     'Tilt %s, margin %.3f, tail %.2f s, lead %.2f s, %.0f mm '
                      'release to point%s' % (
-                         hx.joined_dwell_s, hx.joined_rest_tail_s, lead_s,
+                         name, hx.joined_dwell_s, tilt, margin,
+                         hx.joined_rest_tail_s, lead_s,
                          float(np.hypot(*(point[:2] - xy))),
                          '' if ok else ': ' + xc.format_joined_refusals(
                              reasons))),

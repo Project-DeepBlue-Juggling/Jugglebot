@@ -66,6 +66,7 @@ import math
 import os
 import sys
 import time
+from types import SimpleNamespace
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -135,6 +136,19 @@ PASS_TIME_MS = 15.0
 #: padded RETURN REST; the RETURN REST made it about 2.3 s here, 2.5 s on
 #: the robot).
 PASS_READY_S = 1.0
+# -- I-EXCH-2, the joined mode (``--joined``), pass lines stated 2026-12-12
+# BEFORE the first joined run (never moved after a result):
+#: J4: the joined Throw's crossing at the Partner point, p50 / max (mm)
+PASS_JOINED_CROSS_P50_MM = 10.0
+PASS_JOINED_CROSS_MAX_MM = 30.0
+#: J5: measured Catch-to-release (capture to the plant's release) within one
+#: knot of the Dwell
+PASS_JOINED_C2R_TOL_S = 0.025
+#: J6: the joined Segment's release to WAITING (the 0.40 s tail + margins)
+PASS_JOINED_READY_S = 0.50
+#: an injected miss: the robot aims this far from the true Landing (the Ball
+#: misses the Cup, the Hand strokes empty)
+INJECT_MISS_OFFSET_MM = 140.0
 #: The sim partner's catch-to-lob time: the next lob is spawned no earlier
 #: than this after the robot's Ball crosses the Partner point (an assumption,
 #: not a measurement: on 2026-12-12 the owner lobbed 2.0 to 2.6 s after the
@@ -174,6 +188,12 @@ def exchange_config_from_args(args) -> xc.ExchangeConfig:
         bk['apex_max_m'] = float(args.apex_cap_m)
     if bk:
         kw['bounds'] = dataclasses.replace(b, **bk)
+    if getattr(args, 'joined', False):
+        kw['joined'] = True
+        if getattr(args, 'joined_dwell_s', None) is not None:
+            kw['joined_dwell_s'] = float(args.joined_dwell_s)
+        if getattr(args, 'joined_tail_s', None) is not None:
+            kw['joined_rest_tail_s'] = float(args.joined_tail_s)
     return dataclasses.replace(d, **kw)
 
 
@@ -216,6 +236,18 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     g.add_argument('--origin-z-mm', type=float, default=ORIGIN_Z_MM,
                    help='the simulated lobs\' release height (default %g)'
                         % ORIGIN_Z_MM)
+    g.add_argument('--joined', action='store_true',
+                   help='I-EXCH-2: the joined Throw (the Catch carries the '
+                   'Throw back as one Segment; a refused plan falls back to '
+                   'the MAGAZINE path)')
+    g.add_argument('--joined-dwell-s', type=float, default=None,
+                   help='--joined: Catch-to-release (default the config 0.70)')
+    g.add_argument('--joined-tail-s', type=float, default=None,
+                   help='--joined: the SETTLE tail (default 0.40)')
+    g.add_argument('--inject-miss-every', type=int, default=0,
+                   help='every Nth lob the robot aims %.0f mm from the true '
+                   'Landing (the Ball misses the Cup: an empty stroke in '
+                   '--joined); 0 = none' % INJECT_MISS_OFFSET_MM)
     g.add_argument('--aim-grid', action='store_true',
                    help='run only the plan-domain aim grid (no MuJoCo)')
 
@@ -335,6 +367,7 @@ def print_grid(rows: List[GridRow]) -> bool:
 
 # -- one cycle's state machine ---------------------------------------------------
 
+_JOINED = 'JOINED'
 _SPAWN, _PENDING, _CATCHING, _HOLDING, _THROWING, _RETURNING, _DONE = (
     'SPAWN', 'PENDING', 'CATCHING', 'HOLDING', 'THROWING', 'RETURNING', 'DONE')
 
@@ -364,6 +397,15 @@ class CycleResult:
     skipped_return: bool = False
     rest_err_mm: float = float('nan')
     ended: str = ''
+    #: I-EXCH-2 (``--joined``): the joined Segment was installed; the lob
+    #: was an injected miss; the Hand stroked empty; the fallback codes;
+    #: planned and measured Catch-to-release (s)
+    joined: bool = False
+    injected: bool = False
+    empty: bool = False
+    fallback: Tuple[str, ...] = ()
+    c2r_plan_s: float = float('nan')
+    c2r_meas_s: float = float('nan')
 
 
 def _rest_schedule(xy, period_s: float, now: float):
@@ -430,6 +472,13 @@ class ExchangeDriver:
         self.rest_xy0 = None
         self.w_xy = pol.wait_xy_mm.copy()
         self._hist: List[Tuple[float, bool]] = []
+        #: I-EXCH-2: every Nth lob is an injected miss (0 = none); the
+        #: joined lob's decision, executor end and plant capture / release
+        self.inject_every = 0
+        self.jd = None
+        self.j_end = None
+        self.t_cap = None
+        self.t_rel_meas = None
 
     # ``_stream_chain`` contract ------------------------------------------------
     @property
@@ -536,15 +585,24 @@ class ExchangeDriver:
         self.t_spawn = t
         self.t_land = t + big_t
         vl = np.array([v_xy[0], v_xy[1], -G * t_dn])
+        aim = land.copy()
+        injected = bool(self.inject_every
+                        and i % self.inject_every == self.inject_every - 1)
+        if injected:
+            # the Fit is wrong by INJECT_MISS_OFFSET_MM: the Cup waits
+            # beside the Ball's true Landing
+            aim[1] += (INJECT_MISS_OFFSET_MM if land[1] < 0.0
+                       else -INJECT_MISS_OFFSET_MM)
         self.evt0 = hcp.HumanThrowEvt(
             track_id=i + 1, flight_seq=0, revision=0,
-            landing_mm=(float(land[0]), float(land[1]), z_l),
+            landing_mm=(float(aim[0]), float(aim[1]), z_l),
             landing_vel_mm_s=(float(vl[0]), float(vl[1]), float(vl[2])),
             landing_time_s=float(self.t_land), fit_age_s=0.0)
         self.evt_sent = False
         self.cur = CycleResult(i, (float(o_xy[0]), float(o_xy[1]),
                                    self.origin_z),
-                               (float(land[0]), float(land[1])))
+                               (float(land[0]), float(land[1])),
+                               injected=injected)
         self.state = _PENDING
         self._log(t, 'LOB %d spawned at (%.0f, %.0f, %.0f), lands (%.0f, %.0f) '
                   'at t=%.3f' % (i, o_xy[0], o_xy[1], self.origin_z, land[0],
@@ -569,6 +627,8 @@ class ExchangeDriver:
             self._tick_throwing(t)
         elif s == _RETURNING:
             self._tick_returning(t)
+        elif s == _JOINED:
+            self._tick_joined(t)
         return []
 
     def _tick_pending(self, t: float) -> None:
@@ -592,9 +652,11 @@ class ExchangeDriver:
                     self.cur.catch_code = 'DECLINED_%s' % d.reason
                     self._finish_cycle(t, 'declined %s' % d.reason)
 
-    def _plan(self, t: float, d) -> None:
+    def _plan(self, t: float, d, plain: bool = False) -> None:
         pol = self.pol
         evt = d.evt
+        if pol.joined_mode and not plain and self._plan_joined(t, d):
+            return
         try:
             sched = sk.compile_human_catch(
                 evt.landing_mm, evt.landing_vel_mm_s, evt.landing_time_s, t,
@@ -611,6 +673,118 @@ class ExchangeDriver:
         self.executor = self._build_executor(sched)
         self.state = _CATCHING
         self._log(t, 'HUMAN-CATCH-PLANNED lead %.3f s' % (evt.landing_time_s - t))
+
+    def _plan_joined(self, t: float, d) -> bool:
+        """I-EXCH-2, the node's `_jx_prepare` + `_jx_check_and_install`:
+        freeze the joined Throw, check the WHOLE Segment from the rest at W
+        at the gate's limits (`executor.check_segment`, fresh origin: the
+        node's check_only plans the same), THE verdict, then install the
+        joined CATCH (True) or fall back to the plain Catch (False)."""
+        pol = self.pol
+        evt = d.evt
+        j = pol.begin_joined(evt)
+        check = None
+        if j.ok:
+            try:
+                sched = sk.compile_human_catch(
+                    evt.landing_mm, evt.landing_vel_mm_s, evt.landing_time_s,
+                    t, sg._DISPATCH_LOOKAHEAD_S,
+                    banking_scale=pol.banking_scale, axis_rest=pol.axis_rest,
+                    point_throw=j.point_throw)
+                skl = sched.skills[0]
+                lp = skl.landing_prior
+                term = ex.joined_exchange_terminal(skl, ex.Landing(
+                    pos_mm=lp.pos_mm, vel_mm_s=lp.vel_mm_s,
+                    t_land_abs_s=lp.t_land_abs_s))
+                seed = nom.rest_state(np.array([self.w_xy[0], self.w_xy[1],
+                                                st.REST_CUP_Z_MM]))
+                check = ex.check_segment(
+                    None, seed, sk.CATCH, term, skl.dispatch_s(),
+                    cfg=self.gate.seg_cfg, limits=self.gate.limits,
+                    geom=self.gate.geom, reserve_fresh_lead=True)
+            except ValueError as exc:
+                check = SimpleNamespace(planned=False, margin=float('nan'),
+                                        code=ex.WINDOW_TOO_SHORT,
+                                        message=str(exc))
+            j = pol.joined_checked(d.key, check)
+        if not j.ok:
+            self.cur.fallback = tuple(c for c, _t in j.refusals)
+            self._log(t, j.log)
+            return False
+        pt = j.point_throw
+        self._latest = evt
+        self.jd = d
+        self.j_end = None
+        self.t_cap = None
+        self.t_rel_meas = None
+        pol.joined_installed(t)
+        self.executor = self._build_executor(sched)
+        self.thr = SimpleNamespace(point_mm=np.asarray(pt.target_mm, float),
+                                   flight_s=float(pt.flight_s),
+                                   rest_site_mm=np.asarray(pt.rest_site_mm,
+                                                           float))
+        self.t_rel = float(pt.t_release_abs_s)
+        self.cur.joined = True
+        self.cur.point_mm = tuple(float(v) for v in pt.target_mm)
+        self.cur.c2r_plan_s = self.t_rel - float(evt.landing_time_s)
+        self.own_sent = 0
+        self.crossed = False
+        self.prev_ball = None
+        self.state = _JOINED
+        self._log(t, 'HUMAN-EXCHANGE-JOINED-PLANNED lead %.3f s, margin %.3f, '
+                  'release at %.3f' % (evt.landing_time_s - t,
+                                       float(check.margin), self.t_rel))
+        return True
+
+    def _tick_joined(self, t: float) -> None:
+        """The joined Segment: the executor until it ends, the plant's
+        capture and release, then the Throw's crossing and own-Ball events
+        (`_tick_throwing`, its end = `on_executor_done` at the record end)."""
+        pol = self.pol
+        b = self._ball()
+        if b.held and self.t_cap is None:
+            self.t_cap = t
+        if (self.t_cap is not None and self.t_rel_meas is None
+                and not b.held):
+            self.t_rel_meas = t
+            self.cur.c2r_meas_s = t - self.t_cap
+            self.cur.release_err_s = t - self.t_rel
+        if self.executor is not None:
+            for ln in self.executor.tick(t) or ():
+                self._log(t, ln)
+            if not self.executor.done:
+                return
+            code = str(self.executor.end_code or '') or 'COMPLETED'
+            moved = any(bool(r.accepted) for _i, _s, r in
+                        self.executor.results)
+            caught = bool(getattr(self.executor, 'human_caught', 0))
+            self.executor = None
+            self._latest = None
+            if not moved:
+                out = pol.on_executor_done(code, False, caught=caught)
+                self._log(t, 'joined install refused %s: %s' % (code,
+                                                                 out.next))
+                self.cur.joined = False
+                if out.next == hcp.TO_PLAIN:
+                    self.cur.fallback = (code,)
+                    self._plan(t, self.jd, plain=True)
+                    return
+                self.end_code = out.code
+                self._finish_cycle(t, out.code, final=True)
+                return
+            self.j_end = (code, caught)
+            self.cur.catch_code = code
+            self.cur.caught = caught
+            self.cur.thrown = caught
+            self.cur.empty = not caught
+            self.cur.n_origins = pol.partner.n
+            if not caught:
+                self.crossed = True
+                self.own_sent = 2
+                self._remove_ball()
+        if self.j_end is None:
+            return
+        self._tick_throwing(t)
 
     def _tick_catching(self, t: float) -> None:
         pol = self.pol
@@ -758,9 +932,27 @@ class ExchangeDriver:
         rec = self.ictx.record
         if (self.crossed and self.own_sent >= 2 and rec is not None
                 and t >= float(rec.end_s) + 0.02):
-            out = pol.throw_done(ready_at_w=self._ready_at_w())
+            if self.state == _JOINED:
+                hp = self.plant.get_state().hand_pos_mm
+                self._log(t, 'joined record ended: Hand %.3f rev (REST %.3f), '
+                          'ready %s, W target %s' % (
+                              stream_chain.rev_of_slider_mm(float(hp),
+                                                            self.gate.rcfg),
+                              st.REST_HAND_REV, self._ready_at_w(),
+                              np.round(pol.target_wait_xy_mm(), 1)))
+                out = pol.on_executor_done(self.j_end[0], True,
+                                           caught=self.j_end[1],
+                                           ready_at_w=self._ready_at_w())
+                if out.next == hcp.END_ATTEMPT:
+                    self.end_code = out.code
+                    self._finish_cycle(t, out.code, final=True)
+                    return
+            else:
+                out = pol.throw_done(ready_at_w=self._ready_at_w())
             if out.next == hcp.TO_WAITING:
                 self.cur.skipped_return = True
+                if not math.isfinite(self.t_rel):
+                    self.t_rel = t
                 self.cur.ready_after_release_s = t - self.t_rel
                 self.executor = None
                 self.rest_xy0 = None
@@ -863,7 +1055,8 @@ def run_human_exchange_attempt(gate: 'sg.SkillsGate', *, seed: int,
                                origin_sd_mm: float = ORIGIN_SD_MM,
                                origin_z_mm: float = ORIGIN_Z_MM,
                                lob_apex_m: float = LOB_APEX_M,
-                               wait_xy_mm=(-50.0, 0.0)):
+                               wait_xy_mm=(-50.0, 0.0),
+                               inject_every: int = 0):
     """One goal: ``n_throws`` lobs through the policy, one chain.  Returns
     ``(driver, loop_stats, ictx, lines)``."""
     plant = gate.plant
@@ -890,6 +1083,7 @@ def run_human_exchange_attempt(gate: 'sg.SkillsGate', *, seed: int,
     drv = ExchangeDriver(gate, ictx, ball_state, installer, pol, hx, rng,
                          n_throws, landing_xy_mm, origin_mean_xy_mm,
                          origin_sd_mm, origin_z_mm, lob_apex_m, lines)
+    drv.inject_every = int(inject_every)
     t_end = float(plant.data.time) + 14.0 * max(int(n_throws), 1) + 5.0
     loop = gate._stream_chain(
         plant=plant, geom=gate.geom, rcfg=gate.rcfg, noise=noise,
@@ -926,7 +1120,8 @@ def run_seed(seed: int, n_throws: int, hx: xc.ExchangeConfig,
              origin_mean_xy_mm=ORIGIN_MEAN_XY_MM,
              origin_sd_mm: float = ORIGIN_SD_MM,
              origin_z_mm: float = ORIGIN_Z_MM,
-             lob_apex_m: float = LOB_APEX_M) -> SeedReport:
+             lob_apex_m: float = LOB_APEX_M,
+             inject_every: int = 0) -> SeedReport:
     t0 = time.time()
     cfg = sg.SelfTossGateConfig(
         leg_vel_mmps=sg.hw.JB_TRAJ_LEG_VEL_LIMIT_MMPS,
@@ -938,7 +1133,8 @@ def run_seed(seed: int, n_throws: int, hx: xc.ExchangeConfig,
     drv, loop, ictx, lines = run_human_exchange_attempt(
         gate, seed=seed, n_throws=n_throws, hx=hx, landing_xy_mm=land,
         origin_mean_xy_mm=origin_mean_xy_mm, origin_sd_mm=origin_sd_mm,
-        origin_z_mm=origin_z_mm, lob_apex_m=lob_apex_m)
+        origin_z_mm=origin_z_mm, lob_apex_m=lob_apex_m,
+        inject_every=inject_every)
     res = drv.results
     errs = [r.cross_err_mm for r in res if math.isfinite(r.cross_err_mm)]
     terrs = [abs(r.time_err_ms) for r in res if math.isfinite(r.time_err_ms)]
@@ -1005,7 +1201,67 @@ def run_gate(seeds, n_throws: int, hx: xc.ExchangeConfig, **lob) -> dict:
         and summary['own_identity'] == summary['own_declined']
         and len(ready) == summary['thrown']
         and summary['ready_max_s'] <= PASS_READY_S)
+    if hx.joined:
+        summary.update(_joined_summary(reports, allr))
+        summary['passed'] = summary['joined_passed']
     return dict(reports=reports, summary=summary)
+
+
+_BOUND_CODES = (xc.POINT_TOO_FAR, xc.POINT_TOO_NEAR, xc.POINT_Z,
+                xc.POINT_KEEPOUT)
+
+
+def _joined_summary(reports, allr) -> dict:
+    """I-EXCH-2's pass lines J1-J7 (stated before the first run, see the
+    PASS_JOINED_* constants)."""
+    real = [r for r in allr if not r.injected]
+    inj = [r for r in allr if r.injected]
+    joined = [r for r in allr if r.joined]
+    jt = [r for r in joined if r.thrown]
+    errs = [r.cross_err_mm for r in jt if math.isfinite(r.cross_err_mm)]
+    c2r = [r.c2r_meas_s - r.c2r_plan_s for r in jt
+           if math.isfinite(r.c2r_meas_s)]
+    ready = [r.ready_after_release_s for r in joined
+             if math.isfinite(r.ready_after_release_s)]
+    fb: Dict[str, int] = {}
+    for r in allr:
+        for c in r.fallback:
+            fb[c] = fb.get(c, 0) + 1
+    other_fb = sum(n for c, n in fb.items() if c not in _BOUND_CODES)
+    out = dict(
+        j_real=len(real), j_real_caught=sum(1 for r in real if r.caught),
+        j_joined=len(joined), j_thrown=len(jt),
+        j_fallbacks=fb, j_fallback_lobs=sum(1 for r in allr if r.fallback),
+        j_fb_thrown=sum(1 for r in allr if r.fallback and r.thrown),
+        j_injected=len(inj), j_empty=sum(1 for r in allr if r.empty),
+        j_cross_p50_mm=float(np.median(errs)) if errs else float('nan'),
+        j_cross_max_mm=max(errs) if errs else float('nan'),
+        j_c2r_plan_s=sorted({round(r.c2r_plan_s, 3) for r in joined}),
+        j_c2r_err_max_s=max((abs(v) for v in c2r), default=float('nan')),
+        j_ready_p50_s=float(np.median(ready)) if ready else float('nan'),
+        j_ready_max_s=max(ready) if ready else float('nan'),
+        j_own_planned=sum(rep.own_planned for rep in reports),
+        j_own_declined=sum(rep.own_declined for rep in reports),
+        j_own_identity=sum(rep.own_identity for rep in reports))
+    out['j_checks'] = dict(
+        J1_real_lobs_caught=out['j_real_caught'] == out['j_real'] > 0,
+        J2_no_fallback_but_bounds=other_fb == 0 and out['j_joined'] > 0,
+        J3_injected_stroke_empty_no_end=(
+            out['j_empty'] == out['j_injected']
+            and all(rep.final_phase == hcp.WAITING and not rep.end_code
+                    for rep in reports)),
+        J4_cross=(bool(errs) and len(errs) == len(jt)
+                  and out['j_cross_p50_mm'] <= PASS_JOINED_CROSS_P50_MM
+                  and out['j_cross_max_mm'] <= PASS_JOINED_CROSS_MAX_MM),
+        J5_c2r=(len(c2r) == len(jt) and bool(c2r)
+                and out['j_c2r_err_max_s'] <= PASS_JOINED_C2R_TOL_S),
+        J6_ready=(len(ready) == len(joined) and bool(ready)
+                  and out['j_ready_max_s'] <= PASS_JOINED_READY_S),
+        J7_own=(out['j_own_planned'] == 0
+                and out['j_own_identity'] == out['j_own_declined']
+                and out['j_own_declined'] >= len(jt)))
+    out['joined_passed'] = all(out['j_checks'].values())
+    return out
 
 
 def print_report(rep: dict, verbose: bool = False) -> None:
@@ -1039,6 +1295,24 @@ def print_report(rep: dict, verbose: bool = False) -> None:
              s['own_identity'], s['own_planned'], s['ready_p50_s'], s['ready_max_s'],
              PASS_READY_S, s['skipped_return'], s['cycles'],
              'PASS' if s['passed'] else 'FAIL'))
+    if 'joined_passed' in s:
+        print('[human_exchange] JOINED: %d real lobs, %d caught; %d joined '
+              'Segments, %d thrown; fallbacks %s on %d lobs (%d then thrown '
+              'by the MAGAZINE); injected misses %d, empty strokes %d; '
+              'crossing p50 %.2f / max %.2f mm; Catch-to-release planned %s '
+              's, measured error max %.3f s; release to WAITING p50 %.3f / '
+              'max %.3f s; own Ball planned %d, declined %d (identity %d)'
+              % (s['j_real'], s['j_real_caught'], s['j_joined'], s['j_thrown'],
+                 s['j_fallbacks'] or '{}', s['j_fallback_lobs'],
+                 s['j_fb_thrown'], s['j_injected'], s['j_empty'],
+                 s['j_cross_p50_mm'], s['j_cross_max_mm'], s['j_c2r_plan_s'],
+                 s['j_c2r_err_max_s'], s['j_ready_p50_s'], s['j_ready_max_s'],
+                 s['j_own_planned'], s['j_own_declined'],
+                 s['j_own_identity']))
+        print('[human_exchange] JOINED pass lines: %s -> %s'
+              % (', '.join('%s %s' % (k, 'ok' if v else 'FAIL')
+                           for k, v in s['j_checks'].items()),
+                 'PASS' if s['joined_passed'] else 'FAIL'))
 
 
 def main_run(args) -> int:
@@ -1052,6 +1326,8 @@ def main_run(args) -> int:
                    origin_mean_xy_mm=tuple(args.origin_mean_mm),
                    origin_sd_mm=float(args.origin_sd_mm),
                    origin_z_mm=float(args.origin_z_mm),
-                   lob_apex_m=float(args.lob_apex_m))
+                   lob_apex_m=float(args.lob_apex_m),
+                   inject_every=int(getattr(args, 'inject_miss_every', 0)
+                                    or 0))
     print_report(rep, verbose=bool(getattr(args, 'verbose', False)))
     return 0 if rep['summary']['passed'] else 1
