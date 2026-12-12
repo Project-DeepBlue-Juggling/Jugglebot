@@ -4,7 +4,7 @@ kind: feature
 title: 'Joined exchange Throw: the Throw back is committed with the Catch, so Catch to release is the Dwell'
 status: in_progress
 created: '2026-12-12'
-updated: '2026-12-12T14:54:29Z'
+updated: '2026-12-12T18:44:36Z'
 owners: []
 priority: high
 effort: l
@@ -25,11 +25,12 @@ Owner 2026-12-12: the 1.92 s from Catch to Throw back is too long. Design A (agr
 ## Sitting
 
 - setup: level, armed
-- why: first flight of the joined exchange Throw (plan P6, design A). Each lob's Level Catch carries the Throw back in one Segment, so the Ball leaves 0.70 s after the Catch instead of 1.92 s,. Unproven on the robot: the Ball staying seated while the Platform tilts during the Dwell, the release from that Segment, the empty stroke after a missed Catch, and the fallback. In the sim 19 of 50 lobs went joined; Catches over 100 mm from the wait Site fall back.
+- why: first flight of the joined exchange Throw (plan P6): the Level Catch carries the Throw back in one Segment, so the Ball leaves 0.70 s after the Catch instead of 1.9 s. Rebuilt 2026-12-13 for the continuous release after the refused rehearsal; all 9 cells plan offline. Unproven: the Ball staying seated through the tilt and a carry of up to 90 mm, the release, the empty stroke, the fallback.
 - do:
-  - Check out the held branch and build both packages (the install service changed): `cd ~/Desktop/Jugglebot && git fetch && git checkout offline/joined-exchange && cd ros_ws && colcon build --packages-select jugglebot_interfaces jugglebot`.
+  - Fly the joined steps only if the owner has accepted I-EXCH-3 (the joined Segment's lateral jerk credit, proposed 2026-12-13). The Throw is aimed at most 550 mm toward your stand, so it arrives up to 160 mm short of where you released.
+  - Check out the held branch and build both packages (the install service changed): `cd ~/Desktop/Jugglebot && git fetch && git checkout offline/joined-exchange && cd ros_ws && colcon build --packages-select jugglebot_interfaces jugglebot`. Then `git -C ~/Desktop/Jugglebot status -sb | head -1` must name `offline/joined-exchange` (on 2026-12-13 the checkout was missed and launch 1 flew main).
   - Launch as on 2026-12-12 (`ros2 launch jugglebot jugglebot_launch.py stall_watchdog_timeout_s:=0.03 2>&1 | tee -ia ~/Desktop/Jugglebot/temp/logs/launch_<date>_1.log`). Wait for homing, then hold LEVELLING in the GUI, Cup empty. Check the GUI shows the Hand ball sensor answering.
-  - Rehearse, nothing moves: `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'human_exchange,joined=1,dwell_s=0.70'}"`. The reply must read success: True. Write down how many of the 9 cells read `OK joined`, the release Tilt and the smallest margin (expected: 7 to 9 cells, about 10 deg, margin above 0.14).
+  - Rehearse, nothing moves: `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'human_exchange,joined=1,dwell_s=0.70'}"`. The reply must read success: True. Write down how many of the 9 cells read `OK joined`, the release Tilt and the smallest margin (expected: 9 cells, about 8.6 deg, margin above 0.3). Any refused cell: stop the joined steps and keep the reply.
   - `ros2 param set /skill_node human_exchange_joined true` (Dwell 0.70 s and tail 0.40 s are the defaults), then `ros2 param set /ball_tracker_node detect_human_throws true`. Activate as usual, Hand between -0.12 and 0.02 rev.
   - First goal, 5 planned Throws, you do NOT catch the returns: `ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_exchange, num_cycles: 5}" --feedback`. Hands away from the Cup the moment you release: the Platform tilts and throws within 0.7 s of the Catch. Watch whether the Ball stays in the Cup through the tilt. Lob again no sooner than 3 s after each release.
   - Second goal, same with `num_cycles: 15`: catch the returns where you released. Count your lobs and the Balls you caught.
@@ -49,3 +50,4 @@ Owner 2026-12-12: the 1.92 s from Catch to Throw back is too long. Design A (agr
 
 - 2026-12-12: 2026-12-12: built on offline/joined-exchange (stage 2 of the design), switch default off. Sim gate: 40 of 40 Catches, Catch to release within 0.018 s of the Dwell, own Ball never planned; but only 19 of 50 lobs went joined and release to ready is 2.27 s (BUG-222). Unflown.
 - 2026-12-13: Not flown 2026-12-13: the joined rehearsal was refused on the robot. Cause: the robot plans the continuous Hand release, every offline check planned stepped. Continuous: 0 of 39 real lobs plan joined; stepped 20 of 39. Owner: keep continuous and make it work; release near the Catch position, aimed to arrive at the target.
+- 2026-12-13: 2026-12-13: rebuilt for the continuous release on offline/joined-exchange (release clipped to 60 mm, aim capped 550 mm, lever jerk credit I-EXCH-3 PROPOSED). Replay 26 of 27 caught lobs plan; sim gate 50 of 50 planned, 40 of 40 Catches. Full gate result in the branch logbook.
