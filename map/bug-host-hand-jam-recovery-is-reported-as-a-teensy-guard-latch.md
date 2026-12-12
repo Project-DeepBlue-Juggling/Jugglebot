@@ -4,7 +4,7 @@ kind: bug
 title: Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-11T08:19:23Z'
+updated: '2026-12-12T06:12:03Z'
 owners: []
 priority: medium
 effort: m
@@ -19,6 +19,7 @@ links:
 - logbook/2026-12-06-fault-wording.md
 - logbook/2026-12-10-hop-branch-lands.md
 - logbook/2026-12-11-sitting-debrief.md
+- logbook/2026-12-12-sitting-debrief-2.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-12-12'
@@ -78,6 +79,14 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related: BUG-183.
   - Even after running three attempts at the 101-throw cycle (with the third being successful!!), there weren't any jams or wild releases this Sitting. (sheet 2026-12-11-robot, step 14) [derived: grep -E "RECOVERING|left the hand wild|never left the hand" finds 0 lines in temp/logs/launch_2026-12-11_1.log and in the full ROS log; the trapped-Ball scan finds no Hand stall.
   - Neither event happened, in the sheet steps or in the four Columns Attempts after them, so the check was not flown.]
 
+## Sitting result (2026-12-12 17:25)
+
+- verdict: inconclusive
+- notes (split into bullets):
+  - Detected!
+  - (venv) jetson:/home/jetson/Desktop/Jugglebot/ (main) $ grep -nE "RECOVERING|left the hand wild|never left the hand" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-12_1.log [16:33:10] 1640:16:36:48.210 skill ERROR columns ENDED (ABORTED_NO_RELEASE): throw 13/21 never left the hand (no release evidence by +0.5 s) · 10/11 caught · apex 0.82–0.96 m · worst landing 43 mm · landing median 31 mm over 11 ·
+  - release +8 ms..+11 ms (sheet 2026-12-12-robot, step 15) [derived: Not flown: the deliberate Hand jam at 16:36:48 ended the Attempt ABORTED_NO_RELEASE (line 1640) with no Hand jam recovery, no fault_state change and no wild release line, so neither wording the criterion names was printed.]
+
 ## Progress
 
 - 2026-12-07: Wording fix built and gated on the held branch offline/fixes-2026-12-06-int; awaits a robot Sitting (entry logbook/2026-12-06-fault-wording.md): RECOVERING is a host word, a wild release says so. Text only; needs no flight, read the text if a Hand jam or wild release happens.
@@ -87,3 +96,4 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related: BUG-183.
 - 2026-12-10: Landed on main 2026-12-10 with the Hop branch, still unshown: no Hand jam recovery or wild release has happened since. The Sitting section now flies main.
 - 2026-12-10: Flown at the Sitting of 2026-12-10, verdict unresolved: no Hand jam and no refused release happened, so the wording check was not exercised (third Sitting without the event).
 - 2026-12-11: Flown at the Sitting of 2026-12-11, verdict unresolved: no Hand jam and no wild release happened in six human Catch goals and four Columns Attempts (151 Catches).
+- 2026-12-12: Sitting 2026-12-12: not flown. The owner jammed the Hand on purpose (stall 70.9 A at 16:36:44.9); the Attempt ended ABORTED_NO_RELEASE with no Hand jam recovery and no wild release, so neither wording was printed. Verdict inconclusive.

@@ -4,7 +4,7 @@ kind: bug
 title: Catch re-aim refused INFEASIBLE on 8.4 % of Throws at the P2 Sitting, 15 of 69 on the turned pair
 status: in_progress
 created: '2026-11-06'
-updated: '2026-12-07T01:19:00Z'
+updated: '2026-12-12T06:12:07Z'
 owners: []
 priority: medium
 effort: s
@@ -18,6 +18,7 @@ links:
 - logbook/2026-11-06-sitting-debrief-2.md
 - logbook/2026-11-29-second-reaim-window-fence.md
 - logbook/2026-11-30-sitting-debrief.md
+- logbook/2026-12-12-sitting-debrief-2.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-12-07'
@@ -261,3 +262,4 @@ From TKT-113, option 1. A second re-aim with under 0.20 s between its splice and
 - 2026-11-30: The third clause should be reworded to misses the fence caused.
 - 2026-12-06: Sitting 2026-12-06 (4 committed Knots): rotating Columns 62 of 292 re-aims refused (0.21) against 12 of 311 on fixed Columns (0.04); INFEASIBLE 27, WINDOW_TOO_SHORT 26, SPLICE_TOO_LATE 5. A refusal sat on the ending Catch in 3 of 12 rotating Attempts.
 - 2026-12-07: 2026-12-07: the negative re-aim margin class flew again. LIMIT_ACC at fed Attempt 25 (5388 and 5396 mm/s2 against 5200) and NO_ADMISSIBLE_COMMAND at rotating Attempt 6 (candidate 4933 against 4888 mm/s2, 100.9 percent; model command 100.1 percent). Every nomination warned RE-AIM MARGIN NEGATIVE (-0.150 fed, -0.518 rotating). (detail in logbook/2026-12-07-sitting-debrief.md)
+- 2026-12-12: 2026-12-12 Attempt 3: the Hop Ball's first Catch re-aim was skipped PINNED-BUDGET (26.7 mm, +19 ms off) and bumps declined (BUMP-LAUNCH 59 vs 50 mm/s, WINDOW, FREEZE); Ball bounced out, MISSED_CATCH. Margin was positive (0.281), so not the INFEASIBLE class. Sitting totals: PINNED-BUDGET 11, BUMP-LAUNCH 10.

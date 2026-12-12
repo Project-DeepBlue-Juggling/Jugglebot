@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-12T01:58:08Z'
+updated: '2026-12-12T06:11:59Z'
 owners: []
 priority: medium
 effort: xl
@@ -26,6 +26,7 @@ links:
 - logbook/2026-12-04-human-throw-late-re-aim-drag-and-flight-bend.md
 - logbook/2026-12-06-sitting-debrief-2.md
 - logbook/2026-12-11-sitting-debrief.md
+- logbook/2026-12-12-sitting-debrief-2.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 night_skip: sitting
 night_skip_on: '2026-12-12'
@@ -210,6 +211,15 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
   - result: 13 of 19 human Throws caught, 2 missed, 0 not confirmed (cup history blind or the Attempt ended first), 4 refused by the planner (nothing moved); not counted as Feeds (sheet 2026-12-11-robot, step 7) [derived: temp/logs/launch_2026-12-11_1.log:294 reads 13 of 19 human Throws caught with 15 planned (2 missed, 4 refused, nothing moved).
   - Phantom check: the bag replay was not run; all 19 planned lobs have a Tracker chain, the 13 Catches were confirmed by the Cup sensor, missed lob 12 has a measured crossing and missed lob 9 came to rest on the Platform (trapped-Ball scan, 18:38:19).]
 
+## Sitting result (2026-12-12 17:25)
+
+- verdict: pass
+- notes (split into bullets):
+  - Result: success: true outcome: COMPLETED throws: 15 caught: 11 per_throw: - 'human_catch result: 11 of 15 human Throws caught, 4 missed, 0 not confirmed (cup history blind or the Attempt ended first), 0 refused by the planner (nothing moved); not counted as Feeds; 11 thrown back (miss at the Partner point p50 39 / max 62 mm over 10 seen flights),
+  - 0 not thrown' Goal finished with status: SUCCEEDED A few of the missed catches were because of my bad throws, but some of them were a result of the Platform hitting the Ball on its way down. It seemed that catch reliability was a little worse than yesterday's Sitting.
+  - (sheet 2026-12-12-robot, step 11) [derived: Owner flipped a literal fail to pass at the confirmation (first flight of the Throw back; the returns were catchable). temp/logs/launch_2026-12-12_1.log lines 1173-1455: the 15-Throw goal ended 11 of 15 caught and thrown back; the longest run of consecutive exchanges is 4 (lobs 66, 73, 76, 81) against 10 required.
+  - Second clause holds: no HUMAN-CATCH-PLANNED follows any of the 14 HUMAN-EXCHANGE-THROWN lines; the robot's own Ball was declined 14 of 14 times. The 4 misses: 3 rim strikes (62, 65, 95), 1 lob outside reach (83).]
+
 ## Progress
 
 - 2026-11-03: Human-throw bench landed: two human-only Sittings scored, owner decisions recorded, data Sitting section written (detail below)
@@ -255,3 +265,4 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-11: Correction 2026-12-11: the misses of the last two Sittings are all rim or edge events (40 to 89 mm at the Cup plane); none was an aim miss and they are not one-sided. They are the lobs whose Fit at plan time scatters most. A later or better Fit is the lever, not the aim; a thrower at another azimuth would tell a robot-frame Fit bias from a heading one.
 - 2026-12-12: P4 built offline 2026-12-12 (human_exchange: a stand-still Throw back to the Partner point); sim gate 50 of 50 Catches and Throws, unflown. The owner stands about 130 mm closer (lob origin measured 708 mm, bound 700 mm). Logbook 2026-12-12-human-exchange-throw-back.
 - 2026-12-12: Sitting section rewritten for plan step P5 (nomination rehearsal, a Stop rehearsal, a 5-Throw goal, a 15-Throw goal). The old re-aim trial and spin trial are dropped: the 0.43 s floor is the default since 2026-12-10, and spin lobs would feed the learned-correction rows.
+- 2026-12-12: Sitting 2026-12-12: P5 passed by owner flip (literal fail: longest run 4 of 10). 15-Throw goal: 11 caught and thrown back, returns catchable, miss p50 39 mm. Misses: 3 rim strikes, 1 out of reach. 4 more lobs declined in a 1.7 s idle gap after the Throw back (fix approved). Catch to release 1.92 s; owner chose to design the joined Throw next.

@@ -4,7 +4,7 @@ kind: bug
 title: Columns Attempts with a Holding start complete far less often than those with an Empty start
 status: in_progress
 created: '2026-12-03'
-updated: '2026-12-11T08:19:29Z'
+updated: '2026-12-12T06:12:05Z'
 owners: []
 priority: medium
 effort: m
@@ -19,6 +19,7 @@ links:
 - logbook/2026-12-03-offline-after-the-sitting-of-2026-12-02.md
 - logbook/2026-12-06-sitting-debrief-2.md
 - logbook/2026-12-11-sitting-debrief.md
+- logbook/2026-12-12-sitting-debrief-2.md
 filed_by: claude
 night_skip: sitting
 night_skip_on: '2026-12-12'
@@ -61,6 +62,7 @@ Sitting of 2026-12-02, 50 two-ball Columns Attempts at Sep. 125, Apex 0.95, Dwel
 - 2026-12-07: Data from 2026-12-07 (25 fed Attempts): after a failure Empty 7 (1 completed, 4 early, mean 7.0 Catches), Holding 8 (2 completed, 4 early, mean 9.6). Every early end was a Hop collision or a lost Feed. Direction not supported again. (detail in logbook/2026-12-07-sitting-debrief.md)
 - 2026-12-09: Data at the Sitting of 2026-12-09 (26 fed Attempts, alternating): after a failure, Empty starts 2/2 completed and Holding starts 6/6 completed, no early end; both early ends (Attempts 1 and 25) followed a clean Attempt or none. Fewer than the 8 of each kind wanted.
 - 2026-12-11: 2026-12-11: Holding starts completed 1 of 3 Columns Attempts (the 100 of 100 was a Holding start), the one Empty start ended at 40. No support either way.
+- 2026-12-12: 2026-12-12: all four fed Attempts were Holding starts; the end-line suffix 'Empty start' is the fed flag, not the start kind (fix in hand). 20/20 once; one end at a 2 s tick stall (4/4 caught); one Hop Ball lost at its first Catch (27 mm off, 18 ms late); one deliberate jam. No Empty start flew: no support either way.
 
 ## Sitting
 
