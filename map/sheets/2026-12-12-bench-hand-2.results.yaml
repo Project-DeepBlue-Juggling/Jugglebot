@@ -20,4 +20,60 @@ steps:
     comments: ''
     saved_at: '2026-12-12 14:11:32'
     status: done
-verdicts: {}
+  6:
+    comments: ''
+    saved_at: '2026-12-12 14:12:26'
+    status: done
+  7:
+    comments: ''
+    saved_at: '2026-12-12 14:16:49'
+    status: done
+  9:
+    comments: ''
+    saved_at: '2026-12-12 14:22:24'
+    status: done
+  10:
+    comments: ''
+    saved_at: '2026-12-12 14:22:45'
+    status: done
+  11:
+    comments: ''
+    saved_at: '2026-12-12 14:22:46'
+    status: done
+verdicts:
+  8:
+    FEAT-80:
+      notes: 'Here''s the result: " FW 56 bench stall verdict (bench, 36 of 36 planned
+        cells, pattern both, depth 3/3): FAIL PASS every one of the 36 planned cells
+        ran OK and its stroke ran (no ABORT, HIJACK, NO-STALL or missing cell) PASS
+        no stall STOP for D <= 120 ms at any phase with the plan unchanged PASS no
+        MAX_DEVIATION latch and no Fault in ANY cell PASS recovery by disarm and re-arm
+        alone (no CLEAR_ERRORS) in every cell FAIL no catch-up cell worse than its
+        skip cell (STOP, latch, Fault, twin_bad, Hand step at the pair) <- peak-up/D30/gap0.0
+        hand step 0.720 vs skip 0.716 rev; peak-up/D30/gap3.0 hand step 0.722 vs skip
+        0.716 rev; peak-up/D40/gap0.0 hand step 0.721 vs skip 0.467 rev; peak-up/D40/gap3.0
+        hand step 0.721 vs skip 0.467 rev; peak-up/D50/gap3.0 hand step 0.716 vs skip
+        0.704 rev; slow-top/D20/gap3.0 hand step 0.723 vs skip 0.570 rev INFO pair
+        coalesced by the forwarder''s newest-only drain (fwd_drops_total delta > 0,
+        so the firmware was sent one frame): 9 of 36 cell(s) with a counter INFO disarm-edge
+        STOPs (non-RESUME, entry after the disarm request: the firmware''s lane cover
+        expiring at rest; never counted as a stall STOP): 72 event(s) in 36 of 36
+        cell(s) INFO RESUME events seen at an arm (entry before the arm request: the
+        previous period''s): 70 INFO arm edges that released a hold/stop/pending group
+        (fwd_hold_arm_releases): 0 of 36 cell(s) INFO forwarder holds with NO stall
+        STOP event (a predicted hold; its stroke stops short, so the peak check is
+        waived): none INFO Hand group refusal latch (resume refused after a STOP,
+        cleared by disarm/re-arm; NOT a MAX_DEVIATION latch, not a criterion): 7 cell(s):
+        skip/peak-up/D30/gap; skip/down/D30/gap; skip/down/D40/gap; catchup/peak-up/D50/gap0.0;
+        catchup/peak-up/D50/gap3.0; catchup/down/D40/gap3.0; catchup/down/D50/gap0.0
+        INFO stall STOPs: 21; took a hold: 21; no hold: none (event->hold max 57.8
+        ms; on the bench only the forwarder-LIFETIME max, which also covers disarm-edge
+        holds: an upper bound, not a criterion) pattern cells: a STOP is DATA (compared
+        cell by cell above), not a criterion; the stall-grid bound applies to the
+        stall pattern only first stall STOP delay D (ms) per phase / plan change [BUG-182
+        pass: none at D <= 120 with the plan unchanged; the other cells are data]:
+        max_dev_value 0.0000 rev (bench: FROZEN at a MAX_DEVIATION latch crossing,
+        0 = none crossed; not a per-cell peak, not comparable with the twin''s deviation)
+        -> /home/jetson/Desktop/Jugglebot/temp/probes/fw54_bench_stall_bench_20261212_142150.csv
+        probe exit 1 "'
+      saved_at: '2026-12-12 14:22:16'
