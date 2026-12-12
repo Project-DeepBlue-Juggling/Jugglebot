@@ -1839,8 +1839,12 @@ class HumanCatchPolicy:
         x = self.exchange
         point = self.partner.point_mm()
         land = np.asarray(evt.landing_mm, dtype=float).reshape(3)
-        rel_xy = (float(land[0]), float(land[1]))
+        # the release xy is the caught xy pulled in to +-60 mm and the aim is
+        # capped at 550 mm toward the stand (exchange.joined_geometry, J+)
+        geo = xc.joined_geometry(land, point)
+        rel_xy = geo.release_xy_mm
         pt3 = (float(point[0]), float(point[1]), float(point[2]))
+        aim = geo.aim_mm
         reasons = xc.joined_refusals(rel_xy, point, x.apex_m, x.bounds,
                                      self._plane_z_mm, tilted=self.tilted,
                                      require_check=False)
@@ -1854,15 +1858,18 @@ class HumanCatchPolicy:
             except ValueError as exc:
                 reasons = ((xc.JOINED_CONFIG, str(exc)),)
         line = ('HUMAN-EXCHANGE-JOINED id %d seq %d: Catch at (%.0f, %.0f) '
-                'mm, release %.2f s later to the Partner point (%.0f, %.0f, '
-                '%.0f) mm, %.0f mm from the release xy, Apex %.2f m, tail '
-                '%.2f s' % (evt.key[0], evt.key[1], rel_xy[0], rel_xy[1],
-                            x.joined_dwell_s, pt3[0], pt3[1], pt3[2],
-                            float(np.hypot(pt3[0] - rel_xy[0],
-                                           pt3[1] - rel_xy[1])),
-                            x.apex_m, x.joined_rest_tail_s))
+                'mm, release at (%.0f, %.0f) mm %.2f s later toward the '
+                'Partner point (%.0f, %.0f, %.0f) mm, %.0f mm from the '
+                'release xy; aim (%.0f, %.0f, %.0f) mm, %.0f mm short of the '
+                'Partner point; Apex %.2f m, tail %.2f s'
+                % (evt.key[0], evt.key[1], land[0], land[1], rel_xy[0],
+                   rel_xy[1], x.joined_dwell_s, pt3[0], pt3[1], pt3[2],
+                   float(np.hypot(pt3[0] - rel_xy[0], pt3[1] - rel_xy[1])),
+                   aim[0], aim[1], aim[2], geo.short_mm,
+                   x.apex_m, x.joined_rest_tail_s))
         self.current_joined = xc.JoinedThrow(pt, tuple(reasons), pt3,
-                                             rel_xy, line)
+                                             rel_xy, line, aim_mm=aim,
+                                             short_mm=float(geo.short_mm))
         if reasons:
             return self._joined_fallback(evt.key, reasons)
         return self.current_joined

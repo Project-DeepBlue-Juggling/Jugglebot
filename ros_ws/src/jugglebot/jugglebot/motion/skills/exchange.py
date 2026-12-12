@@ -136,7 +136,7 @@ class PartnerPointEstimator:
     release height the origins are taken at).  One instance per goal: no
     memory across goals."""
 
-    def __init__(self, default_xy_mm=(340.0, 225.0), point_z_mm: float = 1100.0,
+    def __init__(self, default_xy_mm=(550.0, 300.0), point_z_mm: float = 1100.0,
                  mean_n: int = 4):
         self.default_xy_mm = np.asarray(default_xy_mm, dtype=float).reshape(2)
         self.point_z_mm = float(point_z_mm)
@@ -451,8 +451,11 @@ class ExchangeConfig:
     parameters, unit U3).
 
     :param point_xy_mm: the Partner point's default xy (schedule frame) until
-        the goal's first lob: 450 mm from the wait Site (-50, 0) at bearing
-        30 deg.  PROPOSED.
+        the goal's first lob, and the stand every nomination plans at: the
+        measured stand of the 2026-12-12/13 Sittings, (550, 300) mm, about
+        670 mm from the wait Site (-50, 0) at bearing 27 deg (was (340, 225),
+        450 mm, PROPOSED before any stand was measured; a joined nomination
+        there judged a geometry the robot never flew).
     :param point_z_mm: the release height the lob origins are taken at, and
         the Partner point's z.  1100 mm PROPOSED (to be set from measured
         origins).
@@ -483,7 +486,7 @@ class ExchangeConfig:
         the window can go.  False: identity alone (the three-Ball cascade).
     """
 
-    point_xy_mm: Tuple[float, float] = (340.0, 225.0)
+    point_xy_mm: Tuple[float, float] = (550.0, 300.0)
     point_z_mm: float = 1100.0
     mean_n: int = 4
     apex_m: float = 1.0
@@ -717,6 +720,65 @@ JOINED_UNCHECKED = 'EXCHANGE_JOINED_UNCHECKED'
 JOINED_CONFIG = 'EXCHANGE_JOINED_CONFIG'
 
 
+#: The joined Throw's release xy is the caught xy clipped to this box (mm,
+#: each axis, schedule frame): the +-150 mm Cup box less a 90 mm inset
+#: (2026-12-13 study, second mechanism).  Released from the box edge the cup
+#: leaves it moving outward at the Throw's lateral take-off speed and the
+#: SETTLE tail cannot stop it inside the box; pulled in to +-60 mm it plans.
+#: A Catch already inside +-60 mm releases where it was caught (no carry).
+JOINED_RELEASE_HALF_MM = 60.0
+#: The joined Throw aims at most this far (mm, horizontal) from its release
+#: xy along the bearing to the Partner point, at the point's z (J+, with the
+#: release-lever jerk box, ``segments.CatchTerminal.lateral_lever_box``).
+#: Owner, 2026-12-13: a stand beyond reach is thrown TOWARD, never refused.
+JOINED_AIM_MAX_MM = 550.0
+
+
+@dataclasses.dataclass(frozen=True)
+class JoinedGeometry:
+    """Where one joined Throw releases and what it aims at: ``release_xy_mm``
+    (:func:`joined_release_xy` of the caught xy), ``aim_mm`` (xyz, the
+    ``PointThrow.target_mm``), ``stand_mm`` (the Partner point as measured)
+    and ``short_mm``, how far the aim falls short of the stand (horizontal,
+    0 when the stand is within :data:`JOINED_AIM_MAX_MM`)."""
+
+    release_xy_mm: Tuple[float, float]
+    aim_mm: Tuple[float, float, float]
+    stand_mm: Tuple[float, float, float]
+    short_mm: float
+
+
+def joined_release_xy(landing_xy_mm) -> Tuple[float, float]:
+    """THE release xy of a joined Throw caught at ``landing_xy_mm``: each
+    axis clipped to +-:data:`JOINED_RELEASE_HALF_MM`.  The one spelling,
+    shared by the claim (:meth:`HumanCatchPolicy.begin_joined`), the verdict
+    (:func:`joined_refusals`), the terminal
+    (``executor.joined_exchange_terminal``) and the nomination
+    (``nominate.walk_joined_exchange``)."""
+    v = np.asarray(landing_xy_mm, dtype=float).reshape(-1)[:2]
+    h = float(JOINED_RELEASE_HALF_MM)
+    return (float(np.clip(v[0], -h, h)), float(np.clip(v[1], -h, h)))
+
+
+def joined_geometry(landing_mm, point_mm) -> JoinedGeometry:
+    """The joined Throw from a Catch at ``landing_mm`` toward the Partner
+    point ``point_mm``: release at :func:`joined_release_xy`, aim at
+    ``release + min(JOINED_AIM_MAX_MM, d) * u`` at the point's z, ``d`` and
+    ``u`` the horizontal distance and bearing from the release to the
+    point.  A point ON the release xy (``d`` = 0) is its own aim (the bounds
+    check refuses it as too near)."""
+    rel = joined_release_xy(np.asarray(landing_mm, dtype=float).reshape(-1))
+    p = np.asarray(point_mm, dtype=float).reshape(3)
+    stand = (float(p[0]), float(p[1]), float(p[2]))
+    d = p[:2] - np.asarray(rel)
+    dist = float(np.hypot(d[0], d[1]))
+    if not (math.isfinite(dist) and dist > JOINED_AIM_MAX_MM):
+        return JoinedGeometry(rel, stand, stand, 0.0)
+    r = float(JOINED_AIM_MAX_MM) / dist
+    aim = (float(rel[0] + d[0] * r), float(rel[1] + d[1] * r), float(p[2]))
+    return JoinedGeometry(rel, aim, stand, dist - float(JOINED_AIM_MAX_MM))
+
+
 @dataclasses.dataclass(frozen=True)
 class JoinedThrow:
     """One lob's joined exchange Throw, frozen at the claim
@@ -731,6 +793,11 @@ class JoinedThrow:
     point_mm: Tuple[float, float, float]
     release_xy_mm: Tuple[float, float]
     log: str
+    #: The aim (xyz, the ``PointThrow.target_mm``) and how far it falls
+    #: short of ``point_mm`` (:func:`joined_geometry`); ``None`` / 0 for a
+    #: JoinedThrow built before the fields existed.
+    aim_mm: Optional[Tuple[float, float, float]] = None
+    short_mm: float = 0.0
 
     @property
     def ok(self) -> bool:
@@ -743,13 +810,17 @@ def joined_point_throw(landing_mm, t_land_abs_s: float, point_mm,
                        catch_plane_z_mm: float = st.CATCH_CUP_Z_MM
                        ) -> sc.PointThrow:
     """The joined Throw a Level Catch at ``landing_mm`` carries: released
-    ``dwell_s`` after the touch-down from the Landing (= caught) xy at the
-    stroke's release height, to ``point_mm`` at Apex ``apex_m`` above the
-    Catch plane, the Segment resting at W after ``rest_tail_s``.  Raises
-    ``ValueError`` when the Apex is not above the release and the point."""
-    land = np.asarray(landing_mm, dtype=float).reshape(3)
+    ``dwell_s`` after the touch-down from :func:`joined_release_xy` of the
+    Landing xy at the stroke's release height, toward ``point_mm`` (the
+    stand) at Apex ``apex_m`` above the Catch plane, aimed at
+    :func:`joined_geometry`'s ``aim_mm`` (at most
+    :data:`JOINED_AIM_MAX_MM` from the release, at the stand's z, so the
+    flight is the stand's), the Segment resting at W after
+    ``rest_tail_s``.  Raises ``ValueError`` when the Apex is not above the
+    release and the point."""
     w = np.asarray(wait_xy_mm, dtype=float).reshape(-1)[:2]
-    pt = np.asarray(point_mm, dtype=float).reshape(3)
+    geo = joined_geometry(landing_mm, point_mm)
+    pt = np.asarray(geo.aim_mm, dtype=float)
     rz = float(st.RELEASE_CUP_Z_MM)
     flight = flight_to_point_s(rz, float(pt[2]), apex_m, catch_plane_z_mm)
     return sc.PointThrow(
@@ -766,13 +837,19 @@ def joined_refusals(release_xy_mm, point_mm, apex_m: float,
                     require_check: bool = True
                     ) -> Tuple[Tuple[str, str], ...]:
     """THE I-EXCH-2 verdict: every reason the joined Throw from
-    ``release_xy_mm`` (the CAUGHT xy, not W) to ``point_mm`` may not be
-    installed, all at once; ``()`` = install it.
+    ``release_xy_mm`` (:func:`joined_release_xy` of the caught xy, not W)
+    toward the stand ``point_mm`` may not be installed, all at once; ``()`` =
+    install it.
 
-    Reasons, in order: the Catch is not Level (``tilted``); the Partner point
-    is outside the bounds MEASURED FROM THE RELEASE xy
-    (:func:`partner_point_refusal` with the release xy in place of W: the
-    caught xy moves the reach by up to the association radius); the planner's
+    Reasons, in order: the Catch is not Level (``tilted``); the stand or the
+    aim (:func:`joined_geometry`) is outside the bounds MEASURED FROM THE
+    RELEASE xy (:func:`partner_point_refusal` with the release xy in place
+    of W).  The stand is checked on every bound EXCEPT ``point_max_mm``
+    (owner, 2026-12-13: a stand beyond reach is thrown toward, never
+    refused); the aim, when it differs from the stand, on every bound
+    (``point_max_mm`` included; the cap keeps it at
+    :data:`JOINED_AIM_MAX_MM`), so the keep-out and ``point_min_mm`` hold on
+    BOTH.  Then the planner's
     verdict on the WHOLE Segment at the live Sitting limits, ``check`` being
     ``executor.check_segment``'s :class:`~executor.CheckResult` (refused:
     :data:`JOINED_PLAN` with the planner's code; planned with a margin below
@@ -784,11 +861,27 @@ def joined_refusals(release_xy_mm, point_mm, apex_m: float,
         out.append((JOINED_TILTED, 'the Catch holds a Tilt: the joined Throw '
                     'is planned only from a Level Catch'))
     rel = np.asarray(release_xy_mm, dtype=float).reshape(-1)[:2]
-    bad = partner_point_refusal(point_mm, rel, apex_m, bounds,
+    p = np.asarray(point_mm, dtype=float).reshape(3)
+    if np.all(np.isfinite(p)) and np.all(np.isfinite(rel)):
+        # joined_geometry of a Catch AT the release xy: the clip is a no-op
+        geo = joined_geometry(rel, p)
+        aimed = geo.short_mm > 0.0
+    else:
+        geo, aimed = None, False
+    stand_bounds = (dataclasses.replace(bounds, point_max_mm=math.inf)
+                    if aimed else bounds)
+    bad = partner_point_refusal(point_mm, rel, apex_m, stand_bounds,
                                 catch_plane_z_mm)
     if bad is not None:
         out.append((bad[0], bad[1].replace('the wait Site',
                                            'the release xy')))
+    if aimed:
+        bad = partner_point_refusal(geo.aim_mm, rel, apex_m, bounds,
+                                    catch_plane_z_mm)
+        if bad is not None:
+            out.append((bad[0], 'aim: ' + bad[1].replace(
+                'the wait Site', 'the release xy').replace(
+                'Partner point', 'aim', 1)))
     if check is None:
         if require_check:
             out.append((JOINED_UNCHECKED, 'no admissibility check of the '

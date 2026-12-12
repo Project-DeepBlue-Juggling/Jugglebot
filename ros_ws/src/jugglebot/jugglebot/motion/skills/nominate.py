@@ -1708,7 +1708,12 @@ def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
                                      reserve_fresh_lead=True)
         except ValueError as exc:
             msg = str(exc)
-        reasons = xc.joined_refusals(xy, point, hx.apex_m, hx.bounds,
+        # the claim's geometry (exchange.joined_geometry): the release xy
+        # pulled in to +-60 mm, the aim capped toward the stand
+        geo = xc.joined_geometry(land, point)
+        rel_xy = np.asarray(geo.release_xy_mm, dtype=float)
+        aim = np.asarray(geo.aim_mm, dtype=float)
+        reasons = xc.joined_refusals(rel_xy, point, hx.apex_m, hx.bounds,
                                      check=check)
         if msg and check is None:
             reasons = reasons + ((xc.JOINED_CONFIG, msg),)
@@ -1716,9 +1721,9 @@ def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
         margin = float('nan') if check is None else float(check.margin)
         try:
             # the release Tilt: the Cup axis along the take-off velocity
-            rel3 = np.array([xy[0], xy[1], st.RELEASE_CUP_Z_MM])
-            v = mt.takeoff_velocity(rel3, point, xc.flight_to_point_s(
-                st.RELEASE_CUP_Z_MM, point[2], hx.apex_m))
+            rel3 = np.array([rel_xy[0], rel_xy[1], st.RELEASE_CUP_Z_MM])
+            v = mt.takeoff_velocity(rel3, aim, xc.flight_to_point_s(
+                st.RELEASE_CUP_Z_MM, aim[2], hx.apex_m))
             tilt = '%.1f deg' % math.degrees(math.atan2(
                 float(np.hypot(v[0], v[1])), float(v[2])))
         except ValueError:
@@ -1729,11 +1734,15 @@ def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
             code='OK' if ok else reasons[0][0], margin=margin, binding=None,
             leg=None, t_s=None,
             message=('joined %s: Catch-to-release (Dwell) %.2f s, release '
-                     'Tilt %s, margin %.3f, tail %.2f s, lead %.2f s, %.0f mm '
-                     'release to point%s' % (
-                         name, hx.joined_dwell_s, tilt, margin,
+                     '(%.0f, %.0f) mm, stand (%.0f, %.0f, %.0f) mm %.0f mm '
+                     'from the release, aim (%.0f, %.0f, %.0f) mm %.0f mm '
+                     'short of the stand, release Tilt %s, margin %.3f, '
+                     'tail %.2f s, lead %.2f s%s' % (
+                         name, hx.joined_dwell_s, rel_xy[0], rel_xy[1],
+                         point[0], point[1], point[2],
+                         float(np.hypot(*(point[:2] - rel_xy))),
+                         aim[0], aim[1], aim[2], geo.short_mm, tilt, margin,
                          hx.joined_rest_tail_s, lead_s,
-                         float(np.hypot(*(point[:2] - xy))),
                          '' if ok else ': ' + xc.format_joined_refusals(
                              reasons))),
             release=name, seed='rest at W',
