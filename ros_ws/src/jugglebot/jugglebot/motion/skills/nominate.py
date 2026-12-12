@@ -1481,7 +1481,7 @@ def _nominate_once(config, limits, geom, rungs) -> NominationReport:
     if config.pattern == HUMAN_EXCHANGE:
         hx_verdicts, exchange = walk_exchange(
             config.hx, pat.sites[0].catch_site_mm()[:2], limits, geom,
-            counter=counter)
+            cfg=cfg, counter=counter)
         verdicts = verdicts + hx_verdicts
     refusals = _collapse([v for v in verdicts if not v.ok])
     if not any(v.kind != REST for v in verdicts):
@@ -1535,7 +1535,7 @@ def exchange_seeds(wait_xy_mm, half_mm: float = _HC_DEFAULTS[
 
 
 def walk_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom, *,
-                  counter=None) -> Tuple[List[SegmentVerdict],
+                  cfg=None, counter=None) -> Tuple[List[SegmentVerdict],
                                          ExchangeNomination]:
     """The Throw back of a ``human_exchange`` nomination: the default
     Partner point and Apex through the bounds check
@@ -1544,7 +1544,13 @@ def walk_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom, *,
     at each Cup-box corner, released ``release_lead_s - LEAD_S`` after the
     origin (what an install ``release_lead_s`` ahead plans), resting at W.
     A plan whose ``admissible.margin`` is below 0 is refused ``MARGIN``.
-    One verdict per seed (``kind`` MAGAZINE), or one bounds verdict."""
+    One verdict per seed (``kind`` MAGAZINE), or one bounds verdict.
+
+    ``cfg`` is the nomination's ``SegmentConfig`` (the release shape the node
+    will fly, BUG-224), handed to ``plan_magazine`` as the executor hands it
+    at install time. ``plan_magazine`` discards it today (the closed-form
+    magazine design has no release-shape knob), so this is parity, not a
+    behaviour change; ``None`` keeps the old call."""
     w = np.asarray(wait_xy_mm, dtype=float)[:2]
     point = np.array([hx.point_xy_mm[0], hx.point_xy_mm[1], hx.point_z_mm],
                      dtype=float)
@@ -1582,7 +1588,7 @@ def walk_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom, *,
         if counter is not None:
             counter[0] += 1
         try:
-            seg = mt.plan_magazine(seed, term, None, limits, geom)
+            seg = mt.plan_magazine(seed, term, cfg, limits, geom)
         except uc.CycleInfeasible as exc:
             out.append(verdict(i, name, False, exc.code,
                                adm.margin(exc.report, limits),
