@@ -809,7 +809,8 @@ def _hx_new_tally() -> SimpleNamespace:
     """A goal's `human_exchange` tally: Throws back installed, each one's
     measured miss at the Partner point (``(dx, dy)`` mm, None = the Tracker did
     not see the flight), and why a Ball was not thrown back (reason -> count)."""
-    return SimpleNamespace(thrown=0, misses=[], not_thrown=collections.Counter())
+    return SimpleNamespace(thrown=0, clamped=0, misses=[],
+                           not_thrown=collections.Counter())
 
 
 #: The Throw back's record has ended this long before the RETURN REST is
@@ -8100,6 +8101,8 @@ class SkillNode(Node):
                     t_score=t_rel + float(thr.flight_s) + _HX_MISS_TAIL_S,
                     samples={}, preexisting=preexisting, scored=False)
                 self._goal_hx.thrown += 1
+                if thr.requested_mm is not None:
+                    self._goal_hx.clamped += 1      # FEAT-83
                 pt = thr.point_mm
                 lines.append(
                     'HUMAN-EXCHANGE-THROW installed: Partner point (%.0f, '
@@ -8212,6 +8215,12 @@ class SkillNode(Node):
         pt = np.asarray(hx.throw.point_mm, dtype=float)
         where = ('at the Partner point (%.0f, %.0f, %.0f) mm'
                  % (pt[0], pt[1], pt[2]))
+        req = getattr(hx.throw, 'requested_mm', None)
+        if req is not None:
+            # FEAT-83: scored against the CLAMPED aim, and says so
+            where = ('at the clamped aim point (%.0f, %.0f, %.0f) mm, the '
+                     'Partner point was (%.0f, %.0f, %.0f) mm'
+                     % (pt[0], pt[1], pt[2], req[0], req[1], req[2]))
         if not samples:
             return ('HUMAN-EXCHANGE-MISS not measured %s: NO_TRACK (no new '
                     'Ball track after the release); nothing trains on it'
@@ -8265,8 +8274,12 @@ class SkillNode(Node):
         k = max(0, int(caught) - int(t.thrown))
         reasons = ', '.join('%s %d' % (r, n)
                             for r, n in sorted(t.not_thrown.items()))
-        return ('%d thrown back (%s), %d not thrown%s'
-                % (t.thrown, miss, k, ' (%s)' % reasons if reasons else ''))
+        clamped = int(getattr(t, 'clamped', 0))
+        return ('%d thrown back (%s)%s, %d not thrown%s'
+                % (t.thrown, miss,
+                   (', %d of them clamped to the reach limit' % clamped
+                    if clamped else ''),
+                   k, ' (%s)' % reasons if reasons else ''))
 
     def _hc_service(self, now: float):
         """The Attempt's between-executor step, every tick under
@@ -8407,6 +8420,8 @@ class SkillNode(Node):
                     if thr.ok:
                         throw_go = thr
                         lines.append(thr.log)
+                        if thr.clamp_log:
+                            lines.append(thr.clamp_log)
                     else:
                         self._goal_hx.not_thrown[thr.code] += 1
                         lines.append(thr.log + self._hx_stand_hint(

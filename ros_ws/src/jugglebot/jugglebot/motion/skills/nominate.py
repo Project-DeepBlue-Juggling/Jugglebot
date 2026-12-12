@@ -1554,6 +1554,10 @@ def walk_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom, *,
     w = np.asarray(wait_xy_mm, dtype=float)[:2]
     point = np.array([hx.point_xy_mm[0], hx.point_xy_mm[1], hx.point_z_mm],
                      dtype=float)
+    # FEAT-83: a point beyond the reach limit is aimed at the limit, as
+    # HumanCatchPolicy.begin_throw does at flight time
+    point = np.array(xc.clamp_partner_point(point, w, hx.bounds)[0],
+                     dtype=float)
     rel = np.array([w[0], w[1], st.RELEASE_CUP_Z_MM])
     rest = np.array([w[0], w[1], st.REST_CUP_Z_MM])
     seeds = exchange_seeds(w)

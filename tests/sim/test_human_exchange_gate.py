@@ -68,12 +68,11 @@ def test_the_nominate_reply_line_carries_the_throw_back_figures(capsys):
     assert 'Throw back to the Partner point (340, 225, 1100) mm' in out
 
 
-def test_a_point_outside_the_bounds_is_a_named_refusal_not_a_raise(capsys):
+def test_a_point_beyond_the_reach_limit_is_nominated_clamped_not_refused(capsys):
     rc, out = _run(capsys, ['--nominate', '--pattern', 'human_exchange',
                             '--no-search', '--partner-point-mm', '700', '500'])
-    assert rc == 1
-    assert out.startswith('nomination REFUSED: human_exchange')
-    assert 'EXCHANGE_POINT_TOO_FAR' in out
+    assert rc == 0                 # FEAT-83: aimed at the 700 mm limit
+    assert out.startswith('nomination OK: human_exchange')
 
 
 # -- the plan-domain aim grid ------------------------------------------------------
@@ -149,12 +148,13 @@ def test_the_robots_own_throw_is_declined_by_the_policy_never_planned(
     assert c.own_reasons == (hcp.OWN_THROW, hcp.OWN_THROW)
 
 
-def test_a_point_over_the_bound_holds_the_ball_and_the_goal_goes_on():
-    # origins 900 mm out: the frozen point is over 700 mm from W
+def test_a_point_over_the_bound_is_thrown_at_the_limit_and_the_goal_goes_on():
+    # origins 900 mm out: the frozen point is over 700 mm from W (FEAT-83:
+    # aimed at the 700 mm limit on the same bearing, not refused)
     r = hxg.run_seed(0, 1, xc.ExchangeConfig(),
                      origin_mean_xy_mm=(900.0, 500.0), origin_sd_mm=0.0)
-    assert r.catches == 1 and r.thrown == 0
-    assert r.refusals == {xc.POINT_TOO_FAR: 1}
+    assert r.catches == 1 and r.thrown == 1
+    assert r.refusals == {}
     assert r.final_phase == hcp.WAITING and r.at_rest == 1
 
 

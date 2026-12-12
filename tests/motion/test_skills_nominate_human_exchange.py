@@ -105,7 +105,6 @@ def test_the_tilt_ceiling_refuses_a_low_apex_from_every_seed():
     (dict(point_xy_mm=(250.0, 0.0)), xc.POINT_KEEPOUT),
     (dict(apex_m=1.3), xc.APEX_CAP),
     (dict(point_z_mm=1400.0), xc.POINT_Z),
-    (dict(point_xy_mm=(700.0, 0.0)), xc.POINT_TOO_FAR),
 ])
 def test_out_of_bounds_is_refused_by_name_before_any_plan(hx, code):
     vs, _, n = _walk(_hx(**hx))
@@ -165,7 +164,7 @@ def test_the_partner_point_is_the_default_then_the_mean_of_the_last_n():
     ((340.0, 225.0, 799.0), 1.0, xc.POINT_Z),
     ((340.0, 225.0, 1301.0), 1.0, xc.POINT_Z),
     ((-50.0, 299.0, 1100.0), 1.0, xc.POINT_TOO_NEAR),
-    ((651.0, 0.0, 1100.0), 1.0, xc.POINT_TOO_FAR),
+    ((651.0, 0.0, 1100.0), 1.0, xc.POINT_TOO_FAR),   # the bounds check itself
     ((-50.0, 300.0, 1100.0), 1.0, None),   # 300 from W, 150 out: inclusive
     ((-50.0, 301.0, 1100.0), 1.0, None),                # 151 mm outside the box
     ((-50.0, -299.5, 1100.0), 1.0, xc.POINT_TOO_NEAR),
@@ -369,3 +368,36 @@ def test_a_flight_with_the_wrong_g_is_not_plausible():
     slow = [(2.0 * r[0],) + tuple(r[1:]) for r in fast]
     assert xc.flight_refusal(fast, 0.0, _REL) is None
     assert 'fitted g' in xc.flight_refusal(slow, 0.0, _REL)
+
+
+# -- FEAT-83: the reach clamp -------------------------------------------------------
+
+def test_clamp_leaves_a_point_inside_the_limit_unchanged():
+    got, req = xc.clamp_partner_point((340.0, 225.0, 1100.0), W)
+    assert req is None and got == (340.0, 225.0, 1100.0)
+
+
+def test_clamp_aims_on_the_bearing_at_the_limit_with_the_same_height():
+    p = (-50.0 + 747.0 * math.cos(0.8), 747.0 * math.sin(0.8), 1050.0)
+    got, req = xc.clamp_partner_point(p, W)
+    assert req == pytest.approx(747.0)
+    d = (got[0] - W[0], got[1] - W[1])
+    assert math.hypot(*d) == pytest.approx(700.0, abs=1e-4)
+    assert math.atan2(d[1], d[0]) == pytest.approx(0.8)
+    assert got[2] == 1050.0
+    # the clamped point passes the very check that refused the original
+    assert xc.partner_point_refusal(p, W, 1.0)[0] == xc.POINT_TOO_FAR
+    assert xc.partner_point_refusal(got, W, 1.0) is None
+
+
+def test_clamp_never_touches_a_too_near_or_non_finite_point():
+    near = (-50.0, 100.0, 1100.0)
+    assert xc.clamp_partner_point(near, W) == (near, None)
+    bad, req = xc.clamp_partner_point((float('nan'), 0.0, 1100.0), W)
+    assert req is None
+
+
+def test_a_far_default_point_is_nominated_as_its_clamped_aim():
+    vs, fig, n = _walk(_hx(point_xy_mm=(700.0, 0.0)))
+    assert n > 0 and all(v.ok for v in vs), [(v.code, v.message) for v in vs]
+    assert fig.distance_mm == pytest.approx(700.0, abs=1e-3)
