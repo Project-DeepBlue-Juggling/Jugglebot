@@ -244,6 +244,10 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                    help='--joined: Catch-to-release (default the config 0.70)')
     g.add_argument('--joined-tail-s', type=float, default=None,
                    help='--joined: the SETTLE tail (default 0.40)')
+    g.add_argument('--release-acc-step', choices=('true', 'false'),
+                   default=None,
+                   help='the release shape; default the LAUNCH default read '
+                   'from jugglebot_launch.py (continuous since 2026-12-05)')
     g.add_argument('--inject-miss-every', type=int, default=0,
                    help='every Nth lob the robot aims %.0f mm from the true '
                    'Landing (the Ball misses the Cup: an empty stroke in '
@@ -406,6 +410,13 @@ class CycleResult:
     fallback: Tuple[str, ...] = ()
     c2r_plan_s: float = float('nan')
     c2r_meas_s: float = float('nan')
+    #: the joined Throw's modelled release residual (mm/s, lateral), the
+    #: aim's distance outside the Cup box (mm), the aim's shortfall of the
+    #: stand (mm) and the planned carry from the caught to the release xy
+    release_resid_mm_s: float = float('nan')
+    aim_keepout_mm: float = float('nan')
+    short_mm: float = float('nan')
+    carry_mm: float = float('nan')
 
 
 def _rest_schedule(xy, period_s: float, now: float):
@@ -712,6 +723,16 @@ class ExchangeDriver:
             self._log(t, j.log)
             return False
         pt = j.point_throw
+        tt = term.then_throw
+        self.j_plan_vel = mt.takeoff_velocity(tt.site_mm, tt.target_mm,
+                                              tt.flight_s)
+        # the keep-out at the aim (I-EXCH-2): counted, never expected
+        self.cur.aim_keepout_mm = float(xc._dist_outside_box(
+            np.asarray(pt.target_mm, float)[:2],
+            pol.exchange.bounds.workspace_half_mm))
+        self.cur.short_mm = float(j.short_mm)
+        self.cur.carry_mm = float(np.hypot(*(np.asarray(tt.site_mm[:2])
+                                             - np.asarray(lp.pos_mm[:2]))))
         self._latest = evt
         self.jd = d
         self.j_end = None
@@ -749,6 +770,11 @@ class ExchangeDriver:
             self.t_rel_meas = t
             self.cur.c2r_meas_s = t - self.t_cap
             self.cur.release_err_s = t - self.t_rel
+            # the modelled release residual: the freed Ball's lateral
+            # velocity against the plan's ballistic take-off (I-CARRY-1)
+            vb = np.asarray(b.velocity_mms, dtype=float)
+            vp = np.asarray(self.j_plan_vel, dtype=float)
+            self.cur.release_resid_mm_s = float(np.hypot(*(vb[:2] - vp[:2])))
         if self.executor is not None:
             for ln in self.executor.tick(t) or ():
                 self._log(t, ln)
@@ -1114,6 +1140,30 @@ class SeedReport:
     wall_s: float
     results: List[CycleResult]
     lines: List[str]
+    #: the release shape the seed planned with (True = step)
+    release_acc_step: Optional[bool] = None
+
+
+_LAUNCH_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
+                            'ros_ws', 'src', 'jugglebot', 'launch',
+                            'jugglebot_launch.py')
+
+
+def launch_release_acc_step() -> bool:
+    """The release shape the robot flies: ``jugglebot_launch.py``'s
+    ``release_acc_step`` argument default, READ from the file (never the
+    module default ``unified_cycle.RELEASE_ACC_STEP``, which is the step:
+    the 2026-12-13 joined refusals were planned offline in the wrong
+    shape).  Raises ``RuntimeError`` when the argument is not found."""
+    import re
+    with open(_LAUNCH_FILE) as fh:
+        text = fh.read()
+    m = re.search(r"DeclareLaunchArgument\(\s*'release_acc_step',\s*"
+                  r"default_value='([^']*)'", text)
+    if not m or m.group(1).lower() not in ('true', 'false'):
+        raise RuntimeError('release_acc_step default not found in %s'
+                           % _LAUNCH_FILE)
+    return m.group(1).lower() == 'true'
 
 
 def run_seed(seed: int, n_throws: int, hx: xc.ExchangeConfig,
@@ -1121,7 +1171,8 @@ def run_seed(seed: int, n_throws: int, hx: xc.ExchangeConfig,
              origin_sd_mm: float = ORIGIN_SD_MM,
              origin_z_mm: float = ORIGIN_Z_MM,
              lob_apex_m: float = LOB_APEX_M,
-             inject_every: int = 0) -> SeedReport:
+             inject_every: int = 0,
+             release_acc_step: Optional[bool] = None) -> SeedReport:
     t0 = time.time()
     cfg = sg.SelfTossGateConfig(
         leg_vel_mmps=sg.hw.JB_TRAJ_LEG_VEL_LIMIT_MMPS,
@@ -1129,6 +1180,11 @@ def run_seed(seed: int, n_throws: int, hx: xc.ExchangeConfig,
         leg_jerk_mmps3=sg.hw.JB_TRAJ_LEG_JERK_LIMIT_MMPS3,
         hand_acc_rps2=sg.hw.JB_TRAJ_HAND_ACC_LIMIT_RPS2)
     gate = sg.SkillsGate(cfg)
+    # the release shape the robot flies (the launch default, read from
+    # jugglebot_launch.py, never the module default: joined.md section B)
+    shape = (launch_release_acc_step() if release_acc_step is None
+             else bool(release_acc_step))
+    gate.seg_cfg = dataclasses.replace(gate.seg_cfg, release_acc_step=shape)
     land = LANDING_SEEDS_MM[int(seed) % len(LANDING_SEEDS_MM)]
     drv, loop, ictx, lines = run_human_exchange_attempt(
         gate, seed=seed, n_throws=n_throws, hx=hx, landing_xy_mm=land,
@@ -1154,7 +1210,8 @@ def run_seed(seed: int, n_throws: int, hx: xc.ExchangeConfig,
         own_planned=sum(r.own_planned for r in res), end_code=drv.end_code,
         own_identity=sum(r.own_identity for r in res),
         pump_rejects=int(loop['pump_rejects']), drops=int(loop['drops']),
-        wall_s=time.time() - t0, results=res, lines=lines)
+        wall_s=time.time() - t0, results=res, lines=lines,
+        release_acc_step=shape)
 
 
 def run_gate(seeds, n_throws: int, hx: xc.ExchangeConfig, **lob) -> dict:
@@ -1243,6 +1300,20 @@ def _joined_summary(reports, allr) -> dict:
         j_own_planned=sum(rep.own_planned for rep in reports),
         j_own_declined=sum(rep.own_declined for rep in reports),
         j_own_identity=sum(rep.own_identity for rep in reports))
+    res = [r.release_resid_mm_s for r in jt
+           if math.isfinite(r.release_resid_mm_s)]
+    out.update(
+        j_plan_rate=(len(joined) / len(real)) if real else float('nan'),
+        j_resid_p50_mm_s=float(np.median(res)) if res else float('nan'),
+        j_resid_max_mm_s=max(res) if res else float('nan'),
+        j_keepout_breaches=sum(
+            1 for r in joined if math.isfinite(r.aim_keepout_mm)
+            and r.aim_keepout_mm < xc.ExchangeBounds().keepout_mm),
+        j_short_max_mm=max((r.short_mm for r in joined
+                            if math.isfinite(r.short_mm)), default=float('nan')),
+        j_carry_max_mm=max((r.carry_mm for r in joined
+                            if math.isfinite(r.carry_mm)), default=float('nan')),
+        j_release_acc_step=reports[0].release_acc_step if reports else None)
     out['j_checks'] = dict(
         J1_real_lobs_caught=out['j_real_caught'] == out['j_real'] > 0,
         J2_no_fallback_but_bounds=other_fb == 0 and out['j_joined'] > 0,
@@ -1309,6 +1380,21 @@ def print_report(rep: dict, verbose: bool = False) -> None:
                  s['j_c2r_err_max_s'], s['j_ready_p50_s'], s['j_ready_max_s'],
                  s['j_own_planned'], s['j_own_declined'],
                  s['j_own_identity']))
+        print('[human_exchange] JOINED release shape %s; plan rate %.1f %% '
+              'of real lobs; release residual (lateral, mm/s) p50 %.0f / max '
+              '%.0f; aim keep-out breaches %d; aim short of the stand max '
+              '%.0f mm; carry max %.0f mm'
+              % ('step' if s['j_release_acc_step'] else 'continuous',
+                 100.0 * s['j_plan_rate'], s['j_resid_p50_mm_s'],
+                 s['j_resid_max_mm_s'], s['j_keepout_breaches'],
+                 s['j_short_max_mm'], s['j_carry_max_mm']))
+        for rp in rep['reports']:
+            for r in rp.results:
+                if r.joined:
+                    print('[human_exchange]   lob seed %d: short %.0f mm, '
+                          'carry %.0f mm, residual %.0f mm/s, crossing %.1f '
+                          'mm' % (rp.seed, r.short_mm, r.carry_mm,
+                                  r.release_resid_mm_s, r.cross_err_mm))
         print('[human_exchange] JOINED pass lines: %s -> %s'
               % (', '.join('%s %s' % (k, 'ok' if v else 'FAIL')
                            for k, v in s['j_checks'].items()),
@@ -1328,6 +1414,9 @@ def main_run(args) -> int:
                    origin_z_mm=float(args.origin_z_mm),
                    lob_apex_m=float(args.lob_apex_m),
                    inject_every=int(getattr(args, 'inject_miss_every', 0)
-                                    or 0))
+                                    or 0),
+                   release_acc_step=(
+                       None if getattr(args, 'release_acc_step', None) is None
+                       else args.release_acc_step == 'true'))
     print_report(rep, verbose=bool(getattr(args, 'verbose', False)))
     return 0 if rep['summary']['passed'] else 1

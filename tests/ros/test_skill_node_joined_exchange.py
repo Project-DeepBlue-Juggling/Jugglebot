@@ -144,7 +144,7 @@ def test_the_goal_line_names_the_dwell_tail_and_the_seed(tmp_path):
              if t.startswith('HUMAN-EXCHANGE-JOINED mode on')]
     assert len(lines) == 1
     for words in ('Dwell (Catch-to-release) 0.70 s', 'SETTLE tail 0.40 s',
-                  'Partner point seed (340, 225, 1100) mm',
+                  'Partner point seed (550, 300, 1100) mm',
                   'a missed Catch strokes empty', 'falls back'):
         assert words in lines[0], (words, lines[0])
 
@@ -289,21 +289,22 @@ def test_a_refused_check_falls_back_to_the_plain_catch_for_that_lob(
     assert node._goal_hx.joined_fallbacks[code] == 1
 
 
-def test_a_point_outside_the_release_bound_falls_back_at_the_claim(tmp_path):
-    """Owner 2026-12-11: the 700 mm far bound is a guard, never widened; a
-    Partner point beyond it measured from the release xy falls back with no
-    check sent."""
+def test_a_stand_beyond_reach_is_thrown_toward_and_checked(tmp_path):
+    """Owner 2026-12-13 (supersedes the claim-time POINT_TOO_FAR of
+    2026-12-11 for the joined Throw): a stand beyond the 700 mm far bound
+    is thrown TOWARD, never refused; the aim is capped at 550 mm from the
+    release xy and the far bound is checked on the aim, so the claim sends
+    the whole-Segment check."""
     node, client, clock, _cup = _jnode(tmp_path)
     log = _lines(node)
     _start(node, clock)
     # the claim records THIS lob's origin first: 850 mm out, past 700 mm
     _claim(node, clock, vel=_lob_from(850.0))
-    assert not _checks(client)
-    lines = [t for t in _texts(log)
-             if t.startswith('HUMAN-EXCHANGE-JOINED-REFUSED')]
-    assert len(lines) == 1 and xc.POINT_TOO_FAR in lines[0], _texts(log)
-    assert _phase(node) == hcp.CATCHING
-    assert node._executor.schedule.skills[0].point_throw is None
+    assert _checks(client)
+    texts = _texts(log)
+    assert not any(xc.POINT_TOO_FAR in t for t in texts
+                   if t.startswith('HUMAN-EXCHANGE-JOINED-REFUSED')), texts
+    assert any('short of the Partner point' in t for t in texts), texts
 
 
 def test_an_install_refused_with_nothing_moved_plans_the_plain_catch(

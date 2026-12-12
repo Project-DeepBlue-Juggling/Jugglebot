@@ -29,6 +29,11 @@ _STRINGS = (
     'human_exchange',
     'columns,apex_m=0.95,separation_mm=125,dwell_s=0.27',
     'human_catch',
+    # I-EXCH-2 / I-EXCH-3 (2026-12-13): the joined exchange Throw at the
+    # three Dwells of the Sitting sheet's ladder
+    'human_exchange,joined=1,dwell_s=0.70',
+    'human_exchange,joined=1,dwell_s=0.55',
+    'human_exchange,joined=1,dwell_s=0.45',
 )
 
 

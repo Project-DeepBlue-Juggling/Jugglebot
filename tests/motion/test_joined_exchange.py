@@ -5,12 +5,16 @@ the Throw back as ONE CATCH-then-THROW Segment (the Columns fold), Dwell
 falls back to the flown plain Catch + stand-still MAGAZINE Throw back.
 
 Every planner number here is real ``executor.check_segment`` output at the
-live Sitting limits (600 / 5200 / 200000 / 4500), the design probe's setup:
-9 of 9 Catch-box cells admissible at Dwell 0.70 / 0.55 / 0.45 with the 0.40 s
-tail, the W cell refused at Dwell 0.27."""
+live Sitting limits (600 / 5200 / 200000 / 4500) in the LAUNCH release shape
+(``tests/launch_shape.py``: continuous since 2026-12-05; until 2026-12-13
+these tests planned the module default, the step, and passed what the robot
+then refused).  J+ (2026-12-13): the release xy pulled in to +-60 mm, the aim
+capped at 550 mm toward the stand, the release-lever jerk box (I-EXCH-3)."""
 from __future__ import annotations
 
+import dataclasses
 import math
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -21,13 +25,17 @@ from jugglebot.motion.skills import human_catch as hc
 from jugglebot.motion.skills import nominate as nom
 from jugglebot.motion.skills import schedule as sc
 from jugglebot.motion.skills import segments as sg
+from jugglebot.motion.skills import sites as sites_mod
+from tests.launch_shape import launch_release_acc_step
 
 W = (-50.0, 0.0)
 _B = math.radians(33.0)
 #: the design's Partner point: 650 mm from W at bearing 33 deg, z 1100
 POINT = (W[0] + 650.0 * math.cos(_B), W[1] + 650.0 * math.sin(_B), 1100.0)
 LIMITS = nom.sitting_limits(600.0, 5200.0, 200000.0, 4500.0)
-CFG = sg.SegmentConfig(planner_mode='pose')
+#: the launch shape, read from jugglebot_launch.py (never a literal)
+CFG = sg.SegmentConfig(planner_mode='pose',
+                       release_acc_step=launch_release_acc_step())
 
 
 def _hx(**kw):
@@ -62,22 +70,27 @@ def test_at_dwell_027_the_joined_plan_is_refused_with_the_planner_code():
     assert 'the joined Segment is refused' in v.message
 
 
-def test_without_the_040_s_tail_the_w_cell_falls_below_the_box():
-    """The global 0.30 s tail: the W cell plans but sits under the
-    admissible line (design probe: margin -0.018)."""
-    v, = _walk(0.70, radii=(), joined_rest_tail_s=0.30)
-    assert not v.ok and v.code == xc.JOINED_MARGIN and v.margin < 0.0
+def test_the_040_s_tail_leaves_more_margin_than_the_global_030_s_tail():
+    """Under the step and the plain box (until 2026-12-13) the global 0.30 s
+    tail put the W cell under the admissible line (margin -0.018); under J+
+    in the launch shape it plans (margin 0.139, 2026-12-13), and the
+    per-request 0.40 s tail the joined Throw sends keeps more headroom."""
+    short, = _walk(0.70, radii=(), joined_rest_tail_s=0.30)
+    full, = _walk(0.70, radii=())
+    assert full.ok and full.margin > short.margin
 
 
-def test_the_default_far_bound_from_the_release_xy_refuses_the_away_cell():
+def test_a_stand_beyond_reach_is_thrown_toward_never_refused():
+    """Owner, 2026-12-13: the default 700 mm far bound is checked on the AIM
+    (capped at 550 mm), never on the stand: the away-100 cell, 750 mm from
+    the stand, plans toward it."""
     vs = nom.walk_joined_exchange(
         xc.ExchangeConfig(joined=True, point_xy_mm=POINT[:2],
                           point_z_mm=POINT[2]), W, LIMITS,
         nom._default_geom(), CFG, radii=(100.0,))
     by = {v.site: v for v in vs}
-    assert by['away 100'].code == xc.POINT_TOO_FAR
-    assert 'release xy' in by['away 100'].message
-    assert all(by[k].ok for k in ('W', 'toward 100', 'left 100', 'right 100'))
+    assert by['away 100'].ok, by['away 100'].message
+    assert 'short of the stand' in by['away 100'].message
 
 
 # -- B: the terminal the executor builds ---------------------------------------
@@ -90,17 +103,24 @@ def _skill(land_xy=W, lead=0.62, dwell=0.70, tail=0.40, **kw):
                                   point_throw=pt, **kw).skills[0], vel
 
 
-def test_the_release_rides_the_caught_xy_and_a_reaim_keeps_the_rest_frozen():
+def test_the_release_rides_the_clipped_caught_xy_and_a_reaim_keeps_the_rest_frozen():
     sk, vel = _skill()
     assert sk.receive_tilt == (0.0, 0.0) and sk.then_throw is None
-    for xy in (W, (-20.0, 15.0)):     # the claim, then a re-aim
+    aim = xc.joined_geometry((W[0], W[1], 830.0), POINT).aim_mm
+    assert np.hypot(aim[0] - W[0], aim[1] - W[1]) == pytest.approx(550.0)
+    # the claim, a re-aim inside +-60 mm, a re-aim at the Cup box edge
+    for xy, rel in ((W, W), ((-20.0, 15.0), (-20.0, 15.0)),
+                    ((100.0, 150.0), (60.0, 60.0))):
         lan = ex.Landing(pos_mm=np.array([xy[0], xy[1], 830.0]), vel_mm_s=vel,
                          t_land_abs_s=100.62)
         t = ex.joined_exchange_terminal(sk, lan)
         tt = t.then_throw
-        assert tuple(tt.site_mm[:2]) == xy and tt.site_mm[2] == 860.0
+        assert tuple(tt.site_mm[:2]) == rel and tt.site_mm[2] == 860.0
+        assert t.lateral_lever_box is True
+        assert ex._release_kind(sk, lan) == ('free_cup' if xy == rel
+                                             else 'carried')
         assert tt.t_release_s == pytest.approx(100.62 + 0.70, abs=1e-12)
-        assert tuple(tt.target_mm) == POINT
+        assert tuple(tt.target_mm) == aim     # frozen at the claim
         assert tuple(t.rest_site_mm) == (W[0], W[1], xc.st.REST_CUP_Z_MM)
         assert t.rest_tail_s == 0.40 and t.receive_tilt == (0.0, 0.0)
     assert ex.catch_rest_site_mm(sk, np.array([0.0, 0.0, 830.0]))[0] == W[0]
@@ -120,11 +140,14 @@ class _Check:
 
 
 def test_i_exch_2_the_verdict_lists_every_reason_at_once():
-    far = (POINT[0] - 400.0, POINT[1] - 600.0)      # > 700 mm from the point
-    r = xc.joined_refusals(far, POINT, 1.0, tilted=True,
+    near = (POINT[0] - 100.0, POINT[1])      # 100 mm from the stand
+    r = xc.joined_refusals(near, POINT, 1.0, tilted=True,
                            check=_Check(False, float('nan'), 'LIMIT_JERK'))
-    assert [c for c, _ in r] == [xc.JOINED_TILTED, xc.POINT_TOO_FAR,
+    assert [c for c, _ in r] == [xc.JOINED_TILTED, xc.POINT_TOO_NEAR,
                                  xc.JOINED_PLAN]
+    # a stand beyond 700 mm is never refused for its distance (the aim is)
+    far = (POINT[0] - 400.0, POINT[1] - 600.0)
+    assert xc.joined_refusals(far, POINT, 1.0, check=_Check(True, 0.2)) == ()
     m = xc.joined_refusals(W, POINT, 1.0, check=_Check(True, -0.01))
     assert [c for c, _ in m] == [xc.JOINED_MARGIN]
     assert [c for c, _ in xc.joined_refusals(W, POINT, 1.0)] == \
@@ -204,3 +227,137 @@ def test_joined_off_keeps_the_origin_at_done_as_flown():
     assert not p.joined_mode and p.partner.n == 0
     with pytest.raises(ValueError):
         p.begin_joined(_evt())
+
+
+# -- J+ (2026-12-13): the geometry, the lever box, the continuous release -------
+
+def test_the_release_is_clipped_to_60_mm_and_the_aim_capped_at_550_mm():
+    assert xc.joined_release_xy((100.0, -150.0)) == (60.0, -60.0)
+    assert xc.joined_release_xy((-20.0, 15.0)) == (-20.0, 15.0)
+    g = xc.joined_geometry((0.0, 150.0, 830.0), (550.0, 300.0, 1100.0))
+    assert g.release_xy_mm == (0.0, 60.0)
+    d = float(np.hypot(550.0, 240.0))
+    assert g.short_mm == pytest.approx(d - 550.0)
+    assert np.hypot(g.aim_mm[0], g.aim_mm[1] - 60.0) == pytest.approx(550.0)
+    assert g.aim_mm[2] == 1100.0 and g.stand_mm == (550.0, 300.0, 1100.0)
+    near = xc.joined_geometry((0.0, 0.0, 830.0), (400.0, 0.0, 1100.0))
+    assert near.aim_mm == near.stand_mm and near.short_mm == 0.0
+
+
+def test_an_admitted_aim_never_exceeds_550_mm_or_enters_the_keep_out():
+    """Over a grid of Catches and stands: whatever the verdict admits aims
+    at most 550 mm from its release and at least the keep-out outside the
+    Cup box (the stand's keep-out is checked too)."""
+    ok = 0
+    for lx in (-150.0, -50.0, 0.0, 150.0):
+        for ly in (-150.0, 0.0, 150.0):
+            for d in (250.0, 400.0, 650.0, 900.0, 1400.0):
+                for b in range(0, 360, 30):
+                    p = (d * math.cos(math.radians(b)),
+                         d * math.sin(math.radians(b)), 1100.0)
+                    g = xc.joined_geometry((lx, ly, 830.0), p)
+                    rel = g.release_xy_mm
+                    dist = float(np.hypot(g.aim_mm[0] - rel[0],
+                                          g.aim_mm[1] - rel[1]))
+                    assert dist <= xc.JOINED_AIM_MAX_MM + 1e-9
+                    if xc.joined_refusals(rel, p, 1.0,
+                                          check=_Check(True, 0.2)):
+                        continue
+                    ok += 1
+                    for q in (g.aim_mm, p):
+                        assert xc._dist_outside_box(
+                            np.asarray(q[:2]), 150.0) >= 150.0
+    assert ok > 50
+
+
+def _jplus_terminal(land_xy, stand, *, lever=True, inset=True, dwell=0.70):
+    """The joined CATCH terminal exactly as the robot builds it (claim ->
+    compile -> ``joined_exchange_terminal``), with the lever box or the
+    inset optionally taken away for the pinned contrasts."""
+    land = np.array([land_xy[0], land_xy[1], 830.0])
+    vel = nom._joined_lob_vel(stand, land_xy)
+    pt = xc.joined_point_throw(land, 100.62, stand, 1.0, dwell, W, 0.40)
+    sk = sc.compile_human_catch(land, vel, 100.62, 100.0, 0.05,
+                                point_throw=pt).skills[0]
+    term = ex.joined_exchange_terminal(sk, ex.Landing(
+        pos_mm=land, vel_mm_s=vel, t_land_abs_s=100.62))
+    if not inset:
+        tt = term.then_throw
+        term = dataclasses.replace(term, then_throw=dataclasses.replace(
+            tt, site_mm=np.array([land[0], land[1], tt.site_mm[2]])))
+    if not lever:
+        term = dataclasses.replace(term, lateral_lever_box=False)
+    return sk, term
+
+
+def _check(sk, term):
+    seed = nom.rest_state(np.array([W[0], W[1], sites_mod.REST_CUP_Z_MM]))
+    return ex.check_segment(None, seed, ex.CATCH, term, sk.dispatch_s(),
+                            cfg=CFG, limits=LIMITS, geom=nom._default_geom(),
+                            reserve_fresh_lead=True)
+
+
+def test_the_w_cell_at_450_mm_needs_the_lever_box_under_the_launch_shape():
+    """The 2026-12-13 study's pinned pair (continuous release, W cell,
+    stand 450 mm, Dwell 0.70): refused under the plain 300 m/s^3 box,
+    admissible with the release-lever box."""
+    stand = (W[0] + 450.0 * math.cos(_B), W[1] + 450.0 * math.sin(_B), 1100.0)
+    sk, plain = _jplus_terminal(W, stand, lever=False)
+    r = _check(sk, plain)
+    assert not (r.planned and r.margin >= 0.0), (r.code, r.margin)
+    sk, lever = _jplus_terminal(W, stand)
+    r = _check(sk, lever)
+    assert r.planned and r.margin >= 0.05, (r.code, r.margin, r.message)
+
+
+def test_a_catch_at_y_150_needs_the_inset():
+    """A Catch on the Cup box edge cannot be thrown outward from there; the
+    release pulled in to +-60 mm plans (both with the lever box)."""
+    land = (0.0, 150.0)
+    stand = (550.0, 300.0, 1100.0)
+    sk, edge = _jplus_terminal(land, stand, inset=False)
+    r = _check(sk, edge)
+    assert not (r.planned and r.margin >= 0.0), (r.code, r.margin)
+    sk, inset = _jplus_terminal(land, stand)
+    r = _check(sk, inset)
+    assert r.planned and r.margin >= 0.05, (r.code, r.margin, r.message)
+
+
+def test_only_the_flagged_terminal_plans_with_the_lever_box():
+    """A CATCH without ``lateral_lever_box`` hands both windows exactly
+    ``_cup_cfg(cfg)`` (every Segment before the field, bit for bit); the
+    joined terminal hands both the widened box, 300 + tan(theta) * 6000."""
+    from jugglebot.motion import unified_cycle as uc
+    seen = []
+    real_steady, real_settle = uc.plan_steady, uc.plan_settle
+
+    def steady(*a, **k):
+        seen.append(('steady', k['cup_cfg']))
+        return real_steady(*a, **k)
+
+    def settle(*a, **k):
+        seen.append(('settle', k['cup_cfg']))
+        return real_settle(*a, **k)
+
+    stand = (W[0] + 450.0 * math.cos(_B), W[1] + 450.0 * math.sin(_B), 1100.0)
+    base = sg._cup_cfg(CFG)
+    for lever in (False, True):
+        sk, term = _jplus_terminal(W, stand, lever=lever)
+        seen.clear()
+        with patch.object(uc, 'plan_steady', steady), \
+                patch.object(uc, 'plan_settle', settle):
+            _check(sk, term)
+        assert [w for w, _ in seen][:2] == ['steady', 'settle']
+        tt = term.then_throw
+        lam = sg.release_tan_tilt(tt.site_mm, tt.target_mm, tt.flight_s)
+        want = (base if not lever else dataclasses.replace(
+            base, max_jerk_xy=base.max_jerk_xy + lam * base.max_jerk_z))
+        assert all(c == want for _, c in seen[:2]), seen
+        assert lever or seen[0][1].max_jerk_xy == 300.0
+    assert 0.10 < lam < 0.20          # about 7 deg at 450 mm
+
+
+def test_the_lever_box_needs_a_carried_release():
+    sk, term = _jplus_terminal(W, POINT)
+    with pytest.raises(ValueError, match='lateral_lever_box'):
+        dataclasses.replace(term, then_throw=None, rest_tail_s=None)
