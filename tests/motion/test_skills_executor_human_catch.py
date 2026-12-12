@@ -190,7 +190,7 @@ def test_a_later_fit_re_aims_the_live_human_catch():
 def _all_other_compiles():
     out = []
     for p in nm.NOMINATED_PATTERNS:
-        if p == 'human_catch':
+        if p in ('human_catch', 'human_exchange'):
             continue         # the one compile that sets the field (U5a)
         # rotating Columns refuses a zero step and a t0 start by name
         extra = ({'step_deg': 10.0, 'entry': 'hop'}

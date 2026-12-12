@@ -3464,3 +3464,106 @@ class TestHomingFaultHold:
             assert fault_holds_for_homing(ctx) is (st == RobotState.HOMING)
         assert 'clear_errors' in HOMING_FAULT_REMEDY
         assert 'Homing again' in HOMING_FAULT_REMEDY
+
+
+class TestActivateCurrentHold:
+    """I-ACT-1 (BUG-174, owner decision 2026-12-12): an activate that the
+    bridge's Leg current check fails goes to FAULT with the check's reason as
+    the FAULT cause, the exit stow lowers a Platform still held up, and FAULT
+    then holds until a clear_errors that FaultHandler takes: nothing
+    re-activates on its own. Replays the 2026-12-11 18:44:40 Activate, where
+    Leg 0 sat at its 20 A clamp with about 80 electrical degrees of
+    commutation error."""
+
+    _MSG = ('activate FAILED by the Leg current check (2.0 s over the rule) — '
+            'LEG_CURRENT_IMBALANCE: Leg 0 draws 20.0 A against a median of '
+            '1.1 A: its commutation reference is suspect; recalibrate that '
+            'drive (encoder offset calibration) before activating again | ...')
+
+    def _machine(self):
+        from jugglebot.state_machine import fault_holds_for_activate_current
+        notes = []
+        sm = build_default_machine(log_fn=lambda msg: None)
+        ctx = Context()
+        ctx.notify = notes.append
+        _boot_ready(ctx)
+        ctx.is_homed = True
+        _legs(ctx, [_CL] * 6)
+        ctx.legs_closed_loop = True
+        sm.force_transition(RobotState.ACTIVE, ctx)
+        sm.tick(ctx)                                   # requests 'activate'
+        assert ctx.drain_requests() == ['activate']
+        return sm, ctx, notes, fault_holds_for_activate_current
+
+    def _fail_activate(self, sm, ctx, msg):
+        ctx.operation_pending = False
+        ctx.operation_result = False
+        ctx.operation_message = msg
+        sm.tick(ctx)
+        assert sm.state == RobotState.FAULT
+
+    def _tick(self, sm, ctx, n=1):
+        reqs = []
+        for _ in range(n):
+            sm.tick(ctx)
+            got = ctx.drain_requests()
+            if any(r in ('deactivate', 'clear_errors') for r in got):
+                ctx.operation_pending = True
+                ctx.operation_result = None
+            reqs += got
+        return reqs
+
+    def test_trip_with_legs_up_stows_then_holds_until_clear_errors(self):
+        sm, ctx, notes, holds = self._machine()
+        self._fail_activate(sm, ctx, self._MSG)
+        assert 'LEG_CURRENT_IMBALANCE: Leg 0 draws 20.0 A' in ctx.fault_cause
+        assert holds(ctx)
+        # The exit stow lowers the Platform (the Legs reached the Active pose).
+        reqs = self._tick(sm, ctx, 3)
+        assert 'deactivate' in reqs and 'activate' not in reqs
+        ctx.operation_pending = False                  # the stow completes
+        ctx.operation_result = True
+        _legs(ctx, [_IDLE] * 6)
+        ctx.legs_closed_loop = False
+        reqs = self._tick(sm, ctx, 50)                 # 5 s at 10 Hz
+        assert sm.state == RobotState.FAULT, 'left FAULT without clear_errors'
+        assert 'activate' not in reqs and 'deactivate' not in reqs
+        ctx.enqueue_command('clear_errors')
+        reqs = self._tick(sm, ctx)
+        assert reqs == ['clear_errors'] and sm.state == RobotState.FAULT
+        assert any('Leg current hold is released' in n for n in notes)
+        assert not holds(ctx)
+        reqs = self._tick(sm, ctx, 3)                  # the clear is in flight
+        assert sm.state == RobotState.FAULT and reqs == []
+        ctx.operation_pending = False
+        ctx.operation_result = True
+        reqs = self._tick(sm, ctx, 10)
+        assert sm.state == RobotState.IDLE             # BOOT -> IDLE (homed)
+        assert 'activate' not in reqs                  # no automatic re-activate
+
+    def test_trip_after_the_ladder_returned_the_platform_holds_too(self):
+        """2026-12-11's own path: the can-bridge's 10 s ladder timeout already
+        returned the Platform and IDLEd the Legs, so no stow; still held."""
+        sm, ctx, _, holds = self._machine()
+        _legs(ctx, [_IDLE] * 6)
+        ctx.legs_closed_loop = False
+        self._fail_activate(sm, ctx, self._MSG.replace(
+            '...', 'the can-bridge ended the ladder: axis 0: RETURNED: ...'))
+        # (ActiveHandler.on_exit's deactivate still goes out, as for every
+        # failed activate; the bridge finds the Legs stowed and does nothing.)
+        ctx.operation_pending = False
+        ctx.operation_result = True
+        reqs = self._tick(sm, ctx, 50)
+        assert sm.state == RobotState.FAULT
+        assert 'activate' not in reqs
+
+    def test_an_ordinary_failed_activate_is_not_held_and_names_its_cause(self):
+        """Mutation: the hold armed on any failed activate (a prose match)."""
+        sm, ctx, _, holds = self._machine()
+        _legs(ctx, [_IDLE] * 6)
+        ctx.legs_closed_loop = False
+        self._fail_activate(sm, ctx, 'activate FAILED — axis 3: timed out')
+        assert ctx.fault_cause == 'activate failed: activate FAILED — axis 3: timed out'
+        assert not holds(ctx)
+        self._tick(sm, ctx, 3)
+        assert sm.state != RobotState.FAULT            # leaves for BOOT as before

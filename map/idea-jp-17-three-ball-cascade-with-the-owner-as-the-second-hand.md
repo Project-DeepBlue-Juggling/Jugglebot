@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-11T10:05:31Z'
+updated: '2026-12-12T01:58:08Z'
 owners: []
 priority: medium
 effort: xl
@@ -111,21 +111,21 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 ## Sitting
 
 - setup: level, armed
-- why: plan step P3, the first robot Catch of a human Throw: one Ball at a time lobbed at the Cup, the Platform Level and Active, the robot Catches and holds. Flown as a first data Attempt (owner, 2026-11-27): the lob replay predicts about 5 to 9 Catches of 14 lobs in reach, so the gate is scored but not expected to pass.
+- why: plan step P5, catch and throw back: the robot Catches the owner's lob, holds it for 0.1 s, then throws it to the Partner point (where the lob came from) and the owner catches it. Built offline in P4 and never flown. Unproven on the robot: the Ball staying seated through the 0.8 s PRE carry, the Stop during the PRE, and the Tracker not mistaking the robot's own Throw for a human one.
 - do:
-  - Launch, home and Level the Platform. Cup empty; check the GUI shows the Hand ball sensor answering before any lob.
-  - Rehearse, nothing moves: `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'human_catch'}"`; the reply must read success: True.
+  - Until the P4 branch is on main, check out `offline/p4-throw-back` and build both packages (`cd ~/Desktop/Jugglebot/ros_ws && colcon build --packages-select jugglebot_interfaces jugglebot`). Launch as on 2026-12-11 (`ros2 launch jugglebot jugglebot_launch.py stall_watchdog_timeout_s:=0.03 2>&1 | tee -ia ~/Desktop/Jugglebot/temp/logs/launch_<date>_1.log`). Wait for homing, then hold LEVELLING in the GUI, Cup empty. Check the GUI shows the Hand ball sensor answering.
+  - Rehearse, nothing moves: `ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: 'human_exchange'}"`. The reply must read success: True. Write down its Partner point, release Tilt and Catch-to-release (expected: (340, 225, 1100) mm, 7.08 deg, 1.888 s).
   - `ros2 param set /ball_tracker_node detect_human_throws true`
-  - Activate.
-  - `ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_catch, num_cycles: 15}" --feedback`
-  - From where you stood on 2026-11-30, lob one Ball at the Cup, Apex about 1.8 m or more, one Ball in the air at a time. After a Catch take the Ball out of the Cup by hand; after a miss pick it up. Wait until the Platform is back at rest before the next lob. Count every lob.
-  - The goal ends by itself after 15 planned Throws; Ctrl-C on the goal stops it early. If the Platform moves in a way you do not expect, press the E-stop button.
-  - Later re-aim trial (owner, 2026-12-04). `ros2 param set /skill_node human_catch_reaim_min_lead_s 0.43`, then send the same goal again and lob 15 more, the same way. Afterwards `ros2 param set /skill_node human_catch_reaim_min_lead_s 0.49`.
-  - Spin trial (owner, 2026-12-04). Send the same goal once more. Lob 8 Balls with as little spin as you can, then 8 with heavy backspin, and say or note the clock time where you change over. If you have a Ball without sand, add 4 lobs with it at the end.
+  - Read the Hand (it must be between -0.12 and 0.02 rev), stand clear, hold ACTIVE:TRAJECTORY in the GUI to Activate, and stay clear for 15 s. The Activate takes about 2 s longer than before (BUG-174).
+  - Stop rehearsal, nobody near the Platform: `ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_exchange, num_cycles: 1}" --feedback`. Lob one Ball at the Cup from arm's length, standing clear of the Platform. Ctrl-C the goal as the Platform starts to tilt (the 0.8 s PRE). Note what the Platform and Hand do. If the log shows no `HUMAN-EXCHANGE-THROW installed` line (for example POINT_TOO_NEAR), no PRE ran: say so and go on.
+  - Stand about 580 mm from the wait Site (about 130 mm closer than on 2026-12-11) and lob as before, one Ball in the air at a time. First goal, 5 planned Throws: `ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_exchange, num_cycles: 5}" --feedback`. Do NOT catch the returned Ball: hands away, let it drop, and watch where it lands against where your hand was when you released. Pick the Ball up after each.
+  - Second goal, 15 planned Throws, same goal with `num_cycles: 15`. Catch the returned Ball by hand at the spot you lobbed from. Count every lob and every Ball you caught.
+  - Rule for every goal: hands off the Cup once the Platform starts to tilt. Wait for the Platform to be at rest before the next lob. The E-stop button stays in reach; Ctrl-C on the goal stops it early.
+  - `grep -n "HUMAN-EXCHANGE\|HUMAN-CATCH-DECLINED\|HUMAN-CATCH-PLANNED\|human_catch result" ~/Desktop/Jugglebot/temp/logs/launch_<date>_1.log | tail -60`
   - `ros2 param set /ball_tracker_node detect_human_throws false`
-- pass: the result line of a goal of 15 planned Throws reads "human_catch result: C of N human Throws caught" with C at least 10 (N counts refused lobs too, so it can be above 15), and the debrief's replay of the bag finds no Catch planned on a phantom.
-- record: the result line word for word, the number of lobs you threw, where you stood, the start and end clock times, and the bag directory. For the re-aim trial, its result line (the debrief counts the re-aims installed and refused between 0.43 and 0.49 s of lead from the log). For the spin trial, the clock time of each change of throw and which Ball had no sand (the debrief compares the sideways acceleration of the flights between the groups).
-- minutes: 40
+- pass: 10 consecutive exchanges in one Attempt (a Catch by the robot followed by a Throw back that you catch), and no Catch planned on the robot's own Throw (no `HUMAN-CATCH-PLANNED` line follows a `HUMAN-EXCHANGE-THROWN` line before your next lob).
+- record: the result line word for word, the `HUMAN-EXCHANGE-*` lines the grep prints, where each returned Ball arrived against your hand (short, long, left or right, by about how much in mm), what the Platform did when you stopped the PRE, the clock times of each goal, and where you stood.
+- minutes: 45
 
 ## Sitting result (2026-11-13 13:12)
 
@@ -253,3 +253,5 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-10: Sitting 2026-12-10: the 10-of-15 gate passed at the defaults (learned correction on, re-aim floor 0.43 s), 14 of 15 flown lobs caught, 4 more refused SETTLE_SITE. Over the Sitting 12 of 92 lobs were refused, every one aimed outside the 150 mm box; 3 of 4 not-confirmed lobs were real misses. Next: the cascade steps.
 - 2026-12-11: Sitting 2026-12-11: the gate passes again, 13 of 19 with 15 planned, on the flat Level return (no tilt change in 15 returns). 11 misses over six goals: 7 rim strikes or edge cases, 4 aim misses, no bounce-out; 10 of 11 fell to the same side of the Cup at every Tilt. The owner's worry that the aim ignores the Tilt is refuted (no growth with Tilt).
 - 2026-12-11: Correction 2026-12-11: the misses of the last two Sittings are all rim or edge events (40 to 89 mm at the Cup plane); none was an aim miss and they are not one-sided. They are the lobs whose Fit at plan time scatters most. A later or better Fit is the lever, not the aim; a thrower at another azimuth would tell a robot-frame Fit bias from a heading one.
+- 2026-12-12: P4 built offline 2026-12-12 (human_exchange: a stand-still Throw back to the Partner point); sim gate 50 of 50 Catches and Throws, unflown. The owner stands about 130 mm closer (lob origin measured 708 mm, bound 700 mm). Logbook 2026-12-12-human-exchange-throw-back.
+- 2026-12-12: Sitting section rewritten for plan step P5 (nomination rehearsal, a Stop rehearsal, a 5-Throw goal, a 15-Throw goal). The old re-aim trial and spin trial are dropped: the 0.43 s floor is the default since 2026-12-10, and spin lobs would feed the learned-correction rows.

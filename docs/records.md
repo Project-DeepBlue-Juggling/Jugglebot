@@ -59,6 +59,11 @@ Drops to date: 1239 (420 counted live since 2026-11-11; 819 from history, 2026-0
 | 2026-12-09 22:47 | 15 | 11 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose; release_acc_step=false |
 | 2026-12-10 17:57 | 15 | 14 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose; release_acc_step=false |
 
+<!-- pattern: human_exchange balls: 1 -->
+### Human Throw — Catch and throw back
+
+_No record yet._
+
 <!-- pattern: oval_1ball balls: 1 -->
 ### Oval — Ball 1
 

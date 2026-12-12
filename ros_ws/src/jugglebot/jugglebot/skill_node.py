@@ -87,6 +87,8 @@ from jugglebot.motion.skills import admissible as adm
 from jugglebot.motion.skills import nominate as nom
 from jugglebot.motion.skills import bump as sk_bump
 from jugglebot.motion.skills import executor as ex
+from jugglebot.motion.skills import exchange as xc
+from jugglebot.motion.skills import magazine_throw as sk_mag
 from jugglebot.motion.skills import human_catch as hcp
 from jugglebot.motion.skills import human_catch_learner as hcl
 from jugglebot.motion.skills import learner as lr
@@ -709,7 +711,16 @@ _CUP_RULE = {
     'magazine': {_E: ex.REJECTED_NO_BALL, _S: THROW_FIRST},
     # PWAY-11 P2: Catch a human Throw, so the cup must start EMPTY.
     'human_catch': {_E: CATCH_FIRST, _S: ex.REJECTED_BALL_IN_HAND},
+    # PWAY-11 P4: Catch a human Throw, then Throw it back: the same entry.
+    'human_exchange': {_E: CATCH_FIRST, _S: ex.REJECTED_BALL_IN_HAND},
 }
+
+#: The labels one `human_catch` Attempt serves (ctx ``kind`` 'human_catch'
+#: for both; ``ctx.label`` says which). ``human_exchange`` (PWAY-11 P4,
+#: I-EXCH-1) is ``human_catch`` plus rule H: after a CAUGHT verdict and
+#: ``dwell_s`` of debounced SEATED the Ball is thrown back to the Partner
+#: point with the stand-still MAGAZINE shape (`_hx_install`).
+_HC_LABELS = ('human_catch', 'human_exchange')
 
 
 def _binding_of(message) -> str:
@@ -772,6 +783,45 @@ _HC_PARAM_NAMES = ('first_lead_s', 'plan_lead_s', 'max_fit_age_s',
                    'axis_rest')
 _HC_DEFAULTS = {name: p.default for name, p in
                 inspect.signature(hcp.HumanCatchPolicy).parameters.items()}
+#: The `human_exchange` node parameters (``human_exchange_<name>``), each
+#: defaulting to `exchange.ExchangeConfig` / `ExchangeBounds` (ONE source):
+#: (name, default); `_hx_config` maps them onto the config. Read at goal
+#: accept only.
+_HX_CFG = xc.ExchangeConfig()
+_HX_PARAMS = (
+    ('point_x_mm', float(_HX_CFG.point_xy_mm[0])),
+    ('point_y_mm', float(_HX_CFG.point_xy_mm[1])),
+    ('point_z_mm', float(_HX_CFG.point_z_mm)),
+    ('mean_n', int(_HX_CFG.mean_n)),
+    ('apex_m', float(_HX_CFG.apex_m)),
+    ('dwell_s', float(_HX_CFG.dwell_s)),
+    ('release_lead_s', float(_HX_CFG.release_lead_s)),
+    ('point_min_mm', float(_HX_CFG.bounds.point_min_mm)),
+    ('point_max_mm', float(_HX_CFG.bounds.point_max_mm)),
+    ('keepout_mm', float(_HX_CFG.bounds.keepout_mm)),
+    ('point_z_min_mm', float(_HX_CFG.bounds.point_z_min_mm)),
+    ('point_z_max_mm', float(_HX_CFG.bounds.point_z_max_mm)),
+    ('apex_max_m', float(_HX_CFG.bounds.apex_max_m)),
+)
+
+
+def _hx_new_tally() -> SimpleNamespace:
+    """A goal's `human_exchange` tally: Throws back installed, each one's
+    measured miss at the Partner point (``(dx, dy)`` mm, None = the Tracker did
+    not see the flight), and why a Ball was not thrown back (reason -> count)."""
+    return SimpleNamespace(thrown=0, misses=[], not_thrown=collections.Counter())
+
+
+#: The Throw back's record has ended this long before the RETURN REST is
+#: compiled: the REST then plans from a FRESH origin (a REST spliced onto a
+#: MAGAZINE is refused, MAGAZINE_NEEDS_REST).
+_HX_END_MARGIN_S = REST_FRESH_MARGIN_S
+#: The Throw back's release-to-record-end when the reply carries no length
+#: (an install reply always does; a guard for a stale interface build).
+_HX_END_FALLBACK_S = 1.5
+#: The miss is scored this long after the Ball crosses the Partner point's z
+#: (the `magazine` Pattern's own tail, `_run_magazine`).
+_HX_MISS_TAIL_S = 0.3
 #: The code a `human_catch` Attempt ends with when its RETURNING REST cannot
 #: be compiled or sized mid-Attempt (nothing new is sent; the platform rests
 #: where the last Segment left it).
@@ -792,6 +842,18 @@ _HC_LEARN_NAMES = ('cap_mm', 'min_throws', 'ridge', 'heading_bw_deg',
 TILT_NOT_HONOURED = 'TILT_NOT_HONOURED'
 #: a per-Throw plan that raised (not a refusal): ends the Attempt (rule E).
 HC_PLAN_ERROR = 'HUMAN_CATCH_PLAN_ERROR'
+#: A Throw back whose install raised (a defect, never a refusal the planner
+#: named): outside rule H's hold list, so the Attempt ends, Ball held.
+HX_INSTALL_ERROR = 'HUMAN_EXCHANGE_INSTALL_ERROR'
+#: The Throw-back install outcomes after which the node does not know whether
+#: the MAGAZINE is streaming (audit 2026-12-12): no answer in time (the
+#: request may be accepted late), the service not found (decided by a graph
+#: query, not by the server), and an exception anywhere in the install (it
+#: may have raised after the request was sent).  Each arms the requested
+#: release as the pending event, the same one an accepted install sets, so
+#: the end path's `_maybe_hold_pending_event` stops a release still ahead.
+_HX_UNKNOWN_INSTALL_CODES = frozenset(('SERVICE_TIMEOUT', 'SERVICE_UNAVAILABLE',
+                                       HX_INSTALL_ERROR))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1430,6 +1492,10 @@ class SkillNode(Node):
         self._goal_human_caught = 0
         self._goal_human_missed = 0
         self._goal_human_refused = 0
+        #: `human_exchange` (PWAY-11 P4): the goal's Throws back (`_hx_new_tally`;
+        #: thrown, the measured misses, the reasons a CAUGHT Ball was not
+        #: thrown). Reset at every goal start; read by the result line.
+        self._goal_hx = _hx_new_tally()
         #: Ball Butler Feed Catches that seated (one `FeedCatchReport` each,
         #: counted as `_drain_reports` consumes them); the caught side of
         #: `_goal_feed_missed`, read by `_juggle_execute` for the ledger's
@@ -1491,6 +1557,13 @@ class SkillNode(Node):
                                    getattr(hcl.LawConfig(), _name))
         self.declare_parameter('human_catch_home_y_mm',
                                float(_HC_DEFAULTS['home_xy_mm'][1]))
+        # PWAY-11 P4 (`human_exchange`): the Throw back's seed Partner point,
+        # aim height, mean, Apex, Dwell, release lead and bounds (owner
+        # decisions 2026-12-11/12), each `exchange.ExchangeConfig`'s own
+        # default. Every `human_catch_*` parameter applies too. Read at goal
+        # accept ONLY by that pattern (`_hx_config`).
+        for _name, _default in _HX_PARAMS:
+            self.declare_parameter('human_exchange_' + _name, _default)
         # JP-10 (`columns_turned`): the Site pair's angle about the Platform
         # origin, degrees. Read ONLY by the `columns_turned` goal (every other
         # pattern builds the straight pair); refused live while a goal is
@@ -3127,7 +3200,8 @@ class SkillNode(Node):
                                splice_k=int(resp.splice_k),
                                t0_s=float(resp.t0_mono),
                                event_t_s=float(resp.t_event_mono),
-                               seeded_post_release=bool(resp.seeded_post_release))
+                               seeded_post_release=bool(resp.seeded_post_release),
+                               duration_s=float(resp.duration_s))
         # The release instant ON THE WIRE: a THROW's release IS its event
         # (`t_event_mono`); only a CATCH-with-throw carries a second event,
         # which rides `t_release_mono` (0.0 for every other shape — a plain
@@ -4733,7 +4807,7 @@ class SkillNode(Node):
         """``(claimed, caught)`` human Throws for a ``human_catch`` goal's end
         line (BUG-169), else ``None``: the Throws are a person's, booked on
         their own, so the generic Feed tally would read ``0/0``."""
-        if self._end_label() != 'human_catch':
+        if self._end_label() not in _HC_LABELS:
             return None
         return (int(self._goal_human_claimed), int(self._goal_human_caught))
 
@@ -4933,7 +5007,8 @@ class SkillNode(Node):
     _PATTERNS = ('self_toss', 'hop', 'columns', 'columns_1ball',
                 'columns_1ball_fed', 'columns_turned', 'columns_highlow',
                 'oval_1ball', 'oval_1ball_fed', 'polygon_walk', 'magazine',
-                'reload', 'human_catch', 'centre_orbit', 'columns_rotating')
+                'reload', 'human_catch', 'centre_orbit', 'columns_rotating',
+                'human_exchange')
 
     def _record_params(self, pattern, apex_m, separation_mm, dwell_s,
                        turned_angle_deg, apex_m_ball2,
@@ -5056,8 +5131,10 @@ class SkillNode(Node):
                          'strand; switch to TRAJECTORY (Activate), then send '
                          'the goal again; nothing moves and Ball Butler is not '
                          'asked' % (ex.REJECTED_NOT_TRAJECTORY, pattern)))
-        if pattern == 'human_catch':
+        if pattern in _HC_LABELS:
             refusal = self._hc_accept_refusal()
+            if refusal is None and pattern == 'human_exchange':
+                refusal = self._hx_accept_refusal()
             if refusal is not None:
                 return SimpleNamespace(success=False, message=refusal)
 
@@ -5068,7 +5145,7 @@ class SkillNode(Node):
         dwell_s = (float(goal.dwell_s) or _pattern_default_dwell_s(pattern))
         n_throws = (int(goal.num_cycles)
                    or int(self.get_parameter('n_throws').value))
-        if pattern == 'human_catch':
+        if pattern in _HC_LABELS:
             # The goal's own count of claimed human Throws: 0 = until Stop
             # (never the self-toss `n_throws` parameter).
             n_throws = max(0, int(goal.num_cycles))
@@ -5146,6 +5223,7 @@ class SkillNode(Node):
         self._goal_human_caught = 0
         self._goal_human_missed = 0
         self._goal_human_refused = 0
+        self._goal_hx = _hx_new_tally()
         self._goal_feeds_caught = 0
         self._goal_feed_scores = []
         self._goal_record_params = ()
@@ -5216,10 +5294,11 @@ class SkillNode(Node):
             result = self._run_magazine()
         elif pattern == 'reload':
             result = self._run_reload_only(dwell_s)
-        elif pattern == 'human_catch':
+        elif pattern in _HC_LABELS:
             result = self._run_human_catch(
                 n_throws, self._nomination_config(pattern, apex_m,
-                                                  separation_mm, dwell_s))
+                                                  separation_mm, dwell_s),
+                label=pattern)
         else:
             result = self._run_one_ball(pattern, apex_m, separation_mm,
                                         dwell_s, n_throws, reload)
@@ -5313,7 +5392,12 @@ class SkillNode(Node):
             # FEAT-74 P6: the held Tilt and the Banking scale (I-ADMIT-2: a
             # tilted goal is nominated as its whole chain before motion);
             # `skills/nominate` may override them for one nomination.
-            **self._hc_nomination_fields(hc_overrides))
+            **self._hc_nomination_fields(hc_overrides),
+            # PWAY-11 P4: the Throw back (I-ADMIT-2: the nominal CATCH plus
+            # the five-seed MAGAZINE to the seed Partner point); only that
+            # Pattern reads it, every other keeps the default.
+            **({'hx': self._hx_config()} if pattern == 'human_exchange'
+               else {}))
 
     def _hc_nomination_fields(self, overrides=None) -> dict:
         """``NominationConfig`` ``hc_tilt_deg`` / ``hc_tilt_az_deg`` /
@@ -6110,10 +6194,10 @@ class SkillNode(Node):
             return ('%s -- refused: cup state unknown, %s; %s needs a known '
                     'cup state at start, so nothing moves and Ball Butler is '
                     'not asked' % (code, why, pattern)), False
-        if code == ex.REJECTED_BALL_IN_HAND and pattern == 'human_catch':
-            return ('%s -- refused: ball already in hand -- human_catch '
+        if code == ex.REJECTED_BALL_IN_HAND and pattern in _HC_LABELS:
+            return ('%s -- refused: ball already in hand -- %s '
                     'catches a human Throw and needs an EMPTY cup; empty the '
-                    'cup first' % (code,)), False
+                    'cup first' % (code, pattern)), False
         if code == ex.REJECTED_BALL_IN_HAND:
             return ('%s -- refused: ball already in hand -- %s opens with the '
                     'Ball Butler reload catch and needs an EMPTY cup; empty '
@@ -6603,6 +6687,8 @@ class SkillNode(Node):
         """Collect the released ball's tracked positions for the miss report
         (only while a magazine attempt is live; ids that existed at install
         are not the thrown ball)."""
+        # PWAY-11 P4: a human_exchange Throw back's Ball, scored the same way
+        self._hx_collect(msg)
         ctx = self._magazine_ctx
         if ctx is None or not ctx['collecting']:
             return
@@ -7178,11 +7264,91 @@ class SkillNode(Node):
                     % (ex.REJECTED_NOT_LEVELLED,))
         return None
 
-    def _hc_policy(self, n_throws: int, learn=None) -> 'hcp.HumanCatchPolicy':
+    def _hx_config(self) -> 'xc.ExchangeConfig':
+        """The ``human_exchange`` goal's `exchange.ExchangeConfig` from the
+        ``human_exchange_*`` parameters (raises ``ValueError`` on a bad value:
+        the goal is refused before motion)."""
+        v = {name: self.get_parameter('human_exchange_' + name).value
+             for name, _d in _HX_PARAMS}
+        bounds = xc.ExchangeBounds(
+            point_min_mm=float(v['point_min_mm']),
+            point_max_mm=float(v['point_max_mm']),
+            keepout_mm=float(v['keepout_mm']),
+            point_z_min_mm=float(v['point_z_min_mm']),
+            point_z_max_mm=float(v['point_z_max_mm']),
+            apex_max_m=float(v['apex_max_m']))
+        return xc.ExchangeConfig(
+            point_xy_mm=(float(v['point_x_mm']), float(v['point_y_mm'])),
+            point_z_mm=float(v['point_z_mm']), mean_n=int(v['mean_n']),
+            apex_m=float(v['apex_m']), dwell_s=float(v['dwell_s']),
+            release_lead_s=float(v['release_lead_s']), bounds=bounds)
+
+    def _hx_accept_refusal(self) -> Optional[str]:
+        """The ``human_exchange`` goal's own accept refusals, or None:
+        Level only in P4 (owner decision 5: a non-zero held Tilt or the
+        adaptive Tilt is refused under this label), and a config the
+        policy cannot take. Nothing moves either way."""
+        tilt = float(self.get_parameter('human_catch_tilt_deg').value)
+        adaptive = bool(self.get_parameter('human_catch_adaptive_tilt').value)
+        if tilt != 0.0 or adaptive:
+            return ('human_exchange refused: the Throw back is Level only in '
+                    'P4 (human_catch_tilt_deg is %g, human_catch_adaptive_'
+                    'tilt is %s); set human_catch_tilt_deg to 0 and '
+                    'human_catch_adaptive_tilt to false, then send the goal '
+                    'again; nothing moves'
+                    % (tilt, 'true' if adaptive else 'false'))
+        try:
+            self._hx_config()
+        except (ValueError, TypeError) as exc:
+            return ('human_exchange refused: a human_exchange_* parameter is '
+                    'bad (%s); nothing moves' % (exc,))
+        return None
+
+    def _hx_goal_line(self, policy) -> str:
+        """``HUMAN-EXCHANGE-GOAL``: the Throw back this goal starts with, in
+        the style of ``HC-ATTITUDE``: the seed Partner point, its distance and
+        bearing from the wait Site, the release Tilt (the Cup axis along the
+        take-off velocity: the stand-still Throw strokes along it), the
+        flight, the arrival speed, the Apex and the Catch-to-release time."""
+        x = policy.exchange
+        w = policy.wait_xy_mm
+        rel = np.array([w[0], w[1], RELEASE_CUP_Z_MM], dtype=float)
+        pt = policy.partner.point_mm()
+        d = float(np.hypot(pt[0] - w[0], pt[1] - w[1]))
+        try:
+            flight = xc.flight_to_point_s(rel[2], pt[2], x.apex_m)
+            v = sk_mag.takeoff_velocity(rel, pt, flight)
+            tilt = math.degrees(math.atan2(float(np.hypot(v[0], v[1])),
+                                           float(v[2])))
+            arrival = xc.arrival_speed_mm_s(rel, pt, flight) / 1000.0
+            figures = ('release Tilt %.1f deg, flight %.3f s, arrival %.2f '
+                       'm/s' % (tilt, flight, arrival))
+        except ValueError as exc:
+            figures = 'no flight (%s)' % (exc,)
+        c2r = xc.shortest_catch_to_release_s(
+            max(xc.T_RELEASE_MIN_S, x.release_lead_s - LEAD_S), x.dwell_s)
+        b = x.bounds
+        return ('HUMAN-EXCHANGE-GOAL Throw back to the Partner point (%.0f, '
+                '%.0f, %.0f) mm (seed; then the mean of the last %d lob '
+                'origins at z %.0f), %.0f mm from the wait Site (%.0f, %.0f) '
+                'at bearing %.0f deg: %s, Apex %.2f m above the Catch plane; '
+                'Dwell %.2f s SEATED after a CAUGHT verdict, release %.2f s '
+                'after the install, Catch-to-release about %.2f s; bounds '
+                '%.0f-%.0f mm from W, z %.0f-%.0f mm, keep-out %.0f mm, Apex '
+                'cap %.2f m; Level only'
+                % (pt[0], pt[1], pt[2], x.mean_n, x.point_z_mm, d, w[0], w[1],
+                   xc.bearing_deg(w, pt), figures, x.apex_m, x.dwell_s,
+                   x.release_lead_s, c2r, b.point_min_mm, b.point_max_mm,
+                   b.point_z_min_mm, b.point_z_max_mm, b.keepout_mm,
+                   b.apex_max_m))
+
+    def _hc_policy(self, n_throws: int, learn=None,
+                   exchange=None) -> 'hcp.HumanCatchPolicy':
         """The Attempt's policy from the ``human_catch_*`` parameters (a bad
         value raises ``ValueError`` from the policy: the goal is refused).
         ``learn`` is `_hc_learn_open`'s state (its ``law`` goes in as the
-        policy's ``landing_law``); None = no learned correction."""
+        policy's ``landing_law``); None = no learned correction.
+        ``exchange`` (``human_exchange``): `_hx_config`'s config, rule H on."""
         kw = {name: self.get_parameter('human_catch_' + name).value
               for name in _HC_PARAM_NAMES}
         kw['resend_max'] = int(kw['resend_max'])
@@ -7193,6 +7359,10 @@ class SkillNode(Node):
         home = (float(self.get_parameter('human_catch_home_x_mm').value),
                 float(self.get_parameter('human_catch_home_y_mm').value))
         kw['landing_law'] = None if learn is None else learn.law
+        if exchange is not None:
+            # only for human_exchange: a human_catch policy is built with
+            # exactly the keywords it always was
+            kw['exchange'] = exchange
         policy = hcp.HumanCatchPolicy(home_xy_mm=home, n_throws=int(n_throws),
                                       **kw)
         law = kw['landing_law']
@@ -7436,7 +7606,8 @@ class SkillNode(Node):
                                    level_target=level_target,
                                    frame_at_site=frame_at_site)
 
-    def _run_human_catch(self, n_throws: int, config=None) -> SimpleNamespace:
+    def _run_human_catch(self, n_throws: int, config=None,
+                         label: str = 'human_catch') -> SimpleNamespace:
         """The ``human_catch`` branch of :meth:`_start_pattern`: the policy
         from the parameters, the reload's no-motion refusals (opening-REST
         sizing, frame check, `_prelevel`), then the opening REST to the wait
@@ -7444,9 +7615,13 @@ class SkillNode(Node):
         until an event passes the policy."""
         try:
             learn = self._hc_learn_open()
-            policy = self._hc_policy(n_throws, learn)
+            # human_catch calls `_hc_policy(n, learn)` exactly as before
+            policy = (self._hc_policy(n_throws, learn,
+                                      exchange=self._hx_config())
+                      if label == 'human_exchange'
+                      else self._hc_policy(n_throws, learn))
         except (ValueError, TypeError) as exc:
-            msg = 'human_catch refused: %s' % (exc,)
+            msg = '%s refused: %s' % (label, exc)
             self.get_logger().debug(msg)
             return SimpleNamespace(success=False, message=msg)
         lift_s, lift_err = self._opening_rest_period()
@@ -7517,7 +7692,12 @@ class SkillNode(Node):
             terminal=None, closing=None,
             # I-LEARN-3: the learned correction's file, law and row recorder
             # (`_hc_learn_open`); None = neither learning nor recording.
-            learn=learn)
+            learn=learn,
+            # PWAY-11 P4: the goal's label; the Throw back in flight
+            # (`_hx_install`: its release, record end and the miss samples)
+            # and whether this Catch's Ball got its Throw-back try.
+            label=label, hx=None, hx_try=True, hx_caught=False,
+            hx_record_end_s=-math.inf)
         with self._correlation_lock:
             self._correlation.pop(0, None)
             self._correlation.pop(1, None)
@@ -7533,12 +7713,14 @@ class SkillNode(Node):
             self._bb_throw_dispatched = False
             self._bb_throw_release_window = None
             self._reload_ctx = ctx
-        self.get_logger().info('HC-ATTITUDE human_catch goal: %s'
-                               % (policy.attitude_text(),))
+        self.get_logger().info('HC-ATTITUDE %s goal: %s'
+                               % (label, policy.attitude_text()))
+        if policy.exchange is not None:
+            self.get_logger().info(self._hx_goal_line(policy))
         return SimpleNamespace(
             success=True,
-            message=('human_catch started: waiting at (%.0f, %.0f) mm for a '
-                     'human Throw · %s' % (xy[0], xy[1],
+            message=('%s started: waiting at (%.0f, %.0f) mm for a '
+                     'human Throw · %s' % (label, xy[0], xy[1],
                                            ('up to %d Throws' % n_throws)
                                            if n_throws else 'until Stop')))
 
@@ -7595,7 +7777,8 @@ class SkillNode(Node):
                 ctx.last_fit = evt      # the lob summary line's final Fit
             self._hc_note_lob_landing(ctx, evt.landing_time_s)
             learn = getattr(ctx, 'learn', None)
-            if learn is not None and learn.recording:
+            if (learn is not None and learn.recording
+                    and not ctx.policy.is_own_throw(evt.key)):
                 learn.recorder.revision(evt)    # raw Fit, for the rows
             if (ctx.latest is not None and evt.key == ctx.key
                     and evt.revision > ctx.latest.revision):
@@ -7613,6 +7796,12 @@ class SkillNode(Node):
             d = ctx.policy.on_event(evt, now)
             if d.kind == hcp.PLAN:
                 ctx.plan_due = d
+            if d.reason == hcp.OWN_THROW and learn is not None:
+                # I-EXCH-1 / I-LEARN-3: the robot's own Throw back is never a
+                # human Throw: no row is ever written for its key (the
+                # revision above was not kept; a key first marked by THIS
+                # event is dropped here, before any truth can arrive).
+                learn.recorder.forget(evt.key)
         if edge_line:
             self.get_logger().info(edge_line)
         if d.log:
@@ -7741,6 +7930,278 @@ class SkillNode(Node):
                 'from the wait Site' % (d.key[0], d.key[1], evt.revision,
                                          lead, d.dist_mm)]
 
+    # ── human_exchange (PWAY-11 P4, I-EXCH-1): the Throw back ────────────
+    #
+    # The same Attempt as `human_catch` (one ctx, kind 'human_catch', label
+    # 'human_exchange') with rule H on in its policy. After a CAUGHT verdict
+    # and `dwell_s` of debounced SEATED in HOLDING, `_hc_service` freezes the
+    # Partner point (`begin_throw`) and `_hx_install` installs ONE stand-still
+    # MAGAZINE Segment from the Catch rest: the PRE carries the Ball to W and
+    # tilts, the Hand alone strokes, the Segment ends at rest at W. It is NOT
+    # an executor (the `magazine` Pattern's precedent): while it streams the
+    # policy is THROWING, no executor is live, and `_hc_service`'s BUG-197
+    # machine check watches the machine every tick. Its record end hands
+    # over to the existing RETURN REST and WAITING. Nothing splices onto it
+    # (MAGAZINE_NEEDS_REST): it starts from the CATCH's ended record and the
+    # RETURN REST waits for its own end.
+
+    def _hx_on_catch_done(self, ctx, pol, out, caught: bool, final_aim,
+                          lines) -> None:
+        """Rule H's half of a per-Throw CATCH's retire (caller holds
+        `_reload_lock`): the lob's origin line, and for a Catch that goes to
+        HOLDING the Ball's one Throw-back try and the CATCH record's end
+        (touch-down + REST_TAIL_S, its last aim's Landing), which the Throw
+        must not splice onto."""
+        line = pol.origin_line()
+        if line:
+            lines.append(line)
+        if out.next != hcp.TO_HOLDING:
+            return
+        ctx.hx_try = False
+        ctx.hx_caught = bool(caught)
+        aim = final_aim if final_aim is not None else getattr(
+            getattr(ctx, 'decision', None), 'evt', None)
+        land = (float(aim.landing_time_s) if aim is not None
+                else math.inf)       # no known touch-down: never thrown
+        ctx.hx_record_end_s = (land + sk_seg.REST_TAIL_S
+                               if math.isfinite(land) else math.inf)
+
+    @staticmethod
+    def _hx_stand_hint(thr, pol) -> str:
+        """The operator instruction for a bounds refusal: how far to move so
+        the Partner point (the mean of the lob origins) falls inside."""
+        b = pol.exchange.bounds
+        w = pol.wait_xy_mm
+        d = float(np.hypot(thr.point_mm[0] - w[0], thr.point_mm[1] - w[1]))
+        if thr.code == xc.POINT_TOO_FAR:
+            return ('; stand about %.0f mm closer to the robot (lobs from '
+                    'within %.0f mm of the wait Site are thrown back)'
+                    % (math.ceil(d - b.point_max_mm), b.point_max_mm))
+        if thr.code == xc.POINT_TOO_NEAR:
+            return ('; stand about %.0f mm farther from the robot'
+                    % (math.ceil(b.point_min_mm - d),))
+        if thr.code == xc.POINT_Z:
+            return ('; throw from between z %.0f and %.0f mm'
+                    % (b.point_z_min_mm, b.point_z_max_mm))
+        if thr.code == xc.POINT_KEEPOUT:
+            return '; stand farther out from the Cup box'
+        return ''
+
+    @staticmethod
+    def _hx_release_tilt_deg(release_site_mm, point_mm, flight_s) -> float:
+        """The stand-still Throw's release Tilt: the Cup axis lies along the
+        take-off velocity (the Hand strokes along it)."""
+        v = sk_mag.takeoff_velocity(release_site_mm, point_mm, flight_s)
+        return math.degrees(math.atan2(float(np.hypot(v[0], v[1])),
+                                       float(v[2])))
+
+    def _hx_install(self, ctx, thr, now: float, lines: list):
+        """Install the Throw back ``thr`` (`begin_throw`'s, phase THROWING).
+        Caller holds `_tick_lock` and NOT `_reload_lock`: the install blocks
+        on the service, and `_human_tracker` / `_on_human_throw` take that
+        lock. The launch ladder first (`precondition_refusals(launch=True)`,
+        every row: SEATED, mocap, Robot frame, levelled, Hand fresh), then
+        `_installer(MAGAZINE)`, the same path the `magazine` Pattern installs
+        through (release lead, `_pending_event_mono` for the stop paths).
+
+        Accepted: the actual release (the wire's, else the planned one), the
+        record end and the OWN_THROW window (`throw_installed`); returns
+        None. Refused: `throw_refused` decides (design 3.5): a hold code keeps
+        the Ball (HOLDING; rule F then returns), any other code ends the
+        Attempt with the Ball held at rest (the `_hc_end_in_lock` end). A Stop
+        that released the ctx while the install was in flight: an accepted
+        Throw's release is held (``('hold', 'STOPPED')``).
+
+        An outcome in :data:`_HX_UNKNOWN_INSTALL_CODES` arms the requested
+        release (``perf0 + release_lead_s`` on the wire clock, no earlier than
+        the real one) as `_pending_event_mono` before the end is decided, so
+        the end (`_hc_finish`, or ``('hold', 'STOPPED')`` after a Stop) holds
+        it if it is still ahead.  With the default lead (1.25 s) under the
+        2.0 s service wait a SERVICE_TIMEOUT arrives after the requested
+        release, so the hold is a no-op there; it binds for a lead over the
+        wait or an exception raised before the wait ran out."""
+        perf0 = time.perf_counter()
+        res = None
+        code = why = ''
+        preexisting = frozenset()
+        codes = precondition_refusals(self._observations(now), launch=True)
+        if codes:
+            code = str(codes[0])
+            why = 'the launch ladder refused: %s' % (', '.join(codes),)
+        else:
+            try:
+                term = thr.terminal(now)
+                preexisting = frozenset(int(b.id) for b in self._raw_balls)
+                res = self._installer(MAGAZINE, term, now, ball_id=0)
+            except Exception as exc:  # noqa: BLE001 -- the phase must resolve
+                code = HX_INSTALL_ERROR
+                why = '%s: %s' % (type(exc).__name__, exc)
+                self.get_logger().error('HUMAN-EXCHANGE-INSTALL-ERROR %s'
+                                        % (why,))
+            else:
+                if not res.accepted:
+                    code, why = str(res.code), str(res.message)
+        accepted = res is not None and bool(res.accepted)
+        unknown = not accepted and code in _HX_UNKNOWN_INSTALL_CODES
+        if unknown:
+            rel_mono = perf0 + float(thr.release_lead_s)
+            with self._pending_lock:
+                self._pending_event_mono = max(self._pending_event_mono,
+                                               rel_mono)
+            lines.append('HUMAN-EXCHANGE-THROW install outcome unknown (%s): '
+                         'the requested release (%+.3f s from now) is armed '
+                         'as the pending event, so the end holds it if it '
+                         'is still ahead' % (code, rel_mono - time.perf_counter()))
+        with self._reload_lock:
+            if self._reload_ctx is not ctx or ctx.policy.phase != hcp.THROWING:
+                if accepted or unknown:
+                    lines.append('HUMAN-EXCHANGE-THROW %s after the goal '
+                                 'ended (a Stop during the install): its '
+                                 'release is held'
+                                 % ('accepted' if accepted else
+                                    'unanswered (%s)' % code))
+                    return ('hold', 'STOPPED')
+                return None
+            pol = ctx.policy
+            if accepted:
+                t_rel = now + float(thr.release_lead_s)
+                mono = float(res.event_t_s)
+                if mono > 0.0:
+                    cand = now + (mono - time.perf_counter())
+                    if abs(cand - t_rel) < 0.5:
+                        t_rel = cand
+                post = float(res.duration_s) - (float(res.event_t_s)
+                                                - float(res.t0_s))
+                if not (float(res.duration_s) > 0.0 and math.isfinite(post)
+                        and post >= 0.0):
+                    post = _HX_END_FALLBACK_S
+                pol.throw_installed(now, t_rel)
+                old = getattr(ctx, 'hx', None)
+                if old is not None and not old.scored:
+                    self._goal_hx.misses.append(None)
+                ctx.hx = SimpleNamespace(
+                    throw=thr, t_rel=t_rel, t_end=t_rel + post,
+                    t_score=t_rel + float(thr.flight_s) + _HX_MISS_TAIL_S,
+                    samples={}, preexisting=preexisting, scored=False)
+                self._goal_hx.thrown += 1
+                pt = thr.point_mm
+                lines.append(
+                    'HUMAN-EXCHANGE-THROW installed: Partner point (%.0f, '
+                    '%.0f, %.0f) mm, release Tilt %.1f deg, release at '
+                    't=%.3f (%.2f s after the install), record ends at rest '
+                    'at (%.0f, %.0f) mm at t=%.3f'
+                    % (pt[0], pt[1], pt[2], self._hx_release_tilt_deg(
+                        thr.release_site_mm, pt, thr.flight_s),
+                       t_rel, t_rel - now, thr.rest_site_mm[0],
+                       thr.rest_site_mm[1], t_rel + post))
+                return None
+            out = pol.throw_refused(code)
+            self._goal_hx.not_thrown[code] += 1
+            if out.next == hcp.TO_HOLD:
+                lines.append('%s: %s' % (out.log, why))
+                return None
+            end_lines = list(lines) + ['%s (%s)' % (out.log, why)]
+            del lines[:]
+            return self._hc_end_in_lock(
+                ctx, end_lines, code,
+                'human_exchange: the Throw back was refused (%s: %s) -- the '
+                'Ball is held at rest; nothing more is sent' % (code, why),
+                now=now)
+
+    def _hx_collect(self, msg) -> None:
+        """`/balls` samples of the thrown-back Ball for its miss (ids that
+        existed at the install are not it), between 0.2 s before the release
+        and the scoring instant. World frame, as published. Lock-free no-op
+        unless a Throw back is in the air (`/balls` arrives at the mocap
+        rate)."""
+        ctx = self._reload_ctx
+        if getattr(getattr(ctx, 'hx', None), 'scored', True):
+            return
+        with self._reload_lock:
+            ctx = self._reload_ctx
+            hx = getattr(ctx, 'hx', None) if ctx is not None else None
+            if hx is None or hx.scored:
+                return
+            for b in msg.balls:
+                bid = int(b.id)
+                if bid in hx.preexisting:
+                    continue
+                t = (float(b.header.stamp.sec)
+                     + float(b.header.stamp.nanosec) * 1e-9)
+                if t < hx.t_rel - 0.2 or t > hx.t_score:
+                    continue
+                hx.samples.setdefault(bid, []).append(
+                    (t, float(b.position.x), float(b.position.y),
+                     float(b.position.z)))
+
+    def _hx_poll_miss(self, now: float) -> Optional[str]:
+        """Score the Throw back once its Ball is past the Partner point
+        (``HUMAN-EXCHANGE-MISS``), at most once per Throw; None otherwise.
+        Logged only: nothing trains on it and no drop is ever booked."""
+        with self._reload_lock:
+            ctx = self._reload_ctx
+            hx = (getattr(ctx, 'hx', None) if ctx is not None
+                  and getattr(ctx, 'kind', '') == 'human_catch' else None)
+            if hx is None or hx.scored or now < hx.t_score:
+                return None
+            hx.scored = True
+            samples = {k: list(v) for k, v in hx.samples.items()}
+        text, miss = self._hx_miss(hx, samples)
+        with self._reload_lock:
+            self._goal_hx.misses.append(miss)
+        return text
+
+    def _hx_miss(self, hx, samples):
+        """``(text, (dx, dy) | None)``: the measured crossing at the Partner
+        point's z (`magazine_target.fit_descending_crossing`, the `magazine`
+        Pattern's scoring) against the frozen point, in the schedule frame
+        (the SAME transform as every human Landing)."""
+        pt = np.asarray(hx.throw.point_mm, dtype=float)
+        where = ('at the Partner point (%.0f, %.0f, %.0f) mm'
+                 % (pt[0], pt[1], pt[2]))
+        if not samples:
+            return ('HUMAN-EXCHANGE-MISS not measured %s: NO_TRACK (no new '
+                    'Ball track after the release); nothing trains on it'
+                    % (where,), None)
+        bid = max(samples, key=lambda k: len(samples[k]))
+        arr = np.array(sorted(samples[bid]), dtype=float)
+        pos = np.array([self._world_to_schedule(row[1:4], (0.0, 0.0, 0.0))[0]
+                        for row in arr], dtype=float)
+        keep = pos[:, 2] > pt[2] - 30.0
+        try:
+            fit = mt.fit_descending_crossing(arr[keep, 0], pos[keep], pt[2],
+                                             t_from_s=hx.t_rel + 0.05)
+        except ValueError as exc:
+            return ('HUMAN-EXCHANGE-MISS not measured %s: NO_TRACK (%s); '
+                    'nothing trains on it' % (where, exc), None)
+        dx = float(fit.xy_mm[0] - pt[0])
+        dy = float(fit.xy_mm[1] - pt[1])
+        dt_ms = (float(fit.t_cross_s)
+                 - (hx.t_rel + float(hx.throw.flight_s))) * 1e3
+        return ('HUMAN-EXCHANGE-MISS dx %+.0f dy %+.0f mm (%.0f mm) %s, '
+                'crossing %+.0f ms against the plan, %d samples; nothing '
+                'trains on it' % (dx, dy, math.hypot(dx, dy), where, dt_ms,
+                                  fit.n_samples), (dx, dy))
+
+    def _hx_result_text(self, caught: int) -> str:
+        """The result line's Throw-back half: "B thrown back (miss p50/max mm
+        at the Partner point when the Tracker saw the flight), K not thrown
+        (reasons)"; K = CAUGHT-verdict Catches with no Throw back."""
+        t = self._goal_hx
+        seen = [m for m in t.misses if m is not None]
+        if seen:
+            d = sorted(math.hypot(m[0], m[1]) for m in seen)
+            miss = ('miss at the Partner point p50 %.0f / max %.0f mm over %d '
+                    'seen flight%s' % (float(np.median(d)), d[-1], len(d),
+                                       '' if len(d) == 1 else 's'))
+        else:
+            miss = 'miss not measured: the Tracker saw no flight'
+        k = max(0, int(caught) - int(t.thrown))
+        reasons = ', '.join('%s %d' % (r, n)
+                            for r, n in sorted(t.not_thrown.items()))
+        return ('%d thrown back (%s), %d not thrown%s'
+                % (t.thrown, miss, k, ' (%s)' % reasons if reasons else ''))
+
     def _hc_service(self, now: float):
         """The Attempt's between-executor step, every tick under
         `_tick_lock` (no-op while an executor is live or after an END):
@@ -7759,6 +8220,12 @@ class SkillNode(Node):
         # first time mocap reported the frame unsettled between lobs
         # (Sitting 2026-12-09, twice).
         obs = self._observations(now)
+        # PWAY-11 P4: a Throw back's miss is scored on its own clock, also
+        # while the RETURN REST's executor is live (the early returns below)
+        miss_line = self._hx_poll_miss(now)
+        if miss_line:
+            self.get_logger().info(miss_line)
+        throw_go = None
         with self._reload_lock:
             ctx = self._reload_ctx
             if ctx is None or getattr(ctx, 'kind', '') != 'human_catch':
@@ -7847,6 +8314,28 @@ class SkillNode(Node):
                 if pol.observe_cup(cup, now):
                     ctx.return_due = True
                     ctx.hold_since_s = None
+                    if pol.exchange is not None and not ctx.hx_try:
+                        # rule H: the Ball left before its Throw back
+                        ctx.hx_try = True
+                        self._goal_hx.not_thrown[
+                            'EMPTY_BEFORE_THE_THROW' if ctx.hx_caught
+                            else 'NOT_CONFIRMED'] += 1
+                elif (pol.exchange is not None and pol.exchange_due(
+                        now, record_ended=(now + LEAD_S >= ctx.hx_record_end_s
+                                           + _HX_END_MARGIN_S))):
+                    # rule H (I-EXCH-1): CAUGHT, SEATED for dwell_s, the
+                    # CATCH's record ended: the Partner point is FROZEN now
+                    # and bounds-checked; the install runs below, after this
+                    # lock (it blocks on the service).
+                    ctx.hx_try = True
+                    thr = pol.begin_throw(now)
+                    if thr.ok:
+                        throw_go = thr
+                        lines.append(thr.log)
+                    else:
+                        self._goal_hx.not_thrown[thr.code] += 1
+                        lines.append(thr.log + self._hx_stand_hint(
+                            thr, pol))
                 elif ctx.hold_since_s is None:
                     ctx.hold_since_s = ctx.hold_log_s = float(now)
                 elif now - ctx.hold_log_s >= _HC_HOLDING_LOG_S:
@@ -7855,6 +8344,20 @@ class SkillNode(Node):
                     ctx.hold_log_s = float(now)
                     lines.append('HUMAN-CATCH-HOLDING cup=%s for %.0f s'
                                  % (cup, now - ctx.hold_since_s))
+            elif pol.phase == hcp.THROWING:
+                # The Throw back is streaming with NO executor: this branch
+                # (and BUG-197's machine check above, every tick) is its
+                # watcher. Its record ends at rest at W; once it has (plus
+                # the fresh-origin margin), the RETURN REST below re-levels
+                # at W (I-LEVEL-4) on this same tick.
+                hx = getattr(ctx, 'hx', None)
+                if hx is not None and now >= hx.t_end + _HX_END_MARGIN_S:
+                    pol.throw_done()
+                    ctx.return_due = True
+                    lines.append('HUMAN-EXCHANGE-THROWN: the Throw back\'s '
+                                 'record ended at rest at (%.0f, %.0f) mm; '
+                                 'returning' % (hx.throw.rest_site_mm[0],
+                                                hx.throw.rest_site_mm[1]))
             if pol.phase == hcp.RETURNING and ctx.return_due:
                 ctx.return_due = False
                 # Any REST to W re-levels the Platform there (I-LEVEL-4), so
@@ -7929,6 +8432,8 @@ class SkillNode(Node):
                         lines.append('HUMAN-CATCH-RETURNING to (%.0f, %.0f) mm%s'
                                      % (xy[0], xy[1], ' (the wait Site moved)'
                                         if moved else ''))
+        if throw_go is not None:
+            end = self._hx_install(ctx, throw_go, now, lines)
         for line in lines:
             self.get_logger().info(line)
         return end
@@ -7998,6 +8503,12 @@ class SkillNode(Node):
         executors), ``report`` (a retired executor's own line) and ``line``
         (an `_end_attempt` end); a trailing note names a Tilt left behind."""
         kind = end[0]
+        if kind == 'hold':
+            # PWAY-11 P4: a Throw back accepted after a Stop already ended
+            # the goal (`_hx_install`): its release is held like any other
+            # pending event of a stopped Attempt; the end line was printed.
+            self._maybe_hold_pending_event(end[1])
+            return
         if kind == 'done':
             self._log_declined_end('', note=end[1] if len(end) > 1 else '')
             return
@@ -8316,7 +8827,14 @@ class SkillNode(Node):
                 final_aim = ctx.latest
                 ctx.latest = None
                 moved = any(bool(r.accepted) for _i, _s, r in executor.results)
-                out = pol.on_executor_done(code or 'COMPLETED', moved)
+                # rule H reads the VERDICT (the executor's own CAUGHT count);
+                # inert without the throw-back mode
+                caught = bool(getattr(executor, 'human_caught', 0))
+                out = pol.on_executor_done(code or 'COMPLETED', moved,
+                                           caught=caught)
+                if pol.exchange is not None:
+                    self._hx_on_catch_done(ctx, pol, out, caught, final_aim,
+                                           lines)
                 if out.next == hcp.TO_WAITING:
                     # a continuing refusal with nothing moved (TILT_PIN,
                     # SETTLE_SITE, ...): the planner took no install, so the
@@ -8399,11 +8917,15 @@ class SkillNode(Node):
                                      'wait Site' % (code,))
                     elif out.next == hcp.TO_HOLDING:
                         lines.append('HUMAN-CATCH-CAUGHT%s: holding until the '
-                                     'cup reads EMPTY for %.1f s'
+                                     'cup reads EMPTY for %.1f s%s'
                                      % ('' if getattr(executor, 'human_caught',
                                                       0)
                                         else ' (not confirmed by the cup '
-                                             'history)', pol.clear_s))
+                                             'history)', pol.clear_s,
+                                        '' if pol.exchange is None else
+                                        ' or, CAUGHT, SEATED for %.2f s: then '
+                                        'the Throw back'
+                                        % pol.exchange.dwell_s))
                 if out.log:
                     lines.append(out.log)
             elif code:
@@ -9174,6 +9696,7 @@ class SkillNode(Node):
         message = ''
         hc_phase = ''
         hc_closing = False
+        hx_hold = False
         try:
             if self._executor is not None:
                 with self._reload_lock:
@@ -9263,6 +9786,20 @@ class SkillNode(Node):
                                'Platform from its Tilt first '
                                '(HC-LEVEL-ON-END); the goal ends after that '
                                'level REST' % hc_phase)
+                elif hc_phase == hcp.THROWING:
+                    # PWAY-11 P4: the Throw back streams with no executor. A
+                    # Stop is a stop of the MACHINE: a release still ahead is
+                    # cancelled by the existing stop path below (no REST can
+                    # splice onto a MAGAZINE, so `trajectory/hold`: the Ball
+                    # stays in the Cup, the Platform holds where it is); once
+                    # released, the Segment ends at rest at the wait Site.
+                    hx_hold = True
+                    message = ('human_exchange stopped while THROWING -- a '
+                               'release still ahead is cancelled by a hold '
+                               '(the Ball stays in the Cup and the Platform '
+                               'holds where it is; go_home after); a Ball '
+                               'already released flies, and its Segment ends '
+                               'at rest at the wait Site')
                 elif hc_phase:
                     message = ('human_catch stopped while %s -- no new move '
                                'is sent; the last REST (if any) completes '
@@ -9280,6 +9817,8 @@ class SkillNode(Node):
                 self._tick_lock.release()
         if hc_phase and not hc_closing:
             self._log_declined_end(self._goal_end_code)
+        if hx_hold:
+            self._maybe_hold_pending_event('STOPPED')
         if ended_now:
             # An operator stop is a stop of the MACHINE, not only of
             # dispatch (Unit A) — the same hold `_on_tick` installs on an
@@ -9600,7 +10139,7 @@ class SkillNode(Node):
             self._goal_reports, missed_catches=missed_catches)
         result.per_throw = list(self._goal_outcome_lines)
         hc_line = ''
-        if pattern == 'human_catch':
+        if pattern in _HC_LABELS:
             # PWAY-11 P2 U5b: the Throws are a PERSON's, booked on their own
             # (`SkillExecutor.human_caught` / `missed_human_catches`), never
             # as Feeds: planned / confirmed seated here, the rest abstained.
@@ -9618,6 +10157,8 @@ class SkillNode(Node):
                        '(nothing moved); not counted as Feeds'
                        % (hc_c, hc_n, hc_m,
                           max(0, hc_n - hc_c - hc_m - hc_r), hc_r))
+            if pattern == 'human_exchange':
+                hc_line += '; ' + self._hx_result_text(hc_c)
             result.per_throw = list(result.per_throw) + [hc_line]
             self._log_at('INFO', hc_line)
         # The ledger counts an unverifiable final Catch (TKT-42, option 2);
@@ -9625,7 +10166,7 @@ class SkillNode(Node):
         # COMPLETED goal, and only a row with a landing (TKT-44).
         rec_throws, rec_caught = rp.record_counts(
             self._goal_reports, outcome, missed_catches=missed_catches)
-        if pattern == 'human_catch':
+        if pattern in _HC_LABELS:
             # the ledger row: Throws the planner ACCEPTED (claimed minus
             # refused with nothing moved, owner decision 2026-12-06) /
             # Catches confirmed seated. The Result and its line above keep N.

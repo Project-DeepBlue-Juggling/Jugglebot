@@ -4,7 +4,7 @@ kind: bug
 title: Leg 0 tripped SPINOUT_DETECTED at its 20 A current clamp during a Columns Catch
 status: in_progress
 created: '2026-12-02'
-updated: '2026-12-11T09:47:44Z'
+updated: '2026-12-12T01:57:56Z'
 owners: []
 priority: high
 effort: s
@@ -47,9 +47,10 @@ A comparison of Leg 0's ODrive configuration with its backup JSON is also worth 
   - With the drive logic powered and the axis Idle, turn Leg 0's motor by hand with its position estimate on screen in the ODrive GUI, and wiggle the encoder cable at both ends. Do the same on Leg 1 to compare.
   - Write down Leg 0's commutation index offset as the ODrive GUI shows it now, after the recalibration of 2026-12-02.
   - Only if a cause was found and fixed, or all four checks found nothing: fly the Sitting's fed two-ball Columns Attempts (Sep. 125, Apex 0.95, Dwell 0.27, Throws 21) and watch Leg 0.
+  - At the first Activate of the Sitting (the current check, built 2026-12-12): note that the Activate takes about 2 s longer than before, and read the launch log for a `Leg N draws` Fault line (`grep -n "LEG_CURRENT_IMBALANCE\|draws" ~/Desktop/Jugglebot/temp/logs/launch_<date>_1.log`). None is expected on a healthy robot.
   - If Leg 0 drops out again: support the Platform, press the E-stop button without Ctrl-C, do not use clear_errors on it, and note the time and what the Leg was doing. Re-home after the power cycle.
-- pass: a cause is found at the encoder, its coupling or its cable and is fixed, and Leg 0 then flies the Sitting's Columns Attempts with no drive fault.
-- record: what was found at the encoder mount, the coupling and each connector; whether the estimate froze or jumped when turned by hand or when the cable was wiggled; the index offset; the paint line's state after the flights.
+- pass: a cause is found at the encoder, its coupling or its cable and is fixed, and Leg 0 then flies the Sitting's Columns Attempts with no drive fault. The Activate also completes with no `Leg N draws` Fault line on a healthy robot.
+- record: how long the Activate took and whether any `Leg N draws` line appeared; what was found at the encoder mount, the coupling and each connector; whether the estimate froze or jumped when turned by hand or when the cable was wiggled; the index offset; the paint line's state after the flights.
 - minutes: 20
 
 ## Sitting result (2026-12-02)
@@ -73,3 +74,4 @@ A comparison of Leg 0's ODrive configuration with its backup JSON is also worth 
 - 2026-12-06: Closed as not reproduced at the Sitting of 2026-12-06 (owner ruling): encoder mount, coupling, cable and Base joints inspected, nothing found, paint line intact; Leg 0 then flew 571 Throws (peak 11.3 A) with no SPINOUT, MISSING_ESTIMATE or current-limit line. Reopen if Leg 0 faults again.
 - 2026-12-11: Reopened 2026-12-11: Leg 0 SPINOUT again (18:44, a mild Catch at 63 % of the acceleration limit). The position estimate stepped 31 mrev in one 10 ms sample with the Leg still; current followed to 20 A. After the power cycle Leg 0 held at 20 A (neighbours 1.8 to 3.2 A) until the owner recalibrated. CAN clean. Owed: read the new index_offset against the backup (slip or lost counts).
 - 2026-12-11: 2026-12-11 USB readback (temp/odrive_configs/20261211_readback): Leg 0 commutation index_offset 2.9308, was 1.7471 on 2026-11-08 and 0.4770 on 2026-08-12; the other five Legs are unchanged to the last digit. If the unit is electrical radians the shift is 68 deg, 27 mrev of shaft, against the 31 mrev estimate step at the trip. Reads as the encoder slipping on its shaft, twice.
+- 2026-12-12: Leg current check at Activate built 2026-12-12, unflown: a Leg above 3x the median of the others and above 8 A for 2.0 s fails the Activate by name and holds FAULT. Replay trips the bad rise at 2.07 s and spares 7 good ones (max 5.6 A). Every Activate takes about 2 s longer. The host cannot abort the 10 s firmware ladder (logbook 2026-12-12-activate-current-check).

@@ -297,12 +297,42 @@ work (2026-07-15) hit three distinct doors into that hole:
     encoder search or Closed-loop blocks every Leg reboot or Idle: use the E-stop
     button.
 
+**I-ACT-1 — the Leg current check at Activate (BUG-174, owner decision
+2026-12-12).** A Leg whose drive has a wrong commutation reference produces
+about cos(error) of its torque per amp, so at rest it draws several times its
+neighbours' current for the same Platform. During every Activate of the six
+Legs (`activate` and `level`'s `level_activate`: the rise to the Active pose
+AND a hold at rest there), if one Leg's measured |Iq| is above **3 times** the
+median |Iq| of the other five AND above **8 A**, on every fresh sample for
+**2.0 s**, the Activate FAILS by name and the Platform goes back to Stow; FAULT
+then holds until the operator's clear_errors. The three numbers are the
+owner's and are module constants in `jugglebot/activate_current_check.py`,
+deliberately not launch parameters. The 2.0 s persistence covers the rise
+(about 1.1 s, legitimately uneven, peaking at 5.6 A on 2026-12-10/11); the
+hold is watched for one more persistence window after every Leg arrives
+(`HOLD_OBSERVE_S`, extended while a run is pending, at most twice that), so a
+good Activate takes about 2 s longer than before. A single-Leg (bench)
+Activate is not checked: there is no median of five. Stale or missing |Iq| is
+unknown: never read as healthy, never a trip by itself (the persistence run
+holds; the success message names the unknown time). **The host cannot abort
+the firmware ladder** (DEACTIVATE is refused while it runs and no RPC raises a
+Soft E-stop), so a trip during the rise waits for the ladder to end: if the
+Legs arrive, the bridge fails the activate at once and the FAULT exit stow
+(choreography step 6) lowers the Platform; if the tripped Leg never arrives
+(2026-12-11: 60 mrev short at its 20 A clamp), the can-bridge's own 10 s ladder
+timeout returns the Platform to Stow (FW 53 RETURN, at the 8 A Stow current
+limit) and the bridge fails the activate with the check's reason. Either way
+the return is the existing profiled one; the MAX_DEVIATION Guard is not in the
+loop (it acts only while armed). Shortening the 10 s at the clamp needs a
+firmware Activate abort and is an owner decision, not part of I-ACT-1.
+
 ## Enforcement points
 
 | Invariant | Code | Test |
 |---|---|---|
 | A1 | `teensy_bridge_node.py` `_arm_setpoint_output` (sole 0→1 path); `__init__` boot-arm removed; `_park_hand_disarmed` + `_published_fault_state` (the recovery-park precondition) | `tests/ros/test_teensy_bridge_node_read.py` (boot-arm inert); `tests/ros/test_teensy_bridge_node_recover.py::test_arm_is_refused_while_the_recovery_park_runs`, `::test_fault_state_reads_recovering_only_while_the_park_runs` |
 | A2 | `state_machine.py` `ActiveHandler` arm phase; `FaultHandler.on_enter` disarm; `FaultHandler` real-fault exit stow and Homing hold (`fault_holds_for_homing`, BUG-209; choreography step 6); `orchestrator_node.py` `arm_setpoints`/`disarm_setpoints` dispatch and the `legs_closed_loop` derivation in `_on_robot_state` | `tests/ros/test_state_machine.py` arm-phase / retry / FAULT cases, `TestHomingFaultHold`, `TestFaultExitStow` and `TestFaultExitStowFromLevelling`; `tests/ros/test_orchestrator_node.py::TestLegsClosedLoop`, `TestFaultExitStowThroughTick` and `TestFaultExitStowFromLevellingThroughTick` and `TestHomingFaultHoldReplay` |
+| I-ACT-1 | the rule and its persistence timer: `activate_current_check.py` (`ActivateCurrentCheck`, `leg_over`, the three constants); the one enforcement point: `teensy_bridge_node.py` `_run_activate` (with `_activate_leg_iq_abs`); the hold: `state_machine.py` `note_activate_failure` + `FaultHandler` (`fault_holds_for_activate_current`), the remedy on the `orchestrator_node.py` FAULT cause line | `tests/ros/test_activate_current_check.py` (rule, persistence, unknown samples, the 2026-12-11 replay); `tests/ros/test_teensy_bridge_node_activate_current.py` (bridge abort and message); `tests/ros/test_state_machine.py::TestActivateCurrentHold` |
 | A3 | `teensy_bridge_node.py` `_run_deactivate` head | disarm-before-DEACTIVATE order test |
 | A4 | `state_machine.py` `ActiveHandler.on_exit` (no blank) + `IdleHandler` deferred blank | mode-survives-deactivate ordering test |
 | A5 | `trajectory_node.py` wire-state WARN + response suffix + `is_homed` seed gate; `teensy_bridge_node.py` `teensy_mpc_active` KeyValue; `state_machine.py` `BootHandler` latch pre-flight | disarmed-accept, seed-gate, pre-flight tests |
@@ -332,7 +362,10 @@ work (2026-07-15) hit three distinct doors into that hole:
    Levelled Active pose — `mpc_active=0`, the stream is irrelevant to a profiled
    move). An `activate` request with no fetched targets is failed by the
    dispatch, never sent as the constant pose. `level`'s `level_activate` is the
-   one ACTIVATE that still goes to the constant pose.
+   one ACTIVATE that still goes to the constant pose. Through the rise and a
+   hold at rest the bridge runs the Leg current check (I-ACT-1); a trip fails
+   the ACTIVATE (step 6 takes it from there, and FAULT holds until
+   clear_errors).
 2. ACTIVATE completes → ActiveHandler publishes the streaming mode (STANDBY).
    trajectory_node seeds a hold **from measured telemetry** at the (levelled) active pose
    (`u0` ≈ encoder) and streams at 40 Hz.

@@ -95,7 +95,9 @@ from jugglebot.motion.trajectory import cup_realize as cr
 from jugglebot.motion.trajectory import throw_envelope
 from jugglebot.motion.trajectory.limits import TrajectoryLimits
 from jugglebot.motion.skills import admissible as adm
+from jugglebot.motion.skills import exchange as xc
 from jugglebot.motion.skills import human_catch as hcp
+from jugglebot.motion.skills import magazine_throw as mt
 from jugglebot.motion.skills import schedule as sc
 from jugglebot.motion.skills import segments as sg
 from jugglebot.motion.skills import sites as st
@@ -151,7 +153,8 @@ RUNGS = (-0.20, 0.0, 0.10)
 NOMINATED_PATTERNS = ('self_toss', 'hop', 'columns', 'columns_1ball',
                       'columns_1ball_fed', 'columns_turned', 'columns_highlow',
                       'oval_1ball', 'oval_1ball_fed', 'polygon_walk',
-                      'centre_orbit', 'columns_rotating', 'human_catch')
+                      'centre_orbit', 'columns_rotating', 'human_catch',
+                      'human_exchange')
 #: PWAY-11 P2 U5b: the Pattern whose nomination is ONE nominal CATCH, not a
 #: Site cycle (:func:`build_pattern` / :func:`compile_schedule`): a Ball
 #: thrown by a person arrives VERTICALLY at the wait Site at the policy's
@@ -165,6 +168,14 @@ NOMINATED_PATTERNS = ('self_toss', 'hop', 'columns', 'columns_1ball',
 #: those fields enters this plan; the operator's knobs are the
 #: ``human_catch_*`` node parameters.
 HUMAN_CATCH = 'human_catch'
+#: PWAY-11 P4: ``human_catch``'s nominal CATCH plus the Throw back
+#: (:func:`walk_exchange`): the stand-still MAGAZINE planned from the wait
+#: Site W and from the four Cup-box corners (every Catch rest the policy can
+#: leave the Platform at) to the default Partner point, refused by name if
+#: any fails or the point / Apex is out of bounds (I-ADMIT-2, I-EXCH-1).
+#: Level only: a held Tilt is a ``COMPILE`` refusal.
+HUMAN_EXCHANGE = 'human_exchange'
+HUMAN_PATTERNS = (HUMAN_CATCH, HUMAN_EXCHANGE)
 #: skill_node's ``_DISPATCH_LOOKAHEAD_S`` (``1 / _TICK_HZ + JB_TRAJ_KNOT_DT_S``,
 #: 40 Hz); a test pins the two together.
 HUMAN_CATCH_DISPATCH_LEAD_S = 1.0 / 40.0 + float(hw.JB_TRAJ_KNOT_DT_S)
@@ -296,6 +307,10 @@ class NominationConfig:
     #: nomination.  Part of :meth:`key`, so the cache never serves a report
     #: walked at the other shape.  Appended last.
     release_acc_step: Optional[bool] = None
+    #: ``human_exchange`` only (PWAY-11 P4): the Throw back's owner decisions
+    #: (the default Partner point, Apex, Dwell, release lead and bounds; the
+    #: node's ``human_exchange_*`` parameters).  Appended last.
+    hx: xc.ExchangeConfig = xc.ExchangeConfig()
 
     def key(self) -> tuple:
         return dataclasses.astuple(self)
@@ -461,7 +476,10 @@ def build_pattern(config: NominationConfig, n_throws: Optional[int] = None):
     if any(config.landing_offset_mm) and p not in LANDING_OFFSET_PATTERNS:
         raise ValueError('a landing offset is for %s only, not %r'
                          % (' / '.join(LANDING_OFFSET_PATTERNS), p))
-    if p == HUMAN_CATCH:
+    if p == HUMAN_EXCHANGE and (config.hc_tilt_deg > 0.0):
+        raise ValueError('human_exchange is Level only (owner decision 5): '
+                         'held Tilt %g deg refused' % config.hc_tilt_deg)
+    if p in HUMAN_PATTERNS:
         return _human_catch_pattern(
             config, int(n_throws if n_throws is not None
                         else (config.n_throws or 1)))
@@ -1153,6 +1171,9 @@ class NominationReport:
     #: (None = not computed): a printed figure is only honest for the
     #: authorities it was walked with.
     aim_for: Optional[tuple] = None
+    #: ``human_exchange`` only: the Throw back's figures
+    #: (:class:`ExchangeNomination`), None for every other Pattern
+    exchange: Optional['ExchangeNomination'] = None
 
     def worst(self) -> Optional[SegmentVerdict]:
         vs = [v for v in self.verdicts if v.solved and not math.isnan(v.margin)]
@@ -1176,8 +1197,8 @@ class NominationReport:
 
     def config_text(self) -> str:
         c = self.config
-        if c.pattern == HUMAN_CATCH:
-            return ('human_catch: a Ball arriving at the wait Site (%.0f, %.0f) '
+        if c.pattern in HUMAN_PATTERNS:
+            return (c.pattern + ': a Ball arriving at the wait Site (%.0f, %.0f) '
                     'mm vertically, Apex %.2f m absolute (PROPOSED D9), '
                     'planned %.2f s before touch-down, %s'
                     % (c.hc_home_xy_mm[0], c.hc_home_xy_mm[1],
@@ -1228,7 +1249,9 @@ class NominationReport:
             if not (show_aim and self.aim_verdicts):
                 return ('nomination OK: %s; worst margin %.3f%s'
                         % (self.config_text(),
-                           w.margin if w else float('nan'), where))
+                           w.margin if w else float('nan'), where)
+                        + ('; ' + self.exchange_text()
+                           if self.exchange is not None else ''))
             a = self.aim_worst()
             a_where = ''
             if a is not None:
@@ -1254,6 +1277,33 @@ class NominationReport:
         elif self.search_note:
             s += '; ' + self.search_note
         return s
+
+    def exchange_text(self) -> str:
+        """The Throw back's figures (``human_exchange`` only, else ''):
+        the Partner point, its distance and bearing from W, the release Tilt,
+        flight, arrival speed, Apex, the worst Leg margin over the five
+        seeds and the shortest Catch-to-release time."""
+        x = self.exchange
+        if x is None:
+            return ''
+        return ('Throw back to the Partner point (%.0f, %.0f, %.0f) mm, %.0f mm '
+                'from W at bearing %.0f deg: release Tilt %s, flight %s, '
+                'arrival %s, Apex %.2f m above the Catch plane, Leg margin %s '
+                '(worst of %d seeds%s), Catch-to-release %s (Dwell %.2f s, '
+                'release %.2f s after the install)'
+                % (x.point_mm[0], x.point_mm[1], x.point_mm[2], x.distance_mm,
+                   x.bearing_deg,
+                   '%.2f deg' % x.tilt_deg if x.tilt_deg is not None else 'n/a',
+                   '%.3f s' % x.flight_s if x.flight_s is not None else 'n/a',
+                   '%.2f m/s' % (x.arrival_mm_s / 1000.0)
+                   if x.arrival_mm_s is not None else 'n/a',
+                   x.apex_m,
+                   '%.3f' % x.margin if x.margin is not None else 'n/a',
+                   x.n_seeds, '' if x.worst_seed is None
+                   else ', at %s' % x.worst_seed,
+                   '%.3f s' % x.catch_to_release_s
+                   if x.catch_to_release_s is not None else 'n/a',
+                   x.dwell_s, x.release_lead_s))
 
     def lines(self) -> List[str]:
         """Every refusal, one line each, in the ``skills/check`` style (plain
@@ -1350,7 +1400,7 @@ def nominate(config: NominationConfig, limits: Optional[TrajectoryLimits] = None
                 _CACHE.popitem(last=False)
     if (search and not rep.ok and not rep.search_done
             and config.pattern not in NOT_NOMINATED_PATTERNS
-            and config.pattern != HUMAN_CATCH
+            and config.pattern not in HUMAN_PATTERNS
             and NOTHING_TO_PLAN not in rep.refusals):
         _search_nearest(rep, limits, geom, rungs)
     if aim is not None and rep.ok and not rep.has_aim_for(aim):
@@ -1427,6 +1477,12 @@ def _nominate_once(config, limits, geom, rungs) -> NominationReport:
     else:
         verdicts = walk_schedule(schedule, limits, geom, cfg, rungs,
                                  counter=counter)
+    exchange = None
+    if config.pattern == HUMAN_EXCHANGE:
+        hx_verdicts, exchange = walk_exchange(
+            config.hx, pat.sites[0].catch_site_mm()[:2], limits, geom,
+            counter=counter)
+        verdicts = verdicts + hx_verdicts
     refusals = _collapse([v for v in verdicts if not v.ok])
     if not any(v.kind != REST for v in verdicts):
         # Nothing was walked (empty rungs, or a Schedule with no non-REST
@@ -1434,8 +1490,125 @@ def _nominate_once(config, limits, geom, rungs) -> NominationReport:
         refusals = [NOTHING_TO_PLAN] + refusals
     t1 = time.perf_counter()
     rep = NominationReport(config, not refusals, verdicts, refusals, [],
-                           t1 - t0, counter[0])
+                           t1 - t0, counter[0], exchange=exchange)
     return rep
+
+
+# ── the Throw back (human_exchange, PWAY-11 P4) ──────────────────────────────
+
+#: The Catch rests a Throw back can start from: the wait Site and the four
+#: corners of the Cup box (``HumanCatchPolicy.workspace_half_mm``, ABSOLUTE
+#: +-150 mm about the Platform origin, the box ``edge_aim`` clips into).
+EXCHANGE_SEED_CORNERS = ((1, 1), (1, -1), (-1, 1), (-1, -1))
+
+
+@dataclasses.dataclass(frozen=True)
+class ExchangeNomination:
+    """The Throw back's figures for the nomination reply."""
+    point_mm: Tuple[float, float, float]
+    distance_mm: float
+    bearing_deg: float
+    apex_m: float
+    dwell_s: float
+    release_lead_s: float
+    n_seeds: int
+    tilt_deg: Optional[float] = None
+    flight_s: Optional[float] = None
+    arrival_mm_s: Optional[float] = None
+    margin: Optional[float] = None
+    worst_seed: Optional[str] = None
+    #: touch-down to release at the worst tick phase
+    #: (``exchange.shortest_catch_to_release_s``)
+    catch_to_release_s: Optional[float] = None
+
+
+def exchange_seeds(wait_xy_mm, half_mm: float = _HC_DEFAULTS[
+        'workspace_half_mm']) -> List[Tuple[str, np.ndarray]]:
+    """``[(name, rest cup xyz)]``: W, then the four box corners."""
+    w = np.asarray(wait_xy_mm, dtype=float)[:2]
+    out = [('W', np.array([w[0], w[1], st.REST_CUP_Z_MM]))]
+    for sx, sy in EXCHANGE_SEED_CORNERS:
+        out.append(('corner (%+.0f, %+.0f)' % (sx * half_mm, sy * half_mm),
+                    np.array([sx * half_mm, sy * half_mm,
+                              st.REST_CUP_Z_MM])))
+    return out
+
+
+def walk_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom, *,
+                  counter=None) -> Tuple[List[SegmentVerdict],
+                                         ExchangeNomination]:
+    """The Throw back of a ``human_exchange`` nomination: the default
+    Partner point and Apex through the bounds check
+    (``exchange.partner_point_refusal``), then ``magazine_throw.plan_magazine``
+    (Tilt, Hand cap, window, C-HAND-3, ``validate_cycle``) from rest at W and
+    at each Cup-box corner, released ``release_lead_s - LEAD_S`` after the
+    origin (what an install ``release_lead_s`` ahead plans), resting at W.
+    A plan whose ``admissible.margin`` is below 0 is refused ``MARGIN``.
+    One verdict per seed (``kind`` MAGAZINE), or one bounds verdict."""
+    w = np.asarray(wait_xy_mm, dtype=float)[:2]
+    point = np.array([hx.point_xy_mm[0], hx.point_xy_mm[1], hx.point_z_mm],
+                     dtype=float)
+    rel = np.array([w[0], w[1], st.RELEASE_CUP_Z_MM])
+    rest = np.array([w[0], w[1], st.REST_CUP_Z_MM])
+    seeds = exchange_seeds(w)
+    fig = dict(point_mm=tuple(float(v) for v in point),
+               distance_mm=float(np.hypot(*(point[:2] - w))),
+               bearing_deg=xc.bearing_deg(w, point), apex_m=float(hx.apex_m),
+               dwell_s=float(hx.dwell_s),
+               release_lead_s=float(hx.release_lead_s), n_seeds=len(seeds))
+
+    def verdict(i, name, ok, code, margin=float('nan'), msg='', binding=None):
+        return SegmentVerdict(
+            idx=100 + i, kind=mt.MAGAZINE, ball='Ball 1', site=name,
+            target='Partner point', flight_frac=0.0, ok=ok, code=code,
+            margin=margin, binding=binding, leg=None, t_s=None, message=msg,
+            release='W', seed='rest at %s' % name, solved=ok or code == 'MARGIN')
+
+    bad = xc.partner_point_refusal(point, w, hx.apex_m, hx.bounds)
+    if bad is not None:
+        return [verdict(0, 'bounds', False, bad[0], msg=bad[1])], \
+            ExchangeNomination(**fig)
+    t_rel = float(hx.release_lead_s) - float(sc.install_lead_s(mt.MAGAZINE))
+    out: List[SegmentVerdict] = []
+    worst = None
+    first = None
+    for i, (name, rest_cup) in enumerate(seeds):
+        seed = rest_state(rest_cup)
+        try:
+            term = xc.exchange_terminal(rel, point, hx.apex_m, t_rel, rest)
+        except ValueError as exc:
+            out.append(verdict(i, name, False, 'UNREACHABLE', msg=str(exc)))
+            continue
+        if counter is not None:
+            counter[0] += 1
+        try:
+            seg = mt.plan_magazine(seed, term, None, limits, geom)
+        except uc.CycleInfeasible as exc:
+            out.append(verdict(i, name, False, exc.code,
+                               adm.margin(exc.report, limits),
+                               '; '.join(exc.reasons)))
+            continue
+        m = adm.margin(seg.meta.report, limits)
+        b, _ = _binding(seg.meta.report, limits)
+        if first is None:
+            first = (seg, term)
+        if worst is None or m < worst[0]:
+            worst = (m, name)
+        out.append(verdict(i, name, m >= 0.0, 'OK' if m >= 0.0 else 'MARGIN',
+                           m, binding=b))
+    if first is not None:
+        seg, term = first
+        r = seg.meta.releases[0]
+        fig.update(
+            tilt_deg=float(math.degrees(math.hypot(*np.asarray(r.tilt)))),
+            flight_s=float(term.flight_s),
+            arrival_mm_s=xc.arrival_speed_mm_s(r.site_mm, point,
+                                               term.flight_s),
+            catch_to_release_s=xc.shortest_catch_to_release_s(
+                float(seg.event_t_s), hx.dwell_s))
+    if worst is not None:
+        fig.update(margin=float(worst[0]), worst_seed=worst[1])
+    return out, ExchangeNomination(**fig)
 
 
 def _chain_seed(seg) -> uc.CycleState:

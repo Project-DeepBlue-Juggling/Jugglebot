@@ -132,6 +132,7 @@ from teensy_link.rpc import HandMoveToUnavailable, RpcTimeout
 from teensy_link.fault_logic import LinkLossLatch
 from jugglebot import stream_tuning as _tuning
 from jugglebot import can_bus_log as _can_log
+from jugglebot import activate_current_check as _iq_check
 from jugglebot import timer_merge as _timer_merge
 from teensy_link.gap_monitor import (
     EMPTY_STATS, GapStats, HAND_C1_COVER_MS, RX_AGE_EDGES_MS, SCHED_COVER_LEG_MS,
@@ -980,6 +981,10 @@ _T2J_BB_FLAG_HEARTBEAT_STALE = 0x4
 # Axis layout (from the generated protocol): legs 0..5, hand = 6, NUM_AXES = 7.
 _NUM_LEGS = p.NUM_LEGS
 _HAND_AXIS = p.NUM_LEGS         # 6
+# The Leg current check (I-ACT-1) reads a Leg's |Iq| as unknown when its
+# Diagnostic is older than this. Plumbing, not one of the rule's numbers (those
+# live in jugglebot.activate_current_check): a few Diagnostic periods.
+_ACTIVATE_IQ_FRESH_S = 0.5
 _NUM_AXES = p.NUM_AXES          # 7
 
 # Ball Butler ODrive axes (CAN1 node ids). NOT part of the 7-axis Telemetry
@@ -10927,6 +10932,26 @@ class TeensyBridgeNode(Node):
                 held=bool(int(d.flags) & DIAG_FLAG_LEG_HELD))
         return out
 
+    def _activate_leg_iq_abs(self, now_mono):
+        """Per-Leg measured |Iq| (A) for the Leg current check (I-ACT-1), from the
+        Diagnostic cache. None (unknown, never read as healthy) when the Leg has
+        no Diagnostic, one older than ``_ACTIVATE_IQ_FRESH_S``, a stale ODrive
+        heartbeat flag, or a non-finite value."""
+        with self._lock:
+            diag = dict(self._latest_diag)
+            diag_mono = dict(self._latest_diag_mono)
+        out = {}
+        for leg in range(p.NUM_LEGS):
+            d = diag.get(leg)
+            t = diag_mono.get(leg)
+            if (d is None or t is None or now_mono - t > _ACTIVATE_IQ_FRESH_S
+                    or int(d.flags) & _DIAG_FLAG_HB_STALE):
+                out[leg] = None
+                continue
+            iq = float(d.iq_measured)
+            out[leg] = abs(iq) if math.isfinite(iq) else None
+        return out
+
     def _deactivate_axis_status(self, axes):
         """Build per-axis ``DeactivateAxisStatus`` for the deactivate observer from
         the latest telemetry (pos/vel) + diagnostic (axis_state, active_errors)
@@ -11018,23 +11043,64 @@ class TeensyBridgeNode(Node):
                         hw.JB_OP_HAND_ACTIVATE_POSITION_REV)}) if hand_watch else None)
         _t_act = time.monotonic()
         self.get_logger().debug(f"activate: TRAP_TRAJ move to active pose on axes {axes}")
+        # I-ACT-1 (BUG-174, owner 2026-12-12): the Leg current check, over the
+        # rise AND a hold at rest at the Active pose. Six Legs only: the rule
+        # compares a Leg with the median of the other five, so a single-Leg
+        # bench activate has nothing to compare with. The host cannot abort the
+        # firmware ladder (DEACTIVATE is refused while it runs, and no RPC raises
+        # a Soft E-stop), so a trip during the rise is held until the ladder
+        # ends: by arrival, after which the check fails the activate and the
+        # orchestrator's FAULT exit lowers the Platform; or by the ladder's own
+        # 10 s timeout, which returns the Platform to Stow (FW 53 RETURN).
+        iq_check = (_iq_check.ActivateCurrentCheck()
+                    if sorted(axes) == list(range(p.NUM_LEGS)) else None)
+        t_arrived = None
         while True:
             now = time.monotonic()
             res = mon.step(now, self._activate_axis_status(axes))
             if hand_mon is not None and not hand_mon.done:
                 hand_mon.step(now, self._activate_axis_status([_HAND_AXIS]))
+            if iq_check is not None:
+                iq_check.step(now, self._activate_leg_iq_abs(now))
             if res.done:
-                break
+                if iq_check is None or mon.failed or iq_check.tripped:
+                    break
+                # Every Leg arrived: keep watching the Platform at rest for one
+                # persistence window, longer while a run is pending (bounded).
+                if t_arrived is None:
+                    t_arrived = now
+                held_for = now - t_arrived
+                if held_for >= _iq_check.HOLD_OBSERVE_MAX_S or (
+                        held_for >= _iq_check.HOLD_OBSERVE_S
+                        and not iq_check.pending):
+                    break
             # Tracks the monitor's own budget: an FW 53 abort mid-rise returns the
             # Platform to Stow (up to 10 s more), and the monitor extends its
-            # deadline when it sees the return begin.
-            if now > mon.deadline_s + 5.0:
+            # deadline when it sees the return begin. Not once every Leg has
+            # arrived: the I-ACT-1 hold window is bounded by HOLD_OBSERVE_MAX_S
+            # itself, and a late arrival must not end it with a false error.
+            if t_arrived is None and now > mon.deadline_s + 5.0:
                 self.get_logger().error("activate: hard deadline exceeded")
                 break
             time.sleep(poll_dt)
         hand_stall = (hand_mon.failed.get(_HAND_AXIS, '') if hand_mon is not None else '')
         if not hand_stall.startswith('STALL'):
             hand_stall = ''          # only the named stall fails the leg activate
+        if iq_check is not None and iq_check.tripped:
+            # I-ACT-1: fail by name. The Platform is either back at Stow (the
+            # ladder's own return) or held at the Active pose with all six Legs
+            # Closed-loop, which the orchestrator's FAULT exit stows.
+            if mon.failed:
+                outcome = ("the can-bridge ended the ladder: "
+                           + "; ".join(f"axis {a}: {r}" for a, r in mon.failed.items()))
+            else:
+                outcome = ("the Legs reached the Active pose; the FAULT exit "
+                           "lowers the Platform to Stow")
+            msg = (f"activate FAILED by the Leg current check "
+                   f"({iq_check.trip_after_s:.1f} s over the rule) — "
+                   f"{iq_check.reason} | {outcome}")
+            self.get_logger().error(msg)
+            return False, msg
         if mon.failed or hand_stall:
             parts = [f"axis {a}: {r}" for a, r in mon.failed.items()]
             if hand_stall:
@@ -11098,6 +11164,12 @@ class TeensyBridgeNode(Node):
                     'pos': float(hw.JB_OP_HAND_ACTIVATE_POSITION_REV),
                     'vel': 0.0, 'tor': 0.0}
         msg = f"activate complete on axes {mon.succeeded}"
+        if iq_check is not None and iq_check.unknown_s > 0.0:
+            # Unknown is never read as healthy: say what the check did not see.
+            note = (f"Leg current check could not read all six Legs for "
+                    f"{iq_check.unknown_s:.1f} s of the activate")
+            self.get_logger().warning(f"activate: {note}")
+            msg += f" ({note})"
         self.get_logger().info(
             f"activate: platform at active pose, {len(mon.succeeded)} legs "
             f"({time.monotonic() - _t_act:.1f} s)")

@@ -1677,6 +1677,10 @@ class InstallResult:
     #: rather than mid-carry — the ring's own handoff, with the ball that just
     #: left the cup keeping its detach cone.
     seeded_post_release: bool = False
+    #: The new record's whole length (s, from ``t0_s``; the reply's
+    #: ``duration_s``); 0.0 when unknown.  Read by the ``human_exchange``
+    #: Throw back, which has no executor, to know when its record has ended.
+    duration_s: float = 0.0
 
 
 def catch_rest_choice(skill: Skill, landing_pos_mm):

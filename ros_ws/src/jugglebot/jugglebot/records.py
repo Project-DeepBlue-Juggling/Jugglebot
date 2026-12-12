@@ -120,6 +120,11 @@ PATTERNS: Tuple[Tuple[str, str, int], ...] = (
     # seated (`SkillExecutor.human_caught`); it books NO drops (the drops
     # figure is Jugglebot's own Throws and the Ball Butler Feed).
     ('human_catch', 'Human Throw — Catch', 1),
+    # PWAY-11 P4: the same Catch, then the Ball thrown back to the person's
+    # Partner point. Throws and Catches are the human Throws' as above; the
+    # Throws back are not booked here (none is a drop: nothing on the robot
+    # catches them).
+    ('human_exchange', 'Human Throw — Catch and throw back', 1),
     ('columns_1ball', 'Columns — Ball 1', 1),
     ('columns_1ball_fed', 'Columns — Ball 2 (fed)', 1),
     ('columns', 'Columns', 2),

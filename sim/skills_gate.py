@@ -127,6 +127,7 @@ from jugglebot.motion import unified_cycle as uc                   # noqa: E402
 from jugglebot.motion.skills import admissible as adm              # noqa: E402
 from jugglebot.motion.skills import bump as bmp                    # noqa: E402
 from jugglebot.motion.skills import learner as lr                  # noqa: E402
+from jugglebot.motion.skills import magazine_throw as mt           # noqa: E402
 from jugglebot.motion.skills import memory as mem                  # noqa: E402
 from jugglebot.motion.skills import plant_model as pm             # noqa: E402
 from jugglebot.motion.skills import schedule as sk                 # noqa: E402
@@ -685,6 +686,31 @@ def _make_installer(ictx: _InstallCtx, seg_cfg, limits, geom, *,
                    else terminal.then_throw
                    if kind == CATCH and terminal.then_throw is not None
                    else None)
+            if kind == mt.MAGAZINE:
+                # PWAY-11 P4 (2026-12-12): the stand-still Throw back of the
+                # ``human_exchange`` Pattern.  Its terminal carries only the
+                # REQUESTED release instant; the plan releases at the nearest
+                # knot at or after the shape's earliest, which is
+                # ``seg.event_t_s`` on the new record's plan clock, so the
+                # physical release is ``record.t0_s + seg.event_t_s`` with the
+                # Segment's own take-off velocity (the same kinematic release
+                # every other kind gets).  A re-send cannot happen (a MAGAZINE
+                # is formulaic from rest and never spliced), so no supersede.
+                t_rel = float(new_record.t0_s) + float(seg.event_t_s)
+                ictx.pending_releases = [
+                    pr for pr in ictx.pending_releases
+                    if not (pr[1] == ball_id and abs(pr[0] - t_rel) < 1e-9)]
+                ictx.pending_releases.append((
+                    t_rel, ball_id,
+                    np.asarray(seg.takeoff_vel_mm_s, dtype=float),
+                    np.asarray(terminal.release_site_mm, dtype=float),
+                    np.asarray(terminal.target_mm, dtype=float)))
+                ictx.pending_releases.sort(key=lambda pr: pr[0])
+                if on_release is not None:
+                    key = (int(ball_id), round(t_rel, 6))
+                    if key not in announced:
+                        announced.add(key)
+                        on_release(int(ball_id), t_rel)
             if src is not None:
                 # A re-send SUPERSEDES its own pending release: the same
                 # (ball, release instant) may be installed up to 1 +
@@ -3935,6 +3961,9 @@ _NOMINATE_DEFAULTS = {
     'centre_orbit':      (0.95, 100.0, 0.27),
     # JP-11: the rotating pair's separation; --step-deg sets the step (10)
     'columns_rotating':  (0.95, 125.0, 0.27),
+    # PWAY-11 P4: the Throw back to the Partner point (apex above the Catch
+    # plane, no Site separation, Dwell 0.10 s: ``exchange.ExchangeConfig``)
+    'human_exchange':    (1.0, 0.0, 0.10),
 }
 _NOMINATE_DEFAULTS_HELP = '; '.join(
     '%s %g/%g/%g' % ((k,) + v) for k, v in _NOMINATE_DEFAULTS.items()
@@ -3984,6 +4013,10 @@ def _main_nominate(p, args) -> int:
         planner_mode=args.planner_mode,
         carry_zvd=(args.carry_zvd == 'true'),
         n_throws=args.n_throws)
+    if pattern == 'human_exchange':
+        # every option defaults to ``exchange.ExchangeConfig``'s own value
+        from sim import human_exchange_gate as hxg
+        cfg = dataclasses.replace(cfg, hx=hxg.exchange_config_from_args(args))
     limits = (nom.sitting_limits(*args.limits) if args.limits is not None
               else nom.default_limits())
     rep = nom.nominate(cfg, limits, search=not args.no_search)
@@ -4210,6 +4243,11 @@ def _main(argv=None) -> int:
                         'and fed by Ball Butler. Requires --feed-angle-deg/'
                         '--feed-speed-mmps (ball B is always fed here); '
                         'mutually exclusive with --one-ball')
+    from sim import human_exchange_gate as _hxg
+    _hxg.add_arguments(p)
+    p.add_argument('--verbose', action='store_true',
+                   help='--pattern human_exchange: print every cycle\'s '
+                        'policy and executor lines')
     args = p.parse_args(argv)
 
     beat_spec = None
@@ -4232,6 +4270,17 @@ def _main(argv=None) -> int:
         p.error('--limits / --no-search only apply to --nominate')
     if args.pattern is None:
         args.pattern = 'self_toss'
+    if args.pattern == 'human_exchange':
+        bad = [n for n, on in (('--learn', args.learn),
+                               ('--reload', args.reload),
+                               ('--viewer', args.viewer),
+                               ('--beat-change', beat_spec is not None)) if on]
+        if bad:
+            p.error('--pattern human_exchange runs its own sim gate; it '
+                    'cannot combine with ' + ', '.join(bad))
+        return _hxg.main_run(args)
+    if args.aim_grid:
+        p.error('--aim-grid only applies to --pattern human_exchange')
 
     if args.apex_ball2 is not None and (
             args.reload or args.learn or args.one_ball or args.one_ball_fed

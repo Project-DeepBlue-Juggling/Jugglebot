@@ -195,7 +195,11 @@ def _catching():
                                   'LIMIT_ACC', 'LIMIT_JERK', 'WORKSPACE',
                                   'WINDOW_TOO_SHORT', 'ORIGIN_TOO_LATE',
                                   'SPLICE_TOO_LATE', 'STALE_STATE',
-                                  'CATCH_CLOSING_SPEED', 'SETTLE_SITE'])
+                                  'CATCH_CLOSING_SPEED', 'SETTLE_SITE',
+                                  # 2026-12-12: a validate_cycle code, refused
+                                  # before anything is sent (it ended the
+                                  # Attempt before)
+                                  'HAND_LIMIT_C2'])
 def test_allowlisted_codes_continue_the_attempt(code):
     p = _catching()
     out = p.on_executor_done(code, moved=False)
@@ -1092,3 +1096,298 @@ def test_bug208_the_reaim_target_gets_the_same_bound_and_logs_it_once():
     assert 'correction bounded, BUG-208' in line and line.endswith('(logged once per Throw)')
     a2, line2 = p.reaim_target(_learned_lob(-68.0, 150.0, 0.6, tid=30, rev=2), 0.1)
     assert a2.landing_mm == a.landing_mm and line2 is None
+
+
+# -- rule H: the Throw back (human_exchange, PWAY-11 P4 U1) --------------------
+
+from jugglebot.motion.skills import exchange as xc  # noqa: E402
+
+G = xc.G_MM_S2
+
+
+def _mode_off_script(p):
+    """A fixed run through every rule A-G path the throw back touches (claim,
+    a later revision, CAUGHT -> HOLDING, SEATED / UNKNOWN / EMPTY cup, RETURN,
+    a busy event, a far event, a refused install): the trace of every
+    decision, outcome and phase.  Pinned against main's module (below)."""
+    tr = []
+
+    def d(x):
+        tr.append(None if x is None else (x.kind, x.reason, x.log)
+                  if isinstance(x, hc.Decision) else (x.next, x.reason, x.log))
+
+    p.opening_done()
+    tr.append(p.phase)
+    d(p.on_event(_evt(-40.0, 10.0, 10.8, tid=1), 10.0))
+    d(p.on_event(_evt(-30.0, 10.0, 10.8, tid=1, rev=1), 10.1))
+    d(p.on_event(_evt(-30.0, 10.0, 10.9, tid=2), 10.2))
+    d(p.on_executor_done('COMPLETED', True, caught=True)
+      if 'caught' in p.on_executor_done.__code__.co_varnames
+      else p.on_executor_done('COMPLETED', True))
+    tr.append(p.phase)
+    for t, cup in ((11.0, 'SEATED'), (11.1, 'UNKNOWN'), (11.2, 'SEATED'),
+                   (11.3, 'EMPTY'), (11.5, 'EMPTY'), (11.65, 'EMPTY')):
+        tr.append((t, p.observe_cup(cup, t), p.phase))
+    tr.append(tuple(float(v) for v in p.begin_return()[0]))
+    p.return_done()
+    d(p.on_event(_evt(900.0, 0.0, 13.0, tid=3), 12.0))
+    d(p.on_event(_evt(-50.0, 0.0, 13.0, tid=4), 12.0))
+    d(p.on_executor_done('SETTLE_SITE', False))
+    tr.append((p.phase, p.claimed, p.finished()))
+    return tr
+
+
+#: :func:`_mode_off_script` run 2026-12-11 against origin/main 5745a73d's
+#: ``human_catch.py`` (loaded from ``git show``, before rule H existed): the
+#: throw-back mode OFF must reproduce it exactly.
+_MAIN_TRACE = [
+    'WAITING',
+     ('PLAN', 'OK', None),
+     ('IGNORE',
+      'KEY_CLAIMED',
+      'HUMAN-CATCH-DECLINED id 1 seq 0: a later revision of the claimed '
+      'Throw'),
+     ('IGNORE',
+      'BUSY',
+      'HUMAN-CATCH-DECLINED id 2 seq 0: phase CATCHING, one Ball at a '
+      'time'),
+     ('HOLDING', 'COMPLETED', None),
+     'HOLDING',
+     (11.0, False, 'HOLDING'),
+     (11.1, False, 'HOLDING'),
+     (11.2, False, 'HOLDING'),
+     (11.3, False, 'HOLDING'),
+     (11.5, False, 'HOLDING'),
+     (11.65, True, 'RETURNING'),
+     (-50.0, 0.0),
+     ('IGNORE',
+      'NOT_AT_ROBOT',
+      'HUMAN-CATCH-DECLINED id 3 seq 0: Landing 950 mm from the wait Site '
+      '> 400 (not thrown at the robot)'),
+     ('PLAN', 'OK', None),
+     ('WAITING',
+      'SETTLE_SITE',
+      'HUMAN-CATCH-REFUSED SETTLE_SITE (nothing moved)'),
+     ('WAITING', 2, False)]
+
+
+def test_with_the_mode_off_every_decision_is_mains_bit_for_bit():
+    p = hc.HumanCatchPolicy(home_xy_mm=HOME, plan_lead_s=math.inf)
+    assert p.exchange is None
+    assert _mode_off_script(p) == _MAIN_TRACE
+    # and nothing of rule H ever fires with the mode off
+    assert not p.exchange_due(1e9, True)
+    assert p.origin_line() is None and not p.origins
+
+
+def _exchanging(**kw):
+    hx = kw.pop('hx', xc.ExchangeConfig())
+    return _waiting(exchange=hx, **kw)
+
+
+def _lob_to(origin_xy, land_xy, t_land, tid=1, rev=0, vz0=3500.0):
+    """A HumanThrowEvt for a lob from ``origin_xy`` at z 1100 (the default
+    ``point_z_mm``) with vertical take-off ``vz0`` landing at ``land_xy``."""
+    t = (vz0 + math.sqrt(vz0 * vz0 + 2.0 * G * (1100.0 - 830.0))) / G
+    vx = (land_xy[0] - origin_xy[0]) / t
+    vy = (land_xy[1] - origin_xy[1]) / t
+    return hc.HumanThrowEvt(tid, 0, rev, (land_xy[0], land_xy[1], 830.0),
+                            (vx, vy, vz0 - G * t), t_land)
+
+
+def _caught(p, caught=True, t=10.0, evt=None):
+    """Claim a lob from the default Partner point landing near W, then end
+    its CATCH COMPLETED with verdict ``caught``."""
+    p.on_event(evt if evt is not None
+               else _lob_to((340.0, 225.0), (-40.0, 10.0), t + 0.8), t)
+    return p.on_executor_done('COMPLETED', True, caught=caught)
+
+
+@pytest.mark.parametrize('kw', [dict(tilt_deg=5.0), dict(adaptive_tilt=True)])
+def test_the_throw_back_is_level_only(kw):
+    with pytest.raises(ValueError, match='Level only'):
+        hc.HumanCatchPolicy(exchange=xc.ExchangeConfig(), **kw)
+
+
+def test_a_caught_ball_is_thrown_after_the_seated_dwell_and_the_record_end():
+    p = _exchanging()
+    assert _caught(p).next == hc.TO_HOLDING
+    dwell = p.exchange.dwell_s
+    assert not p.exchange_due(11.0, True)          # no SEATED seen yet
+    p.observe_cup('SEATED', 11.0)
+    assert not p.exchange_due(11.0 + dwell - 1e-6, True)
+    assert not p.exchange_due(11.0 + dwell, False)  # the record still runs
+    assert p.exchange_due(11.0 + dwell, True)
+    thr = p.begin_throw(11.0 + dwell)
+    assert thr.ok and p.phase == hc.THROWING
+    # the one lob's origin, back-extrapolated from its Landing (the default
+    # (340, 225) seeds only until the first lob)
+    np.testing.assert_allclose(thr.point_mm, (340.0, 225.0, 1100.0), atol=1e-6)
+    assert thr.release_site_mm == (-50.0, 0.0, 860.0)
+    assert 'HUMAN-EXCHANGE-THROW' in thr.log
+    # events during THROWING are BUSY (outside the own window: not installed)
+    assert p.on_event(_evt(-50.0, 0.0, 14.0, tid=9), 12.0).reason == hc.BUSY
+    p.throw_installed(11.2, 12.35)
+    assert p.thrown == 1
+    assert p.throw_done().next == hc.TO_RETURNING
+    p.begin_return()
+    p.return_done()
+    assert p.phase == hc.WAITING
+
+
+@pytest.mark.parametrize('caught', [False, None])
+def test_a_not_confirmed_catch_is_never_thrown(caught):
+    p = _exchanging()
+    _caught(p, caught=caught)
+    p.observe_cup('SEATED', 11.0)
+    assert not p.exchange_due(99.0, True)
+    with pytest.raises(ValueError):
+        p.begin_throw(99.0)
+
+
+def test_unknown_restarts_the_seated_dwell_so_it_never_throws():
+    p = _exchanging()
+    _caught(p)
+    p.observe_cup('SEATED', 11.0)
+    p.observe_cup('UNKNOWN', 11.05)
+    assert not p.exchange_due(11.5, True)
+    p.observe_cup('UNKNOWN', 20.0)
+    assert not p.exchange_due(30.0, True)
+    p.observe_cup('SEATED', 30.0)
+    assert p.exchange_due(30.0 + p.exchange.dwell_s, True)
+
+
+def test_empty_during_the_dwell_returns_as_today_and_never_throws():
+    p = _exchanging()
+    _caught(p)
+    p.observe_cup('SEATED', 11.0)
+    p.observe_cup('EMPTY', 11.05)
+    assert not p.exchange_due(11.2, True)
+    assert p.observe_cup('EMPTY', 11.05 + p.clear_s)      # rule F
+    assert p.phase == hc.RETURNING
+    assert not p.exchange_due(99.0, True)
+
+
+@pytest.mark.parametrize('code', ['MAGAZINE_TILT', 'REJECTED_THROW_ENVELOPE',
+                                  'LIMIT_JERK', 'HAND_LIMIT_C2',
+                                  'REJECTED_NO_BALL', 'ORIGIN_TOO_LATE',
+                                  xc.POINT_KEEPOUT])
+def test_a_refused_throw_holds_the_ball_with_one_try_per_catch(code):
+    p = _exchanging()
+    _caught(p)
+    p.observe_cup('SEATED', 11.0)
+    p.begin_throw(11.0 + p.exchange.dwell_s)
+    out = p.throw_refused(code)
+    assert out.next == hc.TO_HOLD and p.phase == hc.HOLDING
+    assert 'HUMAN-EXCHANGE-THROW-REFUSED %s' % code in out.log
+    p.observe_cup('SEATED', 12.0)
+    assert not p.exchange_due(99.0, True)        # no retry for this Catch
+    assert p.observe_cup('EMPTY', 100.0) is False
+    assert p.observe_cup('EMPTY', 100.01 + p.clear_s)   # then rule F
+
+
+@pytest.mark.parametrize('code', ['REJECTED_MOCAP_STALE', 'REJECTED_NOT_LEVELLED',
+                                  'REJECTED_HAND_STALE',
+                                  'REJECTED_ROBOT_FRAME_UNKNOWN',
+                                  'SERVICE_TIMEOUT', 'WRONG_MODE', 'NOBODY_KNOWS'])
+def test_a_machine_unfit_or_unknown_throw_refusal_ends_the_attempt(code):
+    p = _exchanging()
+    _caught(p)
+    p.observe_cup('SEATED', 11.0)
+    p.begin_throw(11.0 + p.exchange.dwell_s)
+    out = p.throw_refused(code)
+    assert out.next == hc.END_ATTEMPT and 'HUMAN-EXCHANGE-ENDED' in out.log
+
+
+def test_the_hold_codes_cover_every_magazine_refusal_and_the_bounds():
+    from jugglebot.motion.skills import magazine_throw as mt
+    for code in (mt.MAGAZINE_TILT, mt.MAGAZINE_UNREACHABLE, mt.MAGAZINE_WINDOW,
+                 mt.MAGAZINE_NOT_AT_REST, mt.MAGAZINE_NEEDS_REST,
+                 mt.MAGAZINE_ENVELOPE) + xc.REFUSALS:
+        assert code in hc.EXCHANGE_HOLD_CODES
+    assert not hc.EXCHANGE_HOLD_CODES & {'REJECTED_MOCAP_STALE', 'WRONG_MODE',
+                                         'SERVICE_TIMEOUT', 'STOPPED'}
+
+
+def _lob_from(origin_xy, z0, vel0, t_land_rel=None):
+    """A lob from ``origin_xy`` at height ``z0`` with take-off ``vel0``: its
+    Landing on the Catch plane (830) and the velocity there (drag-free)."""
+    vz = vel0[2]
+    t = (vz + math.sqrt(vz * vz + 2.0 * G * (z0 - 830.0))) / G
+    land = (origin_xy[0] + vel0[0] * t, origin_xy[1] + vel0[1] * t, 830.0)
+    return land, (vel0[0], vel0[1], vz - G * t)
+
+
+def test_the_partner_point_follows_the_latest_revision_of_each_planned_lob():
+    p = _exchanging()
+    land, vel = _lob_from((400.0, 250.0), 1100.0, (-700.0, -400.0, 3500.0))
+    far, fvel = _lob_from((350.0, 230.0), 1100.0, (-700.0, -400.0, 3500.0))
+    # revision 0 is off; the LATEST revision of the claimed key is the one used
+    e0 = hc.HumanThrowEvt(1, 0, 0, far, fvel, 10.8)
+    e1 = hc.HumanThrowEvt(1, 0, 1, land, vel, 10.8)
+    assert p.on_event(e0, 10.0).kind == hc.PLAN
+    p.on_event(e1, 10.1)
+    p.on_executor_done('COMPLETED', True, caught=True)
+    np.testing.assert_allclose(p.partner.point_mm(), (400.0, 250.0, 1100.0),
+                               atol=1e-6)
+    assert 'HUMAN-EXCHANGE-ORIGIN id 1 seq 0: origin (400, 250)' in p.origin_line()
+
+
+def test_an_out_of_bounds_partner_point_is_a_per_throw_refusal_ball_held():
+    p = _exchanging()
+    _caught(p, evt=_lob_to((100.0, 200.0), (-40.0, 10.0), 10.8))
+    p.observe_cup('SEATED', 11.0)
+    thr = p.begin_throw(11.0 + p.exchange.dwell_s)
+    # (100, 200) is 250 mm from W: too near (checked before the keep-out)
+    assert not thr.ok and thr.code == xc.POINT_TOO_NEAR
+    assert '(100, 200, 1100)' in thr.log and 'Ball held' in thr.log
+    assert p.phase == hc.HOLDING and not p.exchange_due(99.0, True)
+    with pytest.raises(ValueError):
+        thr.terminal(12.0)
+
+
+def _thrown(p, t_install=11.2, t_release=12.35):
+    _caught(p)
+    p.observe_cup('SEATED', 11.0)
+    p.begin_throw(11.0 + p.exchange.dwell_s)
+    p.throw_installed(t_install, t_release)
+    return t_release + p.current_throw.flight_s + p.exchange.own_throw_tail_s
+
+
+def test_a_key_first_seen_in_the_own_throw_window_is_declined_for_good():
+    p = _exchanging()
+    t_end = _thrown(p)
+    own = _evt(400.0, 300.0, 13.3, tid=7)          # far from W: no association
+    d = p.on_event(own, 12.5)
+    assert d.reason == hc.OWN_THROW and 'own Ball' in d.log
+    assert p.is_own_throw((7, 0))
+    # every later revision, even after the window, is still OWN_THROW (log once)
+    p.throw_done()
+    p.begin_return()
+    p.return_done()
+    d2 = p.on_event(_evt(-50.0, 0.0, t_end + 2.0, tid=7, rev=1), t_end + 1.0)
+    assert d2.reason == hc.OWN_THROW and d2.log is None
+    # a fresh key after the window is an ordinary event again
+    assert p.on_event(_evt(-50.0, 0.0, t_end + 2.0, tid=8),
+                      t_end + 1.0).kind == hc.PLAN
+
+
+def test_a_key_seen_before_the_install_is_not_the_robots_own_throw():
+    p = _exchanging()
+    _caught(p)
+    p.observe_cup('SEATED', 11.0)
+    p.on_event(_evt(-50.0, 0.0, 13.0, tid=5), 11.05)     # BUSY, before install
+    p.begin_throw(11.0 + p.exchange.dwell_s)
+    p.throw_installed(11.2, 12.35)
+    d = p.on_event(_evt(-50.0, 0.0, 13.0, tid=5, rev=1), 12.5)
+    assert d.reason == hc.KEY_DECLINED and not p.is_own_throw((5, 0))
+
+
+def test_the_own_throw_window_closes_at_release_flight_and_tail():
+    p = _exchanging()
+    t_end = _thrown(p)
+    p.throw_done()
+    assert p.on_event(_evt(400.0, 300.0, t_end + 1.0, tid=11),
+                      t_end + 1e-6).reason == hc.NOT_AT_ROBOT
+    assert p.on_event(_evt(400.0, 300.0, t_end + 1.0, tid=12),
+                      t_end).reason == hc.OWN_THROW

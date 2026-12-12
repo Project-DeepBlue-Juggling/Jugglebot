@@ -63,6 +63,6 @@ All two-ball one-Hand Patterns share one timing identity: throws alternate every
 
 | ID | Name | Machine label | Sites | What moves | Status | Where |
 |---|---|---|---|---|---|---|
-| JP-17 | Cascade with a partner | - | robot 1, human 1 | a plain three-ball cascade, the owner's hand being the second Hand, the Platform held tilted toward them | idea | [IDEA-16](https://github.com/Project-DeepBlue-Juggling/Jugglebot/blob/main/map/idea-jp-17-three-ball-cascade-with-the-owner-as-the-second-hand.md) |
+| JP-17 | Cascade with a partner | `human_catch`, `human_exchange` | robot 1, human 1 | a plain three-ball cascade, the owner's hand being the second Hand, the Platform held tilted toward them | idea | [IDEA-16](https://github.com/Project-DeepBlue-Juggling/Jugglebot/blob/main/map/idea-jp-17-three-ball-cascade-with-the-owner-as-the-second-hand.md) |
 
 The Feed (the goal label `reload`, the Ball Butler placing a ball in the Cup) is not a Pattern and has no JP number; the records ledger says the same.

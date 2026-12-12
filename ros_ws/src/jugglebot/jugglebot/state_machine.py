@@ -16,6 +16,7 @@ from collections import deque
 from enum import Enum, auto
 
 from jugglebot.leg_reference import LegDropWatch, mixed_case_verdict
+from jugglebot.activate_current_check import TRIP_TAG as ACTIVATE_CURRENT_TRIP_TAG
 
 
 # ── States ────────────────────────────────────────────────────────
@@ -432,6 +433,11 @@ class Context:
         # cause line on that edge and clears it (2026-12-11: twelve HOMING
         # failures in a row each read "no robot_state.error[] strings").
         self.fault_cause = None
+        # I-ACT-1 (BUG-174): True from an activate (or level_activate) that the
+        # bridge's Leg current check failed until a clear_errors that
+        # FaultHandler takes. Set by note_activate_failure, read by
+        # fault_holds_for_activate_current.
+        self.activate_current_trip = False
         # Operator-facing notices raised by handlers (e.g. "deactivate refused --
         # robot stays ACTIVE because ..."), appended via notify(). The
         # orchestrator logs each once (one WARN call site) and clears the list.
@@ -919,6 +925,8 @@ class LevellingHandler(StateHandler):
             return None
 
         if ctx.operation_result is False:
+            if phase == 'level_activate':
+                note_activate_failure(ctx, 'level activate')
             return RobotState.FAULT
 
         # Phase-specific logic on success
@@ -1111,6 +1119,7 @@ class ActiveHandler(StateHandler):
             if ctx.operation_result is None:
                 return None
             if ctx.operation_result is False:
+                note_activate_failure(ctx, 'activate')
                 return RobotState.FAULT
             self._activated = True
             ctx.control_mode = ctx.active_mode.value
@@ -1324,6 +1333,28 @@ class ActiveHandler(StateHandler):
 # next to the reason on the FAULT cause line (orchestrator_node).
 HOMING_FAULT_REMEDY = 'FAULT holds: send clear_errors to try Homing again'
 
+ACTIVATE_CURRENT_FAULT_REMEDY = (
+    'FAULT holds until clear_errors, after the Platform is lowered to Stow; '
+    'recalibrate the named drive before the next activate')
+
+
+def note_activate_failure(ctx, what):
+    """Record a failed activate before its handler returns FAULT: the bridge's
+    message becomes the FAULT cause line, and a Leg current check trip
+    (I-ACT-1, matched on the shared TRIP_TAG constant, never on prose) arms
+    the FAULT hold so nothing re-activates until the operator's clear_errors."""
+    message = ctx.operation_message or ''
+    ctx.fault_cause = f'{what} failed: {message}' if message else f'{what} failed'
+    if ACTIVATE_CURRENT_TRIP_TAG in message:
+        ctx.activate_current_trip = True
+
+
+def fault_holds_for_activate_current(ctx):
+    """True while a FAULT that a Leg current check trip (I-ACT-1) caused may
+    not be left: read by FaultHandler.on_enter, the one enforcement point of
+    the hold, and by the orchestrator's FAULT cause line for its remedy text."""
+    return bool(ctx.activate_current_trip)
+
 
 def fault_holds_for_homing(ctx):
     """True when the FAULT being entered (or held) came from HOMING, by any
@@ -1429,11 +1460,17 @@ class FaultHandler(StateHandler):
         # orchestrator's single operation slot.
         self._homing_hold = False
         self._homing_visit = False
+        # I-ACT-1 Leg current hold, per visit: same shape as the Homing hold.
+        self._iq_hold = False
+        self._iq_visit = False
 
     def on_enter(self, ctx):
         # BUG-209: a FAULT entered from HOMING holds until clear_errors.
         self._homing_visit = fault_holds_for_homing(ctx)
         self._homing_hold = self._homing_visit
+        # I-ACT-1: a FAULT from a Leg current check trip holds until clear_errors.
+        self._iq_visit = fault_holds_for_activate_current(ctx)
+        self._iq_hold = self._iq_visit
         self._bus_latched = bool(ctx.fatal_can_error)
         if self._bus_latched:
             # Audit fix 1 (TKT-127): the quiet window counts from the Fault seen.
@@ -1563,7 +1600,7 @@ class FaultHandler(StateHandler):
             # fatal_can_error, which promoted the visit to real above. It makes
             # "no exit while latched" hold by construction.)
             if (not ctx.guard_latched and not self._bus_latched
-                    and not self._homing_held(ctx)):
+                    and not self._homing_held(ctx) and not self._iq_held(ctx)):
                 ctx.resume_active_no_rearm = True
                 return RobotState.ACTIVE
         else:
@@ -1582,7 +1619,8 @@ class FaultHandler(StateHandler):
                 # dropping bus); only LEAVING FAULT waits for the latch.
                 nxt = self._real_fault_exit(ctx)
                 if (nxt is not None and not self._bus_latched
-                        and not self._homing_held(ctx)):
+                        and not self._homing_held(ctx)
+                        and not self._iq_held(ctx)):
                     return nxt
             if self._stow_requested:
                 # The stow is in flight in the orchestrator's single tracked
@@ -1618,6 +1656,13 @@ class FaultHandler(StateHandler):
             ctx.notify('clear_errors taken: FAULT will leave for one more '
                        'Homing attempt once the clear completes and nothing '
                        'else holds it')
+        if cmd == 'clear_errors' and self._iq_hold:
+            # I-ACT-1: the one release of the Leg current hold. The exit stow
+            # and every other rule above still have to clear first.
+            self._iq_hold = False
+            ctx.activate_current_trip = False
+            ctx.notify('clear_errors taken: the Leg current hold is released; '
+                       'activate again only after the named drive is recalibrated')
         if cmd == 'clear_errors':
             ctx.request = 'clear_errors'
             ctx.boot_timed_out = False
@@ -1630,6 +1675,11 @@ class FaultHandler(StateHandler):
         # Other commands silently discarded (already logged on receipt)
 
         return None
+
+    def _iq_held(self, ctx):
+        """I-ACT-1: True while a FAULT from a Leg current check trip may not be
+        left: no clear_errors taken yet, or the taken one is still in flight."""
+        return self._iq_hold or (self._iq_visit and ctx.operation_pending)
 
     def _homing_held(self, ctx):
         """BUG-209: True while a FAULT entered from HOMING may not be left: no

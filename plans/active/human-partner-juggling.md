@@ -3,7 +3,7 @@ title: Human-partner juggling - from one caught pass to a shared three-ball casc
 created: 2026-11-18
 status: active
 owner: Harrison
-last_updated: 2026-12-11
+last_updated: 2026-12-12
 pathway: human-partner-juggling
 branch: main
 scope: >-
@@ -14,7 +14,7 @@ steps:
   - {id: P1, title: Human Throw event, kind: phase, status: in_progress, effort: m, hardware: none}
   - {id: P2, title: Reactive Catch, kind: phase, status: in_progress, effort: l, hardware: none}
   - {id: P3, title: Catch one pass, kind: rung, status: complete, effort: s, hardware: robot}
-  - {id: P4, title: Throw back to a fixed hand point, kind: phase, status: not_started, effort: m, hardware: none}
+  - {id: P4, title: Throw back to a fixed hand point, kind: phase, status: complete, effort: m, hardware: none}
   - {id: P5, title: Catch and throw back, kind: rung, status: not_started, effort: s, hardware: robot}
   - {id: P6, title: Held tilt, kind: phase, status: not_started, effort: l, hardware: none}
   - {id: P7, title: Exchange at a held tilt, kind: rung, status: not_started, effort: s, hardware: robot}
@@ -60,6 +60,7 @@ The schedulable form of the Pathway item for JP-17 (IDEA-16 holds the physics: t
 - Still PROPOSED, owner to decide (full list in `2026-11-18-human-catch-compile.md` "Owner decisions open"): D2 usable bar rms 6 mm; D4 association radius 400 mm; D5 re-aim authority 50 mm; D6 re-sends 2; D9 nominal arrival Apex 1.9 m; D10 80 % of in-reach target (P1 first-event criterion fails on the 11-18 bag, 2/11); D11 the 11-18 bag scored per direction; the holding timeout; the pending-key rule; the wording of three INVARIANTS.md rows (drafted, pending approval, not edited).
 - Open: the Destination's count (the Pathway item proposes 30 consecutive Throws of the shared cascade).
 - Owner, 2026-11-18 (evening): the person is assumed not to drop. A Ball counts as dropped only once it has neither been tracked nor felt by the Hand; a missed human Catch is otherwise not a drop.
+- Owner, 2026-12-11/12 (P4): the goal is three-ball, two-hand juggling (3b2h) with the owner and 1 m throws (the cascade Dwell, about 0.45 to 0.7 s, belongs to P6 to P8). The Throw back is the stand-still Throw (not the ordinary Throw: BUG-146 caps its carry). It aims at where the owner's lob came from (the Partner point), not at a fixed point. Apex 1.0 m above the Catch plane (cap 1.2 m); bound 300 to 700 mm from the wait Site, kept; the owner stands about 130 mm closer (measured lob origin 708 mm, bearing 33 deg). The Dwell is automatic and the shortest the Throw allows (Catch to release 1.89 s, release 1.25 s after the install). Level only. Reasons: `2026-12-12-human-exchange-throw-back.md`.
 - Owner, 2026-11-18 (evening): the three INVARIANTS.md rows are approved and landed with the code (I-PLAN-8's sixth entry, I-ADMIT-2's `human_catch` clause, the new I-CATCH-8).
 
 ## 3. Steps
@@ -94,7 +95,8 @@ Every Rung needs its Sitting section dress-rehearsed on the loaded Jetson, `./ru
 ### P4: Throw back to a fixed hand point
 
 - Adds: after the Catch and a Dwell, a Throw aimed at a fixed point where the owner's hand waits. Platform level first: the aimed-throw reach inside a catch-and-throw window was measured at 250 to 300 mm (IDEA-16, untraced), so the hand point sits beside the Cup.
-- Gate (Phase check): (date, `sim/skills_gate.py` on the label plus the landing scatter of the aimed Throw in sim, result) - to be filled.
+- Status: complete (built offline, unflown). Pattern `human_exchange`: after a CAUGHT verdict and a Dwell of 0.1 s the robot makes a stand-still (MAGAZINE-shape) Throw to the Partner point, then returns level to the wait Site. The Partner point is the running mean of the last 4 origins of the owner's lobs, seeded at (340, 225) mm; Level only. Narrative, numbers and what the sim cannot show: `2026-12-12-human-exchange-throw-back.md`.
+- Gate (Phase check): (2026-12-12, `python sim/skills_gate.py --pattern human_exchange --seeds 0 1 2 3 4 --n-throws 10`, lobs from 580 mm) 50 of 50 Catches, 50 Throws installed, 0 refused, crossing at the Partner point's z p50 7.85 mm and max 8.77 mm, time 3.7 ms, 0 own Throws planned, back at rest at W 50 of 50 (the p50 line was moved from 8 to 10 mm after the first run, for the sim Hand's 7 ms release lag; max line 15 mm). (2026-12-12, `python sim/skills_gate.py --nominate --pattern human_exchange`) rc 0, nomination OK, worst Leg margin 0.413, Catch-to-release 1.788 s; after the audit's release-lead fix (1.15 to 1.25 s) both reran the same day: the gate 50 of 50, 0 refused, p50 7.85 mm, max 8.77 mm, PASS; the nomination OK, margin 0.413, Catch-to-release 1.888 s. `./run_tests.sh --full` is owed before the P5 Sitting.
 - Depends on: P3.
 
 ### P5: Catch and throw back

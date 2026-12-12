@@ -112,6 +112,9 @@ MAGAZINE_WINDOW = 'MAGAZINE_WINDOW'             #: release requested before the 
 #: ``executor.install_segment``'s refusal for a MAGAZINE asked to splice onto a
 #: moving plan — this throw is only ever planned from a stopped machine.
 MAGAZINE_NEEDS_REST = 'MAGAZINE_NEEDS_REST'
+#: C-HAND-3 refused the release speed (:func:`plan_magazine`, PWAY-11 P4): the
+#: message is ``ENVELOPE:<bound>: <detail>`` (``throw_envelope.evaluate``).
+MAGAZINE_ENVELOPE = 'REJECTED_THROW_ENVELOPE'
 
 G_MM_S2 = float(ballistics_bc.GRAVITY_MMS2)
 MM_PER_REV = 1000.0 / float(hw.HAND_REV_PER_M)
@@ -490,6 +493,18 @@ def plan_magazine(seed: uc.CycleState, terminal: MagazineTerminal, cfg,
     by ``feasibility.validate_cycle`` at ``limits`` — the LIVE sitting limits —
     and a refusal raises ``uc.CycleInfeasible(report.code, ...)`` unchanged.
 
+    C-HAND-3 (PWAY-11 P4, 2026-12-11): before the gate, the release is judged
+    by ``throw_envelope.evaluate`` at the terminal's flight time and the
+    HAND-RELATIVE release speed the shape commands (the platform is still at
+    release, so it is also the take-off speed); a refusal raises
+    :data:`MAGAZINE_ENVELOPE` naming the bound.  HERE, not in a caller, because
+    this is the one function every MAGAZINE goes through (``install_segment``
+    and the nomination alike), so the ``magazine`` and ``human_exchange``
+    Throws cannot drift apart.  It changes no plannable MAGAZINE today: the
+    shape's Hand cap (5.98 m/s at the default limits) is below the envelope's
+    largest admitted speed (6.77 m/s), so it binds only if a limit or the
+    envelope's inputs move.
+
     The meta's ``kind`` is :data:`MAGAZINE` (no production code branches on
     ``CycleMeta.kind``): it is how ``executor.install_segment`` recognises a
     MAGAZINE record and refuses to splice ANY segment onto it, since the meta
@@ -502,6 +517,10 @@ def plan_magazine(seed: uc.CycleState, terminal: MagazineTerminal, cfg,
     geom = StewartGeometry() if geom is None else geom
     t_wall = time.perf_counter()
     d = design_magazine(seed, terminal, limits, mcfg)
+    speed_mps = abs(float(d.hand_rel_rps)) * MM_PER_REV / 1000.0
+    ev = te.evaluate(float(terminal.flight_s), speed_mps)
+    if not ev.ok:
+        _refuse(MAGAZINE_ENVELOPE, 'ENVELOPE:%s: %s' % (ev.bound, ev.detail))
     report = fz.validate_cycle(d.plan, limits, geom)
     if not report.ok:
         raise uc.CycleInfeasible(report.code, report.reasons, report=report)

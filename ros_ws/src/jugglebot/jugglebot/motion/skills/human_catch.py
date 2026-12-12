@@ -46,6 +46,24 @@ node runs.
   aimed at: the box, the gate and every limit are untouched.
 * G, Memory: this Pattern writes none.  :attr:`HumanCatchPolicy.writes_memory`
   is ``False`` and the node builds no Learner for it.
+* H, Throw back (``human_exchange``, PWAY-11 P4, I-EXCH-1; ON only when an
+  ``exchange`` config is passed, else every rule above is unchanged
+  except that ``HAND_LIMIT_C2`` joined :data:`CONTINUE_CODES` with rule E on
+  2026-12-12, so that refusal now continues instead of ending): from HOLDING only, a Throw toward the person is begun
+  (:meth:`HumanCatchPolicy.begin_throw`, phase THROWING) once the Catch's
+  verdict was CAUGHT, the debounced cup has read SEATED continuously for
+  ``dwell_s`` and the node says the running record has ended
+  (:meth:`HumanCatchPolicy.exchange_due`).  EMPTY in HOLDING is rule F as
+  today; UNKNOWN restarts the SEATED timer, so it never throws.  The Partner
+  point is the running mean of the planned lobs' origins
+  (``exchange.PartnerPointEstimator``), frozen at ``begin_throw`` and
+  bounds-checked there (``exchange.partner_point_refusal``).  Any refusal
+  holds the Ball (one try per Catch, then rule F); a code outside
+  :data:`EXCHANGE_HOLD_CODES` ends the Attempt.  OWN_THROW: a key whose first
+  event arrives between the Throw's install and its release + flight +
+  ``own_throw_tail_s`` is declined permanently (:data:`OWN_THROW`); the node
+  forgets it from the I-LEARN-3 rows.  Level only: a held or adaptive Tilt is
+  refused at construction.
 
 **Every number below is an OWNER DECISION.**  Each is a constructor parameter
 whose default is the design's PROPOSED value (named PROPOSED in its docstring
@@ -65,6 +83,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 import jugglebot.hardware_config as hw
+from jugglebot.motion.skills import exchange as xc
 from jugglebot.motion.trajectory import tilt_geometry as tg
 
 # -- phases --------------------------------------------------------------
@@ -74,7 +93,9 @@ WAITING = 'WAITING'
 CATCHING = 'CATCHING'
 HOLDING = 'HOLDING'
 RETURNING = 'RETURNING'
-PHASES = (OPENING, WAITING, CATCHING, HOLDING, RETURNING)
+#: rule H only: the Throw back is installed or about to be (from HOLDING)
+THROWING = 'THROWING'
+PHASES = (OPENING, WAITING, CATCHING, HOLDING, RETURNING, THROWING)
 
 # -- decisions on an event ------------------------------------------------
 
@@ -92,6 +113,10 @@ LEAD_TOO_SHORT = 'LEAD_TOO_SHORT'      # rule B: lead < first_lead_s
 STALE_FIT = 'STALE_FIT'                # rule B: fit_age_s > max_fit_age_s
 KEY_DECLINED = 'KEY_DECLINED'          # a later revision of a declined key
 KEY_CLAIMED = 'KEY_CLAIMED'            # a later revision of the claimed key
+#: rule H: the key's first event arrived inside the robot's own Throw window
+#: (install .. release + flight + own_throw_tail_s): the robot's own Ball,
+#: declined for good, every revision; the node forgets it (I-LEARN-3)
+OWN_THROW = 'OWN_THROW'
 
 # -- per-Throw end codes ---------------------------------------------------
 
@@ -120,7 +145,13 @@ CONTINUE_CODES = frozenset((
     # feasibility gate
     'UNREACHABLE', 'WORKSPACE', 'LIMIT_VEL', 'LIMIT_ACC', 'LIMIT_JERK',
     'TOO_FAST', 'STEP_BOUND', 'HAND_STROKE', 'HAND_LIMIT_VEL',
-    'HAND_LIMIT_ACC', 'CUP_CONTACT_ACC', 'CUP_SEATING_CONE',
+    'HAND_LIMIT_ACC',
+    # the Hand knot-acceleration step bound (`feasibility.validate_cycle`,
+    # `feasibility.HAND_LIMIT_C2`): the same "cannot be flown" class as
+    # HAND_LIMIT_ACC, refused before anything is sent (missing until
+    # 2026-12-12, so such a refusal ended the whole Attempt)
+    'HAND_LIMIT_C2',
+    'CUP_CONTACT_ACC', 'CUP_SEATING_CONE',
     'CUP_SEATING_FLOOR', 'CATCH_CLOSING_SPEED',
     # cup_cycle reasons
     'SETTLE_SITE', 'CATCH_AXIS', 'INFEASIBLE', 'SINGULAR', 'UNVERIFIED',
@@ -143,12 +174,32 @@ ROLLBACK_CODES = CONTINUE_CODES - frozenset(('MISSED_CATCH', 'NO_LANDING'))
 #: What a CAUGHT per-Throw executor ends with.
 CAUGHT_CODES = frozenset(('COMPLETED', 'CAUGHT', 'OK'))
 
+#: Rule H's ALLOWLIST: a refused Throw back ending in one of these HOLDS the
+#: Ball (nothing moved; no retry for this Catch; rule F then returns once the
+#: Ball is taken).  The planner's and the node's "this move cannot be flown"
+#: codes (:data:`ROLLBACK_CODES`, ``HAND_LIMIT_C2`` among them since rule E
+#: took it, 2026-12-12), the MAGAZINE shape's own refusals, C-HAND-3 on
+#: the MAGAZINE, the two launch-ladder codes about the Ball itself, and the
+#: Partner point's bounds.  Every other code ENDS the Attempt with the Ball
+#: held at rest: the machine-unfit launch-ladder codes (MOCAP_STALE,
+#: NOT_LEVELLED, HAND_STALE, ROBOT_FRAME_*), the install-service refusals,
+#: SERVICE_TIMEOUT (the MAGAZINE may be streaming), and any code nobody has
+#: seen.
+EXCHANGE_HOLD_CODES = (ROLLBACK_CODES | frozenset((
+    'HAND_LIMIT_C2',
+    'MAGAZINE_TILT', 'MAGAZINE_UNREACHABLE', 'MAGAZINE_WINDOW',
+    'MAGAZINE_NOT_AT_REST', 'MAGAZINE_NEEDS_REST', 'REJECTED_THROW_ENVELOPE',
+    'REJECTED_NO_BALL', 'REJECTED_BALL_UNKNOWN',
+)) | frozenset(xc.REFUSALS))
+
 # -- per-Throw outcomes -----------------------------------------------------
 
 TO_HOLDING = 'HOLDING'
 TO_RETURNING = 'RETURNING'
 TO_WAITING = 'WAITING'
 END_ATTEMPT = 'END_ATTEMPT'
+#: rule H: a refused Throw back left the Ball held (still HOLDING)
+TO_HOLD = 'HOLD'
 
 #: The executor's ``resend_pos_tol_mm`` default: a revision closer than this
 #: to the held aim is not a re-aim ask (:meth:`HumanCatchPolicy.reaim_declined`
@@ -654,7 +705,8 @@ class HumanCatchPolicy:
                  adaptive_max_step_deg: float = 2.0,
                  adaptive_deadband_deg: float = 0.5,
                  axis_rest: bool = True,
-                 landing_law=None):
+                 landing_law=None,
+                 exchange: Optional[xc.ExchangeConfig] = None):
         self.home_xy_mm = np.asarray(home_xy_mm, dtype=float)[:2].copy()
         self.first_lead_s = float(first_lead_s)
         self.plan_lead_s = float(plan_lead_s)
@@ -783,6 +835,34 @@ class HumanCatchPolicy:
         self._first_lead: 'collections.OrderedDict' = (
             collections.OrderedDict())
 
+        # -- rule H (throw back); inert unless ``exchange`` is given --------
+        self.exchange: Optional[xc.ExchangeConfig] = exchange
+        self.partner: Optional[xc.PartnerPointEstimator] = None
+        if exchange is not None:
+            if self.tilt_deg > 0.0 or self.adaptive_tilt:
+                raise ValueError('the throw back is Level only (owner '
+                                 'decision 5): tilt_deg %r, adaptive_tilt %r'
+                                 % (tilt_deg, adaptive_tilt))
+            self.partner = xc.PartnerPointEstimator(
+                exchange.point_xy_mm, exchange.point_z_mm, exchange.mean_n)
+        #: the claimed key's LATEST raw revision (the lob origin's input)
+        self._claimed_fit: Optional[HumanThrowEvt] = None
+        #: the last Catch's verdict was CAUGHT (rule H); the debounced SEATED
+        #: run's start in HOLDING; this Catch's one Throw try is spent
+        self._caught_verdict = False
+        self._seated_since_s: Optional[float] = None
+        self._throw_spent = False
+        #: the frozen Throw in THROWING, and the OWN_THROW window (t0, t1)
+        self.current_throw: Optional[xc.ExchangeThrow] = None
+        self._own_window: Optional[Tuple[float, float]] = None
+        self._own_keys: 'collections.OrderedDict' = collections.OrderedDict()
+        #: Throws installed; per-Throw refusals (code, log), bounded
+        self.thrown = 0
+        self.throw_refusals: 'collections.deque' = collections.deque(
+            maxlen=256)
+        #: (key, origin xy or None) of every planned lob, bounded (the log)
+        self.origins: 'collections.deque' = collections.deque(maxlen=256)
+
     # -- the rules ---------------------------------------------------------
 
     def nominal_arrival_vel_mm_s(self) -> np.ndarray:
@@ -809,6 +889,10 @@ class HumanCatchPolicy:
         xy = np.asarray(evt.landing_mm, dtype=float)[:2]
         dist = float(np.linalg.norm(xy - self.wait_xy_mm))
         lead = float(evt.landing_time_s) - now
+        if self.exchange is not None:
+            own = self._own_throw(evt, now, lead, dist)
+            if own is not None:
+                return own
         self._first_lead.setdefault(evt.key, lead)
         while len(self._first_lead) > 64:
             self._first_lead.popitem(last=False)
@@ -824,6 +908,9 @@ class HumanCatchPolicy:
             self._landings.popitem(last=False)
 
         if evt.key == self.claimed_key:
+            if (self.exchange is not None and self._claimed_fit is not None
+                    and int(evt.revision) > int(self._claimed_fit.revision)):
+                self._claimed_fit = evt
             return self._decline(evt, KEY_CLAIMED, now, lead, dist,
                                  'a later revision of the claimed Throw')
         if self.pending is not None and evt.key == self.pending.key:
@@ -870,6 +957,34 @@ class HumanCatchPolicy:
                  % (evt.key[0], evt.key[1], lead, self.plan_lead_s))
                 if first else None)
         return self._claim(evt, lead, dist)
+
+    def _own_throw(self, evt, now, lead, dist) -> Optional[Decision]:
+        """Rule H's OWN_THROW: IGNORE when ``evt``'s key is the robot's own
+        Throw (already marked, or its FIRST event arrives inside the window),
+        else None.  Checked before association: the robot's Ball lands at
+        the person, far from W, and must not inform anything."""
+        key = evt.key
+        if key not in self._own_keys:
+            w = self._own_window
+            first = (key not in self._first_lead and key not in self._seen
+                     and key != self.claimed_key
+                     and (self.pending is None or self.pending.key != key))
+            if not (first and w is not None and w[0] <= now <= w[1]):
+                return None
+            self._own_keys[key] = now
+            while len(self._own_keys) > 64:
+                self._own_keys.popitem(last=False)
+        return self._decline(evt, OWN_THROW, now, lead, dist,
+                             'first seen %.3f s into the robot\'s own Throw '
+                             'window (install .. release + flight + %.1f s): '
+                             'its own Ball, declined for good'
+                             % (self._own_keys[key] - self._own_window[0]
+                                if self._own_window is not None else 0.0,
+                                self.exchange.own_throw_tail_s))
+
+    def is_own_throw(self, key) -> bool:
+        """True for a key rule H declined as the robot's own Throw."""
+        return tuple(key) in self._own_keys
 
     def held_tilt_rad(self) -> Tuple[float, float]:
         """The held Tilt as (rx, ry) rad in the schedule frame
@@ -1281,6 +1396,8 @@ class HumanCatchPolicy:
     def _claim(self, evt, lead, dist) -> Decision:
         self._seen[evt.key] = PLAN
         self.claimed_key = evt.key
+        if self.exchange is not None:
+            self._claimed_fit = evt      # the raw Fit, before any correction
         self.claimed += 1
         self.phase = CATCHING
         plan_fit = tuple(float(v) for v in evt.landing_mm)
@@ -1359,7 +1476,8 @@ class HumanCatchPolicy:
         return (self.n_throws > 0 and n >= self.n_throws
                 and self.phase == WAITING)
 
-    def on_executor_done(self, code: str, moved: bool = True) -> Outcome:
+    def on_executor_done(self, code: str, moved: bool = True,
+                         caught: Optional[bool] = None) -> Outcome:
         """The per-Throw executor ended with ``code`` (``moved`` False when
         the install was refused and nothing was commanded).  CATCHING ->
         HOLDING (caught), RETURNING (missed or refused after a move), WAITING
@@ -1367,13 +1485,24 @@ class HumanCatchPolicy:
         the allowlist).  The refusal itself moves nothing; after a
         ``TILT_PIN`` at a held Tilt the node then re-seats the Platform in
         place once the lob has landed (:meth:`begin_reseat`, 2026-12-06), a
-        separate REST it logs as ``HUMAN-CATCH-RESEAT``."""
+        separate REST it logs as ``HUMAN-CATCH-RESEAT``.
+
+        Rule H (throw-back mode only): ``caught`` is the Catch's VERDICT (the
+        node's ``human_caught`` count moved: CAUGHT; False or None: NOT
+        CONFIRMED, never thrown).  The claimed lob's origin enters the
+        Partner point's mean here, whatever the code."""
         if self.phase != CATCHING:
             raise ValueError('on_executor_done in phase %s' % self.phase)
         code = str(code)
+        if self.exchange is not None:
+            self._record_origin()
         if code in CAUGHT_CODES:
             self.phase = HOLDING
             self._empty_since_s = None
+            if self.exchange is not None:
+                self._caught_verdict = bool(caught)
+                self._seated_since_s = None
+                self._throw_spent = False
             return Outcome(TO_HOLDING, code)
         if code not in CONTINUE_CODES:
             self.phase = WAITING
@@ -1394,6 +1523,13 @@ class HumanCatchPolicy:
         restarts it too (C-POSSESS-1)."""
         if self.phase != HOLDING:
             return False
+        if self.exchange is not None:
+            # rule H: the SEATED run; EMPTY and UNKNOWN both break it
+            if state == CUP_SEATED:
+                if self._seated_since_s is None:
+                    self._seated_since_s = float(now_s)
+            else:
+                self._seated_since_s = None
         if state != CUP_EMPTY:
             self._empty_since_s = None
             return False
@@ -1404,6 +1540,129 @@ class HumanCatchPolicy:
             self._empty_since_s = None
             return True
         return False
+
+    # -- rule H: the Throw back ------------------------------------------------
+
+    def _record_origin(self) -> None:
+        """The claimed lob's origin (its latest raw revision run backwards
+        to ``point_z_mm``) into the Partner point's mean; logged in
+        :attr:`origins` (None when the Fit never rose that high)."""
+        evt = self._claimed_fit
+        self._claimed_fit = None
+        if evt is None:
+            return
+        o = xc.lob_origin_xy(xc.LobFit.of(evt), self.exchange.point_z_mm)
+        self.partner.add(o)
+        self.origins.append((evt.key, None if o is None
+                             else (float(o[0]), float(o[1]))))
+
+    def origin_line(self) -> Optional[str]:
+        """``HUMAN-EXCHANGE-ORIGIN`` for the last recorded lob, or None."""
+        if self.exchange is None or not self.origins:
+            return None
+        key, o = self.origins[-1]
+        p = self.partner.point_mm()
+        return ('HUMAN-EXCHANGE-ORIGIN id %d seq %d: %s; Partner point now '
+                '(%.0f, %.0f, %.0f) mm, mean of %d'
+                % (key[0], key[1],
+                   'no origin (the Fit never rose to z %.0f mm)'
+                   % self.exchange.point_z_mm if o is None else
+                   'origin (%.0f, %.0f) mm at z %.0f'
+                   % (o[0], o[1], self.exchange.point_z_mm),
+                   p[0], p[1], p[2], self.partner.n))
+
+    def exchange_due(self, now_s: float, record_ended: bool) -> bool:
+        """Rule H's trigger, polled in HOLDING: True when the Catch was
+        CAUGHT, this Catch's one try is not spent, the debounced cup has read
+        SEATED continuously for ``dwell_s`` and ``record_ended`` (the node:
+        the CATCH's record has ended, so the MAGAZINE plans from rest).
+        Always False outside throw-back mode."""
+        if (self.exchange is None or self.phase != HOLDING
+                or not self._caught_verdict or self._throw_spent
+                or self._seated_since_s is None or not record_ended):
+            return False
+        # 1 ns of slack: instants are float sums of node ticks
+        return (float(now_s) - self._seated_since_s
+                >= self.exchange.dwell_s - 1e-9)
+
+    def begin_throw(self, now_s: float) -> 'xc.ExchangeThrow':
+        """HOLDING -> THROWING with the Partner point FROZEN, or, when the
+        point or the Apex is out of bounds, a refused Throw: the Ball is held
+        (phase stays HOLDING, this Catch's try is spent, rule F returns).
+        Call only when :meth:`exchange_due` is True."""
+        if not self.exchange_due(now_s, True):
+            raise ValueError('begin_throw when no Throw is due (phase %s)'
+                             % self.phase)
+        x = self.exchange
+        self._throw_spent = True
+        point = self.partner.point_mm()
+        w = self.wait_xy_mm
+        rel = (float(w[0]), float(w[1]), float(xc.st.RELEASE_CUP_Z_MM))
+        rest = (float(w[0]), float(w[1]), float(xc.st.REST_CUP_Z_MM))
+        pt = (float(point[0]), float(point[1]), float(point[2]))
+        bad = xc.partner_point_refusal(point, w, x.apex_m, x.bounds,
+                                       self._plane_z_mm)
+        if bad is not None:
+            line = 'HUMAN-EXCHANGE-THROW-REFUSED %s: %s; Ball held' % bad
+            self.throw_refusals.append((bad[0], line))
+            return xc.ExchangeThrow(False, bad[0], pt, x.apex_m, rel, rest,
+                                    x.release_lead_s, self.partner.n, line)
+        flight = xc.flight_to_point_s(rel[2], pt[2], x.apex_m,
+                                      self._plane_z_mm)
+        d = float(np.hypot(pt[0] - w[0], pt[1] - w[1]))
+        line = ('HUMAN-EXCHANGE-THROW to the Partner point (%.0f, %.0f, %.0f) '
+                'mm (mean of %d origin%s), %.0f mm from W at bearing %.0f '
+                'deg, Apex %.2f m, flight %.3f s, release %.2f s after the '
+                'install' % (pt[0], pt[1], pt[2], self.partner.n,
+                             '' if self.partner.n == 1 else 's', d,
+                             xc.bearing_deg(w, pt), x.apex_m, flight,
+                             x.release_lead_s))
+        self.current_throw = xc.ExchangeThrow(
+            True, 'OK', pt, x.apex_m, rel, rest, x.release_lead_s,
+            self.partner.n, line, flight_s=flight)
+        self.phase = THROWING
+        return self.current_throw
+
+    def throw_installed(self, t_install_s: float, t_release_s: float) -> None:
+        """The Throw back was accepted at ``t_install_s`` and releases at
+        ``t_release_s`` (absolute): opens the OWN_THROW window to release +
+        flight + ``own_throw_tail_s``."""
+        if self.phase != THROWING or self.current_throw is None:
+            raise ValueError('throw_installed in phase %s' % self.phase)
+        self.thrown += 1
+        self._own_window = (float(t_install_s), float(t_release_s)
+                            + self.current_throw.flight_s
+                            + self.exchange.own_throw_tail_s)
+
+    def throw_refused(self, code: str) -> Outcome:
+        """The Throw back's install was refused with nothing moved:
+        THROWING -> HOLDING (Ball held, no retry; rule F) for a code in
+        :data:`EXCHANGE_HOLD_CODES`, else END_ATTEMPT (the Ball held at
+        rest; phase WAITING so the goal can end)."""
+        if self.phase != THROWING:
+            raise ValueError('throw_refused in phase %s' % self.phase)
+        code = str(code)
+        self.current_throw = None
+        if code in EXCHANGE_HOLD_CODES:
+            self.phase = HOLDING
+            self._empty_since_s = None
+            line = ('HUMAN-EXCHANGE-THROW-REFUSED %s (nothing moved); Ball '
+                    'held' % code)
+            self.throw_refusals.append((code, line))
+            return Outcome(TO_HOLD, code, line)
+        self.phase = WAITING
+        return Outcome(END_ATTEMPT, code,
+                       'HUMAN-EXCHANGE-ENDED %s: not an allowlisted Throw-back '
+                       'refusal (rule H); Ball held at rest' % code)
+
+    def throw_done(self) -> Outcome:
+        """The Throw back's Segment has ended at rest at W: THROWING ->
+        RETURNING (the RETURN REST re-levels at W, I-LEVEL-4)."""
+        if self.phase != THROWING:
+            raise ValueError('throw_done in phase %s' % self.phase)
+        self.current_throw = None
+        self.phase = RETURNING
+        return Outcome(TO_RETURNING, 'THROWN')
 
     def mean_landing_xy(self) -> Optional[np.ndarray]:
         """The mean of the last ``mean_n`` recorded Landings, or None."""

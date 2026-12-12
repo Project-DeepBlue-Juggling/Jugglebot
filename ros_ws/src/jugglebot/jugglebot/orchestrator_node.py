@@ -36,6 +36,7 @@ from jugglebot.state_machine import (
     RobotState, Context, build_default_machine, BOOT_TIMEOUT_S,
     LEG_STATES_MAX_AGE_S, parse_core_bus_sample,
     HOMING_FAULT_REMEDY, fault_holds_for_homing,
+    ACTIVATE_CURRENT_FAULT_REMEDY, fault_holds_for_activate_current,
 )
 from jugglebot import mocap_status as mocap_st
 from jugglebot.leg_reference import is_mixed_leg_states, MIXED_CASE_REMEDY
@@ -692,6 +693,9 @@ class OrchestratorNode(Node):
             # (FaultHandler); say so on the same line as the reason.
             remedy = (f' — {HOMING_FAULT_REMEDY}'
                       if fault_holds_for_homing(self.ctx) else '')
+            # I-ACT-1: a Leg current check trip holds FAULT until clear_errors.
+            if fault_holds_for_activate_current(self.ctx):
+                remedy += f' — {ACTIVATE_CURRENT_FAULT_REMEDY}'
             if cause:
                 self.get_logger().warning(
                     f'FAULT cause — {cause}'

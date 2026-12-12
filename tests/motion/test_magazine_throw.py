@@ -284,3 +284,82 @@ def test_a_band_rest_onto_a_magazine_record_installs_fresh_at_its_end(
     np.testing.assert_allclose(seg.plan.pose[0], rec.plan.pose[-1], atol=1e-9)
     assert float(seg.plan.hand_rev[0]) == pytest.approx(
         float(rec.plan.hand_rev[-1]), abs=1e-9)
+
+
+# ── PWAY-11 P4 (U1): the Throw back's terminal and C-HAND-3 on the MAGAZINE ──
+
+from jugglebot.motion.skills import exchange as xc  # noqa: E402
+from jugglebot.motion.trajectory import throw_envelope as te  # noqa: E402
+
+W_REL = np.array([-50.0, 0.0, 860.0])
+W_REST = np.array([-50.0, 0.0, uc.SETTLE_CUP_Z_MM])
+POINT = np.array([340.0, 225.0, 1100.0])
+
+
+@pytest.mark.parametrize('apex_m,z_p', [(1.0, 1100.0), (1.2, 800.0),
+                                        (0.6, 1300.0), (1.0, 860.0)])
+def test_the_exchange_terminal_round_trips_its_apex_and_its_point(apex_m, z_p):
+    """The flight is the DESCENDING root to the point's z: the take-off it
+    implies peaks exactly ``apex_m`` above the Catch plane, and the ballistic
+    from the release reaches the point after ``flight_s`` while falling."""
+    pt = np.array([POINT[0], POINT[1], z_p])
+    term = xc.exchange_terminal(W_REL, pt, apex_m, 2.0)
+    v = mt.takeoff_velocity(W_REL, pt, term.flight_s)
+    apex_abs = W_REL[2] + v[2] ** 2 / (2.0 * G)
+    assert apex_abs == pytest.approx(830.0 + 1000.0 * apex_m, abs=1e-6)
+    np.testing.assert_allclose(_landing(W_REL, v, term.flight_s), pt,
+                               atol=1e-6)
+    assert v[2] - G * term.flight_s < 0.0          # descending at the point
+    assert term.t_release_s == 2.0
+    np.testing.assert_allclose(term.rest_site_mm,
+                               [-50.0, 0.0, xc.st.REST_CUP_Z_MM])
+
+
+def test_an_apex_not_above_the_point_has_no_flight():
+    with pytest.raises(ValueError, match='not above'):
+        xc.flight_to_point_s(860.0, 1300.0, 0.4)
+
+
+def test_plan_magazine_judges_c_hand_3_at_the_commanded_speed(
+        limits, geom, monkeypatch):
+    """C-HAND-3 on the MAGAZINE (PWAY-11 P4): ``plan_magazine`` hands the
+    terminal's flight and the shape's hand-relative release speed to
+    ``throw_envelope.evaluate`` once, before the gate."""
+    calls = []
+    real = te.evaluate
+
+    def spy(t, v):
+        calls.append((t, v))
+        return real(t, v)
+
+    monkeypatch.setattr(mt.te, 'evaluate', spy)
+    seg = mt.plan_magazine(_rest_state(REST), _terminal(), sg.SegmentConfig(),
+                           limits, geom)
+    assert len(calls) == 1
+    assert calls[0][0] == EASY_FLIGHT_S
+    assert calls[0][1] == pytest.approx(
+        float(np.linalg.norm(seg.takeoff_vel_mm_s)) / 1000.0, rel=1e-9)
+
+
+def test_a_c_hand_3_refusal_refuses_the_magazine_by_name(limits, geom,
+                                                         monkeypatch):
+    """Not reachable at today's limits (the shape's Hand cap, 5.98 m/s, is
+    under the envelope's 6.77 m/s), so the verdict is forced: the refusal
+    must carry the named code and bound, and nothing is gated after it."""
+    monkeypatch.setattr(mt.te, 'evaluate', lambda t, v: te.ThrowEnvelopeVerdict(
+        False, 'END_STOP', 'forced'))
+    with pytest.raises(uc.CycleInfeasible) as ei:
+        mt.plan_magazine(_rest_state(REST), _terminal(), sg.SegmentConfig(),
+                         limits, geom)
+    assert ei.value.code == mt.MAGAZINE_ENVELOPE == 'REJECTED_THROW_ENVELOPE'
+    assert 'ENVELOPE:END_STOP' in ei.value.reasons[0]
+
+
+def test_the_envelope_admits_every_speed_the_shape_can_reach(limits):
+    """Why C-HAND-3 changes no plannable MAGAZINE today (probe 2026-12-11):
+    the envelope admits every speed up to the shape's Hand cap."""
+    d = mt.design_magazine(_rest_state(REST), _terminal(HARD_TARGET,
+                                                        HARD_FLIGHT_S), limits)
+    cap_mps = d.hand_cap_rps * mt.MM_PER_REV / 1000.0
+    assert te.max_release_speed_mps() > cap_mps
+    assert te.evaluate(1.0, cap_mps).ok
