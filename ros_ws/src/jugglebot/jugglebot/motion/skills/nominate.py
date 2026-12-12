@@ -1483,6 +1483,12 @@ def _nominate_once(config, limits, geom, rungs) -> NominationReport:
             config.hx, pat.sites[0].catch_site_mm()[:2], limits, geom,
             counter=counter)
         verdicts = verdicts + hx_verdicts
+        if config.hx.joined:
+            # I-EXCH-2: the joined Throw over the Catch box; the MAGAZINE
+            # walk above stays (it is the fallback a refused lob flies)
+            verdicts = verdicts + walk_joined_exchange(
+                config.hx, pat.sites[0].catch_site_mm()[:2], limits, geom,
+                segment_config(config), counter=counter)
     refusals = _collapse([v for v in verdicts if not v.ok])
     if not any(v.kind != REST for v in verdicts):
         # Nothing was walked (empty rungs, or a Schedule with no non-REST
@@ -1609,6 +1615,109 @@ def walk_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom, *,
     if worst is not None:
         fig.update(margin=float(worst[0]), worst_seed=worst[1])
     return out, ExchangeNomination(**fig)
+
+
+#: The joined exchange Throw's Catch box (``joined-throw-design.md`` section
+#: 3): W, then each radius toward / away from / left / right of the Partner
+#: bearing, at the claim lead ``JOINED_LEADS_S`` (the plan window's lead) and
+#: the node's dispatch look-ahead.  The lob arrives as the design's measured
+#: one (Apex 1.17 m above the Catch plane, released at z 1200 from the
+#: Partner point's xy: 4.79 m/s down, 0.73 m/s horizontal at 650 mm).
+JOINED_RADII_MM = (60.0, 100.0)
+JOINED_LEAD_S = 0.62
+JOINED_LOOKAHEAD_S = 0.05
+JOINED_LOB_APEX_M = 1.17
+JOINED_LOB_RELEASE_Z_MM = 1200.0
+
+
+def joined_cells(wait_xy_mm, point_mm, radii=JOINED_RADII_MM):
+    """``[(name, landing xy)]``: W, then for each radius the four cells
+    toward / away from / left / right of the Partner bearing."""
+    w = np.asarray(wait_xy_mm, dtype=float)[:2]
+    d = np.asarray(point_mm, dtype=float)[:2] - w
+    u = d / max(float(np.hypot(*d)), 1e-9)
+    n = np.array([-u[1], u[0]])
+    out = [('W', w.copy())]
+    for r in radii:
+        out += [('toward %.0f' % r, w + r * u), ('away %.0f' % r, w - r * u),
+                ('left %.0f' % r, w + r * n), ('right %.0f' % r, w - r * n)]
+    return out
+
+
+def _joined_lob_vel(point_mm, land_xy) -> np.ndarray:
+    rise = JOINED_LOB_APEX_M * 1000.0
+    h = st.CATCH_CUP_Z_MM + rise
+    g = xc.G_MM_S2
+    t = (math.sqrt(2.0 * (h - JOINED_LOB_RELEASE_Z_MM) / g)
+         + math.sqrt(2.0 * rise / g))
+    vh = (np.asarray(land_xy, dtype=float)
+          - np.asarray(point_mm, dtype=float)[:2]) / t
+    return np.array([vh[0], vh[1], -math.sqrt(2.0 * g * rise)])
+
+
+def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
+                         cfg: sg.SegmentConfig, *, lead_s: float = JOINED_LEAD_S,
+                         radii=JOINED_RADII_MM, counter=None,
+                         t_now_s: float = 100.0) -> List[SegmentVerdict]:
+    """The joined exchange Throw (I-EXCH-2) over the Catch box: for each cell
+    of :func:`joined_cells`, the Level CATCH a claim ``lead_s`` before
+    touch-down compiles (``schedule.compile_human_catch`` with the
+    ``exchange.joined_point_throw`` the policy freezes), its terminal as the
+    executor builds it (``executor.joined_exchange_terminal``), the whole
+    Segment checked from rest at W at the live limits
+    (``executor.check_segment``, fresh origin) and THE verdict
+    (``exchange.joined_refusals``: the bounds from the release xy and the
+    check, every reason at once).  One verdict per cell (``kind`` CATCH,
+    ``idx`` 200+); a refused cell names every reason in ``message``."""
+    from jugglebot.motion.skills import executor as ex
+    w = np.asarray(wait_xy_mm, dtype=float)[:2]
+    point = np.array([hx.point_xy_mm[0], hx.point_xy_mm[1], hx.point_z_mm],
+                     dtype=float)
+    seed = rest_state(np.array([w[0], w[1], st.REST_CUP_Z_MM]))
+    out: List[SegmentVerdict] = []
+    for i, (name, xy) in enumerate(joined_cells(w, point, radii)):
+        land = np.array([xy[0], xy[1], st.CATCH_CUP_Z_MM])
+        vel = _joined_lob_vel(point, xy)
+        t_land = float(t_now_s) + float(lead_s)
+        check = None
+        msg = ''
+        try:
+            pt = xc.joined_point_throw(land, t_land, point, hx.apex_m,
+                                       hx.joined_dwell_s, w,
+                                       hx.joined_rest_tail_s)
+            sched = sc.compile_human_catch(land, vel, t_land, t_now_s,
+                                           JOINED_LOOKAHEAD_S,
+                                           point_throw=pt)
+            sk = sched.skills[0]
+            term = ex.joined_exchange_terminal(
+                sk, ex.Landing(pos_mm=land, vel_mm_s=vel, t_land_abs_s=t_land))
+            if counter is not None:
+                counter[0] += 1
+            check = ex.check_segment(None, seed, CATCH, term, sk.dispatch_s(),
+                                     cfg=cfg, limits=limits, geom=geom,
+                                     reserve_fresh_lead=True)
+        except ValueError as exc:
+            msg = str(exc)
+        reasons = xc.joined_refusals(xy, point, hx.apex_m, hx.bounds,
+                                     check=check)
+        if msg and check is None:
+            reasons = reasons + ((xc.JOINED_CONFIG, msg),)
+        ok = not reasons
+        margin = float('nan') if check is None else float(check.margin)
+        out.append(SegmentVerdict(
+            idx=200 + i, kind=CATCH, ball='Ball 1', site=name,
+            target='Partner point', flight_frac=0.0, ok=ok,
+            code='OK' if ok else reasons[0][0], margin=margin, binding=None,
+            leg=None, t_s=None,
+            message=('joined Dwell %.2f s, tail %.2f s, lead %.2f s, %.0f mm '
+                     'release to point%s' % (
+                         hx.joined_dwell_s, hx.joined_rest_tail_s, lead_s,
+                         float(np.hypot(*(point[:2] - xy))),
+                         '' if ok else ': ' + xc.format_joined_refusals(
+                             reasons))),
+            release=name, seed='rest at W',
+            solved=check is not None and bool(check.planned)))
+    return out
 
 
 def _chain_seed(seg) -> uc.CycleState:

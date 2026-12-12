@@ -822,6 +822,11 @@ _HX_PARAMS = (
     ('own_origin_margin_mm', float(_HX_CFG.own_origin_margin_mm)),
     ('own_floor_z_mm', float(_HX_CFG.own_floor_z_mm)),
     ('own_throw_window', bool(_HX_CFG.own_throw_window)),
+    # I-EXCH-2 (2026-12-13): the joined Throw, default OFF (the flown
+    # MAGAZINE path), its Dwell and its per-request SETTLE tail
+    ('joined', bool(_HX_CFG.joined)),
+    ('joined_dwell_s', float(_HX_CFG.joined_dwell_s)),
+    ('joined_rest_tail_s', float(_HX_CFG.joined_rest_tail_s)),
 )
 
 
@@ -7337,7 +7342,10 @@ class SkillNode(Node):
             release_lead_s=float(v['release_lead_s']),
             own_origin_margin_mm=float(v['own_origin_margin_mm']),
             own_floor_z_mm=float(v['own_floor_z_mm']),
-            own_throw_window=bool(v['own_throw_window']), bounds=bounds)
+            own_throw_window=bool(v['own_throw_window']),
+            joined=bool(v['joined']),
+            joined_dwell_s=float(v['joined_dwell_s']),
+            joined_rest_tail_s=float(v['joined_rest_tail_s']), bounds=bounds)
 
     def _hx_accept_refusal(self) -> Optional[str]:
         """The ``human_exchange`` goal's own accept refusals, or None:

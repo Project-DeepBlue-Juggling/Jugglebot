@@ -1708,6 +1708,10 @@ def catch_rest_choice(skill: Skill, landing_pos_mm):
     sim gate read: outside it, this Catch rests at the Site's own (Landing-xy)
     rest, exactly as with the switch off.  No limit is added or changed.
     """
+    if getattr(skill, 'point_throw', None) is not None:
+        # I-EXCH-2: the joined exchange Throw rests at the wait Site W it
+        # was frozen with at the claim, whatever a re-aim does to the Catch
+        return skill.point_throw.rest_site_mm.copy(), False
     if skill.rest_site_mm is None:
         return release_site_of(skill).rest_site_mm(), False
     held = skill.hold_tilt if skill.hold_tilt is not None else skill.fixed_tilt
@@ -1727,6 +1731,41 @@ def catch_rest_site_mm(skill: Skill, landing_pos_mm) -> np.ndarray:
     one enforcement point of I-LEVEL-6's rest site (the executor's install,
     re-aim and P3a stand-in, and the sim gate, all read it)."""
     return catch_rest_choice(skill, landing_pos_mm)[0]
+
+
+def _carried_release_abs_s(skill: Skill) -> float:
+    """The wall-clock release a CATCH carries: its ``then_throw``'s (the
+    pattern fold) or its ``point_throw``'s (the joined exchange Throw)."""
+    if skill.then_throw is not None:
+        return float(skill.then_throw.t_release_abs_s)
+    return float(skill.point_throw.t_release_abs_s)
+
+
+def joined_exchange_terminal(skill: Skill, landing) -> CatchTerminal:
+    """The joined ``human_exchange`` CATCH's terminal (I-EXCH-2): the Level
+    Catch at ``landing`` (the clamped / re-aimed Landing of THIS install)
+    carrying the Throw to the frozen Partner point as ONE STEADY window +
+    SETTLE tail (``segments._plan_catch_throw``, the Columns fold).
+
+    The release xy is the CAUGHT xy (a held Ball does not translate,
+    ``SkillExecutor._catch_terminal``'s measured reason), at the stroke's
+    release height; the release INSTANT, the target and the rest Site are
+    the claim's, frozen: a re-aim re-solves the whole window against the
+    refined Landing with all three unchanged (the Columns re-send).  The
+    SETTLE tail is the per-request ``rest_tail_s``.  Pure: the executor and
+    the nomination walker both build the terminal here."""
+    pt = skill.point_throw
+    pos = np.asarray(landing.pos_mm, dtype=float)
+    rel = np.array([pos[0], pos[1], float(pt.release_z_mm)])
+    then = ThrowAfterCatch(t_release_s=float(pt.t_release_abs_s),
+                           site_mm=rel, target_mm=pt.target_mm,
+                           flight_s=float(pt.flight_s))
+    return CatchTerminal(landing_mm=pos,
+                         landing_vel_mm_s=landing.vel_mm_s,
+                         t_land_s=float(landing.t_land_abs_s),
+                         rest_site_mm=pt.rest_site_mm, then_throw=then,
+                         receive_tilt=skill.receive_tilt,
+                         rest_tail_s=pt.rest_tail_s)
 
 
 def release_site_of(skill: Skill):
@@ -4937,6 +4976,8 @@ class SkillExecutor:
         used.
         """
         landing = self._clamp_lateral_to_schedule(idx, skill, landing)
+        if skill.point_throw is not None:
+            return joined_exchange_terminal(skill, landing)
         then_throw = None
         tt = skill.then_throw
         if tt is not None:
@@ -6485,8 +6526,8 @@ class SkillExecutor:
             t_open = latest_release + MISSED_CATCH_OPEN_AFTER_RELEASE_S
         if t_open > L - CAUGHT_LEAD_S:
             return
-        if skill.then_throw is not None:
-            t_close = (float(skill.then_throw.t_release_abs_s)
+        if skill.then_throw is not None or skill.point_throw is not None:
+            t_close = (float(_carried_release_abs_s(skill))
                       + MISSED_CATCH_CLOSE_AFTER_RELEASE_S)
         else:
             t_close = L + MISSED_CATCH_CLOSE_AFTER_LANDING_S
@@ -6618,8 +6659,9 @@ class SkillExecutor:
             sk = self.schedule.skills[idx]
             if sk.kind == THROW:
                 t_rel = float(sk.t_abs_s)
-            elif sk.kind == CATCH and sk.then_throw is not None:
-                t_rel = float(sk.then_throw.t_release_abs_s)
+            elif sk.kind == CATCH and (sk.then_throw is not None
+                                       or sk.point_throw is not None):
+                t_rel = float(_carried_release_abs_s(sk))
             else:
                 continue
             if t_rel > float(t_now_s):

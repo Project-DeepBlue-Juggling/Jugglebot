@@ -522,6 +522,46 @@ class LandingPrior:
 
 
 @dataclasses.dataclass(frozen=True)
+class PointThrow:
+    """The joined ``human_exchange`` Throw a human CATCH carries (I-EXCH-2,
+    2026-12-13): released from the CAUGHT xy at ``release_z_mm`` at
+    ``t_release_abs_s`` (wall clock; the Catch's touch-down plus the Dwell),
+    aimed at the Partner point ``target_mm`` (xyz, schedule frame, frozen at
+    the claim) with flight ``flight_s``, the Segment resting at
+    ``rest_site_mm`` (the wait Site W at the rest height) after a SETTLE tail
+    of ``rest_tail_s`` (``segments.CatchTerminal.rest_tail_s``; ``None`` =
+    the emitter's global tail).
+
+    Not a :class:`ThenThrow`: that one is a Site-targeted pattern Throw whose
+    command comes from the Learner (identity prior, Memory rows, the
+    command-time admissibility check).  The exchange Throw has a point target
+    and no Memory; the executor turns it into the SAME
+    ``segments.ThrowAfterCatch`` (one STEADY window + SETTLE tail, the Columns
+    fold) in ``SkillExecutor._catch_terminal``, so the planner is unchanged.
+    Built only by ``exchange.joined_point_throw``.
+    """
+
+    t_release_abs_s: float
+    target_mm: np.ndarray
+    flight_s: float
+    release_z_mm: float
+    rest_site_mm: np.ndarray
+    rest_tail_s: Optional[float] = None
+
+    def __post_init__(self):
+        object.__setattr__(self, 'target_mm', _vec3(self.target_mm,
+                                                    'target_mm'))
+        object.__setattr__(self, 'rest_site_mm', _vec3(self.rest_site_mm,
+                                                       'rest_site_mm'))
+        if not (np.isfinite(float(self.flight_s))
+                and float(self.flight_s) > 0.0):
+            raise ValueError('flight_s must be > 0, got %r' % (self.flight_s,))
+        if not np.isfinite(float(self.t_release_abs_s)):
+            raise ValueError('t_release_abs_s must be finite, got %r'
+                             % (self.t_release_abs_s,))
+
+
+@dataclasses.dataclass(frozen=True)
 class ThenThrow:
     """The same-site throw a CATCH carries out of the ball it just caught.
 
@@ -719,6 +759,10 @@ class Skill:
     #: skill, the reload / Feed CATCH included) keeps the release-derived
     #: window, or none, exactly as before.
     catch_open_abs_s: Optional[float] = None
+    #: CATCH only: the joined ``human_exchange`` Throw this Catch carries
+    #: (:class:`PointThrow`, I-EXCH-2), set only by :func:`compile_human_catch`
+    #: in the joined mode.  ``None`` is every other skill, bit for bit.
+    point_throw: Optional['PointThrow'] = None
 
     def __post_init__(self):
         if self.kind not in KINDS:
@@ -735,6 +779,21 @@ class Skill:
                 'entry_hop and shadow_landing are mutually exclusive — '
                 'THROW 0 (the only throw entry_hop ever marks) can never '
                 'be the columns Stop\'s cross-site last throw')
+        if self.point_throw is not None and (
+                self.kind != CATCH or self.then_throw is not None
+                or self.fixed_tilt is not None
+                or float(self.banking_scale) != 1.0):
+            raise ValueError(
+                'point_throw (the joined exchange Throw) is a CATCH field that '
+                'excludes then_throw, fixed_tilt and a partial banking_scale '
+                '(kind=%r)' % (self.kind,))
+        if (self.point_throw is not None
+                and not float(self.point_throw.t_release_abs_s)
+                > float(self.t_abs_s)):
+            raise ValueError('the joined release (%.4f) must come after the '
+                             'touch-down (%.4f)'
+                             % (self.point_throw.t_release_abs_s,
+                                self.t_abs_s))
         if self.then_throw is not None and self.kind != CATCH:
             raise ValueError(
                 'only a CATCH may carry then_throw (kind=%r) — a throw is '
@@ -3002,7 +3061,9 @@ def compile_reload_wait(site: Site, floor_lift_s: float,
 def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
                         t_now_s: float, dispatch_lead_s: float,
                         fixed_tilt=None, banking_scale: float = 1.0,
-                        axis_rest: bool = False) -> Schedule:
+                        axis_rest: bool = False,
+                        point_throw: Optional['PointThrow'] = None
+                        ) -> Schedule:
     """The per-Throw Schedule of the ``human_catch`` Pattern (PWAY-11 P2,
     ``design-human-catch.md`` section 2.1): ONE level CATCH at a human
     Throw's predicted Landing, planned from the REST the machine is holding at
@@ -3113,6 +3174,12 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
                     catch_open_abs_s=0.0)]
     skills = _assign_leads(skills)
     skills = [_shifted(s, t_now) for s in skills]
+    if point_throw is not None:
+        # The joined exchange Throw (I-EXCH-2): already on the wall clock
+        # (``exchange.joined_point_throw``), so it joins AFTER the shift.  A
+        # Level Catch only: a held Tilt (fixed_tilt) or a partial Banking
+        # refuses here by name (Skill.__post_init__).
+        skills[0] = dataclasses.replace(skills[0], point_throw=point_throw)
     return Schedule(skills=tuple(skills), flight_s=0.0, beat_s=t_rel,
                     transit_s=0.0, dwell_s=0.0, t0_abs_s=t_now,
                     pattern=HUMAN_CATCH)
@@ -3501,8 +3568,11 @@ def _shifted(sk: Skill, t0: float) -> Skill:
     """
     tt = sk.then_throw
     co = sk.catch_open_abs_s
+    pt = sk.point_throw
     return dataclasses.replace(
         sk, t_abs_s=float(sk.t_abs_s) + t0,
         then_throw=(None if tt is None else dataclasses.replace(
             tt, t_release_abs_s=float(tt.t_release_abs_s) + t0)),
-        catch_open_abs_s=(None if co is None else float(co) + t0))
+        catch_open_abs_s=(None if co is None else float(co) + t0),
+        point_throw=(None if pt is None else dataclasses.replace(
+            pt, t_release_abs_s=float(pt.t_release_abs_s) + t0)))

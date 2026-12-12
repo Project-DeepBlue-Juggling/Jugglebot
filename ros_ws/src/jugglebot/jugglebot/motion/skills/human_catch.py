@@ -103,7 +103,11 @@ HOLDING = 'HOLDING'
 RETURNING = 'RETURNING'
 #: rule H only: the Throw back is installed or about to be (from HOLDING)
 THROWING = 'THROWING'
-PHASES = (OPENING, WAITING, CATCHING, HOLDING, RETURNING, THROWING)
+#: I-EXCH-2 (joined mode only): the joined CATCH-then-THROW Segment is
+#: installed (from CATCHING, once its plan passed the check); it ends at rest
+#: at W, back to WAITING (or RETURNING when W moves), caught or empty.
+JOINED = 'JOINED'
+PHASES = (OPENING, WAITING, CATCHING, HOLDING, RETURNING, THROWING, JOINED)
 
 # -- decisions on an event ------------------------------------------------
 
@@ -213,6 +217,9 @@ TO_WAITING = 'WAITING'
 END_ATTEMPT = 'END_ATTEMPT'
 #: rule H: a refused Throw back left the Ball held (still HOLDING)
 TO_HOLD = 'HOLD'
+#: I-EXCH-2: the joined install was refused with nothing moved; the node
+#: plans THIS lob's plain Catch now (the flown path, owner decision 6)
+TO_PLAIN = 'PLAIN'
 
 #: The executor's ``resend_pos_tol_mm`` default: a revision closer than this
 #: to the held aim is not a re-aim ask (:meth:`HumanCatchPolicy.reaim_declined`
@@ -491,7 +498,7 @@ class Decision:
 class Outcome:
     """What the policy decided when a per-Throw executor ended."""
 
-    next: str            # TO_HOLDING | TO_RETURNING | TO_WAITING | END_ATTEMPT
+    next: str            # TO_HOLDING | TO_RETURNING | TO_WAITING | END_ATTEMPT | TO_HOLD | TO_PLAIN
     reason: str
     log: Optional[str] = None
 
@@ -887,6 +894,17 @@ class HumanCatchPolicy:
             maxlen=256)
         #: (key, origin xy or None) of every planned lob, bounded (the log)
         self.origins: 'collections.deque' = collections.deque(maxlen=256)
+        #: I-EXCH-2 (joined mode): this lob's frozen joined Throw, and the
+        #: goal's counts: joined Segments installed, of them caught (a Ball
+        #: thrown) and empty strokes (a missed Catch, the Hand strokes
+        #: empty), and lobs that fell back to the plain Catch (with the
+        #: reasons, bounded)
+        self.current_joined: Optional[xc.JoinedThrow] = None
+        self.joined_planned = 0
+        self.joined_caught = 0
+        self.empty_strokes = 0
+        self.joined_fallbacks: 'collections.deque' = collections.deque(
+            maxlen=256)
 
     # -- the rules ---------------------------------------------------------
 
@@ -1485,6 +1503,11 @@ class HumanCatchPolicy:
             self._claimed_fit = evt      # the raw Fit, before any correction
         self.claimed += 1
         self.phase = CATCHING
+        if self.joined_mode:
+            # I-EXCH-2: the joined Throw freezes the Partner point at THIS
+            # claim, from a mean that already holds this lob's origin
+            # (on_executor_done's call then finds nothing left to record)
+            self._record_origin()
         plan_fit = tuple(float(v) for v in evt.landing_mm)
         fit_evt = evt
         learned = self.landing_corrected(evt)
@@ -1562,7 +1585,8 @@ class HumanCatchPolicy:
                 and self.phase == WAITING)
 
     def on_executor_done(self, code: str, moved: bool = True,
-                         caught: Optional[bool] = None) -> Outcome:
+                         caught: Optional[bool] = None,
+                         ready_at_w: bool = False) -> Outcome:
         """The per-Throw executor ended with ``code`` (``moved`` False when
         the install was refused and nothing was commanded).  CATCHING ->
         HOLDING (caught), RETURNING (missed or refused after a move), WAITING
@@ -1576,6 +1600,8 @@ class HumanCatchPolicy:
         node's ``human_caught`` count moved: CAUGHT; False or None: NOT
         CONFIRMED, never thrown).  The claimed lob's origin enters the
         Partner point's mean here, whatever the code."""
+        if self.phase == JOINED:
+            return self._joined_done(str(code), moved, caught, ready_at_w)
         if self.phase != CATCHING:
             raise ValueError('on_executor_done in phase %s' % self.phase)
         code = str(code)
@@ -1771,6 +1797,147 @@ class HumanCatchPolicy:
             return Outcome(TO_WAITING, 'THROWN')
         self.phase = RETURNING
         return Outcome(TO_RETURNING, 'THROWN')
+
+    # -- I-EXCH-2: the joined exchange Throw ----------------------------------
+
+    @property
+    def joined_mode(self) -> bool:
+        """The joined Throw is on (``human_exchange_joined``)."""
+        return self.exchange is not None and bool(self.exchange.joined)
+
+    def begin_joined(self, evt: HumanThrowEvt) -> 'xc.JoinedThrow':
+        """Freeze THIS lob's joined Throw at the claim (phase CATCHING, right
+        after a PLAN decision; ``evt`` is the Decision's aimed event): the
+        Partner point from the mean that now holds this lob's origin, the
+        release at the aimed Landing xy ``joined_dwell_s`` after its
+        touch-down, the rest at W.  The claim-time reasons (a held Tilt, the
+        point outside the bounds measured from the release xy) are listed
+        at once; any of them = the fallback (:meth:`_joined_fallback`), the
+        plain Catch this lob was already claimed for.  No solve here: the
+        node checks the whole Segment next (:meth:`joined_checked`)."""
+        if not self.joined_mode or self.phase != CATCHING:
+            raise ValueError('begin_joined in phase %s (joined %s)'
+                             % (self.phase, self.joined_mode))
+        x = self.exchange
+        point = self.partner.point_mm()
+        land = np.asarray(evt.landing_mm, dtype=float).reshape(3)
+        rel_xy = (float(land[0]), float(land[1]))
+        pt3 = (float(point[0]), float(point[1]), float(point[2]))
+        reasons = xc.joined_refusals(rel_xy, point, x.apex_m, x.bounds,
+                                     self._plane_z_mm, tilted=self.tilted,
+                                     require_check=False)
+        pt = None
+        if not reasons:
+            try:
+                pt = xc.joined_point_throw(
+                    land, float(evt.landing_time_s), point, x.apex_m,
+                    x.joined_dwell_s, self.wait_xy_mm, x.joined_rest_tail_s,
+                    self._plane_z_mm)
+            except ValueError as exc:
+                reasons = ((xc.JOINED_CONFIG, str(exc)),)
+        line = ('HUMAN-EXCHANGE-JOINED id %d seq %d: Catch at (%.0f, %.0f) '
+                'mm, release %.2f s later to the Partner point (%.0f, %.0f, '
+                '%.0f) mm, %.0f mm from the release xy, Apex %.2f m, tail '
+                '%.2f s' % (evt.key[0], evt.key[1], rel_xy[0], rel_xy[1],
+                            x.joined_dwell_s, pt3[0], pt3[1], pt3[2],
+                            float(np.hypot(pt3[0] - rel_xy[0],
+                                           pt3[1] - rel_xy[1])),
+                            x.apex_m, x.joined_rest_tail_s))
+        self.current_joined = xc.JoinedThrow(pt, tuple(reasons), pt3,
+                                             rel_xy, line)
+        if reasons:
+            return self._joined_fallback(evt.key, reasons)
+        return self.current_joined
+
+    def joined_checked(self, key, check) -> 'xc.JoinedThrow':
+        """Fold the whole-Segment check (``executor.check_segment`` at the
+        live Sitting limits) into THIS lob's joined Throw through THE
+        I-EXCH-2 verdict (:func:`exchange.joined_refusals`): no reason left =
+        CATCHING -> JOINED (install the joined CATCH); any = the fallback,
+        phase stays CATCHING for the plain Catch."""
+        cj = self.current_joined
+        if cj is None or not cj.ok or self.phase != CATCHING:
+            raise ValueError('joined_checked with no joined Throw pending '
+                             '(phase %s)' % self.phase)
+        x = self.exchange
+        reasons = xc.joined_refusals(cj.release_xy_mm, cj.point_mm, x.apex_m,
+                                     x.bounds, self._plane_z_mm,
+                                     tilted=self.tilted, check=check)
+        if reasons:
+            self.current_joined = dataclasses.replace(cj, refusals=reasons)
+            return self._joined_fallback(key, reasons)
+        self.phase = JOINED
+        self.joined_planned += 1
+        return cj
+
+    def _joined_fallback(self, key, reasons) -> 'xc.JoinedThrow':
+        """The joined plan is refused for this lob (decision 6): log every
+        reason once and leave the lob on the flown path (phase CATCHING, a
+        plain Catch, then the stand-still MAGAZINE Throw back on a CAUGHT
+        verdict).  Never a partial plan: nothing of the joined Throw is
+        kept."""
+        cj = self.current_joined
+        line = ('HUMAN-EXCHANGE-JOINED-REFUSED id %d seq %d: %s; this lob '
+                'gets the plain Catch and the Throw back'
+                % (key[0], key[1], xc.format_joined_refusals(reasons)))
+        self.joined_fallbacks.append((tuple(r[0] for r in reasons), line))
+        self.current_joined = None
+        return dataclasses.replace(cj, point_throw=None,
+                                   refusals=tuple(reasons), log=line)
+
+    def joined_installed(self, t_install_s: float) -> None:
+        """The joined CATCH was accepted at ``t_install_s``: the OWN_THROW
+        window (the backstop behind I-HX-OWN-1's identity rule, which
+        already declines a flight that began at the Cup) opens now and
+        follows the release down to the floor."""
+        if self.phase != JOINED or self.current_joined is None:
+            raise ValueError('joined_installed in phase %s' % self.phase)
+        pt = self.current_joined.point_throw
+        self._own_window = (float(t_install_s), xc.own_throw_window_end_s(
+            float(pt.t_release_abs_s), float(pt.release_z_mm),
+            self.exchange.apex_m, self.exchange.own_throw_tail_s,
+            self._plane_z_mm))
+
+    def _joined_done(self, code: str, moved: bool, caught: Optional[bool],
+                     ready_at_w: bool) -> Outcome:
+        """The joined Segment's executor ended (from JOINED).  Owner decision
+        2: a missed Catch strokes EMPTY and the goal carries on.  Caught
+        (``code`` in :data:`CAUGHT_CODES` or the node's verdict ``caught``):
+        a Ball thrown; another allowlisted code after a move: an empty
+        stroke; refused with nothing moved: ``TO_PLAIN`` (phase CATCHING,
+        the node plans this lob's plain Catch now); outside the allowlist:
+        END_ATTEMPT.  The lob ends at rest at W: WAITING directly when
+        ``ready_at_w`` and W stays (the :meth:`throw_done` rule), else
+        RETURNING."""
+        cj = self.current_joined
+        self.current_joined = None
+        if not moved and code in CONTINUE_CODES:
+            self.phase = CATCHING
+            key = (-1, -1) if self.claimed_key is None else self.claimed_key
+            self.current_joined = cj
+            self._joined_fallback(key, ((xc.JOINED_PLAN, 'the joined install '
+                                         'was refused %s' % code),))
+            return Outcome(TO_PLAIN, code)
+        if code not in CONTINUE_CODES and code not in CAUGHT_CODES:
+            self.phase = WAITING
+            return Outcome(END_ATTEMPT, code,
+                           'HUMAN-EXCHANGE-ENDED %s: not an allowlisted joined '
+                           'code (rule E)' % code)
+        if code in CAUGHT_CODES or bool(caught):
+            self.joined_caught += 1
+            tag = 'JOINED_THROWN'
+        else:
+            self.empty_strokes += 1
+            tag = 'JOINED_EMPTY'
+        if (ready_at_w and self.level_return
+                and float(np.linalg.norm(self.target_wait_xy_mm()
+                                         - self.wait_xy_mm))
+                < self.wait_deadband_mm):
+            self.phase = WAITING
+            self._retilt_from = None
+            return Outcome(TO_WAITING, tag)
+        self.phase = RETURNING
+        return Outcome(TO_RETURNING, tag)
 
     def own_track_ids(self, since_s: float) -> List[int]:
         """Track ids of the keys declined OWN_THROW at or after ``since_s``

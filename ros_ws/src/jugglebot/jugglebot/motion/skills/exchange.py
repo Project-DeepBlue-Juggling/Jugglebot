@@ -462,11 +462,23 @@ class ExchangeConfig:
     own_floor_z_mm: float = 500.0
     own_throw_window: bool = True
     bounds: ExchangeBounds = ExchangeBounds()
+    #: I-EXCH-2 (2026-12-13, owner decisions 1-6 of 2026-12-12): the JOINED
+    #: Throw, committed with the Catch as one CATCH-then-THROW Segment
+    #: (``human_exchange_joined``, default OFF: the flown MAGAZINE path).
+    joined: bool = False
+    #: Catch-to-release of the joined Throw (s): 0.70 first, then 0.55 and
+    #: 0.45 by parameter only (owner decision 4).
+    joined_dwell_s: float = 0.70
+    #: The joined Segment's SETTLE tail (s), per request
+    #: (``CatchTerminal.rest_tail_s``): 10 deg of release Tilt needs 0.40 s
+    #: to un-tilt inside the admissible box (design probe, 9 of 9 cells).
+    joined_rest_tail_s: float = 0.40
 
     def __post_init__(self):
         for name in ('point_z_mm', 'apex_m', 'dwell_s', 'release_lead_s',
                      'own_throw_tail_s', 'own_origin_margin_mm',
-                     'own_floor_z_mm'):
+                     'own_floor_z_mm', 'joined_dwell_s',
+                     'joined_rest_tail_s'):
             v = float(getattr(self, name))
             if not (math.isfinite(v) and v >= 0.0):
                 raise ValueError('%s must be finite and >= 0, got %r'
@@ -648,3 +660,112 @@ def pick_flight_track(tracks, t_release_s: float, release_site_mm,
         best = max(own, key=n_distinct)
         return best, 'the OWN_THROW track id %d' % best
     return None, '; '.join('id %d: %s' % (k, r) for k, r in sorted(why.items()))
+
+
+
+# -- I-EXCH-2: the joined exchange Throw ------------------------------------
+
+#: The Catch is not Level (a held Tilt): the joined Throw is planned only
+#: with the Level touch-down pin (owner, 2026-12-12; design C is P6/P7).
+JOINED_TILTED = 'EXCHANGE_JOINED_TILTED'
+#: The joined Segment's plan was refused by the planner (the planner's own
+#: code follows in the text: LIMIT_JERK, HAND_LIMIT_C2, ...).
+JOINED_PLAN = 'EXCHANGE_JOINED_PLAN'
+#: The joined Segment plans but sits outside the admissible box (I-ADMIT-1
+#: margin < 0 at the live Sitting limits).
+JOINED_MARGIN = 'EXCHANGE_JOINED_MARGIN'
+#: The joined Segment was never checked (no check result): fail closed.
+JOINED_UNCHECKED = 'EXCHANGE_JOINED_UNCHECKED'
+#: The configured Dwell or tail is outside what the joined Throw can carry.
+JOINED_CONFIG = 'EXCHANGE_JOINED_CONFIG'
+
+
+@dataclasses.dataclass(frozen=True)
+class JoinedThrow:
+    """One lob's joined exchange Throw, frozen at the claim
+    (:meth:`HumanCatchPolicy.begin_joined`).  ``refusals`` lists EVERY reason
+    the joined plan may not be installed, as ``(code, text)``; empty and
+    ``point_throw`` set = install the joined CATCH.  Anything else = the
+    flown fallback for this lob: a plain Catch, then the stand-still
+    MAGAZINE Throw back (owner decision 6)."""
+
+    point_throw: Optional[sc.PointThrow]
+    refusals: Tuple[Tuple[str, str], ...]
+    point_mm: Tuple[float, float, float]
+    release_xy_mm: Tuple[float, float]
+    log: str
+
+    @property
+    def ok(self) -> bool:
+        return self.point_throw is not None and not self.refusals
+
+
+def joined_point_throw(landing_mm, t_land_abs_s: float, point_mm,
+                       apex_m: float, dwell_s: float, wait_xy_mm,
+                       rest_tail_s: Optional[float],
+                       catch_plane_z_mm: float = st.CATCH_CUP_Z_MM
+                       ) -> sc.PointThrow:
+    """The joined Throw a Level Catch at ``landing_mm`` carries: released
+    ``dwell_s`` after the touch-down from the Landing (= caught) xy at the
+    stroke's release height, to ``point_mm`` at Apex ``apex_m`` above the
+    Catch plane, the Segment resting at W after ``rest_tail_s``.  Raises
+    ``ValueError`` when the Apex is not above the release and the point."""
+    land = np.asarray(landing_mm, dtype=float).reshape(3)
+    w = np.asarray(wait_xy_mm, dtype=float).reshape(-1)[:2]
+    pt = np.asarray(point_mm, dtype=float).reshape(3)
+    rz = float(st.RELEASE_CUP_Z_MM)
+    flight = flight_to_point_s(rz, float(pt[2]), apex_m, catch_plane_z_mm)
+    return sc.PointThrow(
+        t_release_abs_s=float(t_land_abs_s) + float(dwell_s),
+        target_mm=pt, flight_s=flight, release_z_mm=rz,
+        rest_site_mm=np.array([w[0], w[1], float(st.REST_CUP_Z_MM)]),
+        rest_tail_s=(None if rest_tail_s is None else float(rest_tail_s)))
+
+
+def joined_refusals(release_xy_mm, point_mm, apex_m: float,
+                    bounds: ExchangeBounds = ExchangeBounds(),
+                    catch_plane_z_mm: float = st.CATCH_CUP_Z_MM, *,
+                    tilted: bool = False, check=None,
+                    require_check: bool = True
+                    ) -> Tuple[Tuple[str, str], ...]:
+    """THE I-EXCH-2 verdict: every reason the joined Throw from
+    ``release_xy_mm`` (the CAUGHT xy, not W) to ``point_mm`` may not be
+    installed, all at once; ``()`` = install it.
+
+    Reasons, in order: the Catch is not Level (``tilted``); the Partner point
+    is outside the bounds MEASURED FROM THE RELEASE xy
+    (:func:`partner_point_refusal` with the release xy in place of W: the
+    caught xy moves the reach by up to the association radius); the planner's
+    verdict on the WHOLE Segment at the live Sitting limits, ``check`` being
+    ``executor.check_segment``'s :class:`~executor.CheckResult` (refused:
+    :data:`JOINED_PLAN` with the planner's code; planned with a margin below
+    0: :data:`JOINED_MARGIN`; ``None`` with ``require_check``:
+    :data:`JOINED_UNCHECKED`, fail closed).  ``require_check=False`` is the
+    claim-time pre-check (bounds and Level only, before any solve)."""
+    out = []
+    if tilted:
+        out.append((JOINED_TILTED, 'the Catch holds a Tilt: the joined Throw '
+                    'is planned only from a Level Catch'))
+    rel = np.asarray(release_xy_mm, dtype=float).reshape(-1)[:2]
+    bad = partner_point_refusal(point_mm, rel, apex_m, bounds,
+                                catch_plane_z_mm)
+    if bad is not None:
+        out.append((bad[0], bad[1].replace('the wait Site',
+                                           'the release xy')))
+    if check is None:
+        if require_check:
+            out.append((JOINED_UNCHECKED, 'no admissibility check of the '
+                        'joined Segment'))
+    elif not bool(check.planned):
+        out.append((JOINED_PLAN, 'the joined Segment is refused %s: %s'
+                    % (check.code, str(check.message)[:200])))
+    elif not float(check.margin) >= 0.0:
+        out.append((JOINED_MARGIN, 'the joined Segment plans at margin %.3f '
+                    '< 0 (I-ADMIT-1, live Sitting limits)'
+                    % float(check.margin)))
+    return tuple(out)
+
+
+def format_joined_refusals(refusals) -> str:
+    """``CODE: text; CODE: text`` for a log line (every reason at once)."""
+    return '; '.join('%s: %s' % (c, t) for c, t in refusals)
