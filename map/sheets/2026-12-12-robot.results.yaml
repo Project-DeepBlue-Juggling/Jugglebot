@@ -8,4 +8,110 @@ steps:
     comments: ''
     saved_at: '2026-12-12 16:22:31'
     status: done
-verdicts: {}
+  3:
+    comments: ''
+    saved_at: '2026-12-12 16:23:22'
+    status: done
+  4:
+    comments: 'Robot re-rain through the index search and homing process. Grep line
+      returned: " (venv) jetson:/home/jetson/Desktop/Jugglebot/ (main) $ grep -n "FAULT
+      cause" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-12_1.log | tail -5 [16:21:46]
+      51:14:12:10.437 orchestrator WARN FAULT cause — robot_state.error[]: Undervoltage
+      detected. Was the E-stop hit? | Fatal ODrive issue (Teensy fault_state=CAN_BUS_DOWN).
+      | ODrive leg 0: active=[INITIALIZING,DC_BUS_UNDER_VOLTAGE] disarm=[] 0x201/0x0
+      | ODrive leg 1: active=[INITIALIZING,DC_BUS_UNDER_VOLTAGE] disarm=[] 0x201/0x0
+      | ODrive leg 2: active=[INITIALIZING,DC_BUS_UNDER_VOLTAGE] disarm=[] 0x201/0x0
+      | ODrive leg 3: active=[INITIALIZING,DC_BUS_UNDER_VOLTAGE] disarm=[] 0x201/0x0
+      | ODrive leg 4: active=[INITIALIZING,DC_BUS_UNDER_VOLTAGE] disarm=[] 0x201/0x0
+      | ODrive leg 5: active=[INITIALIZING,DC_BUS_UNDER_VOLTAGE] disarm=[] 0x201/0x0
+      | Fatal CAN bus issue. firmware CAN_BUS_DOWN: leg 0 silent 2050 ms (trip #1
+      since boot). CAN3 counters: tecInc=152 recInc=42 ack=5 crc=0 form=1 stuff=3
+      bit0=0 bit1=2 txctx=6 rxctx=4 tec=0 rec=0 190:14:16:50.838 orchestrator WARN
+      FAULT cause — no robot_state.error[] strings (guard_latched=False, boot_timed_out=True)
+      931:16:23:42.940 orchestrator WARN FAULT cause — robot_state.error[]: Undervoltage
+      detected. Was the E-stop hit? | Fatal ODrive issue (Teensy fault_state=NONE).
+      | ODrive leg 0: active=[DC_BUS_UNDER_VOLTAGE] disarm=[] 0x200/0x0 | ODrive leg
+      1: active=[DC_BUS_UNDER_VOLTAGE] disarm=[] 0x200/0x0 | ODrive leg 2: active=[DC_BUS_UNDER_VOLTAGE]
+      disarm=[] 0x200/0x0 | ODrive leg 3: active=[DC_BUS_UNDER_VOLTAGE] disarm=[]
+      0x200/0x0 | ODrive leg 4: active=[DC_BUS_UNDER_VOLTAGE] disarm=[] 0x200/0x0
+      | ODrive leg 5: active=[DC_BUS_UNDER_VOLTAGE] disarm=[] 0x200/0x0 | ODrive hand:
+      active=[DC_BUS_UNDER_VOLTAGE] disarm=[] 0x200/0x0 "'
+    saved_at: '2026-12-12 16:24:42'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-12 16:24:44'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-12 16:25:02'
+    status: done
+  7:
+    comments: ''
+    saved_at: '2026-12-12 16:25:14'
+    status: done
+  8:
+    comments: ''
+    saved_at: '2026-12-12 16:25:32'
+    status: done
+  9:
+    comments: 'First attempt worked well: " Result: success: true outcome: COMPLETED
+      throws: 1 caught: 1 per_throw: - ''human_catch result: 1 of 1 human Throws caught,
+      0 missed, 0 not confirmed (cup history blind or the Attempt ended first), 0
+      refused by t he planner (nothing moved); not counted as Feeds; 1 thrown back
+      (miss at the Partner point p50 24 / max 24 mm over 1 seen flight), 0 not th
+      rown'' Goal finished with status: SUCCEEDED " But the second attempt caught
+      and then stalled, with the launch console reporting: " 16:26:43.155 skill HUMAN-EXCHANGE-THROW-REFUSED
+      EXCHANGE_POINT_TOO_FAR: Partner point (604, 292, 1100) mm: 717 mm fr om the
+      wait Site > 700 mm; Ball held; stand about 17 mm closer to the robot (lobs from
+      within 700 mm of the wait Site are t hrown back) "'
+    saved_at: '2026-12-12 16:28:26'
+    status: done
+  10:
+    comments: I had some pretty dodgy throws, but the system seems to be working well!
+      It definitely doesn't need to pause for as long as it does between catching
+      and throwing.
+    saved_at: '2026-12-12 16:30:05'
+    status: done
+  12:
+    comments: ''
+    saved_at: '2026-12-12 16:33:11'
+    status: done
+  13:
+    comments: ''
+    saved_at: '2026-12-12 16:33:16'
+    status: done
+  16:
+    comments: ''
+    saved_at: '2026-12-12 16:37:29'
+    status: done
+  17:
+    comments: ''
+    saved_at: '2026-12-12 16:37:30'
+    status: done
+verdicts:
+  11:
+    IDEA-16:
+      notes: 'Result: success: true outcome: COMPLETED throws: 15 caught: 11 per_throw:
+        - ''human_catch result: 11 of 15 human Throws caught, 4 missed, 0 not confirmed
+        (cup history blind or the Attempt ended first), 0 refused by the planner (nothing
+        moved); not counted as Feeds; 11 thrown back (miss at the Partner point p50
+        39 / max 62 mm over 10 seen flights), 0 not thrown'' Goal finished with status:
+        SUCCEEDED A few of the missed catches were because of my bad throws, but some
+        of them were a result of the Platform hitting the Ball on its way down. It
+        seemed that catch reliability was a little worse than yesterday''s Sitting.'
+      saved_at: '2026-12-12 16:33:00'
+  14:
+    BUG-174:
+      notes: 'Attempts: 1 - ended WINDOW_TOO_SHORT 2 - clean finish 3 - Ended with
+        a messy Ball1 throw 4 - Delibrately caused a hand jam for BUG-187'
+      saved_at: '2026-12-12 16:37:04'
+  15:
+    BUG-187:
+      notes: 'Detected! (venv) jetson:/home/jetson/Desktop/Jugglebot/ (main) $ grep
+        -nE "RECOVERING|left the hand wild|never left the hand" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-12_1.log
+        [16:33:10] 1640:16:36:48.210 skill ERROR columns ENDED (ABORTED_NO_RELEASE):
+        throw 13/21 never left the hand (no release evidence by +0.5 s) · 10/11 caught
+        · apex 0.82–0.96 m · worst landing 43 mm · landing median 31 mm over 11 ·
+        release +8 ms..+11 ms'
+      saved_at: '2026-12-12 16:37:15'
