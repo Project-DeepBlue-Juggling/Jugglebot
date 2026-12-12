@@ -350,7 +350,8 @@ class ExchangeConfig:
         continuity, so no single sample can start a Throw; the shortest
         design value (decision 4), see :func:`shortest_catch_to_release_s`.
     :param release_lead_s: install to release (:data:`SHORTEST_RELEASE_LEAD_S`).
-    :param own_throw_tail_s: OWN_THROW window past release + flight (0.3 s).
+    :param own_throw_tail_s: OWN_THROW window past release + the own Ball's
+        flight to the floor (0.3 s, :func:`own_throw_window_end_s`).
     """
 
     point_xy_mm: Tuple[float, float] = (340.0, 225.0)
@@ -405,3 +406,136 @@ def bearing_deg(from_xy, to_xy) -> float:
     """Bearing of ``to_xy`` from ``from_xy`` (deg, from +x toward +y)."""
     d = np.asarray(to_xy, dtype=float)[:2] - np.asarray(from_xy, dtype=float)[:2]
     return math.degrees(math.atan2(float(d[1]), float(d[0]))) % 360.0
+
+
+# -- the OWN_THROW window ------------------------------------------------------------
+
+#: The z the OWN_THROW window follows the robot's own Ball down to: the floor.
+#: Taken as z 0 of the schedule frame (the Robot frame's z): on 2026-12-12 the
+#: Tracker's coast of a lost Ball stopped at z -1 mm (Sitting 2026-12-12 robot,
+#: the human_exchange diagnosis, section C).  A floor below z 0 would shorten
+#: the cover by the fall from z 0 to it.
+OWN_THROW_FLOOR_Z_MM = 0.0
+
+
+def own_throw_window_end_s(t_release_s: float, release_z_mm: float,
+                           apex_m: float, tail_s: float,
+                           catch_plane_z_mm: float = st.CATCH_CUP_Z_MM,
+                           floor_z_mm: float = OWN_THROW_FLOOR_Z_MM) -> float:
+    """The end of the OWN_THROW window (absolute s): the release, plus the
+    flight of the robot's own Ball from the release height over its Apex DOWN
+    TO THE FLOOR (the partner may let it drop), plus ``tail_s``.
+
+    Until 2026-12-12 the window ended at the Partner point's crossing plus
+    ``tail_s`` (release + 0.831 + 0.3 = 1.131 s at the defaults), and the
+    1.8 s RETURN REST that followed every Throw back declined any new key
+    BUSY until about release + 2.5 s.  With that REST skipped
+    (``HumanCatchPolicy.throw_done(ready_at_w=True)``) WAITING begins at
+    about release + 0.9 s, so the window alone must cover the Ball: at the
+    defaults (release z 860, Apex 1830 mm, floor 0) the flight to the floor
+    is 0.4447 + 0.6108 = 1.0555 s and the window ends at release + 1.356 s.
+    The Ball measured on 2026-12-12 rose 80 mm higher than planned (Apex
+    1910 mm at release + 0.51 s): it would reach the floor at release +
+    1.138 s, 0.22 s inside the window (the old end, 1.131 s, missed it).
+    The cost: a partner lob whose FIRST Tracker event comes before release
+    + 1.356 s is declined OWN_THROW (the partner catches at about release +
+    0.93 s, so that is a re-lob within about 0.35 s of their own Catch)."""
+    return (float(t_release_s)
+            + flight_to_point_s(release_z_mm, floor_z_mm, apex_m,
+                                catch_plane_z_mm)
+            + float(tail_s))
+
+
+# -- which track is the Throw back's Ball (HUMAN-EXCHANGE-MISS) ------------------------
+
+#: A plausible free flight's fitted |g| is within this fraction of
+#: :data:`G_MM_S2`.  The two wild readings of 2026-12-12 fitted 17 189 and
+#: 298 770 mm/s^2 on phantom tracks; a real flight with tens of samples fits
+#: within a few percent.  A measurement guard only: nothing trains on the miss.
+FLIGHT_G_TOL_FRAC = 0.25
+#: Its first sample after the release is at most this long after it (the real
+#: first samples of 2026-12-12: 0.06 to 0.15 s after the release) ...
+FLIGHT_FIRST_SAMPLE_MAX_S = 0.4
+#: ... and at most this far (xy) from the release Site (the Ball moves about
+#: 70 to 100 mm sideways by its first sample at the Cup's top).
+FLIGHT_FIRST_XY_MAX_MM = 200.0
+#: Distinct samples a flight needs after the release (a quadratic in z).
+FLIGHT_MIN_SAMPLES = 6
+
+
+def _distinct_after(track, t_from_s: float, t_until_s: Optional[float]):
+    """Rows ``(t, x, y, z)`` at or after ``t_from_s`` (and at or before
+    ``t_until_s``), sorted, with frozen repeats (a lost track the Tracker
+    keeps publishing at one position) dropped."""
+    a = np.asarray(sorted(tuple(r) for r in track), dtype=float).reshape(-1, 4)
+    a = a[a[:, 0] >= float(t_from_s)]
+    if t_until_s is not None:
+        a = a[a[:, 0] <= float(t_until_s)]
+    if len(a) < 2:
+        return a
+    moved = np.r_[True, np.any(np.abs(np.diff(a[:, 1:], axis=0)) > 1e-6,
+                               axis=1)]
+    return a[moved]
+
+
+def flight_refusal(track, t_release_s: float, release_site_mm,
+                   t_until_s: Optional[float] = None) -> Optional[str]:
+    """``None`` when ``track`` (rows ``(t, x, y, z)``, schedule frame) is a
+    physically plausible free flight launched by this release, else why
+    not: at least :data:`FLIGHT_MIN_SAMPLES` distinct samples after the
+    release, the first within :data:`FLIGHT_FIRST_SAMPLE_MAX_S` of it and
+    :data:`FLIGHT_FIRST_XY_MAX_MM` of the release Site, RISING there (the
+    quadratic fit of z), and a fitted g within :data:`FLIGHT_G_TOL_FRAC` of
+    :data:`G_MM_S2`.  ``t_until_s`` ends the fit before the partner's hand
+    can carry the Ball (the node passes the planned crossing + 0.05 s)."""
+    a = _distinct_after(track, t_release_s, t_until_s)
+    if len(a) < FLIGHT_MIN_SAMPLES:
+        return 'only %d distinct samples after the release' % len(a)
+    t0 = float(a[0, 0])
+    if t0 - float(t_release_s) > FLIGHT_FIRST_SAMPLE_MAX_S:
+        return 'first seen %.2f s after the release' % (t0 - t_release_s)
+    rel = np.asarray(release_site_mm, dtype=float).reshape(3)
+    d = float(np.hypot(a[0, 1] - rel[0], a[0, 2] - rel[1]))
+    if d > FLIGHT_FIRST_XY_MAX_MM:
+        return 'first seen %.0f mm from the release Site' % d
+    c2, c1, _c0 = np.polyfit(a[:, 0] - t0, a[:, 3], 2)
+    if not c1 > 0.0:
+        return 'not rising after the release (vz %.0f mm/s)' % c1
+    g = -2.0 * float(c2)
+    if not abs(g - G_MM_S2) <= FLIGHT_G_TOL_FRAC * G_MM_S2:
+        return 'fitted g %.0f mm/s^2' % g
+    return None
+
+
+def pick_flight_track(tracks, t_release_s: float, release_site_mm,
+                      own_ids=(), t_until_s: Optional[float] = None
+                      ) -> Tuple[Optional[int], str]:
+    """``(track id or None, how)``: which of ``tracks`` (id -> rows ``(t, x,
+    y, z)``, schedule frame) is the Throw back's Ball.
+
+    1. A track the policy declined as the robot's own Ball for this Throw
+       (``own_ids``, rule H's OWN_THROW keys' track ids): exact, already in
+       hand.  With several, the plausible one, else the one with the most
+       distinct samples.
+    2. Otherwise the plausible free flight (:func:`flight_refusal`) with the
+       most distinct samples; NEVER a track by raw sample count alone: on
+       2026-12-12 the seated Ball's PRE track and a static object, both
+       kept alive as coasting or frozen samples, outcounted the real flight
+       (2 wild readings and 1 NO_TRACK of 14 Throws back).
+    ``None`` with the reasons when no track qualifies."""
+    def n_distinct(k):
+        return len(_distinct_after(tracks[k], t_release_s, None))
+
+    own = [k for k in own_ids if k in tracks and len(tracks[k])]
+    if own:
+        ok = [k for k in own if flight_refusal(
+            tracks[k], t_release_s, release_site_mm, t_until_s) is None]
+        best = max(ok or own, key=n_distinct)
+        return best, 'the OWN_THROW track id %d' % best
+    why = {k: flight_refusal(tracks[k], t_release_s, release_site_mm,
+                             t_until_s) for k in tracks}
+    ok =[k for k, r in why.items() if r is None]
+    if ok:
+        best = max(ok, key=n_distinct)
+        return best, 'the plausible flight id %d' % best
+    return None, '; '.join('id %d: %s' % (k, r) for k, r in sorted(why.items()))

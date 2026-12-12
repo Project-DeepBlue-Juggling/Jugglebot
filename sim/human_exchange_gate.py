@@ -39,8 +39,14 @@ order ``p4/u1.md`` gives the node:
    0.15 s after its release (OWN_THROW must decline it, rule H);
 6. the Ball's descending crossing at the Partner point's z is measured against
    the frozen point (xy, mm) and the planned time (ms);
-7. ``throw_done``, the RETURN REST (``begin_return``), ``return_done``,
-   WAITING at rest at W.
+7. ``throw_done(ready_at_w=...)``: the Throw back's record ended at rest,
+   Level, at W with the plant's Hand at REST, so the policy goes straight to
+   WAITING (owner, 2026-12-12: no padded RETURN REST); otherwise the RETURN
+   REST (``begin_return``), ``return_done``, WAITING at rest at W.  The
+   release-to-WAITING time is reported (``ready p50/max``);
+8. the partner catches the Ball at the Partner point and lobs the next one
+   :data:`PARTNER_RELOB_S` later (no earlier), so the next lob's first event
+   lies past the OWN_THROW window.
 
 What this does NOT measure: the Hand's real release (the Ball leaves
 kinematically at the planned velocity, release noise 0), the Ball staying
@@ -122,6 +128,17 @@ PASS_CATCHES_FRAC = 1.0
 PASS_CROSS_MAX_MM = 15.0
 PASS_CROSS_P50_MM = 10.0
 PASS_TIME_MS = 15.0
+#: Release to WAITING (s), at most: the MAGAZINE's record end (about 0.81 s
+#: after the release), the fresh-origin margin and a tick (2026-12-12: no
+#: padded RETURN REST; the RETURN REST made it about 2.3 s here, 2.5 s on
+#: the robot).
+PASS_READY_S = 1.0
+#: The sim partner's catch-to-lob time: the next lob is spawned no earlier
+#: than this after the robot's Ball crosses the Partner point (an assumption,
+#: not a measurement: on 2026-12-12 the owner lobbed 2.0 to 2.6 s after the
+#: release, gated by the robot's RETURN REST).  Its first event then falls
+#: past the OWN_THROW window (release + 1.356 s at the defaults).
+PARTNER_RELOB_S = 0.6
 GRID_TOL_MM = 2.0
 
 
@@ -339,6 +356,8 @@ class CycleResult:
     own_planned: int = 0
     own_reasons: Tuple[str, ...] = ()
     at_rest_at_w: Optional[bool] = None
+    ready_after_release_s: float = float('nan')
+    skipped_return: bool = False
     rest_err_mm: float = float('nan')
     ended: str = ''
 
@@ -733,14 +752,36 @@ class ExchangeDriver:
         rec = self.ictx.record
         if (self.crossed and self.own_sent >= 2 and rec is not None
                 and t >= float(rec.end_s) + 0.02):
-            pol.throw_done()
-            self._begin_return(t)
+            out = pol.throw_done(ready_at_w=self._ready_at_w())
+            if out.next == hcp.TO_WAITING:
+                self.cur.skipped_return = True
+                self.cur.ready_after_release_s = t - self.t_rel
+                self.executor = None
+                self.rest_xy0 = None
+                self.state = _RETURNING      # the at-rest check, no REST
+                self._log(t, 'HUMAN-EXCHANGE-THROWN: ready at W, no RETURN '
+                          'REST (%.3f s after the release)'
+                          % self.cur.ready_after_release_s)
+            else:
+                self._begin_return(t)
         elif (not self.crossed and t > self.t_rel + thr.flight_s + 0.5):
             # never crossed: the Ball is gone, score it as a miss
             self._remove_ball()
             self.cur.refusal = self.cur.refusal or 'NO_CROSSING'
             self.crossed = True
             self.own_sent = max(self.own_sent, 2)
+
+    def _ready_at_w(self) -> bool:
+        """The node's `_hx_ready_at_w` in the sim: the Throw's rest Site is W
+        and the plant's Hand is within 0.05 rev of REST."""
+        r = self.thr.rest_site_mm
+        if float(np.hypot(r[0] - self.w_xy[0], r[1] - self.w_xy[1])) > 1e-6:
+            return False
+        hp = self.plant.get_state().hand_pos_mm
+        if hp is None:
+            return False
+        rev = stream_chain.rev_of_slider_mm(float(hp), self.gate.rcfg)
+        return abs(rev - st.REST_HAND_REV) <= 0.05
 
     # RETURN REST ---------------------------------------------------------------------
     def _begin_return(self, t: float) -> None:
@@ -786,7 +827,15 @@ class ExchangeDriver:
         self.cur.rest_err_mm = err
         self.cur.at_rest_at_w = bool(
             err <= 3.0 and moved <= 0.5 and tilt <= math.radians(0.2))
-        pol.return_done()
+        if pol.phase == hcp.RETURNING:
+            pol.return_done()
+            if self.cur.thrown:
+                self.cur.ready_after_release_s = t - self.t_rel
+        if self.cur.thrown and self.thr is not None:
+            # the partner catches the Ball at the Partner point, then lobs
+            t_lob = self.t_rel + float(self.thr.flight_s) + PARTNER_RELOB_S
+            if t < t_lob:
+                return
         self._finish_cycle(t, 'WAITING' if pol.phase == hcp.WAITING else
                            pol.phase)
 
@@ -926,6 +975,11 @@ def run_gate(seeds, n_throws: int, hx: xc.ExchangeConfig, **lob) -> dict:
         at_rest=sum(rep.at_rest for rep in reports),
         own_declined=sum(rep.own_declined for rep in reports),
         own_planned=sum(rep.own_planned for rep in reports))
+    ready = [r.ready_after_release_s for r in allr
+             if math.isfinite(r.ready_after_release_s)]
+    summary['ready_p50_s'] = float(np.median(ready)) if ready else float('nan')
+    summary['ready_max_s'] = max(ready) if ready else float('nan')
+    summary['skipped_return'] = sum(1 for r in allr if r.skipped_return)
     summary['passed'] = bool(
         total > 0 and catches == total
         and summary['bounds_refused'] == 0 and summary['other_refused'] == 0
@@ -936,7 +990,9 @@ def run_gate(seeds, n_throws: int, hx: xc.ExchangeConfig, **lob) -> dict:
         and summary['at_rest'] == total
         and all(rep.final_phase == hcp.WAITING for rep in reports)
         and summary['own_planned'] == 0
-        and summary['own_declined'] >= summary['thrown'])
+        and summary['own_declined'] >= summary['thrown']
+        and len(ready) == summary['thrown']
+        and summary['ready_max_s'] <= PASS_READY_S)
     return dict(reports=reports, summary=summary)
 
 
@@ -960,13 +1016,16 @@ def print_report(rep: dict, verbose: bool = False) -> None:
     print('[human_exchange] TOTAL %d/%d Catches, %d Throws installed, '
           '%d refused by the bounds, %d refused otherwise; crossing p50 %.2f '
           'mm max %.2f mm (pass: %.0f / %.0f), time max %.2f ms (pass: %.0f); '
-          'at rest at W in WAITING %d/%d; OWN_THROW declined %d, planned %d '
-          '-> %s'
+          'at rest at W in WAITING %d/%d; OWN_THROW declined %d, planned %d; '
+          'release to WAITING p50 %.3f s max %.3f s (pass: %.1f), RETURN '
+          'REST skipped %d/%d -> %s'
           % (s['catches'], s['cycles'], s['thrown'], s['bounds_refused'],
              s['other_refused'], s['cross_p50_mm'], s['cross_max_mm'],
              PASS_CROSS_P50_MM, PASS_CROSS_MAX_MM, s['time_max_ms'],
              PASS_TIME_MS, s['at_rest'], s['cycles'], s['own_declined'],
-             s['own_planned'], 'PASS' if s['passed'] else 'FAIL'))
+             s['own_planned'], s['ready_p50_s'], s['ready_max_s'],
+             PASS_READY_S, s['skipped_return'], s['cycles'],
+             'PASS' if s['passed'] else 'FAIL'))
 
 
 def main_run(args) -> int:

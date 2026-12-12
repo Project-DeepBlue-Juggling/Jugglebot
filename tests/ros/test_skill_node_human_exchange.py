@@ -32,6 +32,7 @@ from jugglebot import skill_node as sn
 from jugglebot.motion.skills import exchange as xc
 from jugglebot.motion.skills import executor as ex
 from jugglebot.motion.skills import human_catch as hcp
+from jugglebot.motion.skills import schedule as sc
 from tests.ros.test_skill_node import _freshen, _goal, _response, _status
 from tests.ros.test_skill_node_human_catch import (_catches, _event, _hc_node,
                                                    _lines, _phase,
@@ -224,7 +225,7 @@ def test_human_catch_goal_has_no_exchange():
 
 # -- one full cycle -------------------------------------------------------------
 
-def test_one_full_cycle_catch_dwell_throw_record_end_return_waiting(tmp_path):
+def test_one_full_cycle_catch_dwell_throw_record_end_waiting(tmp_path):
     node, client, clock, cup = _hx_node(tmp_path)
     log = _lines(node)
     _start(node, clock)
@@ -262,15 +263,74 @@ def test_one_full_cycle_catch_dwell_throw_record_end_return_waiting(tmp_path):
     assert len(client.calls) == n and _phase(node) == hcp.THROWING
     assert node._executor is None
     cup[0] = _EMPTY
+    _tick_until(node, clock, t_end + sn._HX_END_MARGIN_S - 0.01)
+    assert _phase(node) == hcp.THROWING
+    # owner 2026-12-12: the record ended at rest, Level, at W with the Hand
+    # at REST -> WAITING on the tick after the fresh-origin margin, with NO
+    # RETURN REST installed (nothing sent, no executor)
     _tick_until(node, clock, t_end + sn._HX_END_MARGIN_S + 0.03)
+    assert _phase(node) == hcp.WAITING
+    assert node._executor is None and len(client.calls) == n
+    texts = _texts(log)
+    assert any(t.startswith('HUMAN-EXCHANGE-THROWN') and 'no RETURN REST' in t
+               for t in texts), texts
+    assert not any(t.startswith('HUMAN-CATCH-RETURNING') for t in texts)
+    assert node._goal_hx.thrown == 1 and ctx.policy.thrown == 1
+    assert node._reload_ctx is ctx
+
+
+@pytest.mark.parametrize('hand_rev,why', [
+    (sn.REST_HAND_REV + 0.2, 'the Hand is at'),
+    (None, 'the Hand telemetry is stale'),
+])
+def test_a_throw_back_not_ending_at_rest_keeps_the_padded_return_rest(
+        tmp_path, hand_rev, why):
+    """The skip needs the Hand MEASURED at REST (within the firmware's 0.05
+    rev lane-resume tolerance): a Hand away from REST, or no fresh
+    telemetry, keeps today's RETURN REST, sized by `_opening_rest_period`."""
+    node, client, clock, cup = _hx_node(tmp_path)
+    log = _lines(node)
+    _start(node, clock)
+    land = _catch(node, clock)
+    _throw_installed(node, client, clock, cup, land)
+    hx = node._reload_ctx.hx
+    cup[0] = _EMPTY
+    if hand_rev is None:
+        node._hand_telemetry_mono = 0.0
+        node._opening_rest_period = lambda: (sc.FLOOR_LIFT_S, '')
+    else:
+        _freshen(node, seated=False, pos_meas=hand_rev, pos_cmd=hand_rev)
+    _tick_until(node, clock, hx.t_end + sn._HX_END_MARGIN_S + 0.03)
     assert _phase(node) == hcp.RETURNING
     rest = node._executor.schedule.skills[0]
     assert rest.kind == 'REST'
-    assert any(t.startswith('HUMAN-EXCHANGE-THROWN') for t in _texts(log))
+    texts = _texts(log)
+    assert any(t.startswith('HUMAN-EXCHANGE-THROWN') and 'returning' in t
+               and why in t for t in texts), texts
+    if hand_rev is not None:      # stale telemetry ends the goal on its own
+        _rest_to_rest(node, clock)
+        assert _phase(node) == hcp.WAITING
+
+
+def test_the_last_throw_backs_miss_is_scored_before_the_goal_ends(tmp_path):
+    """WAITING now begins before the Ball reaches the Partner point: with the
+    goal's count done, the end waits for the miss (`t_score`)."""
+    node, client, clock, cup = _hx_node(tmp_path)
+    log = _lines(node)
+    resp = node._start_pattern(_goal('human_exchange', num_cycles=1))
+    assert resp.success is True, resp.message
     _rest_to_rest(node, clock)
-    assert _phase(node) == hcp.WAITING
-    assert node._goal_hx.thrown == 1 and ctx.policy.thrown == 1
-    assert node._reload_ctx is ctx
+    land = _catch(node, clock)
+    _throw_installed(node, client, clock, cup, land)
+    hx = node._reload_ctx.hx
+    cup[0] = _EMPTY
+    _tick_until(node, clock, hx.t_end + sn._HX_END_MARGIN_S + 0.03)
+    assert hx.t_end + sn._HX_END_MARGIN_S + 0.03 < hx.t_score
+    assert node._reload_ctx is not None and not hx.scored
+    _tick_until(node, clock, hx.t_score + 0.1)
+    assert hx.scored
+    assert any(t.startswith('HUMAN-EXCHANGE-MISS') for t in _texts(log))
+    assert node._goal_hx.misses == [None]
 
 
 def test_the_next_catch_after_a_throw_back_installs_fresh(tmp_path):
@@ -281,7 +341,11 @@ def test_the_next_catch_after_a_throw_back_installs_fresh(tmp_path):
     cup[0] = _EMPTY
     _tick_until(node, clock, node._reload_ctx.hx.t_end
                 + sn._HX_END_MARGIN_S + 0.03)
-    _rest_to_rest(node, clock)
+    assert _phase(node) == hcp.WAITING and node._executor is None
+    # the partner's next lob comes after the OWN_THROW window (release + the
+    # own Ball's flight to the floor + tail): inside it, a new key is the
+    # robot's own Ball (`exchange.own_throw_window_end_s`)
+    _tick_until(node, clock, node._reload_ctx.policy._own_window[1] + 0.01)
     n_c = len(_catches(client))
     land2 = _catch(node, clock, track=8)
     assert len(_catches(client)) == n_c + 1
@@ -455,7 +519,6 @@ def test_own_throw_is_declined_forgotten_and_writes_nothing(tmp_path):
     # they were (nothing under the runtime root changed)
     cup[0] = _EMPTY
     _tick_until(node, clock, ctx.hx.t_end + sn._HX_END_MARGIN_S + 0.03)
-    _rest_to_rest(node, clock)
     assert _phase(node) == hcp.WAITING
     assert _files(tmp_path) == before
 
@@ -692,3 +755,94 @@ def test_a_stop_during_an_unanswered_install_holds_its_release(tmp_path):
     assert node._reload_ctx is None
     assert ('STOPPED',) in [c.args for c in hold.call_args_list]
     assert node._pending_event_mono > 0.0       # armed for that hold
+
+
+# -- the release on the ROS clock (2026-12-12, first flight) ----------------------
+
+def test_the_release_is_mapped_with_both_clocks_read_after_the_install(
+        tmp_path):
+    """`_hx_install` maps the wire's release (perf_counter) onto ROS time
+    with BOTH clocks read after the blocking install returned, as the
+    `magazine` Pattern does. Here the install blocks 50 ms (the ROS clock
+    moves on meanwhile) and trajectory_node plans the release 1.20 s after
+    its own receipt, i.e. 1.25 s after the tick: the release is the tick +
+    1.25 s, not + 1.20 s (the old mapping used the tick's pre-install time,
+    putting the release, the record end, the miss window and the OWN_THROW
+    window ~50 ms early)."""
+    import time as _time
+    node, client, clock, cup = _hx_node(tmp_path)
+    _start(node, clock)
+    land = _catch(node, clock)
+    seen = {}
+
+    def blocking_install():
+        seen['tick'] = clock.t
+        clock.t += 0.050
+        pc = _time.perf_counter()
+        client.mag_reply = _response(t0_mono=pc - 0.2, t_event_mono=pc + 1.20,
+                                     duration_s=2.0)
+    client.on_mag = blocking_install
+    _throw_installed(node, client, clock, cup, land)
+    hx = node._reload_ctx.hx
+    assert hx.t_rel == pytest.approx(seen['tick'] + 1.25, abs=5e-3)
+    assert hx.t_end == pytest.approx(hx.t_rel + 2.0 - 1.4, abs=1e-9)
+    win = node._reload_ctx.policy._own_window
+    assert win[1] == pytest.approx(xc.own_throw_window_end_s(
+        hx.t_rel, sn.RELEASE_CUP_Z_MM, hx.throw.apex_m, 0.3), abs=1e-9)
+
+
+# -- the miss scores the real flight, not a phantom (2026-12-12) -------------------
+
+def _phantom_and_real(node, hx, own: bool, clock):
+    """`/balls` as on 2026-12-12 line 1089: id 4 the seated Ball seen in the
+    PRE carry then coasted and frozen (MORE samples than the flight), id 5
+    the real flight (a 22 mm miss, first seen 0.12 s after the release at
+    the Cup's top). ``own``: id 5 was declined OWN_THROW."""
+    thr = hx.throw
+    v0 = sn.sk_mag.takeoff_velocity(thr.release_site_mm, thr.point_mm,
+                                    thr.flight_s)
+    g = np.array([0.0, 0.0, -9810.0])
+    off = np.array([20.0, -10.0, 0.0])
+    if own:
+        clock.t = hx.t_rel + 0.15
+        _event(node, clock, lead=0.6, x=340.0, y=225.0, track=5, rev=0,
+               vel=(500.0, 300.0, -4000.0))
+        assert node._reload_ctx.policy.is_own_throw((5, 0))
+    rel = np.asarray(thr.release_site_mm, dtype=float)
+    for k in range(-30, 400):
+        t = hx.t_rel + 0.004 * k
+        if t > hx.t_score - 0.01:
+            break
+        rows = []
+        s = t - hx.t_rel
+        if s < 0.0:
+            ph = rel + np.array([-15.0, -6.0, -100.0 + 300.0 * (s + 0.12)])
+        else:
+            ph = rel + np.array([-15.0, -6.0, 0.0])
+            ph[2] = max(ph[2] - 1653.0 * s - 4905.0 * s * s, -1.0)
+        rows.append((4, t, ph))
+        if 0.12 <= s <= thr.flight_s + 0.1 and k % 2 == 0:
+            p = rel + v0 * s + 0.5 * g * s * s + off * s / thr.flight_s
+            rows.append((5, t, p))
+        node._on_magazine_balls(_balls_msg(rows))
+
+
+@pytest.mark.parametrize('own', [True, False], ids=['own_id', 'plausible'])
+def test_the_miss_scores_the_real_flight_not_a_phantom(tmp_path, own):
+    node, client, clock, cup = _hx_node(tmp_path)
+    log = _lines(node)
+    _start(node, clock)
+    land = _catch(node, clock)
+    _throw_installed(node, client, clock, cup, land)
+    hx = node._reload_ctx.hx
+    _phantom_and_real(node, hx, own, clock)
+    assert len(hx.samples[4]) > len(hx.samples[5])
+    cup[0] = _EMPTY
+    _tick_until(node, clock, hx.t_score + 0.05)
+    miss = [t for t in _texts(log) if t.startswith('HUMAN-EXCHANGE-MISS')]
+    assert len(miss) == 1, miss
+    assert ('OWN_THROW track id 5' if own else 'plausible flight id 5') \
+        in miss[0], miss[0]
+    dx, dy = node._goal_hx.misses[0]
+    assert dx == pytest.approx(20.0, abs=2.0)
+    assert dy == pytest.approx(-10.0, abs=2.0)

@@ -1351,7 +1351,9 @@ def _thrown(p, t_install=11.2, t_release=12.35):
     p.observe_cup('SEATED', 11.0)
     p.begin_throw(11.0 + p.exchange.dwell_s)
     p.throw_installed(t_install, t_release)
-    return t_release + p.current_throw.flight_s + p.exchange.own_throw_tail_s
+    thr = p.current_throw
+    return xc.own_throw_window_end_s(t_release, thr.release_site_mm[2],
+                                     thr.apex_m, p.exchange.own_throw_tail_s)
 
 
 def test_a_key_first_seen_in_the_own_throw_window_is_declined_for_good():
@@ -1384,10 +1386,82 @@ def test_a_key_seen_before_the_install_is_not_the_robots_own_throw():
 
 
 def test_the_own_throw_window_closes_at_release_flight_and_tail():
+    """2026-12-12: the window follows the own Ball to the FLOOR, not only to
+    the Partner point: release + 1.0555 s + 0.3 s at the defaults."""
     p = _exchanging()
-    t_end = _thrown(p)
+    t_end = _thrown(p, t_release=12.35)
+    assert t_end == pytest.approx(12.35 + 1.0555 + 0.3, abs=5e-4)
     p.throw_done()
     assert p.on_event(_evt(400.0, 300.0, t_end + 1.0, tid=11),
                       t_end + 1e-6).reason == hc.NOT_AT_ROBOT
     assert p.on_event(_evt(400.0, 300.0, t_end + 1.0, tid=12),
                       t_end).reason == hc.OWN_THROW
+
+
+# -- the Throw back's end: no padded RETURN REST (owner, 2026-12-12) ------------------
+
+def test_a_throw_back_ending_ready_at_w_goes_straight_to_waiting():
+    p = _exchanging()
+    _thrown(p)
+    out = p.throw_done(ready_at_w=True)
+    assert out.next == hc.TO_WAITING and p.phase == hc.WAITING
+    assert p.current_throw is None
+    # and a lob after the OWN_THROW window plans at once
+    t = 20.0
+    assert p.on_event(_lob_to((340.0, 225.0), (-40.0, 10.0), t + 0.6, tid=21),
+                      t).kind == hc.PLAN
+
+
+def test_a_throw_back_not_ready_still_returns():
+    p = _exchanging()
+    _thrown(p)
+    assert p.throw_done(ready_at_w=False).next == hc.TO_RETURNING
+    assert p.phase == hc.RETURNING
+    assert p.begin_return()[1] is False
+
+
+def test_a_wait_site_about_to_move_keeps_the_return_rest():
+    """W moves only in `begin_return` (the RETURN REST carries the Platform
+    there), so a moving W never skips it, ready or not."""
+    p = _exchanging(wait_radius_mm=100.0)
+    _thrown(p)
+    p._landings.clear()
+    p._landings[(99, 0)] = np.array([30.0, 60.0])     # mean far from W
+    assert np.linalg.norm(p.target_wait_xy_mm() - p.wait_xy_mm) >= 20.0
+    assert p.throw_done(ready_at_w=True).next == hc.TO_RETURNING
+    assert p.phase == hc.RETURNING
+
+
+def test_own_track_ids_are_this_throws_own_ball():
+    p = _exchanging()
+    _thrown(p, t_install=11.2, t_release=12.35)
+    p.on_event(_evt(400.0, 300.0, 13.3, tid=7), 12.5)
+    p.on_event(_evt(400.0, 300.0, 13.3, tid=8, rev=0), 12.6)
+    assert p.own_track_ids(11.2) == [7, 8]
+    assert p.own_track_ids(12.55) == [8]
+    assert p.own_track_ids(13.0) == []
+
+
+def test_waiting_after_a_ready_throw_still_declines_the_own_ball_to_the_floor():
+    """BUG-214 with the earlier WAITING: the node goes to WAITING about 0.9 s
+    after the release (the record's end, about 0.81 s, + margin + a tick);
+    a NEW key first seen until release + 1.356 s (the own Ball's flight to
+    the floor, 1.0555 s, + the 0.3 s tail) is still OWN_THROW, and the own
+    Ball as measured on 2026-12-12 (80 mm high Apex) reaches the floor at
+    release + 1.138 s, 0.22 s inside."""
+    p = _exchanging()
+    t_rel = 12.35
+    t_end = _thrown(p, t_install=t_rel - 1.25, t_release=t_rel)
+    p.throw_done(ready_at_w=True)
+    assert p.phase == hc.WAITING
+    apex, t_apex = 1910.0, 0.514              # measured, true release clock
+    t_floor = t_apex + math.sqrt(2.0 * apex / G)
+    assert t_floor == pytest.approx(1.138, abs=2e-3)
+    assert t_rel + 0.93 < t_rel + t_floor < t_end - 0.2
+    # the dropped Ball re-acquired as a new key near the floor: still its own
+    d = p.on_event(_evt(-50.0, 0.0, t_rel + 1.5, tid=31), t_rel + t_floor)
+    assert d.reason == hc.OWN_THROW
+    # once the window has closed a new key is an ordinary lob
+    assert p.on_event(_lob_to((340.0, 225.0), (-40.0, 10.0), t_end + 0.7,
+                              tid=32), t_end + 0.01).kind in (hc.PLAN,
+                                                              hc.PENDING)

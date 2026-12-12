@@ -813,8 +813,10 @@ def _hx_new_tally() -> SimpleNamespace:
 
 
 #: The Throw back's record has ended this long before the RETURN REST is
-#: compiled: the REST then plans from a FRESH origin (a REST spliced onto a
-#: MAGAZINE is refused, MAGAZINE_NEEDS_REST).
+#: compiled or WAITING begins: the next REST or CATCH then plans from a FRESH
+#: origin (a Segment spliced onto a MAGAZINE is refused, MAGAZINE_NEEDS_REST).
+#: Until 2026-12-12 the ~50 ms early release mapping (`_hx_install`) ate this
+#: margin: the Throw back ended at about the record's true end.
 _HX_END_MARGIN_S = REST_FRESH_MARGIN_S
 #: The Throw back's release-to-record-end when the reply carries no length
 #: (an install reply always does; a guard for a stale interface build).
@@ -822,6 +824,13 @@ _HX_END_FALLBACK_S = 1.5
 #: The miss is scored this long after the Ball crosses the Partner point's z
 #: (the `magazine` Pattern's own tail, `_run_magazine`).
 _HX_MISS_TAIL_S = 0.3
+#: The Hand counts as at REST for skipping the RETURN REST after a Throw back
+#: (`_hx_ready_at_w`) within this of `sites.REST_HAND_REV`: the firmware's
+#: lane-resume tolerance ``SCHED_RESUME_TOL_POS_HAND_REV`` (0.05 rev, see
+#: `_opening_rest_period`), the bound a fresh install from a held Hand must
+#: meet anyway. Measured 2026-12-12: 0.048 rev at the record end, 0.013 rev
+#: from REST.
+_HX_READY_HAND_TOL_REV = 0.05
 #: The code a `human_catch` Attempt ends with when its RETURNING REST cannot
 #: be compiled or sized mid-Attempt (nothing new is sent; the platform rests
 #: where the last Segment left it).
@@ -7941,9 +7950,11 @@ class SkillNode(Node):
     # an executor (the `magazine` Pattern's precedent): while it streams the
     # policy is THROWING, no executor is live, and `_hc_service`'s BUG-197
     # machine check watches the machine every tick. Its record end hands
-    # over to the existing RETURN REST and WAITING. Nothing splices onto it
-    # (MAGAZINE_NEEDS_REST): it starts from the CATCH's ended record and the
-    # RETURN REST waits for its own end.
+    # over to WAITING directly when it ended at rest, Level, at W with the
+    # Hand at REST (`_hx_ready_at_w`, owner 2026-12-12), else to the existing
+    # RETURN REST and then WAITING. Nothing splices onto it
+    # (MAGAZINE_NEEDS_REST): it starts from the CATCH's ended record, and the
+    # next CATCH or the RETURN REST waits for its own end.
 
     def _hx_on_catch_done(self, ctx, pol, out, caught: bool, final_aim,
                           lines) -> None:
@@ -8067,7 +8078,12 @@ class SkillNode(Node):
                 t_rel = now + float(thr.release_lead_s)
                 mono = float(res.event_t_s)
                 if mono > 0.0:
-                    cand = now + (mono - time.perf_counter())
+                    # BOTH clocks read together, after the install returned
+                    # (the `magazine` Pattern's mapping): `now` is the tick's
+                    # start, before the blocking install, and mapping with it
+                    # put the release, the record end, the miss window and
+                    # the OWN_THROW window ~50 ms early (Sitting 2026-12-12)
+                    cand = self._now_s() + (mono - time.perf_counter())
                     if abs(cand - t_rel) < 0.5:
                         t_rel = cand
                 post = float(res.duration_s) - (float(res.event_t_s)
@@ -8080,7 +8096,7 @@ class SkillNode(Node):
                 if old is not None and not old.scored:
                     self._goal_hx.misses.append(None)
                 ctx.hx = SimpleNamespace(
-                    throw=thr, t_rel=t_rel, t_end=t_rel + post,
+                    throw=thr, t_install=now, t_rel=t_rel, t_end=t_rel + post,
                     t_score=t_rel + float(thr.flight_s) + _HX_MISS_TAIL_S,
                     samples={}, preexisting=preexisting, scored=False)
                 self._goal_hx.thrown += 1
@@ -8107,6 +8123,39 @@ class SkillNode(Node):
                 'human_exchange: the Throw back was refused (%s: %s) -- the '
                 'Ball is held at rest; nothing more is sent' % (code, why),
                 now=now)
+
+    def _hx_ready_at_w(self, hx, pol):
+        """``(ready, why_not)``: may the goal skip the RETURN REST after this
+        Throw back (owner, 2026-12-12)? Ready when the MAGAZINE's record ended
+        at rest at the wait Site (its rest Site is W; the shape ends Level,
+        rest-terminal, `magazine_throw` POST) and the Hand is MEASURED at
+        REST (`_HX_READY_HAND_TOL_REV`). `throw_done` adds the goal's half:
+        Level (`level_return`) and W not about to move.
+
+        Why nothing else is needed (the control-cycle walk, logbook
+        2026-12-12-exchange-ready-gap-and-release-clock): in WAITING no
+        executor is live and the emitter holds the record's last knot,
+        exactly as after a RETURN REST; the next CATCH installs FRESH from
+        that terminal rest (the record ended `_HX_END_MARGIN_S` before,
+        `install_is_fresh`), so nothing splices onto the MAGAZINE
+        (MAGAZINE_NEEDS_REST never arises); a Level CATCH looks its frame up
+        live and slews the few-mrad difference between the MAGAZINE's frame
+        and W's inside its own gated window (I-LEVEL-3: only a HELD Catch
+        inherits its seed's frame, and this goal is Level only); and the lane
+        resume bound `FLOOR_LIFT_S` protects is a Hand away from REST, which
+        is exactly what this refuses."""
+        w = pol.wait_xy_mm
+        r = hx.throw.rest_site_mm
+        if float(np.hypot(r[0] - w[0], r[1] - w[1])) > 1e-6:
+            return False, 'the record rests at (%.0f, %.0f) mm, not at W' % (
+                r[0], r[1])
+        rev = self._live_hand_rev()
+        if rev is None:
+            return False, 'the Hand telemetry is stale'
+        if abs(rev - REST_HAND_REV) > _HX_READY_HAND_TOL_REV:
+            return False, ('the Hand is at %.3f rev, %.3f from REST'
+                           % (rev, rev - REST_HAND_REV))
+        return True, ''
 
     def _hx_collect(self, msg) -> None:
         """`/balls` samples of the thrown-back Ball for its miss (ids that
@@ -8146,16 +8195,20 @@ class SkillNode(Node):
                 return None
             hx.scored = True
             samples = {k: list(v) for k, v in hx.samples.items()}
-        text, miss = self._hx_miss(hx, samples)
+            own = ctx.policy.own_track_ids(getattr(hx, 't_install', hx.t_rel))
+        text, miss = self._hx_miss(hx, samples, own)
         with self._reload_lock:
             self._goal_hx.misses.append(miss)
         return text
 
-    def _hx_miss(self, hx, samples):
+    def _hx_miss(self, hx, samples, own_ids=()):
         """``(text, (dx, dy) | None)``: the measured crossing at the Partner
         point's z (`magazine_target.fit_descending_crossing`, the `magazine`
         Pattern's scoring) against the frozen point, in the schedule frame
-        (the SAME transform as every human Landing)."""
+        (the SAME transform as every human Landing). The track scored is
+        `exchange.pick_flight_track`'s: the one rule H declined as this
+        Throw's own Ball (``own_ids``), else a plausible free flight, never
+        the track with the most samples (2026-12-12: phantoms won that)."""
         pt = np.asarray(hx.throw.point_mm, dtype=float)
         where = ('at the Partner point (%.0f, %.0f, %.0f) mm'
                  % (pt[0], pt[1], pt[2]))
@@ -8163,10 +8216,22 @@ class SkillNode(Node):
             return ('HUMAN-EXCHANGE-MISS not measured %s: NO_TRACK (no new '
                     'Ball track after the release); nothing trains on it'
                     % (where,), None)
-        bid = max(samples, key=lambda k: len(samples[k]))
-        arr = np.array(sorted(samples[bid]), dtype=float)
-        pos = np.array([self._world_to_schedule(row[1:4], (0.0, 0.0, 0.0))[0]
-                        for row in arr], dtype=float)
+        tracks = {}
+        for k, rows in samples.items():
+            a = np.array(sorted(rows), dtype=float)
+            p = np.array([self._world_to_schedule(row[1:4],
+                                                  (0.0, 0.0, 0.0))[0]
+                          for row in a], dtype=float).reshape(-1, 3)
+            tracks[k] = np.column_stack([a[:, 0], p])
+        bid, how = xc.pick_flight_track(
+            tracks, hx.t_rel, hx.throw.release_site_mm, own_ids,
+            t_until_s=hx.t_rel + float(hx.throw.flight_s) + 0.05)
+        if bid is None:
+            return ('HUMAN-EXCHANGE-MISS not measured %s: NO_TRACK (no '
+                    'plausible flight: %s); nothing trains on it'
+                    % (where, how), None)
+        arr = tracks[bid]
+        pos = arr[:, 1:4]
         keep = pos[:, 2] > pt[2] - 30.0
         try:
             fit = mt.fit_descending_crossing(arr[keep, 0], pos[keep], pt[2],
@@ -8179,9 +8244,10 @@ class SkillNode(Node):
         dt_ms = (float(fit.t_cross_s)
                  - (hx.t_rel + float(hx.throw.flight_s))) * 1e3
         return ('HUMAN-EXCHANGE-MISS dx %+.0f dy %+.0f mm (%.0f mm) %s, '
-                'crossing %+.0f ms against the plan, %d samples; nothing '
-                'trains on it' % (dx, dy, math.hypot(dx, dy), where, dt_ms,
-                                  fit.n_samples), (dx, dy))
+                'crossing %+.0f ms against the plan, %d samples of %s; '
+                'nothing trains on it' % (dx, dy, math.hypot(dx, dy), where,
+                                          dt_ms, fit.n_samples, how),
+                (dx, dy))
 
     def _hx_result_text(self, caught: int) -> str:
         """The result line's Throw-back half: "B thrown back (miss p50/max mm
@@ -8277,8 +8343,17 @@ class SkillNode(Node):
                 # The cap counts Throws the planner ACCEPTED (2026-12-06): a
                 # refused Catch moved nothing and is not one of the goal's
                 # Throws (it stays in the result line's refused count).
-                if pol.finished(self._goal_human_claimed
-                                - self._goal_human_refused):
+                hx_open = getattr(ctx, 'hx', None)
+                if (hx_open is not None and not hx_open.scored
+                        and pol.finished(self._goal_human_claimed
+                                         - self._goal_human_refused)):
+                    # the last Throw back's miss is scored first (WAITING
+                    # can now begin before its Ball reaches the Partner
+                    # point, `_hx_ready_at_w`); `_hx_poll_miss` above scores
+                    # it at `t_score`, then the goal ends
+                    pass
+                elif pol.finished(self._goal_human_claimed
+                                  - self._goal_human_refused):
                     closing, _note = self._hc_close(ctx, '', '',
                                                     report=('done',))
                     end = (self._hc_install_closing(ctx, now) if closing
@@ -8348,16 +8423,31 @@ class SkillNode(Node):
                 # The Throw back is streaming with NO executor: this branch
                 # (and BUG-197's machine check above, every tick) is its
                 # watcher. Its record ends at rest at W; once it has (plus
-                # the fresh-origin margin), the RETURN REST below re-levels
-                # at W (I-LEVEL-4) on this same tick.
+                # the fresh-origin margin) the goal is WAITING at once when
+                # `_hx_ready_at_w` holds (no padded RETURN REST, owner
+                # 2026-12-12), else the RETURN REST below re-levels at W
+                # (I-LEVEL-4) on this same tick.
                 hx = getattr(ctx, 'hx', None)
                 if hx is not None and now >= hx.t_end + _HX_END_MARGIN_S:
-                    pol.throw_done()
-                    ctx.return_due = True
-                    lines.append('HUMAN-EXCHANGE-THROWN: the Throw back\'s '
-                                 'record ended at rest at (%.0f, %.0f) mm; '
-                                 'returning' % (hx.throw.rest_site_mm[0],
-                                                hx.throw.rest_site_mm[1]))
+                    ready, why_not = self._hx_ready_at_w(hx, pol)
+                    out = pol.throw_done(ready_at_w=ready)
+                    rx, ry = hx.throw.rest_site_mm[0], hx.throw.rest_site_mm[1]
+                    if out.next == hcp.TO_WAITING:
+                        # owner 2026-12-12: no padded RETURN REST; the
+                        # Platform is already at rest, Level, at W
+                        lines.append('HUMAN-EXCHANGE-THROWN: the Throw back\'s '
+                                     'record ended at rest, Level, at (%.0f, '
+                                     '%.0f) mm with the Hand at REST; ready, '
+                                     'no RETURN REST' % (rx, ry))
+                        lines.append('HUMAN-CATCH-WAITING at (%.0f, %.0f) mm'
+                                     % (pol.wait_xy_mm[0], pol.wait_xy_mm[1]))
+                    else:
+                        ctx.return_due = True
+                        lines.append('HUMAN-EXCHANGE-THROWN: the Throw back\'s '
+                                     'record ended at rest at (%.0f, %.0f) mm; '
+                                     'returning (%s)'
+                                     % (rx, ry, why_not or 'the wait Site '
+                                        'moves'))
             if pol.phase == hcp.RETURNING and ctx.return_due:
                 ctx.return_due = False
                 # Any REST to W re-levels the Platform there (I-LEVEL-4), so

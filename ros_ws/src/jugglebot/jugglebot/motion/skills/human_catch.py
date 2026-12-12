@@ -60,10 +60,14 @@ node runs.
   bounds-checked there (``exchange.partner_point_refusal``).  Any refusal
   holds the Ball (one try per Catch, then rule F); a code outside
   :data:`EXCHANGE_HOLD_CODES` ends the Attempt.  OWN_THROW: a key whose first
-  event arrives between the Throw's install and its release + flight +
-  ``own_throw_tail_s`` is declined permanently (:data:`OWN_THROW`); the node
-  forgets it from the I-LEARN-3 rows.  Level only: a held or adaptive Tilt is
-  refused at construction.
+  event arrives between the Throw's install and its release + the own Ball's
+  flight to the floor + ``own_throw_tail_s`` (``exchange.
+  own_throw_window_end_s``) is declined permanently (:data:`OWN_THROW`); the
+  node forgets it from the I-LEARN-3 rows.  A Throw back whose record ends at
+  rest, Level, at the wait Site with the Hand at REST goes straight to
+  WAITING, with no RETURN REST (:meth:`HumanCatchPolicy.throw_done`, owner
+  2026-12-12).  Level only: a held or adaptive Tilt is refused at
+  construction.
 
 **Every number below is an OWNER DECISION.**  Each is a constructor parameter
 whose default is the design's PROPOSED value (named PROPOSED in its docstring
@@ -114,7 +118,7 @@ STALE_FIT = 'STALE_FIT'                # rule B: fit_age_s > max_fit_age_s
 KEY_DECLINED = 'KEY_DECLINED'          # a later revision of a declined key
 KEY_CLAIMED = 'KEY_CLAIMED'            # a later revision of the claimed key
 #: rule H: the key's first event arrived inside the robot's own Throw window
-#: (install .. release + flight + own_throw_tail_s): the robot's own Ball,
+#: (install .. release + flight to the floor + own_throw_tail_s): the robot's own Ball,
 #: declined for good, every revision; the node forgets it (I-LEARN-3)
 OWN_THROW = 'OWN_THROW'
 
@@ -976,7 +980,8 @@ class HumanCatchPolicy:
                 self._own_keys.popitem(last=False)
         return self._decline(evt, OWN_THROW, now, lead, dist,
                              'first seen %.3f s into the robot\'s own Throw '
-                             'window (install .. release + flight + %.1f s): '
+                             'window (install .. release + flight to the '
+                             'floor + %.1f s): '
                              'its own Ball, declined for good'
                              % (self._own_keys[key] - self._own_window[0]
                                 if self._own_window is not None else 0.0,
@@ -1626,13 +1631,18 @@ class HumanCatchPolicy:
     def throw_installed(self, t_install_s: float, t_release_s: float) -> None:
         """The Throw back was accepted at ``t_install_s`` and releases at
         ``t_release_s`` (absolute): opens the OWN_THROW window to release +
-        flight + ``own_throw_tail_s``."""
+        the flight to the floor + ``own_throw_tail_s``
+        (`exchange.own_throw_window_end_s`)."""
         if self.phase != THROWING or self.current_throw is None:
             raise ValueError('throw_installed in phase %s' % self.phase)
         self.thrown += 1
-        self._own_window = (float(t_install_s), float(t_release_s)
-                            + self.current_throw.flight_s
-                            + self.exchange.own_throw_tail_s)
+        thr = self.current_throw
+        # the window follows the own Ball down to the floor, not only to the
+        # Partner point (2026-12-12: WAITING may begin at the record's end,
+        # about release + 0.9 s; `exchange.own_throw_window_end_s`)
+        self._own_window = (float(t_install_s), xc.own_throw_window_end_s(
+            t_release_s, thr.release_site_mm[2], thr.apex_m,
+            self.exchange.own_throw_tail_s, self._plane_z_mm))
 
     def throw_refused(self, code: str) -> Outcome:
         """The Throw back's install was refused with nothing moved:
@@ -1655,14 +1665,39 @@ class HumanCatchPolicy:
                        'HUMAN-EXCHANGE-ENDED %s: not an allowlisted Throw-back '
                        'refusal (rule H); Ball held at rest' % code)
 
-    def throw_done(self) -> Outcome:
-        """The Throw back's Segment has ended at rest at W: THROWING ->
-        RETURNING (the RETURN REST re-levels at W, I-LEVEL-4)."""
+    def throw_done(self, ready_at_w: bool = False) -> Outcome:
+        """The Throw back's Segment has ended at rest at W.
+
+        ``ready_at_w`` (the node: the record ended at rest, Level, at the
+        wait Site, with the Hand measured at REST; owner decision
+        2026-12-12, "skip the padded rest") and this goal Level with W not
+        about to move (:attr:`level_return`, and :meth:`target_wait_xy_mm`
+        within ``wait_deadband_mm`` of W, so :meth:`begin_return` would
+        return to the same W and change nothing): THROWING -> WAITING
+        directly, ``TO_WAITING``.  The RETURN REST would only hold the
+        Platform where it already is for ``max(return_s, FLOOR_LIFT_S)``,
+        declining every lob BUSY meanwhile (4 lobs on 2026-12-12).
+        Otherwise THROWING -> RETURNING (the RETURN REST re-levels at W,
+        I-LEVEL-4), ``TO_RETURNING``, as before."""
         if self.phase != THROWING:
             raise ValueError('throw_done in phase %s' % self.phase)
         self.current_throw = None
+        if (ready_at_w and self.level_return
+                and float(np.linalg.norm(self.target_wait_xy_mm()
+                                         - self.wait_xy_mm))
+                < self.wait_deadband_mm):
+            self.phase = WAITING
+            self._retilt_from = None
+            return Outcome(TO_WAITING, 'THROWN')
         self.phase = RETURNING
         return Outcome(TO_RETURNING, 'THROWN')
+
+    def own_track_ids(self, since_s: float) -> List[int]:
+        """Track ids of the keys declined OWN_THROW at or after ``since_s``
+        (the node passes this Throw's install instant): the Throw back's own
+        Ball as the Tracker saw it, the track its miss is scored on."""
+        return sorted({int(k[0]) for k, t in self._own_keys.items()
+                       if t >= float(since_s)})
 
     def mean_landing_xy(self) -> Optional[np.ndarray]:
         """The mean of the last ``mean_n`` recorded Landings, or None."""
