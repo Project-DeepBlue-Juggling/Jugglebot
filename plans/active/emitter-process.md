@@ -305,12 +305,22 @@ cannot land on main before FEAT-79 flies. Branch `offline/emitter-core`, held, u
   the node's emit path. The golden does not cover follower modes, the Guard and lane-latch paths, the bump,
   emit lead 1 or 7/4 frames. Frame bytes differ between one OpenBLAS thread and several, so the test pins
   one.
-- **E1b, the exact apply-time check (section 3.3), not started, needs the owner's go.** The only behaviour
-  change of the phase: it refuses an install where more than one Knot passes between today's check and the
-  swap (a Splice, a reserved-lead fresh Throw or Catch, a band REST, possibly the bump), reported as
-  `SPLICE_TOO_LATE` or `ORIGIN_TOO_LATE`. It is added on top of today's wall-clock checks, never in their
-  place. Probe-first stall test and the I-WIRE-8 row edit ride with it.
-- Still owed for E1a: M2 re-measured on `EmitterCore.tick`, and the phase audit.
+- **E1b, the exact apply-time check (section 3.3), built 2026-12-12 on the owner's go.** A probe on the old
+  code reproduced the gap: a Catch spliced into a rebased REST, stalled 60 ms between check and swap, was
+  accepted and rewrote a committed Hand velocity Knot by 0.197 rev/s (0.867 rev/s at 90 ms); stalls up to
+  40 ms changed nothing. `stream_view.seam_clears_wire`, run under `_plan_lock` as the `_install`
+  precondition and in the bump's `still_ok`, now refuses those as `SPLICE_TOO_LATE` or `ORIGIN_TOO_LATE`,
+  on top of the wall-clock checks. All 10 `_install` call sites are classified; the I-WIRE-8 row names the
+  check. The audit found no way for it to refuse without a stall of more than about 50 ms between the
+  transit guard and the swap (from code, not measured); a band REST is refused first by the existing
+  34.5 ms fence.
+- **Gate and audit (2026-12-12):** `flock /tmp/jugglebot-tests.lock ./run_tests.sh -q` PASS (parallel
+  936 s, serial 37 s); one audit pass over the four commits, no behaviour findings.
+- **M2 on the extracted tick (2026-12-12, loaded box):** p50 per tick rose 12 to 24 us (hold 888 to 908,
+  moving REST 1202 to 1214, Throw 1045 to 1069); p99 on the quieter runs 0.96 to 1.49 ms with no
+  separation between trees. The tail is unmeasured: load 15 to 19 spoiled it. Rerun on an idle box.
+- Not verified: no sim or robot run; emit lead 1 and 7/4 frames; the `timed_target` exemption rests on
+  reading. Lands with PE0 after FEAT-79.
 
 ### Phase E2: The emitter process
 
