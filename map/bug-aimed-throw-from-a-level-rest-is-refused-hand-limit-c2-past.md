@@ -4,7 +4,7 @@ kind: bug
 title: Aimed Throw from a level rest is refused HAND_LIMIT_C2 past about 6.3 deg of release tilt
 status: in_progress
 created: '2026-11-26'
-updated: '2026-11-30T16:04:08Z'
+updated: '2026-12-12T08:54:24Z'
 owners:
 - night-shift
 priority: medium
@@ -63,10 +63,11 @@ Recommendation: 1, with knot 0 clamped to the seed's Hand rate so splice seams a
 - pass: at least 20 consecutive Columns Catches, no HAND_LIMIT_C2 refusal in the launch log, no Hand Fault or Guard trip, and no audible or visible Hand knock at release or in the SETTLE tail.
 - record: Catches and Throws, every refusal code in the launch log, any Hand Fault, and the bag name.
 - minutes: 15
-- branch: night-shift/2026-11-28-BUG-146
+- branch: offline/joined-exchange
 
 ## Progress
 
 - 2026-11-28: Night Shift 2026-11-28: held on night-shift/2026-11-28-BUG-146: clamped spline drop rates built per TKT-98; 1 audit finding open (no direct solver unit test); unblocked by a Sitting
 - 2026-11-29: Night Shift 2026-11-29: held on night-shift/2026-11-28-BUG-146: solver test added; merged main fails BUG-152's knot-0 test by 1e-5 rev/s; unblocked by TKT-109 then a Sitting
 - 2026-12-01: Night Shift 2026-12-01: held on night-shift/2026-11-28-BUG-146: knot-0 test relaxed per TKT-109, 0 findings open; gate held at the base check after a main write, (c) needs a Sitting; unblocked by a Sitting pass
+- 2026-12-12: 2026-12-12: ported onto main's tip as part of held branch offline/joined-exchange (the old night-shift branch was 489 commits behind). New solver test: peak Hand knot-acceleration step 1.38 / 2.05 / 1.54 rev/s2 at 7 / 9 / 11 deg (main: refused at 5.64 / 9.35 / 6.43). Columns Knot rates change by at most 0.0042 rev/s. Unflown.
