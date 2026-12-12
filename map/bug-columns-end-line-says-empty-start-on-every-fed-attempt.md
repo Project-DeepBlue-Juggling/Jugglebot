@@ -2,9 +2,9 @@
 id: BUG-220
 kind: bug
 title: Columns end line says Empty start on every fed Attempt, Holding starts included
-status: inbox
+status: complete
 created: '2026-12-12'
-updated: '2026-12-12T06:12:39Z'
+updated: '2026-12-12T06:18:31Z'
 owners: []
 priority: low
 hardware: none
@@ -17,3 +17,7 @@ filed_by: claude
 ---
 
 Sitting 2026-12-12: all four fed Columns Attempts were Holding starts, yet both early ends printed the suffix 'Empty start'. report.py prints it when the fed flag is true, and skill_node sets that flag for every Ball-Butler-fed goal. The notes of the Sitting read the wrong start kind from it. Fix: print the start actually flown.
+
+## Progress
+
+- 2026-12-12: Withdrawn 2026-12-12: the suffix is right. Attempts 1 and 3 were Empty starts; the debrief misread the Ball 2 feed text. A test now pins the suffix through goal accept.
