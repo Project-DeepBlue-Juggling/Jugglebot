@@ -80,4 +80,19 @@ steps:
       probe exit 1 " But I continued anyway.'
     saved_at: '2026-12-12 14:01:56'
     status: done
+  7:
+    comments: ''
+    saved_at: '2026-12-12 14:02:26'
+    status: done
+  8:
+    comments: '(venv) jetson:/home/jetson/Desktop/Jugglebot/ (offline/emit-catch-up)
+      $ ros2 service call /hand_move_to jugglebot_interfaces/srv/SetFloat "{data:
+      0.3}" [14:03:21] waiting for service to become available... requester: making
+      request: jugglebot_interfaces.srv.SetFloat_Request(data=0.3) response: jugglebot_interfaces.srv.SetFloat_Response(success=False,
+      message=''HAND_MOVE_TO +0.300 rev at 1 rev/s: ERR_BUS_DOWN HAND_MOVE_TO: ERR_BUS_DOWN
+      — NOTE: ERR_BUS_DOWN also covers a latched guard E-STOP, and fault_state=CAN_BUS_DOWN
+      is currently latched. The bus is likely fine. Clear it with: ros2 service call
+      /clear_errors std_srvs/srv/Trigger'')'
+    saved_at: '2026-12-12 14:04:44'
+    status: problem
 verdicts: {}
