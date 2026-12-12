@@ -120,7 +120,9 @@ def load_sheet(path: str) -> Dict[str, Any]:
 
 
 def list_sheets(repo_root: str) -> List[Dict[str, Any]]:
-    """Every sheet, newest first: name, date, rig, step count, steps saved so far."""
+    """Every sheet, newest first: name, date, rig, step count, steps saved so far, and
+    ``closed_at``: when the debrief closed its results (:func:`close_sheet`), None while open.
+    The map app's Next Sitting page offers a rig's newest sheet only while it is open."""
     root = os.path.join(repo_root, SHEET_DIR)
     if not os.path.isdir(root):
         return []
@@ -135,7 +137,8 @@ def list_sheets(repo_root: str) -> List[Dict[str, Any]]:
         except (SheetError, TypeError, ValueError, AttributeError):
             continue  # one bad file must not take the whole page down
         out.append({"name": stem, "date": str(sheet.get("date", "")), "rig": str(sheet.get("rig", "")),
-                    "steps": len(sheet.get("steps") or []), "saved": len(saved_steps(res))})
+                    "steps": len(sheet.get("steps") or []), "saved": len(saved_steps(res)),
+                    "closed_at": closed_at(res)})
     # A later ``-N`` of a date and rig is the newer sheet, so the suffix sorts numerically.
     def key(row: Dict[str, Any]) -> Any:
         m = re.search(r"-(\d+)$", row["name"])
@@ -474,6 +477,14 @@ def load_results(repo_root: str, name: str) -> Dict[str, Any]:
         if not isinstance(data.get(key), dict):
             data[key] = {}
     return data
+
+
+def closed_at(results: Dict[str, Any]) -> Optional[str]:
+    """When the debrief closed these results (``closed.at``), or None while they are open."""
+    closed = results.get("closed")
+    if not isinstance(closed, dict) or closed.get("at") in (None, ""):
+        return None
+    return str(closed["at"])
 
 
 def saved_steps(results: Dict[str, Any]) -> List[int]:

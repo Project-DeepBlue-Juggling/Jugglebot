@@ -423,6 +423,22 @@ def test_list_sheets_order(good, tmp_path):
     rows = sh.list_sheets(str(tmp_path))
     assert [r["name"] for r in rows] == ["2026-11-10-robot-2", "2026-11-10-robot", "2026-11-09-robot"]
     assert rows[1]["saved"] == 1 and rows[0]["steps"] == 4
+    assert [r["closed_at"] for r in rows] == [None, None, None]
+
+
+def test_list_sheets_closed_at(good, tmp_path):
+    """A sheet whose results the debrief closed carries the close time; an open one None."""
+    d = tmp_path / "map" / "sheets"
+    d.mkdir(parents=True)
+    for name in ("2026-11-10-robot", "2026-11-11-robot"):
+        (d / (name + ".yaml")).write_text(yaml.safe_dump(dict(good, date=name[:10])))
+    res = _apply(good, 1, status="done")
+    res["closed"] = {"at": "2026-11-10 21:05", "items": []}
+    sh.write_results(str(tmp_path), "2026-11-10-robot", res)
+    rows = {r["name"]: r for r in sh.list_sheets(str(tmp_path))}
+    assert rows["2026-11-10-robot"]["closed_at"] == "2026-11-10 21:05"
+    assert rows["2026-11-11-robot"]["closed_at"] is None
+    assert sh.closed_at({"closed": {"at": ""}}) is None and sh.closed_at({}) is None
 
 
 def test_next_name(tmp_path):
