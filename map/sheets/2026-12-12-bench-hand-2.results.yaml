@@ -1,3 +1,35 @@
+closed:
+  at: 2026-12-12 14:33
+  items:
+  - FEAT-80
+confirmed:
+  at: 2026-12-12 14:33
+  changed:
+  - FEAT-80
+derived:
+  8:
+    FEAT-80:
+      by: sitting-debrief 2026-12-12
+      criterion: 'in every catch-up cell the twin predicts clean (20 and 30 ms): no
+        STOP_EVENT, no MAX_DEVIATION latch, no Fault, and a Hand step at the pair
+        no larger than the same cell''s skip pattern shows; no catch-up cell worse
+        than its skip cell (STOP, latch, Fault or a larger step); every cell re-arms
+        by disarm and re-arm alone.'
+      evidence: 'temp/probes/fw54_bench_stall_bench_20261212_142150.csv (36 of 36
+        cells, top stop 10.40 rev, depth 3/3): catch-up clean at 20 and 30 ms in all
+        3 phases and both gaps (12 cells, no STOP_EVENT) where skip stops at 30 ms
+        in every phase; both stop at 40 and 50 ms; no MAX_DEVIATION latch, no Fault,
+        every cell re-armed by disarm and re-arm alone; stop or clean matches the
+        twin in 36 of 36 cells. The Hand step clause cannot be judged from hand_step_rev:
+        it reads 0.72 rev on a clean stroke with no late frame (two 0.36 rev telemetry
+        updates landing in one sample), so the probe FAIL line is that artefact. Re-measured
+        from rosbag 2026-12-12_14-16-18: peak Hand speed 40.3 to 41.1 rev/s on the
+        unstopped catch-up cells against 40.6 to 41.1 on the clean skip strokes; plateau
+        current 3.3 to 5.8 A against 3.1 to 3.8 A with one reference stroke per phase
+        and no repeats, so not decidable. Derived inconclusive on the Hand step clause;
+        the owner flipped it to pass at the confirmation (the clause is dropped as
+        unmeasurable with this probe).'
+      verdict: pass
 schema: 2
 steps:
   1:

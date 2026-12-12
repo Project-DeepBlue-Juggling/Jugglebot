@@ -2,9 +2,9 @@
 id: FEAT-80
 kind: feature
 title: 'Bench Hand: a late Setpoint frame followed at once by its successor (the catch-up pattern) against a skipped frame'
-status: inbox
+status: complete
 created: '2026-12-11'
-updated: '2026-12-11T03:02:19Z'
+updated: '2026-12-12T03:36:00Z'
 owners: []
 priority: high
 effort: s
@@ -15,11 +15,9 @@ area: skill-stack
 blocked_by: []
 links:
 - plans/active/emitter-process.md
+- logbook/2026-12-12-sitting-debrief.md
 parent: stream-delivery-no-attempt-lost-to-a-host-delay
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-12'
-night_skip_note: Its bench-hand Sitting section is ready on branch offline/emit-catch-up.
 ---
 
 FEAT-79 flies the emit_catch_up rule on the robot: after an emitter overrun the newest overdue grid frame is sent at once, stamped on its own grid time, then the loop is back on the grid. The one part no test can show is what the real Hand, pump and forwarder do with that pair. This Item reproduces the send pattern from the bench probe's publisher and compares it with the shipped rule, a frame that is never sent.
@@ -53,3 +51,24 @@ FEAT-79 flies the emit_catch_up rule on the robot: after an emitter overrun the 
 - record: the probe CSV and verdict under temp/probes (columns pattern, depth, pair_gap_ms, stop, fault_state, latch_dev_rev, hand_step_rev, fwd_coalesced, both_forwarded, rearm_ok); STOP_EVENT lines per cell; the measured top stop T; the twin row beside each cell; the cells where the pair was coalesced (gap 0 expected) and the 40 and 50 ms cells as data, the twin predicting a STOP for both rules there.
 - branch: offline/emit-catch-up
 - minutes: 60
+
+## Sitting result (2026-12-12 14:33)
+
+- verdict: pass
+- notes (split into bullets):
+  - Here's the result: " FW 56 bench stall verdict (bench, 36 of 36 planned cells, pattern both, depth 3/3): FAIL PASS every one of the 36 planned cells ran OK and its stroke ran (no ABORT, HIJACK,
+  - NO-STALL or missing cell) PASS no stall STOP for D <= 120 ms at any phase with the plan unchanged PASS no MAX_DEVIATION latch and no Fault in ANY cell PASS recovery by disarm and re-arm alone (no CLEAR_ERRORS) in every cell FAIL no catch-up cell worse than its skip cell (STOP, latch, Fault, twin_bad, Hand step at the pair) <- peak-up/D30/gap0.0 hand step 0.720 vs skip 0.716 rev;
+  - peak-up/D30/gap3.0 hand step 0.722 vs skip 0.716 rev; peak-up/D40/gap0.0 hand step 0.721 vs skip 0.467 rev; peak-up/D40/gap3.0 hand step 0.721 vs skip 0.467 rev; peak-up/D50/gap3.0 hand step 0.716 vs skip 0.704 rev; slow-top/D20/gap3.0 hand step 0.723 vs skip 0.570 rev INFO pair coalesced by the forwarder's newest-only drain (fwd_drops_total delta > 0,
+  - so the firmware was sent one frame): 9 of 36 cell(s) with a counter INFO disarm-edge STOPs (non-RESUME, entry after the disarm request: the firmware's lane cover expiring at rest;
+  - never counted as a stall STOP): 72 event(s) in 36 of 36 cell(s) INFO RESUME events seen at an arm (entry before the arm request: the previous period's): 70 INFO arm edges that released a hold/stop/pending group (fwd_hold_arm_releases): 0 of 36 cell(s) INFO forwarder holds with NO stall STOP event (a predicted hold; its stroke stops short,
+  - so the peak check is waived): none INFO Hand group refusal latch (resume refused after a STOP, cleared by disarm/re-arm; NOT a MAX_DEVIATION latch, not a criterion): 7 cell(s): skip/peak-up/D30/gap; skip/down/D30/gap; skip/down/D40/gap; catchup/peak-up/D50/gap0.0; catchup/peak-up/D50/gap3.0; catchup/down/D40/gap3.0; catchup/down/D50/gap0.0 INFO stall STOPs: 21; took a hold: 21;
+  - no hold: none (event->hold max 57.8 ms; on the bench only the forwarder-LIFETIME max, which also covers disarm-edge holds: an upper bound, not a criterion) pattern cells: a STOP is DATA (compared cell by cell above), not a criterion; the stall-grid bound applies to the stall pattern only first stall STOP delay D (ms) per phase / plan change [BUG-182 pass: none at D <= 120 with the plan unchanged;
+  - the other cells are data]: max_dev_value 0.0000 rev (bench: FROZEN at a MAX_DEVIATION latch crossing, 0 = none crossed; not a per-cell peak, not comparable with the twin's deviation) -> /home/jetson/Desktop/Jugglebot/temp/probes/fw54_bench_stall_bench_20261212_142150.csv probe exit 1 " (sheet 2026-12-12-bench-hand-2,
+  - step 8) [derived: temp/probes/fw54_bench_stall_bench_20261212_142150.csv (36 of 36 cells, top stop 10.40 rev, depth 3/3): catch-up clean at 20 and 30 ms in all 3 phases and both gaps (12 cells, no STOP_EVENT) where skip stops at 30 ms in every phase; both stop at 40 and 50 ms; no MAX_DEVIATION latch, no Fault, every cell re-armed by disarm and re-arm alone;
+  - stop or clean matches the twin in 36 of 36 cells. The Hand step clause cannot be judged from hand_step_rev: it reads 0.72 rev on a clean stroke with no late frame (two 0.36 rev telemetry updates landing in one sample), so the probe FAIL line is that artefact.
+  - Re-measured from rosbag 2026-12-12_14-16-18: peak Hand speed 40.3 to 41.1 rev/s on the unstopped catch-up cells against 40.6 to 41.1 on the clean skip strokes; plateau current 3.3 to 5.8 A against 3.1 to 3.8 A with one reference stroke per phase and no repeats, so not decidable.
+  - Derived inconclusive on the Hand step clause; the owner flipped it to pass at the confirmation (the clause is dropped as unmeasurable with this probe).]
+
+## Progress
+
+- 2026-12-12: Passed at the Sitting of 2026-12-12 (sheet 2026-12-12-bench-hand-2): catch-up clean at 20 and 30 ms in all 12 cells where skip stops at 30 ms; no latch, no Fault, every cell re-armed; stop or clean matched the twin in 36 of 36 cells. The Hand step clause was dropped by the owner as unmeasurable with the probe. Branch offline/emit-catch-up stays held for FEAT-79.

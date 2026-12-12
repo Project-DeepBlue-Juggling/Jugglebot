@@ -433,3 +433,12 @@ date,sheet,kind,step,item,pattern,attempts,step_items,estimated_minutes,measured
 2026-12-11,2026-12-11-robot,step,11,BUG-207,human_catch,1,1,9,0.84,0.84,log,high,2026-12-11-18-36-49,,,,,
 2026-12-11,2026-12-11-robot,step,12,BUG-207,human_catch,1,1,9,0.96,0.96,log,high,2026-12-11-18-36-49,,,,,
 2026-12-11,2026-12-11-robot,step,14,BUG-187,columns,4,1,2,2.88,0.72,log,high,2026-12-11-18-36-49,,,,,
+2026-12-12,2026-12-12-bench-hand-2,sheet,,,,0,,60,12.67,,log,high,,0.00,12.67,2,1,6
+2026-12-12,2026-12-12-bench-hand-2,launch,,,,0,,,0.60,,log,,2026-12-12-14-12-04,0.00,0.60,,,
+2026-12-12,2026-12-12-bench-hand-2,launch,,,,0,,,6.20,,log,,2026-12-12-14-16-18,0.00,6.20,,,
+2026-12-12,2026-12-12-bench-hand-2,step,2,FEAT-80,,0,1,60,0.08,,saved_at,,,,,,,
+2026-12-12,2026-12-12-bench-hand-2,step,4,FEAT-80,,0,1,60,0.15,,saved_at,,,,,,,
+2026-12-12,2026-12-12-bench-hand-2,step,5,FEAT-80,,0,1,60,0.75,,saved_at,,,,,,,
+2026-12-12,2026-12-12-bench-hand-2,step,6,FEAT-80,,0,1,60,0.90,,saved_at,,,,,,,
+2026-12-12,2026-12-12-bench-hand-2,step,7,FEAT-80,,0,1,60,4.38,,saved_at,,,,,,,
+2026-12-12,2026-12-12-bench-hand-2,step,8,FEAT-80,,0,1,60,5.45,,saved_at,,,,,,,
