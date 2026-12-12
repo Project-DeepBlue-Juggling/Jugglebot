@@ -739,6 +739,9 @@ class InstallSegment:
             # SETTLE tail, flag-gated, rosidl defaults (false / 0.0).
             self.rest_tail_s_set = False
             self.rest_tail_s = 0.0
+            # I-EXCH-3 (2026-12-13): the release-lever jerk box, rosidl
+            # default false
+            self.lateral_lever_box = False
 
     Response = _make_service(
         resp_fields={'accepted': False, 'code': '', 'message': '',

@@ -66,6 +66,11 @@ bool rest_frame_at_site         # REST only (I-LEVEL-4, 2026-12-06): level this 
 # (0.30 s), so every request built before the field plans bit for bit as before.
 bool rest_tail_s_set           # CATCH-with-throw only: rest_tail_s is given
 float64 rest_tail_s            # CATCH-with-throw only: the carried release's SETTLE tail (s) for THIS Segment (CatchTerminal.rest_tail_s, in [0.30, 1.0]); the joined exchange Throw sends 0.40
+# I-EXCH-3 (2026-12-13, PROPOSED, unflown), appended LAST: the rosidl default (false) is every
+# CATCH planned before the field, bit for bit. True only on the joined exchange Throw's CATCH
+# (CatchTerminal.lateral_lever_box): both windows plan with the cup lateral jerk box widened by
+# the release lever (segments.lever_box_cup_cfg). An ACCEPTED reply confirms it by suffix.
+bool lateral_lever_box         # CATCH-with-throw only: plan with the release-lever jerk box
 ---
 bool accepted
 string code                    # OK, or the refusal code: the layer's own (SPLICE_TOO_LATE, WINDOW_TOO_SHORT, STALE_STATE, WRONG_MODE, GUARD_LATCHED, SUPERSEDED_BY_HOLD, IN_MOTION, PLANNER_MODE) or the bare CycleInfeasible subcode (LIMIT_JERK, TILT_PIN, HAND_STROKE, ...); `message` carries the full REJECTED_CYCLE_INFEASIBLE(...) text

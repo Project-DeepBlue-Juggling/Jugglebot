@@ -5159,7 +5159,9 @@ class TrajectoryNode(Node):
                     getattr(request, 'fixed_tilt_rad', (0.0, 0.0)),
                     getattr(request, 'fixed_tilt_set', False)),
                 banking_scale=_wire_banking_scale(request),
-                rest_tail_s=_wire_rest_tail_s(request))
+                rest_tail_s=_wire_rest_tail_s(request),
+                lateral_lever_box=bool(getattr(request, 'lateral_lever_box',
+                                               False)))
         terminal = sk_seg.RestTerminal(
             rest_site_mm=np.asarray(request.rest_site_mm, dtype=float),
             t_rest_s=float(t_event_perf),
@@ -5240,6 +5242,13 @@ class TrajectoryNode(Node):
             response.message = str(response.message) + sk_seg.honoured_suffix(
                 _wire_tilt(request.fixed_tilt_rad, request.fixed_tilt_set),
                 _wire_banking_scale(request))
+        if (int(request.kind) == InstallSegment.Request.KIND_CATCH
+                and bool(response.accepted)
+                and bool(getattr(request, 'lateral_lever_box', False))):
+            # I-EXCH-3: confirm the release-lever jerk box was decoded (before
+            # the tail suffix, which skill_node reads with endswith)
+            response.message = (str(response.message)
+                                + sk_seg.lever_honoured_suffix())
         if (int(request.kind) == InstallSegment.Request.KIND_CATCH
                 and bool(response.accepted)
                 and bool(getattr(request, 'rest_tail_s_set', False))):

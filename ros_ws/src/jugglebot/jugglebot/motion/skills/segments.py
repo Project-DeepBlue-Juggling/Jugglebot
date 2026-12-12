@@ -80,6 +80,15 @@ def tail_honoured_suffix(rest_tail_s) -> str:
     return ' [tail honoured: rest_tail_s %r]' % (float(rest_tail_s),)
 
 
+def lever_honoured_suffix() -> str:
+    """The fixed text trajectory_node appends to the ``message`` of an
+    ACCEPTED install or check reply whose CATCH request set
+    ``lateral_lever_box`` (I-EXCH-3): skill_node looks for it, so an emitter
+    built before the field (which would plan under the plain box) is caught
+    by name."""
+    return ' [lever box honoured]'
+
+
 def _hold_knots(cfg: 'SegmentConfig', seed: 'uc.CycleState') -> int:
     """``cfg.post_release_hold_s`` on the knot grid, or 0 off a non-release seed.
 
@@ -234,9 +243,22 @@ class CatchTerminal:
     #: is not a release's un-tilt), and lies in
     #: ``[REST_TAIL_MIN_S, REST_TAIL_MAX_S]``.
     rest_tail_s: Optional[float] = None
+    #: I-EXCH-3 (PROPOSED 2026-12-13, awaiting the owner's acceptance,
+    #: unflown): plan BOTH windows of this carried release (the STEADY and
+    #: its SETTLE tail) with the cup lateral jerk box widened by the release
+    #: lever, ``max_jerk_xy + tan(theta_rel) * max_jerk_z``
+    #: (:func:`lever_box_cup_cfg`).  Set ONLY by
+    #: ``executor.joined_exchange_terminal`` (the joined exchange Throw).
+    #: ``False`` (the default) is every catch planned before it, bit for
+    #: bit.  On the InstallSegment wire as ``lateral_lever_box``.  Requires
+    #: ``then_throw`` (the lever is the release's).
+    lateral_lever_box: bool = False
 
     def __post_init__(self):
         object.__setattr__(self, 'landing_mm', _vec3(self.landing_mm, 'landing_mm'))
+        if self.lateral_lever_box and self.then_throw is None:
+            raise ValueError('lateral_lever_box is the carried release\'s '
+                             'lever: it needs then_throw')
         if self.rest_tail_s is not None:
             tail = float(self.rest_tail_s)
             if not (np.isfinite(tail)
@@ -378,6 +400,52 @@ def _cup_cfg(cfg: SegmentConfig):
     production box at ``cfg``'s release shape -- ONE config per segment, so a
     release's launch rows and the brake tail after it share a shape."""
     return uc.build_cup_config(release_acc_step=release_acc_step_of(cfg))
+
+
+#: g (mm/s^2), magazine_throw's / the ballistic model's value.
+_G_MM_S2 = float(-1000.0 * cc.GRAVITY[2])
+
+
+def release_tan_tilt(site_mm, target_mm, flight_s: float) -> float:
+    """``tan`` of the release Tilt of the Throw from ``site_mm`` to
+    ``target_mm`` in ``flight_s``: the take-off velocity's horizontal over
+    vertical component (the Cup axis lies along it at a TILT_PIN release).
+    ``0`` for a vertical Throw; raises ``ValueError`` for a take-off that
+    does not rise."""
+    site = np.asarray(site_mm, dtype=float).reshape(3)
+    tgt = np.asarray(target_mm, dtype=float).reshape(3)
+    fl = float(flight_s)
+    v = (tgt - site) / fl
+    vz = float(v[2] + 0.5 * _G_MM_S2 * fl)
+    if not (np.isfinite(vz) and vz > 0.0):
+        raise ValueError('the release take-off does not rise (vz %r)' % vz)
+    return float(np.hypot(v[0], v[1])) / vz
+
+
+def lever_box_cup_cfg(cup_cfg, tt: 'ThrowAfterCatch'):
+    """I-EXCH-3 (PROPOSED, awaiting the owner's acceptance, unflown): the
+    ``CupCycleConfig`` of a joined exchange Throw's two windows, the cup
+    lateral jerk box widened by the release lever:
+    ``max_jerk_xy + tan(theta_rel) * max_jerk_z``.
+
+    WHY: ``max_jerk_xy`` (300 m/s^3) is a MODEL bound on Platform
+    translation (cup_cycle boxes ``j_e``'s xy because lateral cup motion is
+    the Legs).  Under a release Tilt ``theta_rel`` the Hand stroke runs
+    along the tilted Cup axis, so its own sideways component,
+    ``tan(theta_rel) * j_axial``, appears as cup xy jerk and is charged
+    against that box although the Platform does not make that motion; at
+    the continuous release (acc pinned to ``g`` at the release knot) the
+    stroke's ramps through the release are jerk, and the 300 box caps the
+    stroke at ``300 / tan(theta)`` (about 1700 m/s^3 at 10 deg against the
+    slider's 6000).  The widening credits exactly the largest sideways
+    component the stroke can have (``max_jerk_z`` is the stroke's own
+    box).  The Legs and the Hand are still gated at the live Sitting limits
+    by ``validate_cycle``, unchanged: this moves no Sitting limit, margin
+    or Guard.  Every other Segment plans with :func:`_cup_cfg` unchanged."""
+    lam = release_tan_tilt(tt.site_mm, tt.target_mm, tt.flight_s)
+    return dataclasses.replace(
+        cup_cfg, max_jerk_xy=float(cup_cfg.max_jerk_xy)
+        + lam * float(cup_cfg.max_jerk_z))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -563,6 +631,12 @@ def _plan_catch_throw(seed, terminal: CatchTerminal, cfg: SegmentConfig,
     touch-down and the release solved together) plus the same SETTLE tail
     ``_plan_throw`` uses — still rest-terminal, like every other segment."""
     tt = terminal.then_throw
+    # I-EXCH-3: ONE cup config for both windows; the release-lever box only
+    # when the terminal says so (the joined exchange Throw), else _cup_cfg
+    # exactly as before the field existed
+    cup_cfg = _cup_cfg(cfg)
+    if getattr(terminal, 'lateral_lever_box', False):
+        cup_cfg = lever_box_cup_cfg(cup_cfg, tt)
     goals_a = uc.CycleGoals(period_s=tt.t_release_s,
                             throw_site_mm=tt.site_mm,
                             throw_target_mm=tt.target_mm,
@@ -578,7 +652,7 @@ def _plan_catch_throw(seed, terminal: CatchTerminal, cfg: SegmentConfig,
                             pose_cfg=_pose_cfg(cfg))
     plan_a, meta_a = uc.plan_steady(goals_a, seed, limits, geom,
                                     warm_start=warm_start,
-                                    cup_cfg=_cup_cfg(cfg))
+                                    cup_cfg=cup_cfg)
     seed_b = uc.release_state_from_meta(meta_a, plan_a)
     # The per-request tail (the joined human_exchange Throw) or the config's:
     # ``None`` reads ``cfg.rest_tail_s`` exactly as before the field existed.
@@ -588,7 +662,7 @@ def _plan_catch_throw(seed, terminal: CatchTerminal, cfg: SegmentConfig,
                             settle_site_mm=terminal.rest_site_mm,
                             hold_platform_knots=_hold_knots(cfg, seed_b))
     plan_b, meta_b = uc.plan_settle(goals_b, seed_b, limits, geom,
-                                  cup_cfg=_cup_cfg(cfg))
+                                  cup_cfg=cup_cfg)
     plan, meta = uc.extend(plan_a, meta_a, plan_b, meta_b, limits, geom)
     return Segment(kind=CATCH, plan=plan, meta=meta, splice_k=0,
                    event_t_s=meta.t_catch_s,

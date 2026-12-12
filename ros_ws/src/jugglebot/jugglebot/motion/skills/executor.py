@@ -1747,16 +1747,22 @@ def joined_exchange_terminal(skill: Skill, landing) -> CatchTerminal:
     carrying the Throw to the frozen Partner point as ONE STEADY window +
     SETTLE tail (``segments._plan_catch_throw``, the Columns fold).
 
-    The release xy is the CAUGHT xy (a held Ball does not translate,
-    ``SkillExecutor._catch_terminal``'s measured reason), at the stroke's
-    release height; the release INSTANT, the target and the rest Site are
-    the claim's, frozen: a re-aim re-solves the whole window against the
-    refined Landing with all three unchanged (the Columns re-send).  The
-    SETTLE tail is the per-request ``rest_tail_s``.  Pure: the executor and
-    the nomination walker both build the terminal here."""
+    The release xy is ``exchange.joined_release_xy`` of THIS Landing (the
+    caught xy pulled in to +-60 mm: a Catch at the Cup box edge cannot be
+    thrown outward from there, 2026-12-13; inside +-60 mm it is the caught
+    xy, no carry), at the stroke's release height; a re-aim recomputes it
+    from the refined Landing.  The release INSTANT, the target (the capped
+    aim) and the rest Site are the claim's, frozen: a re-aim re-solves the
+    whole window against the refined Landing with all three unchanged (the
+    Columns re-send).  The SETTLE tail is the per-request ``rest_tail_s``;
+    ``lateral_lever_box`` is set (I-EXCH-3, the release-lever jerk box,
+    this terminal ONLY).  Pure: the executor and the nomination walker both
+    build the terminal here."""
+    from jugglebot.motion.skills import exchange as xc
     pt = skill.point_throw
     pos = np.asarray(landing.pos_mm, dtype=float)
-    rel = np.array([pos[0], pos[1], float(pt.release_z_mm)])
+    rx, ry = xc.joined_release_xy(pos)
+    rel = np.array([rx, ry, float(pt.release_z_mm)])
     then = ThrowAfterCatch(t_release_s=float(pt.t_release_abs_s),
                            site_mm=rel, target_mm=pt.target_mm,
                            flight_s=float(pt.flight_s))
@@ -1765,7 +1771,8 @@ def joined_exchange_terminal(skill: Skill, landing) -> CatchTerminal:
                          t_land_s=float(landing.t_land_abs_s),
                          rest_site_mm=pt.rest_site_mm, then_throw=then,
                          receive_tilt=skill.receive_tilt,
-                         rest_tail_s=pt.rest_tail_s)
+                         rest_tail_s=pt.rest_tail_s,
+                         lateral_lever_box=True)
 
 
 def release_site_of(skill: Skill):
@@ -1780,7 +1787,7 @@ def release_site_of(skill: Skill):
     return skill.site
 
 
-def _release_kind(skill: Skill) -> str:
+def _release_kind(skill: Skill, landing=None) -> str:
     """The Learner's release kind of the Throw ``skill`` releases
     (I-LEARN-1): ``'holding_start'`` for the Hop that opens a Holding start
     (``skill.entry_hop``, 2026-12-06: a cross-Site Throw of a ball seated
@@ -1789,7 +1796,28 @@ def _release_kind(skill: Skill) -> str:
     Throws), ``'carried'`` iff :func:`_is_carried`, else ``'free_cup'``."""
     if getattr(skill, 'entry_hop', False):
         return 'holding_start'
+    if getattr(skill, 'point_throw', None) is not None:
+        return 'carried' if _joined_is_carried(landing) else 'free_cup'
     return 'carried' if _is_carried(skill) else 'free_cup'
+
+
+def _joined_is_carried(landing) -> bool:
+    """The joined exchange Throw (``skill.point_throw``, I-EXCH-2) releases
+    at ``exchange.joined_release_xy`` of ITS Landing (I-CARRY-1): carried
+    iff that differs from the caught xy (a Catch outside +-60 mm), so its
+    Learner rows never pool with a free-cup release.  ``landing`` (a
+    :class:`Landing` or an xy) ``None``: the caught xy is unknown and the
+    joined Throw counts as carried (most real Catches lie outside
+    +-60 mm).  Only the release KIND reads this; :func:`_is_carried`'s
+    other readers (the fold's carried-catch record, the BUMP fence) are
+    unchanged."""
+    if landing is None:
+        return True
+    from jugglebot.motion.skills import exchange as xc
+    pos = np.asarray(getattr(landing, 'pos_mm', landing),
+                     dtype=float).reshape(-1)[:2]
+    rel = xc.joined_release_xy(pos)
+    return bool(rel[0] != pos[0] or rel[1] != pos[1])
 
 
 def _is_carried(skill: Skill) -> bool:

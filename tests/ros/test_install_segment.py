@@ -1676,6 +1676,8 @@ _CATCH_WIRE_MAP = {
     'banking_scale': ('banking_scale_set', 'banking_scale'),
     # joined human_exchange Throw (2026-12-13): the per-request SETTLE tail
     'rest_tail_s': ('rest_tail_s_set', 'rest_tail_s'),
+    # I-EXCH-3 (2026-12-13): the joined exchange Throw's release-lever box
+    'lateral_lever_box': ('lateral_lever_box',),
 }
 
 _REST_WIRE_MAP = {

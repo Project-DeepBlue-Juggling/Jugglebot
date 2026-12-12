@@ -573,7 +573,7 @@ def _request_fields(request_cls) -> frozenset:
     probe = request_cls()
     return frozenset(n for n in ('fixed_tilt_set', 'banking_scale_set',
                                  'release_acc_step', 'rest_frame_at_site',
-                                 'rest_tail_s_set')
+                                 'rest_tail_s_set', 'lateral_lever_box')
                      if hasattr(probe, n))
 
 
@@ -595,6 +595,19 @@ def _honour_error(req, resp, terminal) -> Optional[str]:
                     'than jugglebot_interfaces may have planned it with the '
                     'default tail -- rebuild jugglebot_interfaces and '
                     'jugglebot and relaunch the whole stack' % (tail,))
+    if (bool(getattr(req, 'lateral_lever_box', False))
+            and bool(resp.accepted)):
+        # I-EXCH-3: an emitter built before the field would plan the joined
+        # Throw under the plain 300 m/s^3 box (a different plan from the
+        # one checked)
+        lever = sk_seg.lever_honoured_suffix()
+        if lever not in str(resp.message):
+            return ('the emitter accepted a CATCH carrying the release-lever '
+                    'jerk box but did not confirm it (expected%s): a '
+                    'trajectory_node older than jugglebot_interfaces may have '
+                    'planned it without the box -- rebuild '
+                    'jugglebot_interfaces and jugglebot and relaunch the '
+                    'whole stack' % (lever,))
         # a carried release excludes fixed_tilt and a partial Banking
         # (CatchTerminal), so the P6 suffix below is never also due
     if not (bool(getattr(req, 'fixed_tilt_set', False))
@@ -3314,6 +3327,17 @@ class SkillNode(Node):
                 'built InstallSegment type has no rest_tail_s field (rebuild '
                 'jugglebot_interfaces and jugglebot, relaunch; nothing was '
                 'sent)' % (float(terminal.rest_tail_s),), 0.0)
+        if (getattr(terminal, 'lateral_lever_box', False)
+                and 'lateral_lever_box' not in _request_fields(
+                    InstallSegment.Request)):
+            # dropping it would plan the joined Throw under the plain box,
+            # which the 2026-12-13 study measured infeasible past 400 mm
+            return InstallResult(
+                False, 'LEVER_BOX_NOT_ON_WIRE',
+                'a CATCH with the release-lever jerk box cannot be '
+                'installed: the built InstallSegment type has no '
+                'lateral_lever_box field (rebuild jugglebot_interfaces and '
+                'jugglebot, relaunch; nothing was sent)', 0.0)
         tilted = getattr(terminal, 'fixed_tilt', None) is not None
         scaled = float(getattr(terminal, 'banking_scale', 1.0)) != 1.0
         if not (tilted or scaled):
@@ -3392,6 +3416,9 @@ class SkillNode(Node):
             if getattr(terminal, 'rest_tail_s', None) is not None:
                 req.rest_tail_s_set = True
                 req.rest_tail_s = float(terminal.rest_tail_s)
+            # I-EXCH-3: written ONLY when set (the joined exchange Throw)
+            if getattr(terminal, 'lateral_lever_box', False):
+                req.lateral_lever_box = True
         else:
             req.t_event_s = float(terminal.t_rest_s)
             req.rest_site_mm = [float(v) for v in terminal.rest_site_mm]
@@ -8272,15 +8299,20 @@ class SkillNode(Node):
                     scored=False, joined=True, retired=None,
                     margin=float(verdict.margin))
                 p3 = ctx.hx.throw.point_mm
+                # J+ (2026-12-13): the stand as measured, the capped aim
+                stand = getattr(jc.cj, 'point_mm', None) or tuple(p3)
                 lines.append(
                     'HUMAN-EXCHANGE-JOINED-PLANNED id %d seq %d rev %d: lead %.3f '
-                    's, Catch at (%.0f, %.0f) mm; Throw back to the Partner point '
-                    '(%.0f, %.0f, %.0f) mm, %.0f mm from the release xy, release '
+                    's, release at (%.0f, %.0f) mm; Throw back toward the '
+                    'Partner point (%.0f, %.0f, %.0f) mm, aim (%.0f, %.0f, %.0f) '
+                    'mm, %.0f mm short of the Partner point, %.0f mm from the '
+                    'release xy, release '
                     'Tilt %.1f deg, Dwell (Catch-to-release) %.2f s, tail %.2f s, '
                     'margin %.3f; release at t=%.3f, at rest at W (%.0f, %.0f) mm '
                     'at t=%.3f'
                     % (d.key[0], d.key[1], evt.revision, ctx.plan_lead_s, rel[0],
-                       rel[1], p3[0], p3[1], p3[2],
+                       rel[1], stand[0], stand[1], stand[2], p3[0], p3[1], p3[2],
+                       float(getattr(jc.cj, 'short_mm', 0.0) or 0.0),
                        float(np.hypot(p3[0] - rel[0], p3[1] - rel[1])),
                        self._hx_release_tilt_deg(rel, p3, pt.flight_s),
                        t_rel - float(evt.landing_time_s), tail,
