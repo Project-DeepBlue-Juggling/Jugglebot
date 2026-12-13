@@ -261,6 +261,76 @@ def test_a_missed_catch_strokes_empty_and_the_goal_carries_on(tmp_path):
     assert node._reload_ctx.policy.empty_strokes == 1
 
 
+def _rest_installs(client):
+    return [c for c in client.calls
+            if not bool(getattr(c, 'check_only', False))
+            and int(c.kind) == int(sn.InstallSegment.Request.KIND_REST)]
+
+
+def test_waiting_begins_at_the_tail_end_with_no_return_rest_install(tmp_path):
+    """BUG-222 (2026-12-13): the joined Segment's last Knot has the Hand at
+    REST (`tests/motion/test_joined_exchange.py` pins it at every cell), so
+    with the Hand measured there the goal is WAITING one tick after the
+    record end plus the fresh-origin margin -- release + 0.40 s tail +
+    0.05 s -- and NO REST is installed between the joined Throw and the
+    next lob, caught or stroked empty."""
+    for code, caught in (('', True), ('MISSED_CATCH', False)):
+        node, client, clock, cup = _jnode(tmp_path)
+        _start(node, clock)
+        _claim(node, clock)
+        _installed(node, client, clock)
+        hx = node._reload_ctx.hx
+        assert hx.t_end - hx.t_rel == pytest.approx(0.40)
+        _retire(node, clock, code=code, caught=caught)
+        n_rest = len(_rest_installs(client))
+        _freshen(node, seated=False, pos_meas=sn.REST_HAND_REV,
+                 pos_cmd=sn.REST_HAND_REV)
+        _tick_until(node, clock, hx.t_end + sn._HX_END_MARGIN_S + 0.03)
+        assert _phase(node) == hcp.WAITING, code
+        assert len(_rest_installs(client)) == n_rest, code
+        assert clock.t - hx.t_rel <= 0.40 + sn._HX_END_MARGIN_S + 0.03 + 1e-9
+
+
+def test_a_hand_off_rest_at_the_tail_end_still_runs_the_return_rest(tmp_path):
+    """The ready test is unchanged: a Hand measured beyond
+    `_HX_READY_HAND_TOL_REV` from REST at the record end (the lane-resume
+    bound) sends the goal through the RETURN REST, as before."""
+    node, client, clock, cup = _jnode(tmp_path)
+    log = _lines(node)
+    _start(node, clock)
+    _claim(node, clock)
+    _installed(node, client, clock)
+    hx = node._reload_ctx.hx
+    _retire(node, clock, caught=True)
+    _freshen(node, seated=False, pos_meas=sn.REST_HAND_REV + 0.06,
+             pos_cmd=sn.REST_HAND_REV + 0.06)
+    _tick_until(node, clock, hx.t_end + sn._HX_END_MARGIN_S + 0.03)
+    texts = _texts(log)
+    assert any(t.startswith('HUMAN-EXCHANGE-JOINED-DONE') and 'returning'
+               in t and 'from REST' in t for t in texts), texts
+    assert _phase(node) != hcp.WAITING
+    assert any(t.startswith('HUMAN-CATCH-RETURNING') for t in texts), texts
+
+
+def test_a_stop_during_the_joined_tail_ends_the_goal_and_sends_nothing(
+        tmp_path):
+    """A Stop while the joined Segment's tail still streams ends the goal
+    STOPPED: no WAITING, no RETURN REST, nothing installed after it."""
+    node, client, clock, cup = _jnode(tmp_path)
+    _start(node, clock)
+    _claim(node, clock)
+    _installed(node, client, clock)
+    hx = node._reload_ctx.hx
+    _retire(node, clock, caught=True)
+    node._stop_attempt()
+    assert node._reload_ctx is None and node._goal_end_code == 'STOPPED'
+    n = len(client.calls)
+    _freshen(node, seated=False, pos_meas=sn.REST_HAND_REV,
+             pos_cmd=sn.REST_HAND_REV)
+    _tick_until(node, clock, hx.t_end + sn._HX_END_MARGIN_S + 1.0)
+    assert len(client.calls) == n and node._executor is None
+
+
 @pytest.mark.parametrize('reply,code,words', [
     (dict(margin=-0.05, message=ex.CHECK_OK_PREFIX + 'x' + _TAIL),
      xc.JOINED_MARGIN, 'margin -0.050'),

@@ -156,6 +156,10 @@ INJECT_MISS_OFFSET_MM = 140.0
 #: past the OWN_THROW window (release + 1.356 s at the defaults).
 PARTNER_RELOB_S = 0.6
 GRID_TOL_MM = 2.0
+#: The ready decision's wait after the record end: the node's
+#: `_HX_END_MARGIN_S` (= `schedule.REST_FRESH_MARGIN_S`, 2 Knots), so the next
+#: REST or CATCH installs from a FRESH origin.
+_READY_MARGIN_S = sk.REST_FRESH_MARGIN_S
 
 
 # -- configuration from the command line --------------------------------------
@@ -252,6 +256,11 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                    help='every Nth lob the robot aims %.0f mm from the true '
                    'Landing (the Ball misses the Cup: an empty stroke in '
                    '--joined); 0 = none' % INJECT_MISS_OFFSET_MM)
+    g.add_argument('--relob-s', type=float, default=PARTNER_RELOB_S,
+                   help='the sim partner lobs again this long after the '
+                   'robot\'s Ball crosses the Partner point (default %.1f s; '
+                   '0 = at the crossing, the earliest this one-Ball sim can)'
+                   % PARTNER_RELOB_S)
     g.add_argument('--aim-grid', action='store_true',
                    help='run only the plan-domain aim grid (no MuJoCo)')
 
@@ -486,6 +495,13 @@ class ExchangeDriver:
         #: I-EXCH-2: every Nth lob is an injected miss (0 = none); the
         #: joined lob's decision, executor end and plant capture / release
         self.inject_every = 0
+        #: the partner's re-lob after the crossing (``--relob-s``)
+        self.relob_s = PARTNER_RELOB_S
+        #: this cycle's ready decision was taken at the record end (the
+        #: node's `_hc_service`: `hx.t_end + _HX_END_MARGIN_S`), and whether
+        #: it said WAITING; reset per lob (`_spawn_lob`)
+        self.decided = False
+        self.ready_now = False
         self.jd = None
         self.j_end = None
         self.t_cap = None
@@ -595,6 +611,8 @@ class ExchangeDriver:
         bs['next_obs_t'] = t
         self.t_spawn = t
         self.t_land = t + big_t
+        self.decided = False
+        self.ready_now = False
         vl = np.array([v_xy[0], v_xy[1], -G * t_dn])
         aim = land.copy()
         injected = bool(self.inject_every
@@ -799,6 +817,8 @@ class ExchangeDriver:
                 self._finish_cycle(t, out.code, final=True)
                 return
             self.j_end = (code, caught)
+            self._log(t, 'joined executor retired %s %.3f s after the '
+                      'release' % (code, t - self.t_rel))
             self.cur.catch_code = code
             self.cur.caught = caught
             self.cur.thrown = caught
@@ -912,10 +932,17 @@ class ExchangeDriver:
             landing_vel_mm_s=(float(vl[0]), float(vl[1]), float(vl[2])),
             landing_time_s=float(t + s), fit_age_s=0.0)
 
-    def _tick_throwing(self, t: float) -> None:
+    def _track_throw(self, t: float):
+        """The thrown Ball's own events (I-HX-OWN-1) and its descending
+        crossing at the Partner point, every tick from the release until
+        both are done, whatever the phase (THROWING, JOINED, or the RETURN
+        REST / WAITING after the ready decision).  Returns the Ball."""
         pol = self.pol
         thr = self.thr
         b = self._ball()
+        if thr is None or (self.crossed and self.own_sent >= 2
+                           and not b.active):
+            return b
         # the robot's own Ball, through the same event path
         if (t >= self.t_rel + OWN_EVENT_AFTER_RELEASE_S + 0.1 * self.own_sent
                 and self.own_sent < 2 and not b.held and b.active):
@@ -932,7 +959,8 @@ class ExchangeDriver:
                 self._log(t, d.log)
             self.own_sent += 1
         # the descending crossing at the Partner point's z
-        if not self.crossed and not b.held and b.active and t >= self.t_rel:
+        if (not self.crossed and not b.held and b.active
+                and t >= self.t_rel):
             p = np.asarray(b.position_mm, dtype=float)
             v = np.asarray(b.velocity_mms, dtype=float)
             zp = float(thr.point_mm[2])
@@ -955,9 +983,21 @@ class ExchangeDriver:
             self.prev_ball = (t, p.copy())
         if self.crossed and self.own_sent >= 2 and b.active:
             self._remove_ball()
+        return b
+
+    def _tick_throwing(self, t: float) -> None:
+        pol = self.pol
+        thr = self.thr
+        self._track_throw(t)
         rec = self.ictx.record
-        if (self.crossed and self.own_sent >= 2 and rec is not None
-                and t >= float(rec.end_s) + 0.02):
+        # the ready decision, as the node takes it (`_hc_service`'s THROWING
+        # and JOINED branches): at the record end plus the fresh-origin
+        # margin, on the Hand as measured then -- never gated on the Ball's
+        # crossing (until 2026-12-13 the gate waited for the crossing, about
+        # release + 0.83 s, which the node never does)
+        if (not self.decided and rec is not None
+                and t >= float(rec.end_s) + _READY_MARGIN_S):
+            self.decided = True
             if self.state == _JOINED:
                 hp = self.plant.get_state().hand_pos_mm
                 self._log(t, 'joined record ended: Hand %.3f rev (REST %.3f), '
@@ -975,20 +1015,26 @@ class ExchangeDriver:
                     return
             else:
                 out = pol.throw_done(ready_at_w=self._ready_at_w())
-            if out.next == hcp.TO_WAITING:
+            self.ready_now = out.next == hcp.TO_WAITING
+            if self.ready_now:
                 self.cur.skipped_return = True
                 if not math.isfinite(self.t_rel):
                     self.t_rel = t
                 self.cur.ready_after_release_s = t - self.t_rel
-                self.executor = None
-                self.rest_xy0 = None
-                self.state = _RETURNING      # the at-rest check, no REST
                 self._log(t, 'HUMAN-EXCHANGE-THROWN: ready at W, no RETURN '
                           'REST (%.3f s after the release)'
                           % self.cur.ready_after_release_s)
             else:
+                # the node compiles the RETURN REST on this same tick; the
+                # crossing is still tracked (`_tick_returning`)
                 self._begin_return(t)
-        elif (not self.crossed and t > self.t_rel + thr.flight_s + 0.5):
+                return
+        if self.decided and self.crossed and self.own_sent >= 2:
+            self.executor = None
+            self.rest_xy0 = None
+            self.state = _RETURNING      # the at-rest check, no REST
+            return
+        if (not self.crossed and t > self.t_rel + thr.flight_s + 0.5):
             # never crossed: the Ball is gone, score it as a miss
             self._remove_ball()
             self.cur.refusal = self.cur.refusal or 'NO_CROSSING'
@@ -1025,6 +1071,14 @@ class ExchangeDriver:
 
     def _tick_returning(self, t: float) -> None:
         pol = self.pol
+        if self.cur is not None and self.cur.thrown:
+            self._track_throw(t)
+            if (not self.crossed and self.thr is not None
+                    and t > self.t_rel + self.thr.flight_s + 0.5):
+                self._remove_ball()
+                self.cur.refusal = self.cur.refusal or 'NO_CROSSING'
+                self.crossed = True
+                self.own_sent = max(self.own_sent, 2)
         if self.executor is not None:
             for ln in self.executor.tick(t) or ():
                 self._log(t, ln)
@@ -1057,8 +1111,8 @@ class ExchangeDriver:
                 self.cur.ready_after_release_s = t - self.t_rel
         if self.cur.thrown and self.thr is not None:
             # the partner catches the Ball at the Partner point, then lobs
-            t_lob = self.t_rel + float(self.thr.flight_s) + PARTNER_RELOB_S
-            if t < t_lob:
+            t_lob = self.t_rel + float(self.thr.flight_s) + self.relob_s
+            if t < t_lob or not (self.crossed and self.own_sent >= 2):
                 return
         self._finish_cycle(t, 'WAITING' if pol.phase == hcp.WAITING else
                            pol.phase)
@@ -1082,7 +1136,8 @@ def run_human_exchange_attempt(gate: 'sg.SkillsGate', *, seed: int,
                                origin_z_mm: float = ORIGIN_Z_MM,
                                lob_apex_m: float = LOB_APEX_M,
                                wait_xy_mm=(-50.0, 0.0),
-                               inject_every: int = 0):
+                               inject_every: int = 0,
+                               relob_s: float = PARTNER_RELOB_S):
     """One goal: ``n_throws`` lobs through the policy, one chain.  Returns
     ``(driver, loop_stats, ictx, lines)``."""
     plant = gate.plant
@@ -1110,11 +1165,15 @@ def run_human_exchange_attempt(gate: 'sg.SkillsGate', *, seed: int,
                          n_throws, landing_xy_mm, origin_mean_xy_mm,
                          origin_sd_mm, origin_z_mm, lob_apex_m, lines)
     drv.inject_every = int(inject_every)
+    drv.relob_s = float(relob_s)
     t_end = float(plant.data.time) + 14.0 * max(int(n_throws), 1) + 5.0
     loop = gate._stream_chain(
         plant=plant, geom=gate.geom, rcfg=gate.rcfg, noise=noise,
         executor=drv, ictx=ictx, ball_state=ball_state, t_end=t_end,
-        stop_check=lambda: drv.done)
+        stop_check=lambda: drv.done,
+        # the robot's emitter holds the record's last Knot (trajectory_node
+        # `_emit_once`); the ready test reads the Hand after the record end
+        hold_last_knot=True)
     return drv, loop, ictx, lines
 
 
@@ -1172,6 +1231,7 @@ def run_seed(seed: int, n_throws: int, hx: xc.ExchangeConfig,
              origin_z_mm: float = ORIGIN_Z_MM,
              lob_apex_m: float = LOB_APEX_M,
              inject_every: int = 0,
+             relob_s: float = PARTNER_RELOB_S,
              release_acc_step: Optional[bool] = None) -> SeedReport:
     t0 = time.time()
     cfg = sg.SelfTossGateConfig(
@@ -1190,7 +1250,7 @@ def run_seed(seed: int, n_throws: int, hx: xc.ExchangeConfig,
         gate, seed=seed, n_throws=n_throws, hx=hx, landing_xy_mm=land,
         origin_mean_xy_mm=origin_mean_xy_mm, origin_sd_mm=origin_sd_mm,
         origin_z_mm=origin_z_mm, lob_apex_m=lob_apex_m,
-        inject_every=inject_every)
+        inject_every=inject_every, relob_s=relob_s)
     res = drv.results
     errs = [r.cross_err_mm for r in res if math.isfinite(r.cross_err_mm)]
     terrs = [abs(r.time_err_ms) for r in res if math.isfinite(r.time_err_ms)]
@@ -1415,6 +1475,7 @@ def main_run(args) -> int:
                    lob_apex_m=float(args.lob_apex_m),
                    inject_every=int(getattr(args, 'inject_miss_every', 0)
                                     or 0),
+                   relob_s=float(getattr(args, 'relob_s', PARTNER_RELOB_S)),
                    release_acc_step=(
                        None if getattr(args, 'release_acc_step', None) is None
                        else args.release_acc_step == 'true'))

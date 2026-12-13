@@ -1983,10 +1983,23 @@ class SkillsGate:
                       final_removal=None, final_target_xy_mm=None,
                       stop_check=None, pending_spawn=None, identity=None,
                       lines_out=None, on_tick=None, live_final=None,
-                      trace=None):
+                      trace=None, hold_last_knot=False):
         """The emitter/pump/wire/mirror/executor.tick loop (module
         docstring) -- run by every caller against a live ``PlanRecord``
         (``ictx``) and the executor dispatching one ``Schedule``.
+
+        ``hold_last_knot`` (default False, every caller's behaviour until
+        2026-12-13): keep streaming frames past the record's end, each the
+        plan's last Knot, as ``trajectory_node``'s emitter does on the robot
+        (``_emit_once`` samples ``state_at(tau)`` for any tau, and a plan
+        answers its last Knot past its end).  Off, the stream stops at the
+        record end and the firmware twin's Hand lane extrapolates from the
+        last frame: a Segment whose Hand brakes into its terminal Knot (the
+        joined exchange tail, 545 rev/s^2 one Knot before the end) leaves a
+        jerk in the lane's EMA and the twin drifts the Hand 2 mm down onto
+        the 0 rev clip within 70 ms (BUG-222's 'Hand at 0 rev').  The
+        ``human_exchange`` gate turns it on: its release-to-WAITING line
+        reads the Hand at the record end.
 
         ``lines_out`` (list or ``None``): every log line ``executor.tick``
         returns is appended (FEAT-7: the gate's only view of the executor's
@@ -2160,7 +2173,8 @@ class SkillsGate:
                     # HAND_REV, entirely a sampling-instant artefact and not a
                     # property of the plan or the wire.
                     tau = frame_seq * record.plan.dt
-                    if tau <= record.plan.total_duration + 1e-9:
+                    if (hold_last_knot
+                            or tau <= record.plan.total_duration + 1e-9):
                         frame = emitter.frame(record.plan, tau, wire_seq)
                         sp, _reason = pump.build(
                             frame, t_origin_us=int(wire_seq * 25000))

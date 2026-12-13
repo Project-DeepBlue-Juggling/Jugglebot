@@ -64,6 +64,44 @@ def test_the_joined_plan_is_admissible_at_every_catch_box_cell(dwell):
     assert min(v.margin for v in vs) > 0.0
 
 
+@pytest.mark.parametrize('dwell', [0.70, 0.55, 0.45])
+def test_the_joined_segment_ends_at_the_waiting_rest_at_every_cell(dwell):
+    """BUG-222 (2026-12-13): the joined Segment's SETTLE tail already ends in
+    the state the waiting REST needs, so no RETURN REST is owed: at every
+    nomination cell, in the launch shape, the last Knot has the Hand at
+    ``sites.REST_HAND_REV`` at rest (velocity and acceleration 0), the
+    Platform Level at W.  (The 'Hand at 0 rev' of the 2026-12-12 sim gate
+    was the sim stream stopping at the record end, `skills_gate
+    _stream_chain(hold_last_knot=...)`, not this plan.)"""
+    segs = []
+    real = sg.plan_segment
+
+    def _capture(*a, **k):
+        seg = real(*a, **k)
+        segs.append(seg)
+        return seg
+    with patch.object(sg, 'plan_segment', _capture):
+        vs = _walk(dwell)
+    assert len(vs) == 9 and all(v.ok for v in vs), [v.line() for v in vs]
+    assert len(segs) == 9
+    for seg in segs:
+        p = seg.plan
+        t_end = p.total_duration
+        hand, hand_v = p.hand_at(t_end)
+        assert hand == pytest.approx(sites_mod.REST_HAND_REV, abs=1e-6)
+        assert hand_v == pytest.approx(0.0, abs=1e-6)
+        assert p.hand_accel_at(t_end) == pytest.approx(0.0, abs=1e-6)
+        assert float(np.asarray(p.hand_rev)[-1]) == pytest.approx(
+            sites_mod.REST_HAND_REV, abs=1e-6)
+        pose, vel, acc = (np.asarray(x, dtype=float)
+                          for x in p.state_at(t_end)[:3])
+        assert pose[:2] == pytest.approx(W, abs=1e-6)
+        assert pose[3:6] == pytest.approx((0.0, 0.0, 0.0), abs=1e-9)
+        assert np.abs(vel).max() < 1e-6 and np.abs(acc).max() < 1e-6
+        # the tail is the per-request 0.40 s after the release
+        assert t_end - seg.meta.t_release_s == pytest.approx(0.40, abs=1e-9)
+
+
 def test_at_dwell_027_the_joined_plan_is_refused_with_the_planner_code():
     v, = _walk(0.27, radii=())
     assert not v.ok and v.code == xc.JOINED_PLAN

@@ -172,3 +172,102 @@ def test_five_seeds_of_ten_throws_characterise_the_aim_scatter():
     assert s['thrown'] == 50 and s['bounds_refused'] == 0
     assert s['other_refused'] == 0 and s['own_planned'] == 0
     assert s['at_rest'] == 50
+
+
+# -- BUG-222: the joined Throw is ready at its tail end ----------------------------
+
+def _joined_w_plan():
+    """The joined Segment of a lob caught at W, thrown to the measured stand
+    (550, 300, 1100), Dwell 0.70, tail 0.40, in the LAUNCH release shape."""
+    import dataclasses
+    from unittest.mock import patch
+
+    import numpy as np
+
+    from jugglebot.motion.skills import executor as ex
+    from jugglebot.motion.skills import nominate as nom
+    from jugglebot.motion.skills import schedule as sc
+    from jugglebot.motion.skills import segments as segs
+    from jugglebot.motion.skills import sites as st
+    w = np.array([-50.0, 0.0])
+    stand = np.array([550.0, 300.0, 1100.0])
+    land = np.array([w[0], w[1], 830.0])
+    vel = nom._joined_lob_vel(stand, w)
+    pt = xc.joined_point_throw(land, 100.62, stand, 1.0, 0.70, w, 0.40)
+    sk = sc.compile_human_catch(land, vel, 100.62, 100.0, 0.05,
+                                point_throw=pt).skills[0]
+    term = ex.joined_exchange_terminal(sk, ex.Landing(
+        pos_mm=land, vel_mm_s=vel, t_land_abs_s=100.62))
+    cfg = dataclasses.replace(segs.SegmentConfig(planner_mode='pose'),
+                              release_acc_step=hxg.launch_release_acc_step())
+    seed = nom.rest_state(np.array([w[0], w[1], st.REST_CUP_Z_MM]))
+    got = []
+    real = segs.plan_segment
+
+    def _capture(*a, **k):
+        got.append(real(*a, **k))
+        return got[-1]
+    with patch.object(segs, 'plan_segment', _capture):
+        r = ex.check_segment(None, seed, ex.CATCH, term, sk.dispatch_s(),
+                             cfg=cfg, limits=nom.sitting_limits(
+                                 600.0, 5200.0, 200000.0, 4500.0),
+                             geom=nom._default_geom(), reserve_fresh_lead=True)
+    assert r.planned, r.message
+    return got[-1].plan
+
+
+def _twin_hand_after_end(plan, hold: bool):
+    """The firmware twin's Hand command (rev) over the 0.5 s after the
+    plan's end, the stream either holding the last Knot (the robot's
+    emitter) or stopping at the end (the sim until 2026-12-13)."""
+    from jugglebot.motion.trajectory import KnotEmitter
+    from sim import stream_chain as sc2
+    from teensy_link.protocol import Setpoint
+    from jugglebot.motion.skills import nominate as nom
+    geom = nom._default_geom()
+    em, pump, mir = KnotEmitter(geom), sc2.make_pump(), sc2.make_mirror(geom)
+    dt, n, end = plan.dt, plan.n_knots, plan.total_duration
+    fb, t, seq, after = float(plan.hand_rev[0]), 0.0, 0, []
+    while t <= end + 0.5:
+        if (seq <= n - 1 or hold) and t >= seq * dt - 1e-9:
+            sp, _ = pump.build(em.frame(plan, seq * dt, seq),
+                               t_origin_us=int(seq * 25000))
+            sc2.latch(mir, Setpoint.unpack(sp.pack()), t)
+            seq += 1
+        mir.tick(t, [0.0] * 6)
+        out = mir.tick_hand(t, fb)
+        if out is not None:
+            fb = float(out[0])
+            if t > end:
+                after.append(fb)
+        t += 0.002
+    return after
+
+
+def test_the_twin_holds_the_joined_hand_at_rest_only_while_the_knot_is_held():
+    """BUG-222's 'Hand at 0 rev' was the sim, not the plan: the joined tail
+    brakes the Hand into its terminal Knot (about 545 rev/s^2 one Knot
+    before the end), and with the stream stopped the twin's Hand lane
+    extrapolates that jerk 2 mm down onto the 0 rev clip.  With the last
+    Knot held, as trajectory_node's emitter holds it, the Hand stays at
+    REST; the human_exchange gate therefore streams with
+    ``hold_last_knot=True``."""
+    from jugglebot.motion.skills import sites as st
+    plan = _joined_w_plan()
+    held = _twin_hand_after_end(plan, hold=True)
+    assert max(abs(v - st.REST_HAND_REV) for v in held) < 1e-4
+    cut = _twin_hand_after_end(plan, hold=False)
+    assert abs(cut[-1] - st.REST_HAND_REV) > 0.05     # the old artefact
+
+
+def test_a_joined_throw_is_ready_at_its_tail_end_with_no_return_rest():
+    """J6, one lob: release to WAITING is the 0.40 s tail plus the 0.05 s
+    fresh-origin margin (and the 2 ms tick), with no RETURN REST, decided at
+    the record end as the node decides it (never at the Ball's crossing)."""
+    r = hxg.run_seed(0, 1, xc.ExchangeConfig(
+        joined=True, point_xy_mm=(550.0, 300.0), point_z_mm=1100.0,
+        joined_dwell_s=0.70))
+    res, = r.results
+    assert res.joined and res.caught and res.skipped_return
+    assert res.ready_after_release_s <= hxg.PASS_JOINED_READY_S
+    assert r.final_phase == hcp.WAITING and r.at_rest == 1
