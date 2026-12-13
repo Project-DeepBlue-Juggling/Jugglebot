@@ -49,3 +49,8 @@ The link-owner check now ignores `pytest` command lines, whose test file names c
 - 2026-12-13, `python tools/probes/lead_clamp_gap_bench.py --analyse ~/Desktop/Jugglebot/temp/probes/lead_clamp_gap_bench/20261027_213355_fw33`: the same table as before the change.
 
 No hardware has run the USB path yet; the bench-leg Sitting is the first run.
+
+**Fix at the Sitting (2026-12-13, step 3).** `--usb-check` refused the bench Leg at `encoder_msg_rate_ms = 9`. The probe had hard-coded 10 ms as nominal, but the production Leg and Hand configs have run 9 ms since 2026-11-06 (`config/ODrive config Files/odrive_pro_leg_config.json`). The USB path now takes the drive's own starting rate as nominal: it accepts 1 to 20 ms, refuses 0, and restores that rate after each gap and in the finally. The SDO path is unchanged. Verification:
+- 2026-12-13, `python tools/probes/lead_clamp_gap_bench.py --inject usb --usb-check` against the bench Leg (45 V off): `= 9 ms (usable: the run restores it)`, `USB CHECK OK`, rc 0.
+- `--self-test`: PASS.
+- `pytest tests/motion/test_bench_fw52_armed_gate.py tests/sim/test_sitting_sections.py tests/sim/test_mapkit_sheet.py tests/sim/test_no_legacy_item_ids.py`: 121 passed.

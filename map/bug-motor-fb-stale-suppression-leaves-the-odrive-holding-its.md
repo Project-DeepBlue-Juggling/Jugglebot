@@ -61,7 +61,7 @@ A question ticket carries this to the owner; the answer under its `## Answer` re
 - why: confirm the can-bridge suppress-edge hold flush (FW 35, still in FW 56) leaves the bench Leg at the last transmitted command instead of input_pos + vel_ff/pos_gain, and measure the current step it costs. FW 52 refuses the old SDO gap write while Armed, so the probe now writes the gaps over the bench ODrive's own USB (2026-12-13).
 - do:
   - Launch down. Re-cable the bridge to the bench Leg, plug the bench ODrive's USB into the Jetson and power-cycle the bridge. The probe's link-up line must read fw=56 (can-bridge v56, PROTOCOL 15).
-  - `python tools/probes/lead_clamp_gap_bench.py --inject usb --usb-check` prints USB CHECK OK (encoder_msg_rate_ms = 10).
+  - `python tools/probes/lead_clamp_gap_bench.py --inject usb --usb-check` prints USB CHECK OK (encoder_msg_rate_ms is the drive's own rate, 9 ms in the production Leg config; the run restores it).
   - `python tools/probes/lead_clamp_gap_bench.py --inject usb --gaps 1.75:0:0.6,3.75:0:0.6,5.75:0:0.6,7.75:0:0.6` streams the 2.0 rev/s triangle with four rate-0 gaps placed so each freeze lands mid-ramp (the triangle reverses every 0.4 s), where vel_ff is 2 rev/s.
   - `python tools/probes/lead_clamp_gap_bench.py --analyse temp/probes/lead_clamp_gap_bench/<run>` (the run also prints it; the BUG-19 table and verdict come last).
 - pass: in every rate-0 gap the Leg settles within 0.01 rev of the drive's held input_pos with held input_vel 0 (FW 33: 0.05-0.056 rev), MOTOR_FB_STALE self-clears when frames return, no MAX_DEVIATION latch, and the iq step at the edge stays under about 10 A with no visible jolt (else switch to the pre-registered vel_ff ramp, logbook 2026-11-01-jb73-suppress-edge-hold-flush).

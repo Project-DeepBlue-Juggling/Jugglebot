@@ -42,8 +42,10 @@ USB INJECTION (--inject usb, BUG-19 on can-bridge FW >= 52)
     today's bridge. ``--inject usb`` writes the SAME property by name over the bench
     ODrive's own USB port (odrive.find_sync), which never passes through the bridge:
     no endpoint id is needed and the Armed gate does not apply. Nothing is saved to
-    the drive, so a power cycle of the bench ODrive always restores the saved 10 ms.
-    The probe refuses unless the drive reads the nominal 10 ms before it starts.
+    the drive, so a power cycle of the bench ODrive always restores its saved rate.
+    The probe reads the drive's own rate first (9 ms in the production configs since
+    2026-11-06), refuses 0 or anything above 20 ms, and restores that rate after each
+    gap and in the finally.
     One lock serialises every USB call; a poll thread samples pos_estimate,
     controller.input_pos / input_vel and motor.foc.Iq_measured (~100 Hz) through
     the series, so analyse() reads the BUG-19 hold flush directly from the drive:
@@ -108,6 +110,14 @@ import sysid_lib as sid  # noqa: E402
 
 AXIS = 0
 NOMINAL_RATE_MS = 10
+# --inject usb restores whatever the drive read at start: the production Leg and Hand
+# configs run 9 ms since 2026-11-06 (config/ODrive config Files/odrive_pro_leg_config.json).
+# A start rate of 0 (frames off, left by an aborted run) or above this is refused.
+USB_RATE_MAX_MS = 20
+
+
+def usb_rate_ok(rate_ms) -> bool:
+    return isinstance(rate_ms, int) and 1 <= rate_ms <= USB_RATE_MAX_MS
 # can-bridge FW 52 (BUG-99 D1) refuses SDO_WRITE while Armed. This probe injects its
 # gaps by an SDO write MID-STREAM, by design, so it cannot run on FW >= 52: it refuses
 # up front rather than fly a run whose gaps were never injected.
@@ -333,6 +343,7 @@ class GapBench(bls.BridgeSysID):
         self.inject = getattr(args, 'inject', 'sdo')
         self.endpoint = None if args.endpoint is None else int(args.endpoint)
         self.usb: Optional[UsbRateInjector] = None
+        self.nominal_ms = NOMINAL_RATE_MS     # --inject usb: the drive's own start rate
         self.guard = sid.GuardLatchBackoff(max_recoveries=args.max_recoveries,
                                            recoverable_grace=guard_grace_ticks(gaps))
         self.amp = min(sid.TRACK_AMP_MAX_REV,
@@ -417,7 +428,7 @@ class GapBench(bls.BridgeSysID):
         plan = []
         for i, (st, rate, dur) in enumerate(self.gaps):
             plan.append((st, rate, 'gap', i))
-            plan.append((st + dur, NOMINAL_RATE_MS, 'restore', i))
+            plan.append((st + dur, self.nominal_ms, 'restore', i))
         plan.sort(key=lambda x: x[0])
         for rel, rate, kind, i in plan:
             if self._stop_evt.wait(timeout=max(0.0, t0 + rel - time.perf_counter())):
@@ -457,11 +468,17 @@ class GapBench(bls.BridgeSysID):
                 r0 = self.usb.read_rate()
                 meta['usb_serial'], meta['usb_rate_ms_start'] = self.usb.serial, r0
                 print(f"  USB: ODrive {self.usb.serial}, encoder_msg_rate_ms={r0}")
-                if r0 != NOMINAL_RATE_MS:
+                if not usb_rate_ok(r0):
                     self._outcome = (f'refused: the drive reads encoder_msg_rate_ms={r0}, '
-                                     f'not {NOMINAL_RATE_MS}; power-cycle the bench ODrive')
+                                     f'not 1..{USB_RATE_MAX_MS}; power-cycle the bench ODrive')
                     print(f"REFUSED: {self._outcome}", file=sys.stderr)
                     self.usb = None   # never "restore" a drive we refused to touch
+                    return 2
+                self.nominal_ms = r0
+                if any(r == r0 for _, r, _ in self.gaps):
+                    self._outcome = f'refused: a gap rate equals the drive\'s own {r0} ms'
+                    print(f"REFUSED: {self._outcome}", file=sys.stderr)
+                    self.usb = None
                     return 2
             self._setup_transport()
             link_up = True
@@ -533,17 +550,17 @@ class GapBench(bls.BridgeSysID):
             elif self.usb is not None:
                 self.usb.join()
                 for _ in range(3):
-                    self._write_rate(NOMINAL_RATE_MS, 'final_restore')
+                    self._write_rate(self.nominal_ms, 'final_restore')
                     time.sleep(0.05)
                 try:
                     rb = self.usb.read_rate()
                 except Exception as e:  # noqa: BLE001
                     rb = repr(e)
                 meta['usb_rate_ms_end'] = rb
-                if rb != NOMINAL_RATE_MS:
+                if rb != self.nominal_ms:
                     print(f"WARNING: the bench ODrive reads encoder_msg_rate_ms={rb} after the "
                           f"restore: POWER-CYCLE THE BENCH ODRIVE (nothing was saved, so it "
-                          f"boots at {NOMINAL_RATE_MS} ms)", file=sys.stderr)
+                          f"boots at its saved rate, {self.nominal_ms} ms)", file=sys.stderr)
             elif link_up and self._rpc is not None:
                 for _ in range(3):
                     self._write_rate(NOMINAL_RATE_MS, 'final_restore')
@@ -1190,11 +1207,11 @@ def usb_check(serial: Optional[str]) -> int:
         print(f"USB CHECK FAIL: {e!r}", file=sys.stderr)
         return 1
     print(f"  ODrive {inj.serial}: {VERIFIED_NAME} = {rate} ms "
-          f"({'nominal' if rate == NOMINAL_RATE_MS else 'NOT nominal: power-cycle the drive'})")
+          f"({'usable: the run restores it' if usb_rate_ok(rate) else 'NOT usable: power-cycle the drive'})")
     print("  sample: " + ', '.join(f"{k}={row[k]:+.4f}" for k, _ in USB_SAMPLE_PATHS)
           + f" ({(row['t_done'] - row['t']) * 1e3:.1f} ms per sample)")
-    print(f"USB CHECK {'OK' if rate == NOMINAL_RATE_MS else 'FAIL'}")
-    return 0 if rate == NOMINAL_RATE_MS else 1
+    print(f"USB CHECK {'OK' if usb_rate_ok(rate) else 'FAIL'}")
+    return 0 if usb_rate_ok(rate) else 1
 
 
 def main() -> int:
