@@ -6,7 +6,7 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (27 Items, 737 min)
+## Robot  (28 Items, 742 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
@@ -28,6 +28,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | BUG-187 Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand | 2 | level | - | - |
 | BUG-213 The host cannot abort the firmware Activate ladder: a Leg with a wrong commutation reference sits at its current cap until the 10 s timeout | 30 | bridge-cycled | - | - |
 | BUG-214 The robot's stand-still Throw back is not announced to the Tracker, so its own Ball can be promoted to a human Throw | 5 | level, armed | `offline/joined-exchange` | - |
+| BUG-221 A bump install wait blocked the skill tick 2.0 s and ended a Columns Attempt | 5 | level, armed | `offline/bug221-lost-reply` | - |
 | BUG-75 Catch re-aim refused INFEASIBLE on 8.4 % of Throws at the P2 Sitting, 15 of 69 on the turned pair | 20 | level, armed, bb-fed | - | - |
 | BUG-95 A long REST can be refused SPLICE_TOO_LATE: the fresh decision and the Knot choice use different leads | 35 | level, bb-fed | - | - |
 | FEAT-49 Arm a power capture with the fault trigger on the robot Hand to catch a BUG-57 fault | 60 | armed | - | - |

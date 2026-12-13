@@ -4,9 +4,15 @@ kind: bug
 title: A Columns Attempt ending MISSED_CATCH on a Ball with no Fit books no Throw and no drop (102/102, not 102/103)
 status: inbox
 created: '2026-12-13'
-updated: '2026-12-13T02:42:22Z'
+updated: '2026-12-13T04:58:06Z'
 owners: []
 priority: medium
+effort: s
+hardware: none
+owner: none
+radius: local
+diagnosis: hypothesis
+area: skill-stack
 blocked_by: []
 links:
 - map/sheets/2026-12-13-robot-2.yaml
