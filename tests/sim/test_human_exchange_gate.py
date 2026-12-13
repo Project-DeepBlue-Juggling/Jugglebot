@@ -271,3 +271,39 @@ def test_a_joined_throw_is_ready_at_its_tail_end_with_no_return_rest():
     assert res.joined and res.caught and res.skipped_return
     assert res.ready_after_release_s <= hxg.PASS_JOINED_READY_S
     assert r.final_phase == hcp.WAITING and r.at_rest == 1
+
+
+# -- I-EXCH-4: the joined gate charges real time for every solve ---------------
+
+_JX = dict(joined=True, point_xy_mm=(550.0, 300.0), point_z_mm=1100.0,
+           joined_dwell_s=0.70)
+
+
+def test_the_joined_gate_charges_the_robots_solve_latency_by_default():
+    """(a) A zero-latency joined gate is the 2026-12-13 false green: the
+    default is the robot's measured p99, the driver's installer reads the
+    same number, and the one-lob run reports it."""
+    assert hxg.SOLVE_LATENCY_S >= 0.10 and hxg.SOLVE_LATENCY_S == 0.125
+    r = hxg.run_seed(0, 1, xc.ExchangeConfig(**_JX))
+    assert r.solve_latency_s == hxg.SOLVE_LATENCY_S
+    res, = r.results
+    # the new flow: plain Catch first, the upgrade asked once, one solve later
+    assert res.upgrade_asked and res.upgrade_code == 'OK' and res.joined
+    assert res.upgrade_lead_s >= hcp.HumanCatchPolicy(
+        home_xy_mm=(-50.0, 0.0)).reaim_min_lead_s
+    assert res.upgrade_margin >= 0.0
+
+
+def test_a_late_upgrade_falls_back_to_the_stand_still_throw_back():
+    """A solve that costs 0.145 s puts the ask under the re-aim floor: the
+    upgrade is declined as too late (never forced), the plain Catch streams
+    on and the lob takes the stand-still Throw back; the gate counts it."""
+    r = hxg.run_seed(0, 1, xc.ExchangeConfig(**_JX), solve_latency_s=0.145)
+    res, = r.results
+    assert res.upgrade_asked and res.upgrade_code in hxg.UPGRADE_TOO_LATE_CODES
+    assert not res.joined and res.caught and res.thrown
+    summary = hxg.run_gate((0,), 1, xc.ExchangeConfig(**_JX),
+                           solve_latency_s=0.145)['summary']
+    assert summary['j_up_asked'] == 1 and summary['j_up_installed'] == 0
+    assert summary['j_up_too_late'] == 1 and summary['j_up_fallback_throws'] == 1
+    assert not summary['joined_passed']        # J8 fails: the rate is 0

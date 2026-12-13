@@ -647,7 +647,7 @@ class _IdentityTracker:
 
 
 def _make_installer(ictx: _InstallCtx, seg_cfg, limits, geom, *,
-                    on_release=None):
+                    on_release=None, solve_latency_s: float = 0.0):
     """The one ``installer(kind, terminal, t_now_s, *, ball_id) ->
     InstallResult`` closure — ``ex.install_segment`` over ``ictx``'s live
     record, plus the pending-release bookkeeping every caller needs (a THROW
@@ -674,7 +674,9 @@ def _make_installer(ictx: _InstallCtx, seg_cfg, limits, geom, *,
             # starts LEAD_S after it -- the window the robot plans, not
             # window + lead. The stream loop holds knot 0 until that origin
             # exactly as the robot's emitter does.
-            reserve_fresh_lead=True)
+            reserve_fresh_lead=True,
+            t_install_s=(None if not solve_latency_s
+                         else float(t_now_s) + float(solve_latency_s)))
         ictx.installs_total += 1
         if result.accepted:
             ictx.record = new_record

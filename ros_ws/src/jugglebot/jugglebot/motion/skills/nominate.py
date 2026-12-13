@@ -1636,6 +1636,14 @@ def walk_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom, *,
 JOINED_RADII_MM = (60.0, 100.0)
 JOINED_LEAD_S = 0.62
 JOINED_LOOKAHEAD_S = 0.05
+#: I-EXCH-4: the wall time one planner solve costs, charged for BOTH steps of
+#: the joined flow (the plain Catch install, then the upgrade splice 0.125 s
+#: later).  The robot's own plan times at the 2026-12-13 Sitting (second) were
+#: 66-123 ms (``temp/logs/launch_2026-12-13_3.log``); p99 taken as 0.125 s,
+#: the same number as ``sim/human_exchange_gate.SOLVE_LATENCY_S``.  The
+#: dispatch tick is inside ``JOINED_LOOKAHEAD_S``.  Zero is the pre-2026-12-13
+#: false green (one solve at the claim's lead): pass it by name only.
+JOINED_SOLVE_LATENCY_S = 0.125
 JOINED_LOB_APEX_M = 1.17
 JOINED_LOB_RELEASE_Z_MM = 1200.0
 
@@ -1665,20 +1673,58 @@ def _joined_lob_vel(point_mm, land_xy) -> np.ndarray:
     return np.array([vh[0], vh[1], -math.sqrt(2.0 * g * rise)])
 
 
+class _UpgradeEmitter:
+    """The emitter's install path over a local record for the joined walk:
+    every solve charged ``solve_latency_s`` against the wire
+    (``install_segment(t_install_s=...)``), the calls kept in order."""
+
+    def __init__(self, seed, cfg, limits, geom, solve_latency_s, counter):
+        self.record = None
+        self.seed = seed
+        self.cfg, self.limits, self.geom = cfg, limits, geom
+        self.solve_latency_s = float(solve_latency_s)
+        self.counter = counter
+        self.calls: list = []
+
+    def installer(self, kind, terminal, t_abs_s, *, ball_id):
+        from jugglebot.motion.skills import executor as ex
+        if self.counter is not None:
+            self.counter[0] += 1
+        rec, res, _seg = ex.install_segment(
+            self.record, self.seed, kind, terminal, t_abs_s, cfg=self.cfg,
+            limits=self.limits, geom=self.geom, reserve_fresh_lead=True,
+            t_install_s=float(t_abs_s) + self.solve_latency_s)
+        if res.accepted:
+            self.record = rec
+        self.calls.append((kind, res))
+        return res
+
+
 def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
                          cfg: sg.SegmentConfig, *, lead_s: float = JOINED_LEAD_S,
                          radii=JOINED_RADII_MM, counter=None,
-                         t_now_s: float = 100.0) -> List[SegmentVerdict]:
+                         t_now_s: float = 100.0,
+                         solve_latency_s: float = JOINED_SOLVE_LATENCY_S
+                         ) -> List[SegmentVerdict]:
     """The joined exchange Throw (I-EXCH-2) over the Catch box: for each cell
     of :func:`joined_cells`, the Level CATCH a claim ``lead_s`` before
     touch-down compiles (``schedule.compile_human_catch`` with the
-    ``exchange.joined_point_throw`` the policy freezes), its terminal as the
-    executor builds it (``executor.joined_exchange_terminal``), the whole
-    Segment checked from rest at W at the live limits
-    (``executor.check_segment``, fresh origin) and THE verdict
+    ``exchange.joined_point_throw`` the policy freezes), planned as the two
+    steps below at the live limits, and THE verdict
     (``exchange.joined_refusals``: the bounds from the release xy and the
     check, every reason at once).  One verdict per cell (``kind`` CATCH,
-    ``idx`` 200+); a refused cell names every reason in ``message``."""
+    ``idx`` 200+); a refused cell names every reason in ``message``.
+
+    **The two steps the robot runs (I-EXCH-4, 2026-12-13).**  Each cell plans
+    what ``skill_node`` does, never one solve at the claim: (1) the PLAIN
+    Catch at the claim's dispatch instant (planner lead ``lead_s`` less the
+    look-ahead), its install reply ``solve_latency_s`` later; (2) the joined
+    Segment spliced onto that streaming Catch as ONE install at the reply's
+    instant (``SkillExecutor.upgrade_live_catch``: the re-aim floor, the wire
+    fence and the plan's own margin >= 0, ``require_margin``).  The cell is OK
+    only when BOTH install; a refused step names its code.  The old walk
+    planned the joined Segment once, as a fresh origin, at the claim lead
+    with zero latency, and passed cells the robot refused."""
     from jugglebot.motion.skills import executor as ex
     w = np.asarray(wait_xy_mm, dtype=float)[:2]
     point = np.array([hx.point_xy_mm[0], hx.point_xy_mm[1], hx.point_z_mm],
@@ -1691,21 +1737,42 @@ def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
         t_land = float(t_now_s) + float(lead_s)
         check = None
         msg = ''
+        steps = ''
         try:
             pt = xc.joined_point_throw(land, t_land, point, hx.apex_m,
                                        hx.joined_dwell_s, w,
                                        hx.joined_rest_tail_s)
-            sched = sc.compile_human_catch(land, vel, t_land, t_now_s,
-                                           JOINED_LOOKAHEAD_S,
-                                           point_throw=pt)
-            sk = sched.skills[0]
-            term = ex.joined_exchange_terminal(
-                sk, ex.Landing(pos_mm=land, vel_mm_s=vel, t_land_abs_s=t_land))
-            if counter is not None:
-                counter[0] += 1
-            check = ex.check_segment(None, seed, CATCH, term, sk.dispatch_s(),
-                                     cfg=cfg, limits=limits, geom=geom,
-                                     reserve_fresh_lead=True)
+            plain = sc.compile_human_catch(land, vel, t_land, t_now_s,
+                                           JOINED_LOOKAHEAD_S)
+            emit = _UpgradeEmitter(seed, cfg, limits, geom,
+                                   float(solve_latency_s), counter)
+            exe = ex.SkillExecutor(plain, emit.installer)
+            t_d = float(plain.skills[0].dispatch_s())
+            exe.tick(t_d + 1e-6)             # the node's tick after dispatch
+            r1 = emit.calls[0][1] if emit.calls else None
+            if r1 is None or not r1.accepted:
+                check = SimpleNamespace(
+                    planned=False, margin=float('nan'),
+                    code=str(getattr(r1, 'code', 'NO_PLAN')),
+                    message='the plain Catch was refused at planner lead '
+                            '%.3f s: %s' % (t_land - t_d, getattr(
+                                r1, 'message', '')))
+                steps = ('plain Catch REFUSED %s at planner lead %.3f s'
+                         % (check.code, t_land - t_d))
+            else:
+                t_ask = t_d + 1e-6 + float(solve_latency_s)
+                up = exe.upgrade_live_catch(
+                    t_ask, pt, min_lead_s=hcp.HumanCatchPolicy(
+                        home_xy_mm=w).reaim_min_lead_s)
+                check = SimpleNamespace(
+                    planned=bool(up.accepted or up.code == ex.MARGIN),
+                    margin=float(up.margin), code='OK' if up.accepted
+                    else str(up.code), message=str(up.message))
+                steps = ('plain Catch OK at planner lead %.3f s; upgrade %s '
+                         'at lead %.3f s, margin %.3f'
+                         % (t_land - t_d,
+                            'OK' if up.accepted else 'REFUSED ' + str(up.code),
+                            float(up.lead_s), float(up.margin)))
         except ValueError as exc:
             msg = str(exc)
         # the claim's geometry (exchange.joined_geometry): the release xy
@@ -1737,12 +1804,12 @@ def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
                      '(%.0f, %.0f) mm, stand (%.0f, %.0f, %.0f) mm %.0f mm '
                      'from the release, aim (%.0f, %.0f, %.0f) mm %.0f mm '
                      'short of the stand, release Tilt %s, margin %.3f, '
-                     'tail %.2f s, lead %.2f s%s' % (
+                     'tail %.2f s, lead %.2f s; %s%s' % (
                          name, hx.joined_dwell_s, rel_xy[0], rel_xy[1],
                          point[0], point[1], point[2],
                          float(np.hypot(*(point[:2] - rel_xy))),
                          aim[0], aim[1], aim[2], geo.short_mm, tilt, margin,
-                         hx.joined_rest_tail_s, lead_s,
+                         hx.joined_rest_tail_s, lead_s, steps or 'no plan',
                          '' if ok else ': ' + xc.format_joined_refusals(
                              reasons))),
             release=name, seed='rest at W',

@@ -146,6 +146,34 @@ PASS_JOINED_CROSS_MAX_MM = 30.0
 PASS_JOINED_C2R_TOL_S = 0.025
 #: J6: the joined Segment's release to WAITING (the 0.40 s tail + margins)
 PASS_JOINED_READY_S = 0.50
+#: I-EXCH-4: the wall time one planner solve costs, charged in sim time.
+#: The joined flow is TWO serial solves (the plain Catch install, then the
+#: joined upgrade splice) and the 2026-12-13 false green was a gate that
+#: charged none (each solve ran at the claim's instant, zero latency, so it
+#: planned what the robot never could).  Provenance: the robot's own
+#: `check_segment` plan times in temp/logs/launch_2026-12-13_3.log, Sitting
+#: 2026-12-13 (second), were 66-123 ms (8 lobs), the p99 taken as 0.125 s
+#: (joined-install.md section 1; upgrade-impl.md "Control-cycle walk").  The
+#: dispatch tick is NOT added on top: it is already inside the node's
+#: `_DISPATCH_LOOKAHEAD_S` (0.05 s = a 40 Hz tick + a Knot), and
+#: `_jx_upgrade_service` runs in the SAME `_on_tick` straight after the
+#: executor's tick, so the ask follows the plain reply with no tick between.
+#: Used twice: the plain install is asked at the dispatch instant and its
+#: reply, hence the upgrade's ask, comes this late; and every install is
+#: `install_segment(t_install_s=t_now + this)`, so the lateness fences
+#: (SPLICE_TOO_LATE / ORIGIN_TOO_LATE) see the reply's instant.
+SOLVE_LATENCY_S = 0.125
+#: The joined upgrade rate (upgrades installed / upgrades asked) the gate
+#: must reach (J8).  Chosen 2026-12-13 from the first runs, stated here
+#: AFTER the run it was read from (see PASS_UPGRADE_NOTE).
+PASS_UPGRADE_RATE = 0.90
+PASS_UPGRADE_NOTE = ('set from the 8 Sitting lobs (8 of 8 upgrade at 0.125 s, '
+                     'tests/motion/test_joined_upgrade.py) and the 5 seeds x '
+                     '10 lobs at the default stand')
+#: codes that mean "the upgrade came too late" (declined, not a planner
+#: refusal of the Segment's content)
+UPGRADE_TOO_LATE_CODES = ('UPGRADE-LEAD', 'UPGRADE-MIN-WINDOW',
+                          'UPGRADE-CONTACT-WINDOW', 'SPLICE_TOO_LATE')
 #: an injected miss: the robot aims this far from the true Landing (the Ball
 #: misses the Cup, the Hand strokes empty)
 INJECT_MISS_OFFSET_MM = 140.0
@@ -248,6 +276,11 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                    help='--joined: Catch-to-release (default the config 0.70)')
     g.add_argument('--joined-tail-s', type=float, default=None,
                    help='--joined: the SETTLE tail (default 0.40)')
+    g.add_argument('--solve-latency-s', type=float, default=None,
+                   help='--joined: the wall time charged per planner solve '
+                   '(default %.3f s, the robot\'s measured p99; 0 reproduces '
+                   'the 2026-12-13 false green and is for comparison only)'
+                   % SOLVE_LATENCY_S)
     g.add_argument('--release-acc-step', choices=('true', 'false'),
                    default=None,
                    help='the release shape; default the LAUNCH default read '
@@ -426,6 +459,12 @@ class CycleResult:
     aim_keepout_mm: float = float('nan')
     short_mm: float = float('nan')
     carry_mm: float = float('nan')
+    #: I-EXCH-4: the joined upgrade was asked / its code ('OK' installed) /
+    #: its lead at the ask (s) and the installed plan's margin
+    upgrade_asked: bool = False
+    upgrade_code: str = ''
+    upgrade_lead_s: float = float('nan')
+    upgrade_margin: float = float('nan')
 
 
 def _rest_schedule(xy, period_s: float, now: float):
@@ -506,6 +545,12 @@ class ExchangeDriver:
         self.j_end = None
         self.t_cap = None
         self.t_rel_meas = None
+        #: I-EXCH-4: the pending joined upgrade of the lob whose plain Catch
+        #: streams (``ctx.jx_upgrade``): ``SimpleNamespace(d, j, t_ask)``
+        self.jx = None
+        #: the solve latency charged per solve (joined mode; the driver's
+        #: installer was built with the same number)
+        self.solve_latency_s = SOLVE_LATENCY_S
 
     # ``_stream_chain`` contract ------------------------------------------------
     @property
@@ -611,6 +656,7 @@ class ExchangeDriver:
         bs['next_obs_t'] = t
         self.t_spawn = t
         self.t_land = t + big_t
+        self.jx = None
         self.decided = False
         self.ready_now = False
         vl = np.array([v_xy[0], v_xy[1], -G * t_dn])
@@ -712,51 +758,95 @@ class ExchangeDriver:
         self._log(t, 'HUMAN-CATCH-PLANNED lead %.3f s' % (evt.landing_time_s - t))
 
     def _plan_joined(self, t: float, d) -> bool:
-        """I-EXCH-2, the node's `_jx_prepare` + `_jx_check_and_install`:
-        freeze the joined Throw, check the WHOLE Segment from the rest at W
-        at the gate's limits (`executor.check_segment`, fresh origin: the
-        node's check_only plans the same), THE verdict, then install the
-        joined CATCH (True) or fall back to the plain Catch (False)."""
+        """I-EXCH-4, the node's `_hc_plan` + `_jx_prepare` +
+        `_jx_upgrade_service`: freeze the joined Throw (`begin_joined`), then
+        install the PLAIN Catch exactly as stand-still mode does (returns
+        False when the freeze is refused: the caller plans the plain Catch
+        and the lob flies the MAGAZINE path).  The joined Segment is NOT
+        checked here: it is spliced onto the streaming plain Catch as an
+        upgrade by :meth:`_jx_upgrade` one solve latency
+        (:data:`SOLVE_LATENCY_S`) after the plain install was accepted, and
+        that install's own plan is the verdict (margin >= 0,
+        ``require_margin``).  Until 2026-12-13 this method ran
+        `check_segment` and then the executor's install at the SAME sim
+        instant (zero latency); the robot ran two solves 0.1 s apart and
+        refused 8 of 8 lobs this gate had passed.  Returns True when the
+        upgrade is pending (the lob stays in CATCHING until it resolves)."""
         pol = self.pol
         evt = d.evt
         j = pol.begin_joined(evt)
-        check = None
-        if j.ok:
-            try:
-                sched = sk.compile_human_catch(
-                    evt.landing_mm, evt.landing_vel_mm_s, evt.landing_time_s,
-                    t, sg._DISPATCH_LOOKAHEAD_S,
-                    banking_scale=pol.banking_scale, axis_rest=pol.axis_rest,
-                    point_throw=j.point_throw)
-                skl = sched.skills[0]
-                lp = skl.landing_prior
-                term = ex.joined_exchange_terminal(skl, ex.Landing(
-                    pos_mm=lp.pos_mm, vel_mm_s=lp.vel_mm_s,
-                    t_land_abs_s=lp.t_land_abs_s))
-                seed = nom.rest_state(np.array([self.w_xy[0], self.w_xy[1],
-                                                st.REST_CUP_Z_MM]))
-                check = ex.check_segment(
-                    None, seed, sk.CATCH, term, skl.dispatch_s(),
-                    cfg=self.gate.seg_cfg, limits=self.gate.limits,
-                    geom=self.gate.geom, reserve_fresh_lead=True)
-            except ValueError as exc:
-                check = SimpleNamespace(planned=False, margin=float('nan'),
-                                        code=ex.WINDOW_TOO_SHORT,
-                                        message=str(exc))
-            j = pol.joined_checked(d.key, check)
         if not j.ok:
             self.cur.fallback = tuple(c for c, _t in j.refusals)
             self._log(t, j.log)
             return False
-        pt = j.point_throw
+        sched = sk.compile_human_catch(
+            evt.landing_mm, evt.landing_vel_mm_s, evt.landing_time_s, t,
+            sg._DISPATCH_LOOKAHEAD_S, fixed_tilt=None,
+            banking_scale=pol.banking_scale, axis_rest=pol.axis_rest)
+        self._latest = evt
+        self.executor = self._build_executor(sched)
+        # the node's tick after the claim, plus the Knot the dispatch waits
+        # (`_DISPATCH_LOOKAHEAD_S`, 0.05 s): the plain install is made at
+        # planner lead ~0.57 s on the robot (0.62 s window), never at the
+        # claim's own instant (0.62 s), which would credit the upgrade 50 ms
+        self.jx = SimpleNamespace(d=d, j=j, t_ask=None,
+                                  t_first=t + sg._DISPATCH_LOOKAHEAD_S)
+        self.state = _CATCHING
+        self._log(t, 'HUMAN-CATCH-PLANNED lead %.3f s (joined upgrade '
+                  'pending)' % (evt.landing_time_s - t))
+        return True
+
+    def _jx_upgrade(self, t: float) -> None:
+        """`skill_node._jx_upgrade_service`: once the plain Catch's install
+        was accepted and one solve latency has passed, ask the executor for
+        the joined upgrade ONCE; fold the answer in through
+        `joined_checked` (accepted: JOINED; anything else: the plain Catch
+        streams on and the lob takes the MAGAZINE Throw back)."""
+        jx = self.jx
+        ex_ = self.executor
+        if getattr(ex_, '_committed_catch', None) is None:
+            return                      # the plain install has not run yet
+        if jx.t_ask is None:
+            # the plain install ran on this tick; its reply, and with it the
+            # upgrade's ask, comes one solve later
+            jx.t_ask = t + self.solve_latency_s
+        if t < jx.t_ask - 1e-9:
+            return
+        self.jx = None
+        pol, d, j = self.pol, jx.d, jx.j
+        evt = d.evt
+        self.cur.upgrade_asked = True
+        up = ex_.upgrade_live_catch(t, j.point_throw,
+                                    min_lead_s=float(pol.reaim_min_lead_s))
+        self.cur.upgrade_code = 'OK' if up.accepted else str(up.code)
+        self.cur.upgrade_lead_s = float(up.lead_s)
+        self.cur.upgrade_margin = float(up.margin)
+        if not up.accepted:
+            check = SimpleNamespace(planned=up.code == ex.MARGIN,
+                                    margin=float(up.margin),
+                                    code=str(up.code), message=str(up.message))
+            res = pol.joined_checked(d.key, check)
+            self.cur.fallback = tuple(c for c, _t in res.refusals)
+            self._log(t, '%s; lead %.3f s at the ask; the plain Catch streams '
+                      'on unchanged' % (res.log, float(up.lead_s)))
+            return
+        res = pol.joined_checked(d.key, SimpleNamespace(
+            planned=True, margin=float(up.margin), code='OK',
+            message=str(up.message)))
+        if not res.ok:                  # the node ends the Attempt here
+            raise RuntimeError('joined upgrade installed but its verdict '
+                               'refused it: %s' % res.log)
+        pt = res.point_throw
+        term = up.terminal
         tt = term.then_throw
+        lp = ex_.schedule.skills[0].landing_prior
         self.j_plan_vel = mt.takeoff_velocity(tt.site_mm, tt.target_mm,
                                               tt.flight_s)
         # the keep-out at the aim (I-EXCH-2): counted, never expected
         self.cur.aim_keepout_mm = float(xc._dist_outside_box(
             np.asarray(pt.target_mm, float)[:2],
             pol.exchange.bounds.workspace_half_mm))
-        self.cur.short_mm = float(j.short_mm)
+        self.cur.short_mm = float(res.short_mm)
         self.cur.carry_mm = float(np.hypot(*(np.asarray(tt.site_mm[:2])
                                              - np.asarray(lp.pos_mm[:2]))))
         self._latest = evt
@@ -765,7 +855,6 @@ class ExchangeDriver:
         self.t_cap = None
         self.t_rel_meas = None
         pol.joined_installed(t)
-        self.executor = self._build_executor(sched)
         self.thr = SimpleNamespace(point_mm=np.asarray(pt.target_mm, float),
                                    flight_s=float(pt.flight_s),
                                    rest_site_mm=np.asarray(pt.rest_site_mm,
@@ -778,10 +867,10 @@ class ExchangeDriver:
         self.crossed = False
         self.prev_ball = None
         self.state = _JOINED
-        self._log(t, 'HUMAN-EXCHANGE-JOINED-PLANNED lead %.3f s, margin %.3f, '
-                  'release at %.3f' % (evt.landing_time_s - t,
-                                       float(check.margin), self.t_rel))
-        return True
+        self._log(t, 'HUMAN-EXCHANGE-JOINED-PLANNED lead %.3f s at the ask, '
+                  'margin %.3f, release at %.3f (upgrade of the streaming '
+                  'plain Catch)' % (float(up.lead_s), float(up.margin),
+                                    self.t_rel))
 
     def _tick_joined(self, t: float) -> None:
         """The joined Segment: the executor until it ends, the plant's
@@ -842,11 +931,17 @@ class ExchangeDriver:
 
     def _tick_catching(self, t: float) -> None:
         pol = self.pol
+        if self.jx is not None and t < self.jx.t_first - 1e-9:
+            return                      # the claim's tick + dispatch Knot
         lines = self.executor.tick(t)
         for ln in lines or ():
             self._log(t, ln)
+        if not self.executor.done and self.jx is not None:
+            self._jx_upgrade(t)         # the node's service, after the tick
+            return
         if not self.executor.done:
             return
+        self.jx = None
         code = str(self.executor.end_code or '')
         moved = any(bool(r.accepted) for _i, _s, r in self.executor.results)
         held = bool(self._ball().held)
@@ -1149,7 +1244,8 @@ def run_human_exchange_attempt(gate: 'sg.SkillsGate', *, seed: int,
                                lob_apex_m: float = LOB_APEX_M,
                                wait_xy_mm=(-50.0, 0.0),
                                inject_every: int = 0,
-                               relob_s: float = PARTNER_RELOB_S):
+                               relob_s: float = PARTNER_RELOB_S,
+                               solve_latency_s: Optional[float] = None):
     """One goal: ``n_throws`` lobs through the policy, one chain.  Returns
     ``(driver, loop_stats, ictx, lines)``."""
     plant = gate.plant
@@ -1167,7 +1263,12 @@ def run_human_exchange_attempt(gate: 'sg.SkillsGate', *, seed: int,
                          airborne=False, next_obs_t=None, expect_held=False,
                          lost_since=None, last_obs_t=None)}
     ictx = sg._InstallCtx(rest0)
-    installer = sg._make_installer(ictx, gate.seg_cfg, gate.limits, gate.geom)
+    # joined mode charges real time for every solve (SOLVE_LATENCY_S);
+    # 0.0 only when asked for by name (the pre-2026-12-13 false green)
+    lat = (float(solve_latency_s) if solve_latency_s is not None
+           else SOLVE_LATENCY_S if hx.joined else 0.0)
+    installer = sg._make_installer(ictx, gate.seg_cfg, gate.limits, gate.geom,
+                                   solve_latency_s=lat)
     pol = hcp.HumanCatchPolicy(home_xy_mm=wait_xy_mm, exchange=hx)
     pol.opening_done()
     rng = np.random.default_rng(1000 + int(seed))
@@ -1178,6 +1279,7 @@ def run_human_exchange_attempt(gate: 'sg.SkillsGate', *, seed: int,
                          origin_sd_mm, origin_z_mm, lob_apex_m, lines)
     drv.inject_every = int(inject_every)
     drv.relob_s = float(relob_s)
+    drv.solve_latency_s = lat
     t_end = float(plant.data.time) + 14.0 * max(int(n_throws), 1) + 5.0
     loop = gate._stream_chain(
         plant=plant, geom=gate.geom, rcfg=gate.rcfg, noise=noise,
@@ -1213,6 +1315,8 @@ class SeedReport:
     lines: List[str]
     #: the release shape the seed planned with (True = step)
     release_acc_step: Optional[bool] = None
+    #: the solve latency charged per solve (s)
+    solve_latency_s: Optional[float] = None
 
 
 _LAUNCH_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
@@ -1244,7 +1348,8 @@ def run_seed(seed: int, n_throws: int, hx: xc.ExchangeConfig,
              lob_apex_m: float = LOB_APEX_M,
              inject_every: int = 0,
              relob_s: float = PARTNER_RELOB_S,
-             release_acc_step: Optional[bool] = None) -> SeedReport:
+             release_acc_step: Optional[bool] = None,
+             solve_latency_s: Optional[float] = None) -> SeedReport:
     t0 = time.time()
     cfg = sg.SelfTossGateConfig(
         leg_vel_mmps=sg.hw.JB_TRAJ_LEG_VEL_LIMIT_MMPS,
@@ -1262,7 +1367,8 @@ def run_seed(seed: int, n_throws: int, hx: xc.ExchangeConfig,
         gate, seed=seed, n_throws=n_throws, hx=hx, landing_xy_mm=land,
         origin_mean_xy_mm=origin_mean_xy_mm, origin_sd_mm=origin_sd_mm,
         origin_z_mm=origin_z_mm, lob_apex_m=lob_apex_m,
-        inject_every=inject_every, relob_s=relob_s)
+        inject_every=inject_every, relob_s=relob_s,
+        solve_latency_s=solve_latency_s)
     res = drv.results
     errs = [r.cross_err_mm for r in res if math.isfinite(r.cross_err_mm)]
     terrs = [abs(r.time_err_ms) for r in res if math.isfinite(r.time_err_ms)]
@@ -1283,7 +1389,7 @@ def run_seed(seed: int, n_throws: int, hx: xc.ExchangeConfig,
         own_identity=sum(r.own_identity for r in res),
         pump_rejects=int(loop['pump_rejects']), drops=int(loop['drops']),
         wall_s=time.time() - t0, results=res, lines=lines,
-        release_acc_step=shape)
+        release_acc_step=shape, solve_latency_s=drv.solve_latency_s)
 
 
 def run_gate(seeds, n_throws: int, hx: xc.ExchangeConfig, **lob) -> dict:
@@ -1386,6 +1492,29 @@ def _joined_summary(reports, allr) -> dict:
         j_carry_max_mm=max((r.carry_mm for r in joined
                             if math.isfinite(r.carry_mm)), default=float('nan')),
         j_release_acc_step=reports[0].release_acc_step if reports else None)
+    asked = [r for r in allr if r.upgrade_asked]
+    inst = [r for r in asked if r.upgrade_code == 'OK']
+    codes: Dict[str, int] = {}
+    for r in asked:
+        if r.upgrade_code != 'OK':
+            codes[r.upgrade_code] = codes.get(r.upgrade_code, 0) + 1
+    ulead = [r.upgrade_lead_s for r in asked
+             if math.isfinite(r.upgrade_lead_s)]
+    out.update(
+        j_up_asked=len(asked), j_up_installed=len(inst),
+        j_up_refused=dict(codes),
+        j_up_too_late=sum(n for c, n in codes.items()
+                          if c in UPGRADE_TOO_LATE_CODES),
+        j_up_rate=(len(inst) / len(asked)) if asked else float('nan'),
+        j_up_lead_min_s=min(ulead) if ulead else float('nan'),
+        j_up_lead_max_s=max(ulead) if ulead else float('nan'),
+        j_up_margin_min=min((r.upgrade_margin for r in inst
+                             if math.isfinite(r.upgrade_margin)),
+                            default=float('nan')),
+        # lobs that flew the stand-still Throw back after a refused upgrade
+        j_up_fallback_throws=sum(1 for r in asked
+                                 if r.upgrade_code != 'OK' and r.thrown),
+        j_solve_latency_s=(reports[0].solve_latency_s if reports else None))
     out['j_checks'] = dict(
         J1_real_lobs_caught=out['j_real_caught'] == out['j_real'] > 0,
         J2_no_fallback_but_bounds=other_fb == 0 and out['j_joined'] > 0,
@@ -1400,6 +1529,10 @@ def _joined_summary(reports, allr) -> dict:
                 and out['j_c2r_err_max_s'] <= PASS_JOINED_C2R_TOL_S),
         J6_ready=(len(ready) == len(joined) and bool(ready)
                   and out['j_ready_max_s'] <= PASS_JOINED_READY_S),
+        J8_upgrade_rate=(bool(asked)
+                         and out['j_up_rate'] >= PASS_UPGRADE_RATE
+                         and out['j_solve_latency_s'] is not None
+                         and out['j_solve_latency_s'] > 0.0),
         J7_own=(out['j_own_planned'] == 0
                 and out['j_own_identity'] == out['j_own_declined']
                 and out['j_own_declined'] >= len(jt)))
@@ -1460,6 +1593,17 @@ def print_report(rep: dict, verbose: bool = False) -> None:
                  100.0 * s['j_plan_rate'], s['j_resid_p50_mm_s'],
                  s['j_resid_max_mm_s'], s['j_keepout_breaches'],
                  s['j_short_max_mm'], s['j_carry_max_mm']))
+        print('[human_exchange] JOINED UPGRADE (I-EXCH-4, every solve charged '
+              '%.3f s): asked %d, installed %d (rate %.1f %%, pass >= %.0f '
+              '%%), refused %s, declined too late %d, lobs on the stand-still '
+              'Throw back after a refused upgrade %d; ask lead %.3f..%.3f s; '
+              'smallest installed margin %.3f'
+              % (s['j_solve_latency_s'] or 0.0, s['j_up_asked'],
+                 s['j_up_installed'], 100.0 * s['j_up_rate'],
+                 100.0 * PASS_UPGRADE_RATE, s['j_up_refused'] or '{}',
+                 s['j_up_too_late'], s['j_up_fallback_throws'],
+                 s['j_up_lead_min_s'], s['j_up_lead_max_s'],
+                 s['j_up_margin_min']))
         for rp in rep['reports']:
             for r in rp.results:
                 if r.joined:
@@ -1490,6 +1634,7 @@ def main_run(args) -> int:
                    relob_s=float(getattr(args, 'relob_s', PARTNER_RELOB_S)),
                    release_acc_step=(
                        None if getattr(args, 'release_acc_step', None) is None
-                       else args.release_acc_step == 'true'))
+                       else args.release_acc_step == 'true'),
+                   solve_latency_s=getattr(args, 'solve_latency_s', None))
     print_report(rep, verbose=bool(getattr(args, 'verbose', False)))
     return 0 if rep['summary']['passed'] else 1

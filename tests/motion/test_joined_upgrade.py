@@ -251,3 +251,69 @@ def test_no_streaming_catch_is_declined():
     up = exe.upgrade_live_catch(T_LAND - 0.5, pt, min_lead_s=REAIM_FLOOR_S)
     assert not up.accepted and up.code == ex.UPGRADE_NO_CATCH
     assert not calls
+
+
+# -- the offline gates charge real time (2026-12-13 gate + nominate) ---------
+
+def test_the_nominate_walk_charges_the_robots_solve_latency_by_default():
+    """(a) Zero latency is the false green of 2026-12-13 (one solve at the
+    claim's instant): the default must be the robot's measured p99."""
+    import inspect
+    default = inspect.signature(
+        nom.walk_joined_exchange).parameters['solve_latency_s'].default
+    assert default == nom.JOINED_SOLVE_LATENCY_S == SOLVE_S
+    assert nom.JOINED_SOLVE_LATENCY_S >= 0.10      # the Sitting's 66-123 ms
+
+
+def _hx():
+    point = (W[0] + 650.0 * np.cos(np.radians(33.0)),
+             W[1] + 650.0 * np.sin(np.radians(33.0)))
+    return xc.ExchangeConfig(joined=True, point_xy_mm=point, point_z_mm=1100.0,
+                             bounds=xc.ExchangeBounds(point_max_mm=800.0))
+
+
+def test_the_nominate_walk_runs_both_steps_at_the_realistic_lead():
+    """(b) Each cell is the plain Catch at planner lead 0.57 s, then the
+    upgrade asked one solve later (lead 0.445 s, above the 0.43 s floor):
+    9 of 9 cells OK, both steps named in the verdict text with the upgrade's
+    lead and margin."""
+    vs = nom.walk_joined_exchange(_hx(), W, LIMITS, GEOM, CFG)
+    assert len(vs) == 9 and all(v.ok for v in vs), [v.line() for v in vs]
+    for v in vs:
+        assert 'plain Catch OK at planner lead 0.570' in v.message
+        assert 'upgrade OK at lead 0.445' in v.message, v.message
+        assert 'margin' in v.message and v.margin >= 0.0
+
+
+def test_the_nominate_walk_refuses_when_the_real_flow_would():
+    """A walk the robot's flow cannot pass is refused by name: a solve that
+    costs 0.145 s (the plain Catch still installs; the fresh-origin fence
+    refuses from about 0.15 s) puts the upgrade ask at lead 0.425 s, under
+    the 0.43 s re-aim floor, and every cell reports the decline (never a
+    green).  The margin above the floor is about 15 ms at p99 0.125 s."""
+    vs = nom.walk_joined_exchange(_hx(), W, LIMITS, GEOM, CFG,
+                                  solve_latency_s=0.145)
+    assert len(vs) == 9 and not any(v.ok for v in vs)
+    assert all('REFUSED UPGRADE-LEAD' in v.message for v in vs), vs[0].message
+
+
+@pytest.mark.parametrize('lid', sorted(LOBS))
+def test_the_old_fresh_origin_flow_with_latency_charged_refuses_the_8_lobs(lid):
+    """(c) The regression that closes the false-green class: the OLD flow
+    (the joined Segment as a fresh origin) with the check's solve latency
+    charged -- the install starts one solve after the claim's dispatch, at
+    planner lead 0.57 - 0.125 = 0.445 s -- refuses every one of the Sitting's
+    8 lobs, as the robot did; a gate that plans it at the claim's lead with
+    zero latency (the 2026-12-13 gate and nominate) passes them."""
+    land, vel, pt = _lob(lid)
+    t0 = T_LAND - (PLAN_LEAD_S - LOOKAHEAD_S)
+    _r, ok, _s = ex.install_segment(
+        None, SEED, ex.CATCH, _joined_terminal(land, vel, pt, t0), t0,
+        cfg=CFG, limits=LIMITS, geom=GEOM, reserve_fresh_lead=True)
+    assert ok.accepted, (lid, 'the zero-latency model passes it', ok)
+    t1 = t0 + SOLVE_S
+    _r, res, _s = ex.install_segment(
+        None, SEED, ex.CATCH, _joined_terminal(land, vel, pt, t1), t1,
+        cfg=CFG, limits=LIMITS, geom=GEOM, reserve_fresh_lead=True,
+        t_install_s=t1 + SOLVE_S)
+    assert not res.accepted, (lid, res)

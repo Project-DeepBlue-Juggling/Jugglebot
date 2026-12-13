@@ -83,6 +83,10 @@ def test_the_joined_segment_ends_at_the_waiting_rest_at_every_cell(dwell):
     with patch.object(sg, 'plan_segment', _capture):
         vs = _walk(dwell)
     assert len(vs) == 9 and all(v.ok for v in vs), [v.line() for v in vs]
+    # two steps per cell (I-EXCH-4): the plain Catch, then the joined upgrade
+    # (the only one with a release); the tail claim is on the upgrade's plan
+    segs = [g for g in segs if g.meta.t_release_s is not None
+            and math.isfinite(float(g.meta.t_release_s))]
     assert len(segs) == 9
     for seg in segs:
         p = seg.plan
