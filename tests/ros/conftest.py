@@ -742,6 +742,9 @@ class InstallSegment:
             # I-EXCH-3 (2026-12-13): the release-lever jerk box, rosidl
             # default false
             self.lateral_lever_box = False
+            # I-EXCH-4 (2026-12-13): the joined upgrade's install-time
+            # margin verdict, rosidl default false
+            self.require_margin = False
 
     Response = _make_service(
         resp_fields={'accepted': False, 'code': '', 'message': '',

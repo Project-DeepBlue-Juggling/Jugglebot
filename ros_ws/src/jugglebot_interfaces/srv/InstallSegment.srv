@@ -71,6 +71,12 @@ float64 rest_tail_s            # CATCH-with-throw only: the carried release's SE
 # (CatchTerminal.lateral_lever_box): both windows plan with the cup lateral jerk box widened by
 # the release lever (segments.lever_box_cup_cfg). An ACCEPTED reply confirms it by suffix.
 bool lateral_lever_box         # CATCH-with-throw only: plan with the release-lever jerk box
+# I-EXCH-4 (2026-12-13, the joined upgrade), appended LAST: the rosidl default (false) is every
+# install before the field, bit for bit. True only on the joined exchange upgrade's CATCH
+# (CatchTerminal.require_margin): the install refuses the plan it just solved with code MARGIN
+# (nothing installed) unless that plan's gate margin is >= 0, so ONE solve is both the check and
+# the install. An accepted reply then carries the plan's `margin`.
+bool require_margin            # CATCH only: install only at margin >= 0 of this plan
 ---
 bool accepted
 string code                    # OK, or the refusal code: the layer's own (SPLICE_TOO_LATE, WINDOW_TOO_SHORT, STALE_STATE, WRONG_MODE, GUARD_LATCHED, SUPERSEDED_BY_HOLD, IN_MOTION, PLANNER_MODE) or the bare CycleInfeasible subcode (LIMIT_JERK, TILT_PIN, HAND_STROKE, ...); `message` carries the full REJECTED_CYCLE_INFEASIBLE(...) text
@@ -88,4 +94,4 @@ float64[2] release_offset_xy_mm  # BUMP only: the realised release offset b(t_re
 float64[2] launch_bias_xy_mm_s   # BUMP only: the lateral launch-velocity bias v_b, mm/s
 string planner_mode            # the planner this segment was SOLVED with (the installed head window's CycleMeta.planner_mode); '' for a refusal and for BUMP
 bool carry_zvd                # the carry_zvd flag this segment was SOLVED with (False unless the solved window was the pose formulation); False for a refusal and for BUMP
-float64 margin                 # check_only replies: the gate margin, min over leg vel/acc/jerk of (f L - peak)/(f L) with f = MARGIN_FRAC 0.9 for vel and jerk and MARGIN_FRAC_ACC 0.94 for acc (>= 0 = inside); NaN when the gate produced no report, on every non-check reply and on every guard refusal
+float64 margin                 # check_only replies (and require_margin installs, I-EXCH-4): the gate margin, min over leg vel/acc/jerk of (f L - peak)/(f L) with f = MARGIN_FRAC 0.9 for vel and jerk and MARGIN_FRAC_ACC 0.94 for acc (>= 0 = inside); NaN when the gate produced no report, on every non-check reply and on every guard refusal

@@ -253,6 +253,16 @@ class CatchTerminal:
     #: bit.  On the InstallSegment wire as ``lateral_lever_box``.  Requires
     #: ``then_throw`` (the lever is the release's).
     lateral_lever_box: bool = False
+    #: I-EXCH-4 (2026-12-13, the joined upgrade): the install itself is THE
+    #: admissibility verdict -- ``executor.install_segment`` refuses the plan
+    #: it just solved with :data:`~jugglebot.motion.skills.executor.MARGIN`
+    #: (record untouched, nothing spliced) unless ``admissible.margin`` of
+    #: THAT plan is >= 0, so the plan that is checked is the plan that is
+    #: installed (one solve, one instant).  Set ONLY by
+    #: ``SkillExecutor.upgrade_live_catch`` (the joined exchange upgrade);
+    #: ``False`` (the default) is every catch planned before it, bit for
+    #: bit.  On the InstallSegment wire as ``require_margin``.
+    require_margin: bool = False
 
     def __post_init__(self):
         object.__setattr__(self, 'landing_mm', _vec3(self.landing_mm, 'landing_mm'))

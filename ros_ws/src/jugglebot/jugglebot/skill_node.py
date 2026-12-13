@@ -573,7 +573,8 @@ def _request_fields(request_cls) -> frozenset:
     probe = request_cls()
     return frozenset(n for n in ('fixed_tilt_set', 'banking_scale_set',
                                  'release_acc_step', 'rest_frame_at_site',
-                                 'rest_tail_s_set', 'lateral_lever_box')
+                                 'rest_tail_s_set', 'lateral_lever_box',
+                                 'require_margin')
                      if hasattr(probe, n))
 
 
@@ -3267,7 +3268,9 @@ class SkillNode(Node):
                                t0_s=float(resp.t0_mono),
                                event_t_s=float(resp.t_event_mono),
                                seeded_post_release=bool(resp.seeded_post_release),
-                               duration_s=float(resp.duration_s))
+                               duration_s=float(resp.duration_s),
+                               margin=float(getattr(resp, 'margin',
+                                                    math.nan)))
         # The release instant ON THE WIRE: a THROW's release IS its event
         # (`t_event_mono`); only a CATCH-with-throw carries a second event,
         # which rides `t_release_mono` (0.0 for every other shape — a plain
@@ -3338,6 +3341,17 @@ class SkillNode(Node):
                 'installed: the built InstallSegment type has no '
                 'lateral_lever_box field (rebuild jugglebot_interfaces and '
                 'jugglebot, relaunch; nothing was sent)', 0.0)
+        if (getattr(terminal, 'require_margin', False)
+                and 'require_margin' not in _request_fields(
+                    InstallSegment.Request)):
+            # I-EXCH-4: dropping it would install the joined upgrade with
+            # no admissibility verdict at all (fail closed)
+            return InstallResult(
+                False, 'REQUIRE_MARGIN_NOT_ON_WIRE',
+                'the joined upgrade cannot be installed: the built '
+                'InstallSegment type has no require_margin field (rebuild '
+                'jugglebot_interfaces and jugglebot, relaunch; nothing was '
+                'sent)', 0.0)
         tilted = getattr(terminal, 'fixed_tilt', None) is not None
         scaled = float(getattr(terminal, 'banking_scale', 1.0)) != 1.0
         if not (tilted or scaled):
@@ -3419,6 +3433,9 @@ class SkillNode(Node):
             # I-EXCH-3: written ONLY when set (the joined exchange Throw)
             if getattr(terminal, 'lateral_lever_box', False):
                 req.lateral_lever_box = True
+            # I-EXCH-4: written ONLY when set (the joined upgrade)
+            if getattr(terminal, 'require_margin', False):
+                req.require_margin = True
         else:
             req.t_event_s = float(terminal.t_rest_s)
             req.rest_site_mm = [float(v) for v in terminal.rest_site_mm]
@@ -4590,6 +4607,12 @@ class SkillNode(Node):
                 # ThrowReport (`executor._finalise_outcome`), and its screen
                 # line is the operator's one line for that throw.
                 self._drain_reports(self._executor)
+                # I-EXCH-4: the joined upgrade splices onto the plain Catch
+                # this tick (or an earlier one) installed; outside
+                # `_reload_lock`, as the install blocks on the service
+                jx_end = self._jx_upgrade_service()
+                if jx_end is not None and hc_end is None:
+                    hc_end = jx_end
                 if self._executor.attempt_ended:
                     if (self._executor.end_code == ex.LANE_REFUSED
                             and not self._hold_forced_code):
@@ -8006,7 +8029,9 @@ class SkillNode(Node):
     def _hc_reaim_counts(executor) -> Tuple[int, int]:
         """``(installed, solved)`` re-aims of a per-Throw CATCH executor: its
         install results after the first (the plan), accepted and all."""
-        rs = list(getattr(executor, 'results', None) or [])[1:]
+        up = getattr(executor, 'upgrade_rows', None) or set()
+        rs = [r for i, r in enumerate(
+            list(getattr(executor, 'results', None) or [])) if i not in up][1:]
         return sum(1 for r in rs if bool(r[2].accepted)), len(rs)
 
     def _hc_lob_line(self, ctx, executor, outcome: str,
@@ -8050,23 +8075,24 @@ class SkillNode(Node):
         compile moves nothing and continues (WINDOW_TOO_SHORT). Returns the
         lines to log.
 
-        I-EXCH-2 (``human_exchange_joined`` on, and not ``plain``): the lob
-        first tries the JOINED Catch (`_jx_prepare`): its claim-time reasons
-        fall back here at once (the plain Catch below, then the flown
-        MAGAZINE Throw back); otherwise the joined Segment's check is left
-        pending in ``ctx.jx_check`` for `_hc_service` to run OUTSIDE
-        `_reload_lock` (`_jx_check_and_install`) and nothing is swapped in
-        yet. ``plain`` (or ``ctx.jx_plain_key == d.key``): the plain Catch
-        of a lob the joined path already handed back."""
+        I-EXCH-4 (``human_exchange_joined`` on, and not ``plain``): the lob's
+        plain Catch below is compiled and swapped in EXACTLY as in
+        stand-still mode -- same plan lead, nothing in front of it. The
+        joined Throw is only frozen here (`_jx_prepare`, no solve): its
+        claim-time reasons fall back at once (the lob stays plain, then the
+        flown MAGAZINE Throw back); otherwise it waits in ``ctx.jx_upgrade``
+        and `_jx_upgrade_service` splices it onto the STREAMING plain Catch
+        once that install was accepted. ``plain`` (or ``ctx.jx_plain_key ==
+        d.key``): a lob the joined path already handed back."""
         evt = d.evt
         lead = float(evt.landing_time_s) - now
         pre: List[str] = []
         plain = plain or getattr(ctx, 'jx_plain_key', None) == d.key
+        ctx.jx_upgrade = None
+        upgrade = None
         if (ctx.policy.joined_mode and not plain
                 and ctx.policy.phase == hcp.CATCHING):
-            pending, pre = self._jx_prepare(ctx, d, now, lead)
-            if pending:
-                return pre
+            upgrade, pre = self._jx_prepare(ctx, d, now, lead)
         # a lob the joined path already counted (its joined CATCH was
         # swapped in, then refused with nothing moved) is not counted again
         counted = getattr(ctx, 'jx_counted_key', None) == d.key
@@ -8124,6 +8150,8 @@ class SkillNode(Node):
                         else sk0.receive_tilt)
         ctx.decision = d
         self._executor = executor
+        # I-EXCH-4: queued only behind a plain Catch actually swapped in
+        ctx.jx_upgrade = upgrade
         if not counted:
             self._goal_human_claimed += 1
         return pre + ['HUMAN-CATCH-PLANNED id %d seq %d rev %d: lead %.3f s, '
@@ -8136,205 +8164,225 @@ class SkillNode(Node):
     # the Throw back as ONE Segment (STEADY window + per-request SETTLE tail,
     # the Columns fold): released ``joined_dwell_s`` after touch-down from
     # the caught xy to the Partner point frozen at the claim, at rest at W at
-    # the end. Order per lob: `_jx_prepare` (claim-time reasons) ->
-    # `_jx_check_and_install` (the whole Segment through the P3a checker,
-    # THE verdict `exchange.joined_refusals`, then the swap or the
-    # fallback) -> the executor streams it (the install announces the
-    # carried release, `_maybe_announce`) -> `_jx_on_retire` (the per-lob
-    # result) -> `_hc_service`'s JOINED branch at the record end (WAITING,
-    # or the RETURN REST). Any refusal falls back FOR THAT LOB to the flown
-    # path: the plain Catch, then the stand-still MAGAZINE Throw back.
+    # the end. Order per lob (I-EXCH-4, 2026-12-13): `_hc_plan` swaps in
+    # the PLAIN Catch exactly as stand-still mode does, and `_jx_prepare`
+    # freezes the joined Throw (claim-time reasons) -> the executor installs
+    # the plain Catch at the plan lead -> `_jx_upgrade_service` splices the
+    # joined Segment onto it with ONE solve that is its own verdict
+    # (``require_margin``; THE verdict `exchange.joined_refusals`), the
+    # install announcing the carried release (`_maybe_announce`) ->
+    # `_jx_on_retire` (the per-lob result) -> `_hc_service`'s JOINED branch
+    # at the record end (WAITING, or the RETURN REST). Any refusal leaves
+    # the streaming plain Catch untouched: the lob takes the flown path, the
+    # stand-still MAGAZINE Throw back on a CAUGHT verdict.
+    #
+    # Why not check first and install after (the flow flown 2026-12-13):
+    # the check and the install were two solves ~0.1-0.15 s apart, and the
+    # Catch from rest has a lead cliff at ~0.50 s, so 8 lobs checked OK at
+    # lead ~0.61 and were refused at the install (Hand acc 4810 > 4500
+    # rev/s^2, Leg acc up to 6070 > 5200 mm/s^2), then the plain fallback
+    # was planned below the cliff and refused too: nothing moved on any lob.
 
     def _jx_prepare(self, ctx, d, now: float, lead: float):
-        """``(pending, lines)``: freeze this lob's joined Throw
-        (`HumanCatchPolicy.begin_joined`) and compile its CATCH for the
-        check. ``pending`` True = the check is queued in ``ctx.jx_check``;
-        False = the lob falls back now (``lines`` carry the refusal) and
-        `_hc_plan` plans the plain Catch."""
+        """``(upgrade, lines)``: freeze this lob's joined Throw
+        (`HumanCatchPolicy.begin_joined`, no solve). ``upgrade`` is the
+        pending joined upgrade `_hc_plan` queues behind the plain Catch, or
+        None when a claim-time reason already handed the lob back
+        (``lines`` carry that ``HUMAN-EXCHANGE-JOINED-REFUSED`` line)."""
         pol = ctx.policy
-        evt = d.evt
-        j = pol.begin_joined(evt)
+        j = pol.begin_joined(d.evt)
         if not j.ok:
             self._goal_hx.joined_fallbacks.update(c for c, _t in j.refusals)
-            return False, [j.log]
-        try:
-            sched = compile_human_catch(
-                evt.landing_mm, evt.landing_vel_mm_s, evt.landing_time_s, now,
-                _DISPATCH_LOOKAHEAD_S, banking_scale=pol.banking_scale,
-                axis_rest=pol.axis_rest, point_throw=j.point_throw)
-            sk = sched.skills[0]
-            lp = sk.landing_prior
-            term = ex.joined_exchange_terminal(
-                sk, Landing(pos_mm=lp.pos_mm, vel_mm_s=lp.vel_mm_s,
-                            t_land_abs_s=lp.t_land_abs_s))
-        except ValueError as exc:
-            # the plain Catch below meets the same window and refuses it
-            # by name (WINDOW_TOO_SHORT); the joined path records why
-            j = pol.joined_checked(d.key, SimpleNamespace(
-                planned=False, margin=math.nan, code=ex.WINDOW_TOO_SHORT,
-                message=str(exc)))
-            self._goal_hx.joined_fallbacks.update(c for c, _t in j.refusals)
-            return False, [j.log]
-        ctx.jx_check = SimpleNamespace(d=d, cj=j, terminal=term, lead=lead)
-        return True, []
+            return None, [j.log]
+        return SimpleNamespace(d=d, cj=j, lead_claim=lead), []
 
-    def _jx_check_and_install(self, ctx, jc, lines: list):
-        """The pending joined check ``jc`` (`_jx_prepare`'s), run by
-        `_hc_service` under `_tick_lock` and NOT `_reload_lock` (the check
-        blocks on the planner service, as `_hx_install` does). The whole
-        Segment is PLANNED by trajectory_node from the live record
-        (`_checker`, ``check_only``: the same seed, limits and fresh-origin
-        lead the install meets) and nothing is installed. Then, under the
-        lock: THE I-EXCH-2 verdict (`HumanCatchPolicy.joined_checked` ->
-        `exchange.joined_refusals`: Level, the bounds from the release xy,
-        planned, margin >= 0; not evaluated = fail closed) and either the
-        joined CATCH is swapped in, or the lob's plain Catch is planned now
-        with one ``HUMAN-EXCHANGE-JOINED-REFUSED`` line naming every
-        reason. Returns None or an end for `_hc_finish`."""
-        d = jc.d
-        t_chk = self._now_s()
-        try:
-            verdict = self._checker(CATCH, jc.terminal, t_chk, ball_id=0)
-        except Exception as exc:  # noqa: BLE001 -- fail closed, never leak
-            verdict = adm.CommandVerdict(ok=False, margin=math.nan,
-                                         code='CHECK_ERROR', evaluated=False,
-                                         detail='%s: %s'
-                                         % (type(exc).__name__, exc))
-        check = (SimpleNamespace(planned=verdict.code in ('OK', 'MARGIN'),
-                                 margin=float(verdict.margin),
-                                 code=str(verdict.code),
-                                 message=str(getattr(verdict, 'detail', '')))
-                 if verdict.evaluated else None)
-        now = self._now_s()
+    def _jx_upgrade_service(self):
+        """I-EXCH-4: the pending joined upgrade of the live executor's lob,
+        run by `_on_tick` under `_tick_lock` right after the executor's tick
+        and NOT under `_reload_lock` (the install blocks on the planner
+        service, as `_hx_install` does). Waits until the plain Catch's own
+        install was ACCEPTED (it streams), then asks the executor ONCE
+        (`SkillExecutor.upgrade_live_catch`): a splice of the joined Segment
+        onto the streaming Catch whose own plan is THE admissibility verdict
+        (``require_margin``: margin >= 0 of the plan that installs; one solve
+        at one instant, never a check at one lead and an install at
+        another -- the 2026-12-13 Sitting's 8 refused lobs). Then, under the
+        lock, `HumanCatchPolicy.joined_checked` folds the result in through
+        `exchange.joined_refusals`: accepted -> JOINED (the Throw back rides
+        the Segment); anything else -> the lob stays on the streaming plain
+        Catch, untouched, and takes the stand-still MAGAZINE Throw back on a
+        CAUGHT verdict, with one ``HUMAN-EXCHANGE-JOINED-REFUSED`` line naming
+        the code, the binding quantity, and the lead at the check and at the
+        install. Returns None or an end for `_hc_finish`."""
+        executor = self._executor
         with self._reload_lock:
-            if (self._reload_ctx is not ctx or self._executor is not None
+            ctx = self._reload_ctx
+            ju = (None if ctx is None or getattr(ctx, 'kind', '') !=
+                  'human_catch' else getattr(ctx, 'jx_upgrade', None))
+            if ju is None:
+                return None
+            if (executor is None or ctx.executor is not executor
                     or getattr(ctx, 'closing', None) is not None
                     or ctx.policy.phase != hcp.CATCHING
-                    or ctx.policy.claimed_key != d.key):
-                lines.append('HUMAN-EXCHANGE-JOINED id %d seq %d: the goal '
-                             'moved on during the check (a Stop or an end); '
-                             'nothing installed' % (d.key[0], d.key[1]))
+                    or ctx.policy.claimed_key != ju.d.key
+                    or executor.attempt_ended):
+                # the plain Catch was refused (its own lines say so), or the
+                # goal moved on: nothing to upgrade
+                ctx.jx_upgrade = None
                 return None
+            if getattr(executor, '_committed_catch', None) is None:
+                return None          # the plain install has not run yet
+            ctx.jx_upgrade = None
+        d = ju.d
+        t_ask = self._now_s()
+        try:
+            up = executor.upgrade_live_catch(
+                t_ask, ju.cj.point_throw,
+                min_lead_s=float(ctx.policy.reaim_min_lead_s))
+        except Exception as exc:  # noqa: BLE001 -- nothing was installed
+            # (the executor raises only before its installer call or after
+            # a refusal): the lob stays on its plain Catch
+            self.get_logger().error(
+                'HUMAN-EXCHANGE-JOINED-ERROR id %d seq %d: %s: %s in the '
+                'joined upgrade; the plain Catch streams on'
+                % (d.key[0], d.key[1], type(exc).__name__, exc))
+            up = ex.CatchUpgrade(False, 'UPGRADE_ERROR', '%s: %s' % (
+                type(exc).__name__, exc), math.nan, math.nan)
+        t_rep = self._now_s()
+        lines: List[str] = []
+        end = None
+        t_land = float(d.evt.landing_time_s)
+        leads = ('; one solve: lead %.3f s at the check (the ask), %.3f s at '
+                 'the install (the reply)'
+                 % (float(up.lead_s) if math.isfinite(up.lead_s)
+                    else t_land - t_ask, t_land - t_rep))
+        with self._reload_lock:
             pol = ctx.policy
-            res = pol.joined_checked(d.key, check)
-            if not res.ok:
-                why = ('' if verdict.evaluated else
-                       ' (the check was not evaluated: %s)' % (verdict.code,))
-                lines.append(res.log + why)
+            moved_on = (self._reload_ctx is not ctx
+                        or self._executor is not executor
+                        or getattr(ctx, 'closing', None) is not None
+                        or pol.phase != hcp.CATCHING
+                        or pol.claimed_key != d.key)
+            if moved_on:
+                lines.append('HUMAN-EXCHANGE-JOINED id %d seq %d: the goal '
+                             'moved on during the upgrade (a Stop or an '
+                             'end); %s' % (d.key[0], d.key[1], (
+                                 'the stop path owns the streaming joined '
+                                 'Segment' if up.accepted
+                                 else 'nothing changed')))
+            elif not up.accepted:
+                check = SimpleNamespace(planned=up.code == ex.MARGIN,
+                                        margin=float(up.margin),
+                                        code=str(up.code),
+                                        message=str(up.message))
+                res = pol.joined_checked(d.key, check)
                 self._goal_hx.joined_fallbacks.update(
                     c for c, _t in res.refusals)
-                lines.extend(self._hc_plan(ctx, d, now, plain=True))
-                if ctx.plan_error:
-                    return self._hc_end_in_lock(ctx, lines, HC_PLAN_ERROR,
-                                                now=now)
-                return None
-            evt = d.evt
-            pt = res.point_throw
-            try:
-                sched = compile_human_catch(
-                    evt.landing_mm, evt.landing_vel_mm_s, evt.landing_time_s,
-                    now, _DISPATCH_LOOKAHEAD_S,
-                    banking_scale=pol.banking_scale, axis_rest=pol.axis_rest,
-                    point_throw=pt)
-                executor = self._build_hc_executor(sched, pol)
-                executor.lob_label = 'id %d seq %d' % (d.key[0], d.key[1])
-            except Exception as exc:  # noqa: BLE001 -- ValueError: the
-                # window ran out during the check; anything else is an
-                # unexpected plan/build error. Either way nothing was sent
-                # and nothing swapped in: the refused-plan fallback, with
-                # one ERROR line naming an unexpected exception.
-                if not isinstance(exc, ValueError):
+                binding = _binding_of(up.message)
+                lines.append(res.log + leads + (
+                    '; %s' % binding if binding else '')
+                    + '; the plain Catch streams on unchanged')
+            else:
+                try:
+                    end = self._jx_installed(ctx, executor, ju, up, t_ask,
+                                             t_rep, leads, lines)
+                except Exception as exc:  # noqa: BLE001 -- fail closed
+                    # the joined Segment IS streaming: never leave the goal
+                    # half-booked in JOINED; end the Attempt through the
+                    # executor (the tick's ended-attempt path holds its
+                    # pending release and stops), never plan on top of it
+                    text = '%s: %s' % (type(exc).__name__, exc)
                     self.get_logger().error(
-                        'HUMAN-EXCHANGE-JOINED-ERROR id %d seq %d: %s: %s '
-                        'in the joined plan; falling back to the plain '
-                        'Catch' % (d.key[0], d.key[1], type(exc).__name__,
-                                   exc))
-                out = pol.on_executor_done(ex.WINDOW_TOO_SHORT, moved=False)
-                lines.append('HUMAN-EXCHANGE-JOINED-REFUSED id %d seq %d: %s '
-                             'after the check (%s); falling back to the '
-                             'stand-still Throw back'
-                             % (d.key[0], d.key[1], ex.WINDOW_TOO_SHORT, exc))
-                self._goal_hx.joined_fallbacks[ex.WINDOW_TOO_SHORT] += 1
-                if out.next == hcp.TO_PLAIN:
-                    lines.extend(self._hc_plan(ctx, d, now, plain=True))
-                    if ctx.plan_error:
-                        return self._hc_end_in_lock(ctx, lines, HC_PLAN_ERROR,
-                                                    now=now)
-                return None
-            try:
-                ctx.executor = executor
-                ctx.key = d.key
-                ctx.latest = evt
-                ctx.last_fit = None
-                ctx.plan_lead_s = float(evt.landing_time_s) - now
-                sk0 = sched.skills[0]
-                ctx.cup_tilt = sk0.receive_tilt
-                ctx.decision = d
-                ctx.jx_counted_key = d.key
-                self._executor = executor
-                self._goal_human_claimed += 1
-                # the OWN_THROW backstop opens at the commit (I-HX-OWN-1's
-                # identity rule already declines a flight that began at the Cup)
-                pol.joined_installed(now)
-                rel = np.asarray(jc.terminal.then_throw.site_mm, dtype=float)
-                tail = float(pt.rest_tail_s if pt.rest_tail_s is not None
-                             else sk_seg.REST_TAIL_S)
-                t_rel = float(pt.t_release_abs_s)
-                old = getattr(ctx, 'hx', None)
-                if old is not None and not old.scored:
-                    self._goal_hx.misses.append(None)
-                # the miss at the Partner point is measured exactly as the
-                # MAGAZINE Throw back's (`_hx_collect` / `_hx_poll_miss`)
-                ctx.hx = SimpleNamespace(
-                    throw=SimpleNamespace(point_mm=np.asarray(pt.target_mm,
-                                                              dtype=float),
-                                          release_site_mm=rel,
-                                          flight_s=float(pt.flight_s),
-                                          rest_site_mm=np.asarray(
-                                              pt.rest_site_mm, dtype=float)),
-                    t_install=now, t_rel=t_rel, t_end=t_rel + tail,
-                    t_score=t_rel + float(pt.flight_s) + _HX_MISS_TAIL_S,
-                    samples={},
-                    preexisting=frozenset(int(b.id) for b in self._raw_balls),
-                    scored=False, joined=True, retired=None,
-                    margin=float(verdict.margin))
-                p3 = ctx.hx.throw.point_mm
-                # J+ (2026-12-13): the stand as measured, the capped aim
-                stand = getattr(jc.cj, 'point_mm', None) or tuple(p3)
-                lines.append(
-                    'HUMAN-EXCHANGE-JOINED-PLANNED id %d seq %d rev %d: lead %.3f '
-                    's, release at (%.0f, %.0f) mm; Throw back toward the '
-                    'Partner point (%.0f, %.0f, %.0f) mm, aim (%.0f, %.0f, %.0f) '
-                    'mm, %.0f mm short of the Partner point, %.0f mm from the '
-                    'release xy, release '
-                    'Tilt %.1f deg, Dwell (Catch-to-release) %.2f s, tail %.2f s, '
-                    'margin %.3f; release at t=%.3f, at rest at W (%.0f, %.0f) mm '
-                    'at t=%.3f'
-                    % (d.key[0], d.key[1], evt.revision, ctx.plan_lead_s, rel[0],
-                       rel[1], stand[0], stand[1], stand[2], p3[0], p3[1], p3[2],
-                       float(getattr(jc.cj, 'short_mm', 0.0) or 0.0),
-                       float(np.hypot(p3[0] - rel[0], p3[1] - rel[1])),
-                       self._hx_release_tilt_deg(rel, p3, pt.flight_s),
-                       t_rel - float(evt.landing_time_s), tail,
-                       float(verdict.margin), t_rel, pt.rest_site_mm[0],
-                       pt.rest_site_mm[1], t_rel + tail))
-                return None
-            except Exception as exc:  # noqa: BLE001 -- fail closed
-                # BUG: an unexpected error after the swap-in must not strand
-                # the policy in JOINED with a half-built goal. Nothing has
-                # been installed yet (the executor installs on a later
-                # tick), but fail closed: never plan a second Segment on
-                # top of a possibly installed one -- end the goal cleanly.
-                self.get_logger().error(
-                    'HUMAN-EXCHANGE-JOINED-ERROR id %d seq %d: %s: %s after '
-                    'the swap-in; ending the goal' % (
-                        d.key[0], d.key[1], type(exc).__name__, exc))
-                self._executor = None
-                ctx.executor = None
-                ctx.plan_error = '%s: %s' % (type(exc).__name__, exc)
-                pol.on_executor_done(HC_PLAN_ERROR, moved=False)
-                return self._hc_end_in_lock(ctx, lines, HC_PLAN_ERROR,
-                                            now=now)
+                        'HUMAN-EXCHANGE-JOINED-ERROR id %d seq %d: %s after '
+                        'the upgrade installed; ending the Attempt'
+                        % (ju.d.key[0], ju.d.key[1], text))
+                    executor.attempt_ended = True
+                    executor.end_code = HC_PLAN_ERROR
+                    executor.end_message = text
+                    ctx.plan_error = text
+                    end = None
+        for line in lines:
+            self.get_logger().info(line)
+        return end
+
+    def _jx_installed(self, ctx, executor, ju, up, t_ask: float,
+                      t_rep: float, leads: str, lines: list):
+        """The joined upgrade was ACCEPTED (caller holds `_reload_lock`; the
+        joined Segment streams): THE I-EXCH-2 verdict on that one plan, then
+        the joined bookkeeping. A verdict that refuses an installed plan (a
+        NaN margin: an emitter that did not honour ``require_margin``) ends
+        the Attempt through the executor (fail closed: its pending release
+        is held by the tick's ended-attempt path). Returns None."""
+        d = ju.d
+        pol = ctx.policy
+        res = pol.joined_checked(d.key, SimpleNamespace(
+            planned=True, margin=float(up.margin), code='OK',
+            message=str(up.message)))
+        if not res.ok:
+            self.get_logger().error(
+                'HUMAN-EXCHANGE-JOINED-ERROR id %d seq %d: the joined upgrade '
+                'installed but its verdict refused it (%s); ending the '
+                'Attempt' % (d.key[0], d.key[1], res.log))
+            executor.attempt_ended = True
+            executor.end_code = HC_PLAN_ERROR
+            executor.end_message = 'joined upgrade verdict: %s' % (res.log,)
+            ctx.plan_error = executor.end_message
+            return None
+        evt = d.evt
+        pt = res.point_throw
+        sk0 = executor.schedule.skills[0]
+        ctx.cup_tilt = sk0.receive_tilt
+        ctx.jx_counted_key = d.key
+        # the OWN_THROW backstop opens at the commit (I-HX-OWN-1's identity
+        # rule already declines a flight that began at the Cup)
+        pol.joined_installed(t_rep)
+        rel = np.asarray(up.terminal.then_throw.site_mm, dtype=float)
+        tail = float(pt.rest_tail_s if pt.rest_tail_s is not None
+                     else sk_seg.REST_TAIL_S)
+        t_rel = float(pt.t_release_abs_s)
+        old = getattr(ctx, 'hx', None)
+        if old is not None and not old.scored:
+            self._goal_hx.misses.append(None)
+        # the miss at the Partner point is measured exactly as the MAGAZINE
+        # Throw back's (`_hx_collect` / `_hx_poll_miss`)
+        ctx.hx = SimpleNamespace(
+            throw=SimpleNamespace(point_mm=np.asarray(pt.target_mm,
+                                                      dtype=float),
+                                  release_site_mm=rel,
+                                  flight_s=float(pt.flight_s),
+                                  rest_site_mm=np.asarray(
+                                      pt.rest_site_mm, dtype=float)),
+            t_install=t_rep, t_rel=t_rel, t_end=t_rel + tail,
+            t_score=t_rel + float(pt.flight_s) + _HX_MISS_TAIL_S,
+            samples={},
+            preexisting=frozenset(int(b.id) for b in self._raw_balls),
+            scored=False, joined=True, retired=None,
+            margin=float(up.margin))
+        p3 = ctx.hx.throw.point_mm
+        # J+ (2026-12-13): the stand as measured, the capped aim
+        stand = getattr(ju.cj, 'point_mm', None) or tuple(p3)
+        splice_k = (-1 if up.result is None
+                    else int(getattr(up.result, 'splice_k', -1)))
+        lines.append(
+            'HUMAN-EXCHANGE-JOINED-PLANNED id %d seq %d rev %d: lead %.3f '
+            's, release at (%.0f, %.0f) mm; Throw back toward the '
+            'Partner point (%.0f, %.0f, %.0f) mm, aim (%.0f, %.0f, %.0f) '
+            'mm, %.0f mm short of the Partner point, %.0f mm from the '
+            'release xy, release '
+            'Tilt %.1f deg, Dwell (Catch-to-release) %.2f s, tail %.2f s, '
+            'margin %.3f; release at t=%.3f, at rest at W (%.0f, %.0f) mm '
+            'at t=%.3f; upgrade of the streaming plain Catch spliced at '
+            'knot %d%s'
+            % (d.key[0], d.key[1], evt.revision,
+               float(evt.landing_time_s) - t_rep, rel[0], rel[1],
+               stand[0], stand[1], stand[2], p3[0], p3[1], p3[2],
+               float(getattr(ju.cj, 'short_mm', 0.0) or 0.0),
+               float(np.hypot(p3[0] - rel[0], p3[1] - rel[1])),
+               self._hx_release_tilt_deg(rel, p3, pt.flight_s),
+               t_rel - float(evt.landing_time_s), tail,
+               float(up.margin), t_rel, pt.rest_site_mm[0],
+               pt.rest_site_mm[1], t_rel + tail, splice_k, leads))
+        return None
 
     # ── human_exchange (PWAY-11 P4, I-EXCH-1): the Throw back ────────────
     #
@@ -8986,12 +9034,6 @@ class SkillNode(Node):
                                         if moved else ''))
         if throw_go is not None:
             end = self._hx_install(ctx, throw_go, now, lines)
-        jc = getattr(ctx, 'jx_check', None)
-        if jc is not None and end is None:
-            # I-EXCH-2: the joined Segment's check blocks on the planner
-            # service, so it runs here, after `_reload_lock` is released
-            ctx.jx_check = None
-            end = self._jx_check_and_install(ctx, jc, lines)
         for line in lines:
             self.get_logger().info(line)
         return end

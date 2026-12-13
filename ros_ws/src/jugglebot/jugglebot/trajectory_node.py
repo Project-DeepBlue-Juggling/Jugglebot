@@ -5161,7 +5161,10 @@ class TrajectoryNode(Node):
                 banking_scale=_wire_banking_scale(request),
                 rest_tail_s=_wire_rest_tail_s(request),
                 lateral_lever_box=bool(getattr(request, 'lateral_lever_box',
-                                               False)))
+                                               False)),
+                # I-EXCH-4: the install's own plan is the verdict
+                require_margin=bool(getattr(request, 'require_margin',
+                                            False)))
         terminal = sk_seg.RestTerminal(
             rest_site_mm=np.asarray(request.rest_site_mm, dtype=float),
             t_rest_s=float(t_event_perf),
@@ -5623,6 +5626,8 @@ class TrajectoryNode(Node):
                 check = 'node-wait'
             else:
                 check = 'worker:%s' % (code,)
+            # I-EXCH-4: a require_margin refusal reports its plan's margin
+            response.margin = float(getattr(result, 'margin', math.nan))
             return self._reject_segment(
                 response, code, message, t_wall,
                 timing=self._refusal_timing(
@@ -6053,6 +6058,9 @@ class TrajectoryNode(Node):
         response.t_release_mono = float(t_release_mono)
         response.planner_mode = str(planner_mode)
         response.carry_zvd = bool(carry_zvd)
+        # I-EXCH-4: a require_margin install carries the margin of the plan
+        # it installed (nan on every other install)
+        response.margin = float(getattr(result, 'margin', math.nan))
         response.plan_wall_ms = (time.perf_counter() - t_wall) * 1e3
         self._cycle_plan_wall_ms = response.plan_wall_ms
         self.get_logger().debug(

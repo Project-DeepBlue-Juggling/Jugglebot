@@ -123,6 +123,17 @@ RELEASE_SHAPE_MIXED = 'RELEASE_SHAPE_MIXED'
 MAGAZINE_NOT_CHECKABLE = 'MAGAZINE_NOT_CHECKABLE'
 #: The tracker has no landing for the ball this CATCH is for.
 NO_LANDING = 'NO_LANDING'
+#: I-EXCH-4: a ``CatchTerminal.require_margin`` install whose OWN plan came
+#: out with ``admissible.margin`` < 0 (the joined upgrade): refused, record
+#: untouched -- the plan that is checked is the plan that would install.
+MARGIN = 'MARGIN'
+#: I-EXCH-4: the joined upgrade's own pre-solve declines (no installer call,
+#: nothing changed on the streaming Catch).  An upgrade is one-shot: each of
+#: these only gets later, so each is final for the lob.
+UPGRADE_NO_CATCH = 'UPGRADE-NO-CATCH'
+UPGRADE_LEAD = 'UPGRADE-LEAD'
+UPGRADE_MIN_WINDOW = 'UPGRADE-MIN-WINDOW'
+UPGRADE_CONTACT_WINDOW = 'UPGRADE-CONTACT-WINDOW'
 #: A ``ValueError`` escaped a terminal build — the same code ``_svc_plan_cycle``
 #: converts an unclassified failure to, so a guard matching it keeps matching.
 UNREACHABLE = 'UNREACHABLE'
@@ -1681,6 +1692,28 @@ class InstallResult:
     #: ``duration_s``); 0.0 when unknown.  Read by the ``human_exchange``
     #: Throw back, which has no executor, to know when its record has ended.
     duration_s: float = 0.0
+    #: I-EXCH-4: the gate margin (``admissible.margin``) of THIS plan when
+    #: the terminal asked for it (``CatchTerminal.require_margin``): set on
+    #: the acceptance and on the :data:`MARGIN` refusal; ``nan`` otherwise.
+    margin: float = math.nan
+
+
+@dataclasses.dataclass(frozen=True)
+class CatchUpgrade:
+    """:meth:`SkillExecutor.upgrade_live_catch`'s answer (I-EXCH-4).
+    ``accepted`` False = nothing changed on the streaming Catch; ``code`` is
+    the planner's / emitter's refusal code, :data:`MARGIN`, or an
+    ``UPGRADE-*`` pre-solve decline; ``margin`` the installed (or refused)
+    plan's own gate margin (``nan`` when none was solved); ``lead_s`` the
+    touch-down lead at the ask."""
+
+    accepted: bool
+    code: str
+    message: str
+    margin: float
+    lead_s: float
+    result: Optional['InstallResult'] = None
+    terminal: Optional[CatchTerminal] = None
 
 
 def catch_rest_choice(skill: Skill, landing_pos_mm):
@@ -2938,6 +2971,25 @@ def install_segment(record: Optional[PlanRecord],
                 kind, seed, _terminal_on_segment_clock(kind, terminal, t_origin),
                 cfg, limits, geom, warm_start=warm_start)
 
+        # I-EXCH-4 (the joined upgrade): THIS plan is the verdict.  The
+        # margin is read off the segment just solved, before any lateness
+        # test or splice, so a refusal leaves ``record`` untouched and the
+        # plan that passes is, bit for bit, the plan installed below.
+        req_margin = math.nan
+        if bool(getattr(terminal, 'require_margin', False)):
+            from jugglebot.motion.trajectory.limits import TrajectoryLimits
+            gate_limits = (TrajectoryLimits.from_config(hw) if limits is None
+                           else limits)
+            req_margin = float(adm.margin(seg.meta.report, gate_limits))
+            if not req_margin >= 0.0:     # NaN (no report) refuses too
+                return record, InstallResult(
+                    False, MARGIN,
+                    'the plan installed only at margin >= 0 came out at '
+                    'margin %.3f%s; nothing installed'
+                    % (req_margin, adm.BINDING_TAG + adm.binding_detail(
+                        seg.meta.report, gate_limits) + ']'),
+                    float(seg.meta.plan_wall_s), margin=req_margin), None
+
         if fresh:
             # The seed is sound regardless of how long the solve took (see the
             # docstring's *Fresh origin* section) — but the ORIGIN TIMESTAMP
@@ -2994,7 +3046,7 @@ def install_segment(record: Optional[PlanRecord],
                        budget_s),
                     float(seg.meta.plan_wall_s), splice_k=0, t0_s=t0,
                     event_t_s=float(seg.event_t_s or 0.0),
-                    seeded_post_release=False), seg
+                    seeded_post_release=False, margin=req_margin), seg
             solve_s = t_inst - t0_before_solve
             if org.band_rest:
                 # BUG-95 band REST (TKT-76 option 1). Its anchor `t0` (the
@@ -3075,7 +3127,7 @@ def install_segment(record: Optional[PlanRecord],
                                BAND_REST_SLIDE_CAP_KNOTS))),
                         float(seg.meta.plan_wall_s), splice_k=0, t0_s=t0,
                         event_t_s=float(seg.event_t_s or 0.0),
-                        seeded_post_release=False), seg
+                        seeded_post_release=False, margin=req_margin), seg
                 return record, InstallResult(
                     False, ORIGIN_TOO_LATE,
                     'the solve took %.3f s, the first knot would be %.3f s '
@@ -3093,7 +3145,7 @@ def install_segment(record: Optional[PlanRecord],
                     '+%.3f s after dispatch)' % (t0 - t_now_s))),
                 float(seg.meta.plan_wall_s), splice_k=0, t0_s=t0,
                 event_t_s=float(seg.event_t_s or 0.0),
-                seeded_post_release=False), seg
+                seeded_post_release=False, margin=req_margin), seg
 
         dt = float(record.plan.dt)
         t_inst = (t_now_s if t_install_s is None
@@ -3120,8 +3172,20 @@ def install_segment(record: Optional[PlanRecord],
             % (kind, k_s, k_s * dt),
             float(meta.plan_wall_s), splice_k=k_s, t0_s=t0,
             event_t_s=(k_s * dt + float(seg.event_t_s or 0.0)),
-            seeded_post_release=post_release), seg
+            seeded_post_release=post_release, margin=req_margin), seg
     except uc.CycleInfeasible as exc:
+        if bool(getattr(terminal, 'require_margin', False)):
+            # I-EXCH-4: the upgrade's refusal names its binding quantity
+            # (log text only, as `check_segment`'s does; BUG-170)
+            from jugglebot.motion.trajectory.limits import TrajectoryLimits
+            gl = (TrajectoryLimits.from_config(hw) if limits is None
+                  else limits)
+            return record, InstallResult(
+                False, exc.code, exc.outcome() + (
+                    '' if exc.report is None else (
+                        adm.BINDING_TAG + adm.binding_detail(exc.report, gl)
+                        + ']')),
+                0.0, margin=float(adm.margin(exc.report, gl))), None
         return record, InstallResult(False, exc.code, exc.outcome(), 0.0), None
     except ValueError as exc:
         return record, InstallResult(False, UNREACHABLE, str(exc), 0.0), None
@@ -3521,6 +3585,13 @@ class SkillExecutor:
         self.reports: List[ThrowReport] = []
         #: The CATCH currently committed, as ``(index, Landing, t_install_s)``.
         self._live_catch = None
+        #: I-EXCH-4: the last ACCEPTED CATCH terminal, ``(index, terminal)``
+        #: -- what is streaming, kept even after the re-send fences drop
+        #: :attr:`_live_catch` (the joined upgrade splices onto it).
+        self._committed_catch = None
+        #: I-EXCH-4: rows of :attr:`results` that are an accepted joined
+        #: upgrade, not a re-aim (the node's re-aim count skips them).
+        self.upgrade_rows: set = set()
         #: Per-skill-index command cache: ``idx -> (x, u_dy, u_apex)``. Keyed
         #: on the RELEASING skill's own index (a THROW, or a CATCH carrying a
         #: ``then_throw``) so a catch re-send's second, third, ... call reuses
@@ -6371,6 +6442,7 @@ class SkillExecutor:
                 % (t_abs_s, skill.kind, idx, res.message)]
         if skill.kind == CATCH:
             self._live_catch = (idx, terminal, t_abs_s)
+            self._committed_catch = (idx, terminal)
             self._note_catch_aim(skill.ball_id, idx,
                                  _event_abs_s(CATCH, terminal))
             if fallback_aim:
@@ -8593,6 +8665,7 @@ class SkillExecutor:
                     'this catch%s' % (t_abs_s, res.code, idx, moved_mm, moved_s,
                                       res.message, _reaim_dir_suffix(dir_xy))]
         self._live_catch = (idx, new_terminal, t_abs_s)
+        self._committed_catch = (idx, new_terminal)
         self._refresh_pending_release(idx)
         self._note_catch_aim(skill.ball_id, idx,
                              _event_abs_s(CATCH, new_terminal), reaim=True)
@@ -8602,6 +8675,123 @@ class SkillExecutor:
                 % (t_abs_s, idx, moved_mm, moved_s, self._resend_counts[idx],
                    self.resend_max_per_catch, res.message,
                    _reaim_dir_suffix(dir_xy))]
+
+    def upgrade_live_catch(self, t_abs_s: float, point_throw, *,
+                           min_lead_s: float) -> 'CatchUpgrade':
+        """I-EXCH-4: upgrade the STREAMING plain CATCH to the joined exchange
+        Segment (the same Landing, now carrying ``point_throw``) by ONE splice
+        install whose own plan is the admissibility verdict
+        (``CatchTerminal.require_margin``: margin >= 0 of the plan that
+        installs, I-ADMIT-1's margin, refused :data:`MARGIN` otherwise).
+
+        **One control cycle** (dt 25 ms, written before the code).  Before:
+        the plain Catch's record streams -- its approach from rest toward the
+        touch-down already committed on the wire.  At ``t_abs_s`` (the tick
+        after its install was accepted, lead >= ``min_lead_s``) this method
+        asks the emitter for the joined CATCH.  The emitter splices at the
+        first knot ``k_s`` >= ``t + LEAD_S`` (9 knots, 0.225 s: 3 of wire read
+        + 6 of solve budget), seeded by the streaming plan's own state at
+        ``k_s`` (I-PLAN splice continuity, ``uc.splice_at``: knots <= ``k_s``
+        bit for bit), plans the remaining STEADY window to the SAME touch-down
+        plus the carried release and the SETTLE tail to rest at W, gates it,
+        and refuses it unless that very plan has margin >= 0; a solve that
+        outruns the budget is refused ``SPLICE_TOO_LATE`` at the wire fence.
+        While it solves, and after ANY refusal, the emitter keeps streaming
+        the plain Catch unchanged (``trajectory_node._reject_segment``: no
+        record, stream or warm-start change): the Hand keeps its plain
+        catch stroke and the lob falls back to the stand-still MAGAZINE
+        Throw back on a CAUGHT verdict.  Accepted: from ``k_s`` on the Hand
+        follows the joined stroke (catch, ``joined_dwell_s`` hold, release,
+        tail); the Braking knot and touch-down rules are the CATCH's own,
+        planned on the remaining window.
+
+        Declined BEFORE the solve (no installer call, nothing changed, final
+        for the lob -- each only gets later): no accepted CATCH streaming
+        (:data:`UPGRADE_NO_CATCH`), the lead under ``min_lead_s``
+        (:data:`UPGRADE_LEAD`: human_catch's re-aim floor, 0.43 s -- a splice
+        later than the latest safe splice is declined, never forced), the
+        splice inside :data:`MIN_WINDOW_S` of the touch-down
+        (:data:`UPGRADE_MIN_WINDOW`) or inside the cup-contact window
+        (:data:`UPGRADE_CONTACT_WINDOW`, I-CATCH-4's fence).  A refused
+        install restores the carried-release record (BUG-81) and appends
+        nothing to :attr:`results`; an accepted one swaps the skill (with
+        ``point_throw``) into :attr:`schedule`, re-arms the MISSED_CATCH
+        window's close at the release and is recorded in
+        :attr:`upgrade_rows` (not a re-aim).  Later re-aims re-solve the
+        joined window as the Columns re-send does (I-EXCH-2), unchanged."""
+        t_abs_s = float(t_abs_s)
+        if self._committed_catch is None or self.attempt_ended:
+            return CatchUpgrade(False, UPGRADE_NO_CATCH,
+                                'no accepted CATCH is streaming', math.nan,
+                                math.nan)
+        idx, terminal = self._committed_catch
+        skill = self.schedule.skills[idx]
+        t_land = float(terminal.t_land_s)
+        lead = t_land - t_abs_s
+        if skill.point_throw is not None or skill.then_throw is not None:
+            return CatchUpgrade(False, UPGRADE_NO_CATCH,
+                                'the streaming CATCH already carries a Throw',
+                                math.nan, lead)
+        if lead < float(min_lead_s) - 1e-12:
+            return CatchUpgrade(False, UPGRADE_LEAD,
+                                'lead %.3f s is under the %.3f s floor'
+                                % (lead, float(min_lead_s)), math.nan, lead)
+        t_s, _sn, _tr, _m = self._resend_splice_instant(idx, t_abs_s, t_land)
+        if t_land - t_s < MIN_WINDOW_S - 1e-12:
+            return CatchUpgrade(False, UPGRADE_MIN_WINDOW,
+                                'the splice at %.3f s leaves %.3f s to the '
+                                'touch-down' % (t_s, t_land - t_s), math.nan,
+                                lead)
+        if t_s >= t_land - CUP_CONTACT_WINDOW_LEAD_S:
+            return CatchUpgrade(False, UPGRADE_CONTACT_WINDOW,
+                                'the splice at %.3f s is inside the cup-'
+                                'contact window' % (t_s,), math.nan, lead)
+        new_skill = dataclasses.replace(skill, point_throw=point_throw)
+        landing = Landing(pos_mm=np.asarray(terminal.landing_mm, dtype=float),
+                          vel_mm_s=np.asarray(terminal.landing_vel_mm_s,
+                                              dtype=float),
+                          t_land_abs_s=t_land)
+        saved = (self._carried_release_mm.get(idx),
+                 self._carried_catch_xy_mm.get(idx))
+        new_terminal = dataclasses.replace(
+            self._catch_terminal(idx, new_skill, landing), require_margin=True)
+        res = self.installer(CATCH, new_terminal, t_abs_s,
+                             ball_id=skill.ball_id)
+        if not res.accepted:
+            self._restore_release_record(idx, saved)
+            return CatchUpgrade(False, str(res.code), str(res.message),
+                                float(getattr(res, 'margin', math.nan)), lead,
+                                result=res, terminal=new_terminal)
+        skills = list(self.schedule.skills)
+        skills[idx] = new_skill
+        self.schedule = dataclasses.replace(self.schedule,
+                                            skills=tuple(skills))
+        self.results.append((idx, new_skill, res))
+        self.upgrade_rows.add(len(self.results) - 1)
+        self.installed_rest_mm[len(self.results) - 1] = np.asarray(
+            new_terminal.rest_site_mm, dtype=float).copy()
+        self._committed_catch = (idx, new_terminal)
+        if self._live_catch is not None and self._live_catch[0] == idx:
+            self._live_catch = (idx, new_terminal, self._live_catch[2])
+        self._rearm_catch_close(idx, new_skill, t_land)
+        return CatchUpgrade(True, str(res.code), str(res.message),
+                            float(getattr(res, 'margin', math.nan)), lead,
+                            result=res, terminal=new_terminal)
+
+    def _rearm_catch_close(self, idx: int, skill: Skill,
+                           t_land_abs_s: float) -> None:
+        """The joined upgrade moved CATCH ``idx``'s MISSED_CATCH close from
+        the landing to the carried release (:meth:`_register_catch`'s own
+        rule, applied to the upgraded skill); the row keeps its evidence."""
+        n = len(self._pending_catches)
+        self._register_catch(idx, skill, float(t_land_abs_s))
+        added = self._pending_catches[n:]
+        del self._pending_catches[n:]
+        old = [p for p in self._pending_catches if p.catch_idx == idx]
+        if old and added:
+            old[0].t_close_s = added[0].t_close_s
+        elif added:
+            self._pending_catches.extend(added)
 
     def _resend_declined(self, t_abs_s: float, idx: int, reason: str,
                          moved_mm: float, moved_s: float,

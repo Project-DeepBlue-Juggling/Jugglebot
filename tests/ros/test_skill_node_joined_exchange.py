@@ -3,14 +3,16 @@
 With ``human_exchange_joined`` on, a claimed lob's Level Catch carries the
 Throw back to the Partner point as ONE Segment (the Columns fold, per-request
 0.40 s SETTLE tail). What this file pins is the NODE wiring
-(`_jx_prepare` -> `_jx_check_and_install` -> the executor -> `_jx_on_retire`
--> `_hc_service`'s JOINED branch): the whole Segment is checked through the
-P3a checker (``check_only``) BEFORE anything is swapped in; an admissible
-plan installs the joined CATCH, whose install announces the carried release
-to the Tracker (BUG-214 by construction, and the announcement agrees with
-I-HX-OWN-1's identity rule); every refusal (margin, not evaluated, an install
-refused with nothing moved) falls back FOR THAT LOB to the plain Catch with
-one ``HUMAN-EXCHANGE-JOINED-REFUSED`` line; a caught Ball is thrown and a
+(I-EXCH-4, 2026-12-13: `_hc_plan` + `_jx_prepare` -> the executor installs
+the plain Catch -> `_jx_upgrade_service` -> `_jx_on_retire` -> `_hc_service`'s
+JOINED branch): the lob's plain Catch is swapped in and installed exactly as
+in stand-still mode, and the joined Segment is then spliced onto it by ONE
+install that is its own verdict (``require_margin``; no ``check_only``
+solve); the accepted upgrade announces the carried release to the Tracker
+(BUG-214 by construction, and the announcement agrees with I-HX-OWN-1's
+identity rule); every refusal (margin, a planner limit, the wire) leaves the
+streaming plain Catch untouched with one ``HUMAN-EXCHANGE-JOINED-REFUSED``
+line, and the lob takes the stand-still Throw back; a caught Ball is thrown and a
 missed one strokes empty, and nothing is planned until the joined record has
 ended at rest at W. The parameter-off path is the flown one: the existing
 ``test_skill_node_human_exchange.py`` runs unchanged against it, and the
@@ -49,8 +51,9 @@ class _JoinedClient(_KindClient):
         self.check_reply = _response(
             message=ex.CHECK_OK_PREFIX + 'margin 0.300' + _TAIL, margin=0.30)
         self.catch_reply = _response(message='ok' + _TAIL, t0_mono=100.0,
-                                     t_event_mono=100.6,
-                                     t_release_mono=101.3, duration_s=1.6)
+                                     t_event_mono=100.6, splice_k=6,
+                                     t_release_mono=101.3, duration_s=1.6,
+                                     margin=0.30)
 
     def call_async(self, request):
         from tests.ros.test_skill_node import MockFuture
@@ -104,6 +107,13 @@ def _claim(node, clock, lead=0.62, vel=_LOB_VEL):
     _tick(node, clock, clock.t + 0.005)
 
 
+def _plain_installs(client):
+    return [c for c in client.calls
+            if not bool(getattr(c, 'check_only', False))
+            and int(c.kind) == int(sn.InstallSegment.Request.KIND_CATCH)
+            and float(c.t_release_s) == 0.0]
+
+
 def _installed(node, client, clock):
     """Tick until the joined executor has installed its CATCH."""
     for _ in range(20):
@@ -150,22 +160,33 @@ def test_the_goal_line_names_the_dwell_tail_and_the_seed(tmp_path):
         assert words in lines[0], (words, lines[0])
 
 
-def test_an_admissible_joined_plan_is_checked_then_installed_and_announced(
+def test_the_plain_catch_installs_first_then_the_upgrade_splices_onto_it(
         tmp_path):
+    """I-EXCH-4: the claim swaps in the PLAIN Catch exactly as stand-still
+    mode (HUMAN-CATCH-PLANNED, same tick, nothing in front of it); once its
+    install is accepted, ONE install of the joined CATCH (require_margin, no
+    check_only) splices onto it, and that reply is the verdict."""
     node, client, clock, cup = _jnode(tmp_path)
     log = _lines(node)
     _start(node, clock)
     _claim(node, clock)
-    checks = _checks(client)
-    assert len(checks) == 1                   # ONE check, before the swap
-    chk = checks[0]
-    assert int(chk.kind) == int(sn.InstallSegment.Request.KIND_CATCH)
-    assert chk.t_release_s > 0.0 and chk.rest_tail_s_set
-    assert chk.rest_tail_s == pytest.approx(0.40)
+    assert any(t.startswith('HUMAN-CATCH-PLANNED') for t in _texts(log))
+    req = _installed(node, client, clock)
+    assert not _checks(client)                    # one solve: no check
+    plain = _plain_installs(client)
+    assert len(plain) == 1
+    assert client.calls.index(plain[0]) < client.calls.index(req)
+    assert req.require_margin and req.rest_tail_s_set
+    assert req.rest_tail_s == pytest.approx(0.40)
+    assert not plain[0].require_margin
+    # the plain and the joined CATCH aim the SAME Landing
+    assert req.t_event_s == pytest.approx(plain[0].t_event_s)
+    assert list(req.site_mm) == pytest.approx(list(plain[0].site_mm))
     assert _phase(node) == hcp.JOINED
     ctx = node._reload_ctx
     hx = ctx.hx
     sk = node._executor.schedule.skills[0]
+    assert sk.point_throw is not None
     t_land = float(sk.landing_prior.t_land_abs_s)
     assert hx.t_rel == pytest.approx(t_land + 0.70)
     assert hx.t_end == pytest.approx(hx.t_rel + 0.40)
@@ -173,13 +194,10 @@ def test_an_admissible_joined_plan_is_checked_then_installed_and_announced(
                if t.startswith('HUMAN-EXCHANGE-JOINED-PLANNED')]
     assert len(planned) == 1
     for words in ('Dwell (Catch-to-release) 0.70 s', 'tail 0.40 s',
-                  'margin 0.300', 'release Tilt', 'Partner point ('):
+                  'margin 0.300', 'release Tilt', 'Partner point (',
+                  'upgrade of the streaming plain Catch spliced at knot 6',
+                  'at the check', 'at the install'):
         assert words in planned[0], (words, planned[0])
-    req = _installed(node, client, clock)
-    # the install carries exactly what was checked
-    assert req.t_release_s == pytest.approx(chk.t_release_s)
-    assert list(req.target_mm) == pytest.approx(list(chk.target_mm))
-    assert list(req.site_mm) == pytest.approx(list(chk.site_mm))
     # BUG-214 by construction: the carried release is announced, to the
     # frozen Partner point
     assert len(node.announced) == 1
@@ -189,6 +207,8 @@ def test_an_admissible_joined_plan_is_checked_then_installed_and_announced(
     assert flight == pytest.approx(hx.throw.flight_s)
     assert site[2] == pytest.approx(sn.RELEASE_CUP_Z_MM)
     assert node._goal_human_claimed == 1
+    # the upgrade is not a re-aim
+    assert sn.SkillNode._hc_reaim_counts(node._executor) == (0, 0)
 
 
 def test_the_announced_throw_is_declined_by_the_identity_rule(tmp_path):
@@ -332,32 +352,54 @@ def test_a_stop_during_the_joined_tail_ends_the_goal_and_sends_nothing(
 
 
 @pytest.mark.parametrize('reply,code,words', [
-    (dict(margin=-0.05, message=ex.CHECK_OK_PREFIX + 'x' + _TAIL),
-     xc.JOINED_MARGIN, 'margin -0.050'),
-    (dict(accepted=False, code='LIMIT_JERK', margin=float('nan'),
-          message='jerk'), xc.JOINED_PLAN, 'refused LIMIT_JERK'),
-    (dict(accepted=False, code='SOLVER_UNAVAILABLE', margin=float('nan'),
-          message='down'), xc.JOINED_UNCHECKED,
-     'the check was not evaluated: SOLVER_UNAVAILABLE'),
+    (dict(accepted=False, code=ex.MARGIN, margin=-0.05,
+          message='margin -0.050' + sn.adm.BINDING_TAG
+          + 'hand acc 4810.6 > 4500 rev/s^2]'),
+     xc.JOINED_MARGIN, 'binding hand acc 4810.6 > 4500 rev/s^2'),
+    (dict(accepted=False, code='HAND_LIMIT_ACC', margin=float('nan'),
+          message='hand' + sn.adm.BINDING_TAG + 'hand acc 4605.9]'),
+     xc.JOINED_PLAN, 'refused HAND_LIMIT_ACC'),
+    (dict(accepted=False, code='SPLICE_TOO_LATE', margin=float('nan'),
+          message='late'), xc.JOINED_PLAN, 'refused SPLICE_TOO_LATE'),
 ])
-def test_a_refused_check_falls_back_to_the_plain_catch_for_that_lob(
+def test_a_refused_upgrade_leaves_the_plain_catch_and_falls_back(
         tmp_path, reply, code, words):
+    """I-EXCH-4: a refused upgrade changes nothing that streams: the SAME
+    executor keeps the plain skill and its one accepted install, nothing is
+    re-planned, the refusal line names the code, the binding quantity and
+    the lead at the check and at the install, and on a CAUGHT verdict the
+    lob takes the stand-still MAGAZINE Throw back (HOLDING)."""
     node, client, clock, _cup = _jnode(tmp_path)
-    client.check_reply = _response(**reply)
+    client.catch_reply = _response(**reply)
     log = _lines(node)
     _start(node, clock)
     _claim(node, clock)
+    e = node._executor
+    _installed(node, client, clock)               # the one try, refused
     lines = [t for t in _texts(log)
              if t.startswith('HUMAN-EXCHANGE-JOINED-REFUSED')]
     assert len(lines) == 1, _texts(log)
-    assert code in lines[0] and words in lines[0], lines[0]
-    assert 'falling back to the stand-still Throw back' in lines[0]
-    # the plain Catch of the SAME lob, swapped in on the same tick
+    for w in (code, words, 'falling back to the stand-still Throw back',
+              'lead', 'at the check', 'at the install',
+              'the plain Catch streams on unchanged'):
+        assert w in lines[0], (w, lines[0])
     assert _phase(node) == hcp.CATCHING
-    assert node._executor.schedule.skills[0].point_throw is None
-    assert any(t.startswith('HUMAN-CATCH-PLANNED') for t in _texts(log))
+    assert node._executor is e
+    assert e.schedule.skills[0].point_throw is None
+    assert len(e.results) == 1 and e.results[0][2].accepted
+    assert not e.upgrade_rows
+    assert len(_plain_installs(client)) == 1      # never re-planned
+    assert len(_joined_installs(client)) == 1
+    for _ in range(4):                            # and never asked again
+        _tick(node, clock, clock.t + 0.025)
+    assert len(_joined_installs(client)) == 1 and not _checks(client)
+    assert node._executor is e
+    assert e.schedule.skills[0].point_throw is None
     assert node._goal_human_claimed == 1
     assert node._goal_hx.joined_fallbacks[code] == 1
+    assert node._reload_ctx.policy._own_window is None
+    _retire(node, clock, caught=True)
+    assert _phase(node) == hcp.HOLDING            # the stand-still path
 
 
 def test_a_stand_beyond_reach_is_thrown_toward_and_checked(tmp_path):
@@ -371,40 +413,11 @@ def test_a_stand_beyond_reach_is_thrown_toward_and_checked(tmp_path):
     _start(node, clock)
     # the claim records THIS lob's origin first: 850 mm out, past 700 mm
     _claim(node, clock, vel=_lob_from(850.0))
-    assert _checks(client)
+    _installed(node, client, clock)
     texts = _texts(log)
     assert not any(xc.POINT_TOO_FAR in t for t in texts
                    if t.startswith('HUMAN-EXCHANGE-JOINED-REFUSED')), texts
     assert any('short of the Partner point' in t for t in texts), texts
-
-
-def test_an_install_refused_with_nothing_moved_plans_the_plain_catch(
-        tmp_path):
-    node, client, clock, _cup = _jnode(tmp_path)
-    client.catch_reply = _response(accepted=False, code='LIMIT_JERK',
-                                   message='jerk')
-    log = _lines(node)
-    _start(node, clock)
-    _claim(node, clock)
-    _installed(node, client, clock)       # the joined install, refused
-    client.catch_reply = None
-    e = node._executor
-    if e.schedule.skills[0].point_throw is not None:
-        # the executor did not end on the refusal by itself: force its end
-        e.end_code = 'LIMIT_JERK'
-        e.attempt_ended = True       # as an executor ended by a refusal
-        e._pending_catches = []
-        e._pending_outcomes = []
-        e._fault_settle_until_s = None
-        _tick(node, clock, clock.t + 0.025)
-    texts = _texts(log)
-    assert any(t.startswith('HUMAN-EXCHANGE-JOINED-REFUSED')
-               and 'LIMIT_JERK' in t for t in texts), texts
-    assert _phase(node) == hcp.CATCHING
-    assert node._executor.schedule.skills[0].point_throw is None
-    assert len(_joined_installs(client)) == 1     # one joined try, refused
-    assert node._goal_human_claimed == 1          # never counted twice
-    assert node._reload_ctx.policy._own_window is None
 
 
 def test_a_tail_outside_the_range_is_refused_at_accept(tmp_path):
@@ -491,31 +504,33 @@ def test_a_re_aimed_joined_catch_re_announces_and_replaces_the_stale_latch():
     assert len(col._announce_pub.published) == 1
 
 
-def test_an_error_in_the_joined_plan_falls_back_to_the_plain_catch(
+def test_an_error_in_the_upgrade_leaves_the_plain_catch_streaming(
         tmp_path, monkeypatch):
     node, client, clock, _cup = _jnode(tmp_path)
 
-    real = node._build_hc_executor
-
-    def boom(sched, *a, **k):
-        # only the joined plan (its CATCH carries a point_throw) fails
-        if any(getattr(sk, 'point_throw', None) is not None
-               for sk in sched.skills):
-            raise RuntimeError('boom-build')
-        return real(sched, *a, **k)
-    monkeypatch.setattr(node, '_build_hc_executor', boom)
+    def boom(*_a, **_k):
+        raise RuntimeError('boom-upgrade')
+    monkeypatch.setattr(ex.SkillExecutor, 'upgrade_live_catch', boom)
     log = _lines(node)
     _start(node, clock)
     _claim(node, clock)
+    e = node._executor
+    for _ in range(4):
+        _tick(node, clock, clock.t + 0.025)
     texts = _texts(log)
-    assert any(t.startswith('HUMAN-EXCHANGE-JOINED-ERROR')
-               and 'RuntimeError: boom-build' in t for t in texts), texts
-    assert _phase(node) != hcp.JOINED
+    assert any(t.startswith('HUMAN-EXCHANGE-JOINED-REFUSED')
+               and 'UPGRADE_ERROR' in t for t in texts), texts
+    assert _phase(node) == hcp.CATCHING and node._executor is e
+    assert len(_plain_installs(client)) == 1
     assert not _joined_installs(client)
 
 
-def test_an_error_after_the_swap_ends_the_goal_not_stuck_in_joined(
+def test_an_error_after_the_upgrade_ends_the_attempt_not_stuck_in_joined(
         tmp_path, monkeypatch):
+    """An unexpected error in the bookkeeping after an ACCEPTED upgrade (the
+    joined Segment streams) fails closed: the executor ends the Attempt on
+    HC_PLAN_ERROR (its pending release held by the tick's ended-attempt
+    path), and the retire ends the goal rather than leaving it JOINED."""
     node, client, clock, _cup = _jnode(tmp_path)
 
     def boom(*_a, **_k):
@@ -524,12 +539,10 @@ def test_an_error_after_the_swap_ends_the_goal_not_stuck_in_joined(
     log = _lines(node)
     _start(node, clock)
     _claim(node, clock)
+    e = node._executor
+    _installed(node, client, clock)
     texts = _texts(log)
     assert any(t.startswith('HUMAN-EXCHANGE-JOINED-ERROR')
                and 'TypeError: boom-log' in t for t in texts), texts
-    # never JOINED without an executor; nothing installed; no second plan
-    # (the goal closed: no ctx, no executor)
-    ctx = node._reload_ctx
-    assert ctx is None or ctx.policy.phase != hcp.JOINED
-    assert node._executor is None
-    assert not _joined_installs(client)
+    assert e.attempt_ended and e.end_code == sn.HC_PLAN_ERROR
+    assert len(_joined_installs(client)) == 1      # nothing planned after it
