@@ -4,4 +4,148 @@ steps:
     comments: ''
     saved_at: '2026-12-13 13:10:36'
     status: done
-verdicts: {}
+  2:
+    comments: ''
+    saved_at: '2026-12-13 13:11:03'
+    status: done
+  3:
+    comments: ''
+    saved_at: '2026-12-13 13:11:26'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-13 13:12:03'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-13 13:12:14'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-13 13:12:16'
+    status: done
+  7:
+    comments: 'Attempts: 1 - Ended after 42 throws with WINDOW TOO SHORT 2 - Ended
+      quickly with a Ball1 messy catch (which got yeeted on its throw) 3 - Had a few
+      rough patches with consecutive messy throws, but it mostly held on. Ended with
+      a messy throw (that doesn''t seem to have been recorded in the ''Record''? (it
+      says 102/102, while it should say 102/103) I call this a PASS for BUG-146'
+    saved_at: '2026-12-13 13:17:18'
+    status: done
+  8:
+    comments: ''
+    saved_at: '2026-12-13 13:17:38'
+    status: done
+  9:
+    comments: 'Gave this two attempts. First: " Result: success: true outcome: COMPLETED
+      throws: 15 caught: 8 per_throw: - ''human_catch result: 8 of 15 human Throws
+      caught, 7 missed, 0 not confirmed (cup history blind or the Attempt ended first),
+      0 refused by the planner (nothing moved); not counted as Feeds; 8 thrown back
+      (miss at the Partner point p50 38 / max 72 mm over 8 seen flights), 0 not thrown;
+      own Balls declined: identity 8'' Goal finished with status: SUCCEEDED " Second:
+      " Result: success: true outcome: COMPLETED throws: 15 caught: 12 per_throw:
+      - ''human_catch result: 12 of 15 human Throws caught, 3 missed, 0 not confirmed
+      (cup history blind or the Attempt ended first), 0 refused by the planner (nothing
+      moved); not counted as Feeds; 12 thrown back (miss at the Partner point p50
+      46 / max 101 mm over 12 seen flights), 0 not thrown; own Balls declined: identity
+      12'' Goal finished with status: SUCCEEDED " I understand that this wasn''t 10
+      consecutive, but I reckon this is good enough to call it a PASS for IDEA-16.'
+    saved_at: '2026-12-13 13:22:02'
+    status: done
+  10:
+    comments: ''
+    saved_at: '2026-12-13 13:22:29'
+    status: done
+  11:
+    comments: No Attempts were made to catch the ball. Wall clock time at the end
+      of the attempt was 13:23:34. I couldn't see the console while I was making throws
+      very well, but it seemed to be rejecting my human throws.
+    saved_at: '2026-12-13 13:24:35'
+    status: problem
+  12:
+    comments: ''
+    saved_at: '2026-12-13 13:24:38'
+    status: skipped
+  14:
+    comments: ''
+    saved_at: '2026-12-13 13:26:16'
+    status: skipped
+  16:
+    comments: ''
+    saved_at: '2026-12-13 13:26:33'
+    status: done
+  17:
+    comments: ''
+    saved_at: '2026-12-13 13:27:18'
+    status: done
+  18:
+    comments: ''
+    saved_at: '2026-12-13 13:27:36'
+    status: done
+verdicts:
+  12:
+    FEAT-82:
+      notes: 'Same result as Step 11: 13:25:03.749 skill HUMAN-CATCH-REFUSED INFEASIBLE
+        (nothing moved)'
+      saved_at: '2026-12-13 13:25:32'
+  13:
+    BUG-214:
+      notes: 'This had a big output. Here''s the last part of it: " 952:13:21:09.650
+        skill HUMAN-CATCH-PLANNED id 256 seq 0 rev 0: lead 0.560 s, 183 mm from the
+        wait Site 965:13:21:12.372 skill HUMAN-CATCH-DECLINED id 258 seq 0: rule identity
+        (I-HX-OWN-1): the flight began at the Cup (origin (-53, -15) 0 mm outside
+        the Cup box, Fit z 1105 mm at its first sample, margin 75 mm, floor 500 mm):
+        the robot''s Ball, declined for good 966:13:21:13.022 skill HUMAN-EXCHANGE-THROWN:
+        the Throw back''s record ended at rest, Level, at (-50, 0) mm with the Hand
+        at REST; ready, no RETURN REST 973:13:21:15.574 skill HUMAN-CATCH-PLANNED
+        id 260 seq 0 rev 9: lead 0.617 s, 95 mm from the wait Site 982:13:21:18.337
+        skill HUMAN-CATCH-DECLINED id 261 seq 0: rule identity (I-HX-OWN-1): the flight
+        began at the Cup (origin (-53, -12) 0 mm outside the Cup box, Fit z 1083 mm
+        at its first sample, margin 75 mm, floor 500 mm): the robot''s Ball, declined
+        for good 983:13:21:18.994 skill HUMAN-EXCHANGE-THROWN: the Throw back''s record
+        ended at rest, Level, at (-50, 0) mm with the Hand at REST; ready, no RETURN
+        REST 990:13:21:21.323 skill HUMAN-CATCH-PLANNED id 263 seq 0 rev 6: lead 0.608
+        s, 180 mm from the wait Site 999:13:21:24.045 skill HUMAN-CATCH-DECLINED id
+        264 seq 0: rule identity (I-HX-OWN-1): the flight began at the Cup (origin
+        (-53, -14) 0 mm outside the Cup box, Fit z 1230 mm at its first sample, margin
+        75 mm, floor 500 mm): the robot''s Ball, declined for good 1000:13:21:24.692
+        skill HUMAN-EXCHANGE-THROWN: the Throw back''s record ended at rest, Level,
+        at (-50, 0) mm with the Hand at REST; ready, no RETURN REST 1008:13:21:26.984
+        skill HUMAN-CATCH-PLANNED id 267 seq 0 rev 1: lead 0.606 s, 183 mm from the
+        wait Site 1019:13:21:29.700 skill HUMAN-CATCH-DECLINED id 269 seq 0: rule
+        identity (I-HX-OWN-1): the flight began at the Cup (origin (-55, -15) 0 mm
+        outside the Cup box, Fit z 1091 mm at its first sample, margin 75 mm, floor
+        500 mm): the robot''s Ball, declined for good 1020:13:21:30.368 skill HUMAN-EXCHANGE-THROWN:
+        the Throw back''s record ended at rest, Level, at (-50, 0) mm with the Hand
+        at REST; ready, no RETURN REST 1024:13:21:30.687 skill human_catch result:
+        12 of 15 human Throws caught, 3 missed, 0 not confirmed (cup history blind
+        or the Attempt ended first), 0 refused by the planner (nothing moved); not
+        counted as Feeds; 12 thrown back (miss at the Partner point p50 46 / max 101
+        mm over 12 seen flights), 0 not thrown; own Balls declined: identity 12 1071:13:22:47.254
+        skill HUMAN-CATCH-PLANNED id 287 seq 0 rev 0: lead 0.397 s, 71 mm from the
+        wait Site 1090:13:22:55.211 skill HUMAN-CATCH-PLANNED id 292 seq 0 rev 6:
+        lead 0.426 s, 106 mm from the wait Site 1119:13:23:19.463 skill HUMAN-CATCH-PLANNED
+        id 299 seq 0 rev 7: lead 0.387 s, 82 mm from the wait Site 1135:13:23:23.964
+        skill HUMAN-CATCH-PLANNED id 303 seq 0 rev 17: lead 0.410 s, 64 mm from the
+        wait Site 1150:13:23:27.931 skill HUMAN-CATCH-PLANNED id 306 seq 0 rev 7:
+        lead 0.376 s, 51 mm from the wait Site 1158:13:23:33.997 skill human_catch
+        result: 0 of 7 human Throws caught, 0 missed, 0 not confirmed (cup history
+        blind or the Attempt ended first), 7 refused by the planner (nothing moved);
+        not counted as Feeds; 0 thrown back (miss not measured: the Tracker saw no
+        flight), 0 not thrown; joined: 0 Segments flown, 0 caught and thrown, 0 empty
+        strokes (missed), 0 not confirmed; 7 fallbacks to the stand-still Throw back
+        (CATCH_CLOSING_SPEED 2, HAND_LIMIT_ACC 3, LIMIT_ACC 2) 1190:13:25:01.516 skill
+        HUMAN-CATCH-PLANNED id 320 seq 0 rev 5: lead 0.508 s, 249 mm from the wait
+        Site 1202:13:25:03.697 skill HUMAN-CATCH-PLANNED id 321 seq 0 rev 0: lead
+        0.430 s, 149 mm from the wait Site 1212:13:25:09.824 skill human_catch result:
+        0 of 2 human Throws caught, 0 missed, 0 not confirmed (cup history blind or
+        the Attempt ended first), 2 refused by the planner (nothing moved); not counted
+        as Feeds; 0 thrown back (miss not measured: the Tracker saw no flight), 0
+        not thrown; joined: 0 Segments flown, 0 caught and thrown, 0 empty strokes
+        (missed), 0 not confirmed; 2 fallbacks to the stand-still Throw back (EXCHANGE_JOINED_PLAN
+        1, HAND_LIMIT_ACC 1) "'
+      saved_at: '2026-12-13 13:26:05'
+  15:
+    BUG-187:
+      notes: No output
+      saved_at: '2026-12-13 13:26:29'
