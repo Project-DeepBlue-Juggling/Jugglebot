@@ -2,9 +2,9 @@
 id: BUG-146
 kind: bug
 title: Aimed Throw from a level rest is refused HAND_LIMIT_C2 past about 6.3 deg of release tilt
-status: in_progress
+status: complete
 created: '2026-11-26'
-updated: '2026-12-13T02:42:33Z'
+updated: '2026-12-13T22:20:24Z'
 owners:
 - night-shift
 priority: medium
@@ -17,6 +17,7 @@ area: skill-stack
 blocked_by: []
 links:
 - logbook/2026-12-13-sitting-debrief.md
+- logbook/2026-12-13-sitting-debrief-4.md
 parent: human-partner-juggling
 filed_by: claude
 ---
@@ -84,3 +85,4 @@ Recommendation: 1, with knot 0 clamped to the seed's Hand rate so splice seams a
 - 2026-12-12: 2026-12-12: ported onto main's tip as part of held branch offline/joined-exchange (the old night-shift branch was 489 commits behind). New solver test: peak Hand knot-acceleration step 1.38 / 2.05 / 1.54 rev/s2 at 7 / 9 / 11 deg (main: refused at 5.64 / 9.35 / 6.43). Columns Knot rates change by at most 0.0042 rev/s. Unflown.
 - 2026-12-13: Flown at the Sitting of 2026-12-13, verdict unresolved: launch 1 ran main, so the branch fix was not flown. Main's Columns was clean (3 x 24/24, 0 HAND_LIMIT_C2).
 - 2026-12-13: Passed at the Sitting of 2026-12-13 (sheet 2): Columns 42/42, 4/5 and 102/102 with 0 HAND_LIMIT_C2 and no Hand Fault. Not closed: the fix is on held branch offline/joined-exchange, which the owner keeps held until joined mode flies; close when that branch lands.
+- 2026-12-14: Passed at the second Sitting of 2026-12-13 and waited only for the joined-exchange landing; landed on main 358a5708

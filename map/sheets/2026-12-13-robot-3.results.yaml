@@ -1,3 +1,71 @@
+closed:
+  at: 2026-12-14 00:25
+  items:
+  - BUG-178
+  - BUG-187
+  - FEAT-82
+  - FEAT-83
+  - FEAT-84
+confirmed:
+  at: 2026-12-14 00:25
+  changed:
+  - FEAT-82
+derived:
+  7:
+    BUG-178:
+      by: sitting-debrief 2026-12-13
+      criterion: a data row. The debrief compares completed Attempts and ends at skill
+        6 or earlier between Empty starts and Holding starts that followed a failure.
+      evidence: 'launch_2026-12-13_4.log 95-146: Empty start (ENDED line), ENDED MISSED_CATCH
+        17/18 at skill 17 (23:29:06.413), HAND_LIMIT_C2 0, no LANE_REFUSED/STOP/MAX_DEVIATION/SPINOUT/jam
+        in the Attempt; first Attempt of the launch, not after a failure'
+      verdict: data
+  9:
+    FEAT-83:
+      by: sitting-debrief 2026-12-13
+      criterion: at least 3 Catches from a stand past 700 mm are thrown back with
+        a `HUMAN-EXCHANGE-POINT-CLAMPED` line, none is held with `EXCHANGE_POINT_TOO_FAR`,
+        and you catch those returns.
+      evidence: 'launch_2026-12-13_4.log lines 182-359: 10 HUMAN-EXCHANGE-POINT-CLAMPED
+        lines (Partner point 784-959 mm to 700), 0 EXCHANGE_POINT_TOO_FAR, result
+        line 366 miss p50 31/max 57 mm; owner confirmed 2026-12-14 that most returns
+        were caught'
+      verdict: pass
+  12:
+    FEAT-82:
+      by: sitting-debrief 2026-12-13
+      criterion: in the 15-Throw goal at least 5 lobs end `HUMAN-EXCHANGE-JOINED-RESULT
+        ... CAUGHT and thrown` and you catch those returns; every refused or declined
+        upgrade falls back to the stand-still Throw back with no Fault and the Ball
+        is still caught and returned; an empty stroke raises no Fault; no `HUMAN-CATCH-PLANNED`
+        on the robot's own Ball.
+      evidence: 'Owner flipped fail to pass 2026-12-14: launch log 380-726, 7 joined
+        lobs CAUGHT and thrown (5 needed), 0 Faults, 0 own-Ball PLANNED, returns caught
+        by the owner; the one uncaught fallback (lob 132) was a plain Catch miss on
+        an edge lob, not a fault of the fallback path'
+      verdict: pass
+  13:
+    FEAT-84:
+      by: sitting-debrief 2026-12-13
+      criterion: no `HUMAN-CATCH-PLANNED` on the robot's own Ball in either goal,
+        no Fault, and in the two-Ball goal at least 3 lobs caught and thrown back
+        that were released while the robot's Throw was in the air.
+      evidence: 'launch log 754-1102 (goals 4 and 5): 0 HUMAN-CATCH-PLANNED on 37
+        own flight ids, 0 OWN-THROW-BACKSTOP, no Fault; bag /human_throws flight_start:
+        6 lobs (goal 4) and 4 (goal 5) thrown 0.69-0.81 s after the previous release
+        (flight 0.831 s), all caught and thrown back'
+      verdict: pass
+  14:
+    BUG-187:
+      by: sitting-debrief 2026-12-13
+      criterion: 'a Hand jam recovery reads "a host recovery is in progress" and never
+        "Teensy guard latched"; a refused-by-identity-bound release reads "left the
+        hand wild: landed N mm from the Site"; if neither happened, the check is not
+        flown and no verdict is drawn.'
+      evidence: 'launch_2026-12-13_4.log whole log: 0 lines for RECOVERING, left the
+        hand wild, never left the hand, guard latched; no Hand jam or wild release
+        happened, so no verdict is drawn'
+      verdict: inconclusive
 schema: 2
 steps:
   1:

@@ -4,7 +4,7 @@ kind: bug
 title: Columns Attempts with a Holding start complete far less often than those with an Empty start
 status: in_progress
 created: '2026-12-03'
-updated: '2026-12-13T02:42:17Z'
+updated: '2026-12-13T22:20:28Z'
 owners: []
 priority: medium
 effort: m
@@ -54,6 +54,15 @@ Sitting of 2026-12-02, 50 two-ball Columns Attempts at Sep. 125, Apex 0.95, Dwel
   - Only 8 post-failure starts against the Sitting's target of at least 8 of each kind; most Empty starts here followed a clean Attempt. The two early ends (skill 6 or earlier) were Attempt 1 (line 1060, skill 3 CATCH of Ball 2, Empty, first Attempt) and Attempt 25 (line 16212, END LIMIT_ACC at skill 2 CATCH, Holding, followed a clean Attempt): neither followed a failure.
   - Operator tally matches the log start kinds 26 of 26 (OUT=Empty start, IN=Holding start).]
 
+## Sitting result (2026-12-13)
+
+- verdict: data
+- notes (split into bullets):
+  - Started with no ball in hand. Ended with a messy throw after 17 throws. Otherwise clean.
+  - Outcomes of the other lines below: (venv) jetson:/home/jetson/Desktop/Jugglebot/ (offline/joined-exchange) $ grep -c HAND_LIMIT_C2 ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_4.log [23:28:04] 0 (venv) jetson:/home/jetson/Desktop/Jugglebot/ (offline/joined-exchange) $ grep -nE "emitter (hand )?step|LANE_REFUSED|firmware scheduler
+  - STOP|MAX_DEVIATION|SPINOUT_DETECTED|NO_ADMISSIBLE_COMMAND|LIMIT_|REJECTED|core bus" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_4.log 145:23:29:06.326 skill throw 19/21 CAUGHT apex 0.949 m landed -32, -25 mm release +2 ms arrival -4 ms seat +0.16 s (vs crossing) contact +14 ms settle 150 ms re-aimed 1x, then refused (LIMIT_ACC) (sheet 2026-12-13-robot-3,
+  - step 7) [derived: launch_2026-12-13_4.log 95-146: Empty start (ENDED line), ENDED MISSED_CATCH 17/18 at skill 17 (23:29:06.413), HAND_LIMIT_C2 0, no LANE_REFUSED/STOP/MAX_DEVIATION/SPINOUT/jam in the Attempt; first Attempt of the launch, not after a failure]
+
 ## Progress
 
 - 2026-12-03: Diagnosed offline 2026-12-03: partly selection (every Holding start follows a failed Attempt; against Empty starts after a failure it is 3 of 19 against 5 of 11). New on 2026-12-02: the held ball is lost at one of its first Catches, 5 of 19 against 1 of 31. The schedule is identical from skill 0; the Holding start alone skips the pre-level move and the seated-ball settle check.
@@ -64,6 +73,7 @@ Sitting of 2026-12-02, 50 two-ball Columns Attempts at Sep. 125, Apex 0.95, Dwel
 - 2026-12-11: 2026-12-11: Holding starts completed 1 of 3 Columns Attempts (the 100 of 100 was a Holding start), the one Empty start ended at 40. No support either way.
 - 2026-12-12: Sitting 2026-12-12: Empty starts 2, both ended early (a 2 s tick stall at Throw 5 with 4/4 caught; the Hop Ball lost at its first Catch, 27 mm off and 18 ms late). Holding starts 2: one 20/20, one deliberate Hand jam. Neither Empty-start end was caused by the start itself. (An earlier note here said all four were Holding starts; that was a misreading, withdrawn.)
 - 2026-12-13: Sitting 2026-12-13 (sheet 2): two Holding starts. One ended at the 3rd Throw (Ball 1 had a Fit, landed 75 mm from its scheduled Landing, Cup EMPTY, 4/5); one ran 102 Throws. Early Throws of all 3 Attempts land +x 40-55 mm. The Empty start ended on BUG-221. No support either way yet.
+- 2026-12-14: Flown 2026-12-13 (third Sitting): Columns 17 of 18, ended MISSED_CATCH at the Catch of Ball 2, first Attempt of the launch, HAND_LIMIT_C2 count 0 (launch_2026-12-13_4.log lines 95-146)
 
 ## Sitting
 

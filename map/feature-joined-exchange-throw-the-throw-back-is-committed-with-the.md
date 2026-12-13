@@ -2,9 +2,9 @@
 id: FEAT-82
 kind: feature
 title: 'Joined exchange Throw: the Throw back is committed with the Catch, so Catch to release is the Dwell'
-status: in_progress
+status: complete
 created: '2026-12-12'
-updated: '2026-12-13T02:42:07Z'
+updated: '2026-12-13T22:20:18Z'
 owners: []
 priority: high
 effort: l
@@ -16,6 +16,7 @@ blocked_by: []
 links:
 - logbook/2026-12-12-sitting-debrief-2.md
 - logbook/2026-12-13-sitting-debrief.md
+- logbook/2026-12-13-sitting-debrief-4.md
 parent: human-partner-juggling
 filed_by: claude
 ---
@@ -54,9 +55,19 @@ Owner 2026-12-12: the 1.92 s from Catch to Throw back is too long. Design A (agr
   - Same result as Step 11: 13:25:03.749 skill HUMAN-CATCH-REFUSED INFEASIBLE (nothing moved) (sheet 2026-12-13-robot-2, step 12) [derived: launch_2026-12-13_3.log lines 1158 and 1212: joined mode attempted in two goals, 0 HUMAN-EXCHANGE-JOINED-RESULT, 9 JOINED-REFUSED (7 + 2; install refused HAND_LIMIT_ACC 5, LIMIT_ACC 2, CATCH_CLOSING_SPEED 2) and the fallback Catch also refused, nothing moved,
   - no Fault; step 12 stopped by the operator at 2 lobs (13:25:09.793)]
 
+## Sitting result (2026-12-13)
+
+- verdict: pass
+- notes (split into bullets):
+  - Generally quite good! There were a few quite slow dwells, though. Not sure why.
+  - Result: success: true outcome: COMPLETED throws: 16 caught: 11 per_throw: - 'human_catch result: 11 of 16 human Throws caught, 4 missed, 0 not confirmed (cup history blind or the Attempt ended first), 1 refused by the planner (nothing moved); not counted as Feeds; 11 thrown back (miss at the Partner point p50 45 / max 66 mm over 11 seen flights), 1 of them clamped to the reach limit, 0 not thrown;
+  - own Balls declined: identity 4; joined: 10 Segments flown, 7 caught and thrown, 3 empty strokes (missed), 0 not confirmed; 5 fallbacks to the stand-still Throw back (EXCHANGE_JOINED_PLAN 5)' Goal finished with status: SUCCEEDED (sheet 2026-12-13-robot-3, step 12) [derived: Owner flipped fail to pass 2026-12-14: launch log 380-726, 7 joined lobs CAUGHT and thrown (5 needed), 0 Faults,
+  - 0 own-Ball PLANNED, returns caught by the owner; the one uncaught fallback (lob 132) was a plain Catch miss on an edge lob, not a fault of the fallback path]
+
 ## Progress
 
 - 2026-12-12: 2026-12-12: built on offline/joined-exchange (stage 2 of the design), switch default off. Sim gate: 40 of 40 Catches, Catch to release within 0.018 s of the Dwell, own Ball never planned; but only 19 of 50 lobs went joined and release to ready is 2.27 s (BUG-222). Unflown.
 - 2026-12-13: Not flown 2026-12-13: the joined rehearsal was refused on the robot. Cause: the robot plans the continuous Hand release, every offline check planned stepped. Continuous: 0 of 39 real lobs plan joined; stepped 20 of 39. Owner: keep continuous and make it work; release near the Catch position, aimed to arrive at the target.
 - 2026-12-13: 2026-12-13: rebuilt for the continuous release on offline/joined-exchange (release clipped to 60 mm, aim capped 550 mm, lever jerk credit I-EXCH-3 PROPOSED). Replay 26 of 27 caught lobs plan; sim gate 50 of 50 planned, 40 of 40 Catches. Full gate result in the branch logbook.
 - 2026-12-13: Failed at the Sitting of 2026-12-13 (sheet 2): 9 of 9 joined lobs refused, nothing moved. Cause: the check solved at about 0.61 s lead, the install solved again 0.1 s later at 0.47-0.51 s, past the Catch-from-rest limit (Hand acc 4606-4811 vs 4500, Leg acc up to 6070 vs 5200). Fix in work: install the plain Catch first, splice the joined Segment on as an upgrade.
+- 2026-12-14: Passed at the Sitting of 2026-12-13 (third robot Sitting, sheet 2026-12-13-robot-3); landed on main 358a5708

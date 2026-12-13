@@ -1,0 +1,46 @@
+---
+id: BUG-227
+kind: bug
+title: Joined upgrade is refused when its request arrives within 50 ms of the plain Catch install
+status: in_progress
+created: '2026-12-14'
+updated: '2026-12-13T22:20:53Z'
+owners: []
+priority: high
+effort: s
+hardware: robot
+owner: none
+radius: local
+diagnosis: confirmed
+area: skill-stack
+blocked_by: []
+links:
+- map/feature-joined-exchange-throw-the-throw-back-is-committed-with-the.md
+- logbook/2026-12-13-sitting-debrief-4.md
+parent: human-partner-juggling
+filed_by: claude
+---
+
+In joined mode the plain Catch installs first and a second request upgrades it to the joined Segment. When that second request arrives within 50 ms of the plain install, the upgrade is refused and the lob gets the slow stand-still Throw back.
+
+## Findings
+- 10 of 40 upgrades fell back at the Sitting of 2026-12-13, all with the same text: splice knot 2 <= detach knots 2.
+- The rule `_refuse_splice_into_a_detach_cone` refuses any Splice at Knot 2 or earlier. A plain Catch from rest follows no release, so it holds no detach cone and the rule has nothing to protect there.
+- Those lobs sat about 1.8 s in the Cup against 0.6 s for an upgraded lob.
+- Diagnosis is confirmed (logbook 2026-12-13-sitting-debrief-4). The offline tools charged one fixed latency of 0.125 s, so they always spliced at Knot 5 and never saw the refusal.
+
+## Fix
+Scope the rule to a record that follows a release. It is on held branch `offline/splice-rule-scope`, unflown and not on main.
+
+## Sitting
+- setup: level, armed
+- why: confirm that scoping the Splice rule removes the fallbacks of joined mode.
+- do: Launch on branch `offline/splice-rule-scope`, built for both ROS packages, with detection on and joined mode on. Fly one joined `human_exchange` goal of 15 Throws.
+- pass: no lob falls back with `REPLAN_WINDOW` and at least 12 of 15 upgrades install.
+- record: the `human_catch result:` line and the count of `HUMAN-EXCHANGE-JOINED-REFUSED` lines.
+- minutes: 10
+- branch: offline/splice-rule-scope
+
+## Progress
+
+- 2026-12-14: Diagnosis confirmed; fix on held branch offline/splice-rule-scope (unflown, not on main)

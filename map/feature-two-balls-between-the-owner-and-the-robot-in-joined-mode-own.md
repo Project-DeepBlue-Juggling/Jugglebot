@@ -2,9 +2,9 @@
 id: FEAT-84
 kind: feature
 title: Two Balls between the owner and the robot in joined mode, own-Throw window off
-status: inbox
+status: complete
 created: '2026-12-13'
-updated: '2026-12-13T02:42:11Z'
+updated: '2026-12-13T22:20:22Z'
 owners: []
 priority: high
 effort: s
@@ -16,6 +16,7 @@ blocked_by: []
 links:
 - logbook/2026-12-13-sitting-debrief.md
 - map/idea-jp-17-three-ball-cascade-with-the-owner-as-the-second-hand.md
+- logbook/2026-12-13-sitting-debrief-4.md
 filed_by: claude
 ---
 
@@ -43,6 +44,18 @@ The earliest lob the robot can take touches down about 1.2 s after its release. 
 - verdict: inconclusive
 - notes: (sheet 2026-12-13-robot-2, step 14) [derived: step 14 skipped by the owner; joined mode never flew (0 JOINED-RESULT), no goal ran with the own-Throw window off]
 
+## Sitting result (2026-12-13)
+
+- verdict: pass
+- notes (split into bullets):
+  - Generally worked quite well! Result from Goal A: Result: success: true outcome: COMPLETED throws: 11 caught: 9 per_throw: - 'human_catch result: 9 of 11 human Throws caught, 1 missed, 0 not confirmed (cup history blind or the Attempt ended first), 1 refused by the planner (nothing moved); not counted as Feeds; 9 thrown back (miss at the Partner point p50 45 / max 69 mm over 5 seen flights),
+  - 1 of them clamped to the reach limit, 0 not thrown; own Balls declined: identity 2; joined: 8 Segments flown, 7 caught and thrown, 1 empty strokes (missed), 0 not confirmed; 2 fallbacks to the stand-still Throw back (EXCHANGE_JOINED_PLAN 2)' Goal finished with status: SUCCEEDED grep in the middle had a huge output.
+  - I was kinda doing Goal B stuff in Goal A, but I ran B again anyway, just to be thorough.
+  - Result was: Result: success: true outcome: COMPLETED throws: 11 caught: 9 per_throw: - 'human_catch result: 9 of 11 human Throws caught, 1 missed, 0 not confirmed (cup history blind or the Attempt ended first), 1 refused by the planner (nothing moved); not counted as Feeds; 9 thrown back (miss at the Partner point p50 49 / max 58 mm over 6 seen flights), 1 of them clamped to the reach limit,
+  - 0 not thrown; own Balls declined: identity 2; joined: 8 Segments flown, 7 caught and thrown, 1 empty strokes (missed), 0 not confirmed; 2 fallbacks to the stand-still Throw back (EXCHANGE_JOINED_PLAN 2)' Goal finished with status: SUCCEEDED Got a pretty decent run of 4-5 throws from Jugglebot (so total 8-10 throws) (sheet 2026-12-13-robot-3,
+  - step 13) [derived: launch log 754-1102 (goals 4 and 5): 0 HUMAN-CATCH-PLANNED on 37 own flight ids, 0 OWN-THROW-BACKSTOP, no Fault; bag /human_throws flight_start: 6 lobs (goal 4) and 4 (goal 5) thrown 0.69-0.81 s after the previous release (flight 0.831 s), all caught and thrown back]
+
 ## Progress
 
 - 2026-12-13: Not flown at the Sitting of 2026-12-13 (sheet 2), verdict unresolved: joined mode never moved (FEAT-82), so step 14 was skipped.
+- 2026-12-14: Passed at the Sitting of 2026-12-13 (third robot Sitting, sheet 2026-12-13-robot-3); landed on main 358a5708
