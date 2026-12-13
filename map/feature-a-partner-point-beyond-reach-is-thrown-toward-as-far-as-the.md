@@ -27,7 +27,7 @@ Owner decision 2026-12-13: when the owner's stand is past the Throw back's reach
 - setup: level, armed
 - why: four Catches were held on 2026-12-13 because the stand was past 700 mm. The robot now aims 700 mm along the bearing to your stand and throws. Built and gated 2026-12-13, unflown.
 - do:
-  - In IDEA-16's 15-Throw `human_exchange` goal, stand about 750 mm from the Cup's waiting spot for at least five lobs, hand ready about 50 mm nearer the robot than where you released.
+  - In a 10-Throw stand-still `human_exchange` goal, release every lob from about 850 mm from the Cup's waiting spot (2026-12-13: every origin was 579 to 688 mm, so nothing was clamped). The returns are aimed at 700 mm, so hold your hand in to catch them, about 150 mm nearer the robot than where you released.
   - `grep -n "HUMAN-EXCHANGE-POINT-CLAMPED\|EXCHANGE_POINT_TOO_FAR" ~/Desktop/Jugglebot/temp/logs/launch_<date>_1.log | tail -20`
 - pass: at least 3 Catches from a stand past 700 mm are thrown back with a `HUMAN-EXCHANGE-POINT-CLAMPED` line, none is held with `EXCHANGE_POINT_TOO_FAR`, and you catch those returns.
 - record: the lines the grep prints, and where each clamped return arrived against your hand.
