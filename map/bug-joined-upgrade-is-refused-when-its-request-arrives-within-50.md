@@ -4,7 +4,7 @@ kind: bug
 title: Joined upgrade is refused when its request arrives within 50 ms of the plain Catch install
 status: in_progress
 created: '2026-12-14'
-updated: '2026-12-13T22:20:53Z'
+updated: '2026-12-13T23:06:58Z'
 owners: []
 priority: high
 effort: s
@@ -17,6 +17,7 @@ blocked_by: []
 links:
 - map/feature-joined-exchange-throw-the-throw-back-is-committed-with-the.md
 - logbook/2026-12-13-sitting-debrief-4.md
+- logbook/2026-12-14-splice-rule-applies-only-after-a-release.md
 parent: human-partner-juggling
 filed_by: claude
 ---
@@ -44,3 +45,4 @@ Scope the rule to a record that follows a release. It is on held branch `offline
 ## Progress
 
 - 2026-12-14: Diagnosis confirmed; fix on held branch offline/splice-rule-scope (unflown, not on main)
+- 2026-12-14: Fix built 2026-12-14 on held branch offline/splice-rule-scope (tip 9e637c7f): the Knot 1..2 splice bound applies only to a plan that follows a release (I-PLAN-11 amended). Full gate 2026-12-14, flock /tmp/jugglebot-tests.lock ./run_tests.sh --full -q: RESULT PASS, 1139 s. Unflown. The rehearsal now sweeps the gap between the two installs from 0.025 to 0.125 s.
