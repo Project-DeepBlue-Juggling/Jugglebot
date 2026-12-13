@@ -8,9 +8,9 @@ The most Catches in one continuous Attempt on the robot (never the sim), per Pat
 
 ## Drops to date
 
-<!-- drops: live=422 since=2026-11-11 caught=7963 history=819 history_caught=6485 history_from=2026-07-23 history_through=2026-11-10 -->
+<!-- drops: live=423 since=2026-11-11 caught=8114 history=819 history_caught=6485 history_from=2026-07-23 history_through=2026-11-10 -->
 
-Drops to date: 1241 (422 counted live since 2026-11-11; 819 from history, 2026-07-23 to 2026-11-10). 15,689 Throws and Feeds to catch, 92.1 % caught, 7.9 % dropped. A drop is a ball thrown to be caught by Jugglebot that was not caught.
+Drops to date: 1242 (423 counted live since 2026-11-11; 819 from history, 2026-07-23 to 2026-11-10). 15,841 Throws and Feeds to catch, 92.2 % caught, 7.8 % dropped. A drop is a ball thrown to be caught by Jugglebot that was not caught.
 
 ## 1 ball
 
@@ -67,6 +67,7 @@ Drops to date: 1241 (422 counted live since 2026-11-11; 819 from history, 2026-0
 | 2026-12-12 16:26 | 1 | 1 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose; release_acc_step=false |
 | 2026-12-12 16:29 | 5 | 2 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose; release_acc_step=false |
 | 2026-12-12 16:31 | 15 | 11 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose; release_acc_step=false |
+| 2026-12-13 13:21 | 15 | 12 | completed (COMPLETED) |  | apex_m=0.9; separation_mm=250; dwell_s=0.27; planner=pose; release_acc_step=false |
 
 <!-- pattern: oval_1ball balls: 1 -->
 ### Oval — Ball 1
@@ -144,6 +145,7 @@ _No record yet._
 | 2026-12-06 12:56 | 79 | 78 | drop (MISSED_CATCH) |  | apex_m=0.95; separation_mm=125; dwell_s=0.27; planner=pose; release_acc_step=false |
 | 2026-12-09 23:20 | 95 | 94 | drop (MISSED_CATCH) |  | apex_m=0.95; separation_mm=125; dwell_s=0.27; planner=pose; release_acc_step=false |
 | 2026-12-11 18:56 | 100 | 100 | completed (COMPLETED) |  | apex_m=0.95; separation_mm=125; dwell_s=0.27; planner=pose; release_acc_step=false |
+| 2026-12-13 13:15 | 102 | 102 | drop (MISSED_CATCH) |  | apex_m=0.95; separation_mm=125; dwell_s=0.27; planner=pose; release_acc_step=false |
 
 <!-- pattern: columns_highlow balls: 2 -->
 ### Columns — high-low
@@ -726,6 +728,9 @@ A landing score is the distance in mm from the Fit's landing to the target Site,
 | 2026-12-13 01:13 | 24 | 25 | 0 | 12 34 20 11 9 26 26 34 27 28 36 23 20 23 20 33 42 16 35 22 30 14 33 17 |
 | 2026-12-13 01:14 | 24 | 25 | 0 | 3 18 18 32 26 17 26 43 36 12 41 17 7 30 25 25 41 35 26 10 18 46 22 15 |
 | 2026-12-13 01:15 | 24 | 24 | 0 | 9 17 39 11 46 24 24 11 34 32 30 17 18 42 19 18 46 34 49 14 12 38 53 24 |
+| 2026-12-13 13:13 | 42 | 24 | 0 | 13 18 46 11 38 16 19 30 29 17 11 30 39 16 22 31 29 22 26 19 32 21 27 9 21 34 32 46 54 27 21 22 23 30 23 7 10 17 25 24 50 28 |
+| 2026-12-13 13:14 | 4 | 17 | 1 | 9 16 55 17 |
+| 2026-12-13 13:15 | 102 | 26 | 0 | 17 38 68 24 39 22 51 31 1 41 21 7 16 24 25 30 10 15 21 19 42 17 39 46 32 19 39 24 29 5 16 29 10 30 21 36 6 49 44 31 15 18 13 33 6 12 36 42 24 23 33 15 36 16 5 11 29 13 8 22 30 36 33 31 25 27 2 39 25 17 10 15 36 17 46 33 9 17 43 24 50 59 10 55 32 21 32 37 35 43 32 53 42 4 15 19 35 70 44 24 49 29 |
 
 <!-- scores: pattern=columns_highlow -->
 ### Columns — high-low
@@ -1195,3 +1200,6 @@ A landing score is the distance in mm from the Fit's landing to the target Site,
 | 2026-12-13 01:13 | columns | 11 |
 | 2026-12-13 01:14 | columns | 4 |
 | 2026-12-13 01:15 | columns | 22 |
+| 2026-12-13 13:13 | columns | 11 |
+| 2026-12-13 13:14 | columns | 14 |
+| 2026-12-13 13:15 | columns | 22 |
