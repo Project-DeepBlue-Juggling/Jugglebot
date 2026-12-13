@@ -15,6 +15,13 @@ subdirectory's own conftest.py.
 import os
 import sys
 
+# One BLAS/OpenMP thread per process, as `run_tests.sh` exports for the gate, so
+# a bare `pytest -n 3` does not start a pool per core inside every worker. It
+# must be set before numpy loads; `setdefault` keeps a caller's own value.
+for _var in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS',
+             'MKL_NUM_THREADS', 'NUMEXPR_NUM_THREADS'):
+    os.environ.setdefault(_var, '1')
+
 _TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 _REPO_ROOT = os.path.dirname(_TESTS_DIR)
 
