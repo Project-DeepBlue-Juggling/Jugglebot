@@ -38,11 +38,11 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | IDEA-27 Measure the Platform ring at Dwell 0.40 with the IMU | 15 | level, armed, bb-fed | - | 2026-12-04-robot |
 | IDEA-32 Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate | 10 | level, armed | - | - |
 
-## Bench leg  (1 Item, 30 min)
+## Bench leg  (1 Item, 40 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
-| BUG-19 Hand ODrive state can silently diverge from what the can-bridge commanded | 30 | bridge-cycled | - | - |
+| BUG-19 Hand ODrive state can silently diverge from what the can-bridge commanded | 40 | bridge-cycled | - | - |
 
 ## Bench hand  (1 Item, 10 min)
 

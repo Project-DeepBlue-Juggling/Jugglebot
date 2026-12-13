@@ -58,16 +58,18 @@ A question ticket carries this to the owner; the answer under its `## Answer` re
 ## Sitting
 
 - setup: bridge-cycled
-- why: confirm FW 35's suppress-edge hold flush leaves the bench leg at the last transmitted command instead of input_pos + vel_ff/pos_gain, and measure the current step it costs.
+- why: confirm the can-bridge suppress-edge hold flush (FW 35, still in FW 56) leaves the bench Leg at the last transmitted command instead of input_pos + vel_ff/pos_gain, and measure the current step it costs. FW 52 refuses the old SDO gap write while Armed, so the probe now writes the gaps over the bench ODrive's own USB (2026-12-13).
 - do:
-  - FW 35 is already flashed (2026-11-01). Power-cycle the bridge after re-cabling to the bench leg and confirm `BRIDGE_IDENTITY` reads FW 35 / PROTOCOL 10.
-  - Run `tools/probes/lead_clamp_gap_bench.py` with the 2026-10-27 recipe (2.0 rev/s triangle) and rate-0 gaps (`--gaps start_s:0:0.5`) placed mid-ramp, so vel_ff is non-zero at the suppress edge.
-  - Analyse with `--analyse temp/probes/lead_clamp_gap_bench/<run>`.
-- pass: in every rate-0 gap the leg settles within 0.01 rev of the last transmitted command (FW 33: 0.05-0.056 rev), MOTOR_FB_STALE self-clears when frames return, no MAX_DEVIATION latch, and the iq step at the suppress edge stays under about 10 A with no visible jolt (else switch to the pre-registered vel_ff ramp, logbook 2026-11-01-jb73-suppress-edge-hold-flush).
-- record: per gap the settle offset (rev), the last vel_ff, the ODrive iq step at the edge, and the run directory.
-- minutes: 30
+  - Launch down. Re-cable the bridge to the bench Leg, plug the bench ODrive's USB into the Jetson and power-cycle the bridge. The probe's link-up line must read fw=56 (can-bridge v56, PROTOCOL 15).
+  - `python tools/probes/lead_clamp_gap_bench.py --inject usb --usb-check` prints USB CHECK OK (encoder_msg_rate_ms = 10).
+  - `python tools/probes/lead_clamp_gap_bench.py --inject usb --gaps 1.75:0:0.6,3.75:0:0.6,5.75:0:0.6,7.75:0:0.6` streams the 2.0 rev/s triangle with four rate-0 gaps placed so each freeze lands mid-ramp (the triangle reverses every 0.4 s), where vel_ff is 2 rev/s.
+  - `python tools/probes/lead_clamp_gap_bench.py --analyse temp/probes/lead_clamp_gap_bench/<run>` (the run also prints it; the BUG-19 table and verdict come last).
+- pass: in every rate-0 gap the Leg settles within 0.01 rev of the drive's held input_pos with held input_vel 0 (FW 33: 0.05-0.056 rev), MOTOR_FB_STALE self-clears when frames return, no MAX_DEVIATION latch, and the iq step at the edge stays under about 10 A with no visible jolt (else switch to the pre-registered vel_ff ramp, logbook 2026-11-01-jb73-suppress-edge-hold-flush).
+- record: per gap the offset (rev), the last vel_ff, the iq step at the edge, the verdict line, and the run directory.
+- minutes: 40
 
 ## Progress
 
 - 2026-11-01: FW 35 suppress-edge hold flush committed (TKT-20 option 1), not flashed; bench-leg Sitting section added
 - 2026-11-01: FW 35 flashed 16:15 (owner asked); BridgeIdentity reads FW 35 / PROTOCOL 10; bench-leg Sitting still to fly
+- 2026-12-13: probe gains --inject usb (FW 52 refuses the SDO gap write while Armed); Sitting section rewritten for FW 56; no robot launch log or bag since FW 35 shows a MOTOR_FB_STALE edge
