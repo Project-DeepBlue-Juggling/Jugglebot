@@ -93,4 +93,4 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
 ## Questions a Sitting can answer
 
-- TKT-128 IDEA-35: build per-goal Setpoint frame depth, switch the config by Sitting day, or leave it behind the emitter move? (parent IDEA-35)
+- none
