@@ -452,6 +452,86 @@ def test_splice_at_refuses_inside_a_releases_detach_cone(throw, catch_segment,
     assert 'detach' in ' '.join(excinfo.value.reasons)
 
 
+# ---------------------------------------------------------------------------
+# The first bound applies only to a plan that follows a release (2026-12-14)
+# ---------------------------------------------------------------------------
+def _without_follows_release(meta):
+    """``meta`` rebuilt by a constructor that does not state
+    ``follows_release`` (as ``magazine_throw`` does): the field's default."""
+    return uc.CycleMeta(**{f.name: getattr(meta, f.name)
+                           for f in dataclasses.fields(meta)
+                           if f.name != 'follows_release'})
+
+
+def test_follows_release_is_the_seeds_post_release_and_defaults_true(halves,
+                                                                     throw):
+    """The LAUNCH from rest follows no release; the SETTLE seeded at its
+    release does; the joined THROW's knots 1..n are the LAUNCH's, so it
+    follows none; a meta that does not state the field reads True."""
+    _pa, meta_a, _pb, meta_b = halves
+    assert meta_a.follows_release is False
+    assert meta_b.follows_release is True
+    assert throw[1].follows_release is False
+    assert _without_follows_release(meta_a).follows_release is True
+
+
+@pytest.mark.parametrize('k_s', [1, 2])
+def test_the_first_bound_still_refuses_a_plan_that_follows_a_release(
+        halves, k_s):
+    """A SETTLE seeded at a release carries the cone/hold rows on knots
+    1..``protected_release_knots()``: a splice there is refused, by name."""
+    _pa, _ma, plan_b, meta_b = halves
+    assert uc.protected_release_knots() == 2
+    with pytest.raises(uc.CycleInfeasible) as excinfo:
+        uc._refuse_splice_into_a_detach_cone(meta_b, k_s, float(plan_b.dt),
+                                             int(plan_b.n_knots))
+    assert excinfo.value.code == uc.REPLAN_WINDOW
+    assert 'detach knots' in ' '.join(excinfo.value.reasons)
+    uc._refuse_splice_into_a_detach_cone(meta_b, 3, float(plan_b.dt),
+                                         int(plan_b.n_knots))
+
+
+@pytest.mark.parametrize('k_s', [1, 2])
+def test_the_first_bound_refuses_a_plan_that_does_not_state_the_flag(
+        throw, k_s):
+    """Fail closed: the same from-rest THROW, its meta rebuilt without the
+    field, is refused at knots 1..2 exactly as before 2026-12-14."""
+    plan, meta = throw
+    with pytest.raises(uc.CycleInfeasible) as excinfo:
+        uc._refuse_splice_into_a_detach_cone(
+            _without_follows_release(meta), k_s, float(plan.dt),
+            int(plan.n_knots))
+    assert excinfo.value.code == uc.REPLAN_WINDOW
+    assert 'detach knots' in ' '.join(excinfo.value.reasons)
+
+
+def test_a_from_rest_plan_splices_at_knot_2_and_keeps_its_head(throw, limits,
+                                                               geom, sites):
+    """A plan whose seed followed no release has no cone at knots 1..2, so a
+    splice at knot 2 is judged like any other: seam check and gate on the
+    spliced whole.  The head (knots 0..2) is bit for bit the source, the
+    joined plan still follows no release, and the head's own release (knot
+    16) is still protected by the second bound (see
+    ``test_splice_at_refuses_inside_a_releases_detach_cone``)."""
+    plan, meta = throw
+    p1, _p2 = sites
+    k_s = 2
+    seed = uc.state_at_knot(plan, meta, k_s)
+    assert seed.post_release is False
+    goals = uc.CycleGoals(period_s=sg.REST_TAIL_S, settle_site_mm=np.array(
+        [p1.cup_mm[0], p1.cup_mm[1], uc.SETTLE_CUP_Z_MM]))
+    seg_plan, seg_meta = uc.plan_settle(goals, seed, limits, geom)
+    assert seg_meta.follows_release is False
+    got_plan, got_meta = uc.splice_at(plan, meta, k_s, seg_plan, seg_meta,
+                                      limits, geom)
+    for name in ('pose', 'hand_rev'):
+        assert np.array_equal(getattr(got_plan, name)[:k_s + 1],
+                              getattr(plan, name)[:k_s + 1])
+    assert np.array_equal(got_plan.pose_vel[:k_s], plan.pose_vel[:k_s])
+    assert got_meta.follows_release is False
+    assert got_meta.report.ok
+
+
 @pytest.mark.parametrize('k_s,needle', [(0, 'head'), (10 ** 6, 'knot')])
 def test_splice_at_refuses_a_knot_that_is_not_on_the_plan(throw, catch_segment,
                                                           limits, geom,
