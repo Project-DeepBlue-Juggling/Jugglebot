@@ -42,7 +42,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
-| BUG-19 Hand ODrive state can silently diverge from what the can-bridge commanded | 40 | bridge-cycled | - | - |
+| BUG-19 Hand ODrive state can silently diverge from what the can-bridge commanded | 40 | bridge-cycled | - | 2026-12-13-bench-leg |
 
 ## Bench hand  (1 Item, 10 min)
 
