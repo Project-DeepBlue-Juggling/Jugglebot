@@ -166,7 +166,9 @@ def _expected(**over):
         # given" (`_wire_rest_tail_s` -> None -> SegmentConfig.rest_tail_s).
         rest_tail_s_set=False, rest_tail_s=0.0,
         # I-EXCH-3 (2026-12-13): only the joined terminal sets it
-        lateral_lever_box=False)
+        lateral_lever_box=False,
+        # I-EXCH-4 (2026-12-13): only the joined upgrade terminal sets it
+        require_margin=False)
     base.update(over)
     return base
 
