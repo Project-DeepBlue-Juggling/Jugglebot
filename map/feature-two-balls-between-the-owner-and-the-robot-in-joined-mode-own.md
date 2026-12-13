@@ -4,7 +4,7 @@ kind: feature
 title: Two Balls between the owner and the robot in joined mode, own-Throw window off
 status: inbox
 created: '2026-12-13'
-updated: '2026-12-13T01:44:50Z'
+updated: '2026-12-13T02:42:11Z'
 owners: []
 priority: high
 effort: s
@@ -37,3 +37,12 @@ The earliest lob the robot can take touches down about 1.2 s after its release. 
 - record: both result lines word for word, the lines the grep prints, how many exchanges in a row with two Balls, and what limited you (pace, a declined lob, where the returns arrived).
 - minutes: 15
 - branch: offline/joined-exchange
+
+## Sitting result (2026-12-13 13:41)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-13-robot-2, step 14) [derived: step 14 skipped by the owner; joined mode never flew (0 JOINED-RESULT), no goal ran with the own-Throw window off]
+
+## Progress
+
+- 2026-12-13: Not flown at the Sitting of 2026-12-13 (sheet 2), verdict unresolved: joined mode never moved (FEAT-82), so step 14 was skipped.

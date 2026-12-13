@@ -4,7 +4,7 @@ kind: bug
 title: Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-12T14:54:32Z'
+updated: '2026-12-13T02:42:13Z'
 owners: []
 priority: medium
 effort: m
@@ -93,6 +93,11 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related: BUG-183.
 - verdict: inconclusive
 - notes: (sheet 2026-12-13-robot, step 15) [derived: Not flown: step skipped; no Hand jam recovery and no wild release in either launch log.]
 
+## Sitting result (2026-12-13 13:41)
+
+- verdict: inconclusive
+- notes: No output (sheet 2026-12-13-robot-2, step 15) [derived: launch_2026-12-13_3.log: grep RECOVERING|left the hand wild|never left the hand|Teensy guard latched prints 0 lines; no Hand jam or wild release; check not flown]
+
 ## Progress
 
 - 2026-12-07: Wording fix built and gated on the held branch offline/fixes-2026-12-06-int; awaits a robot Sitting (entry logbook/2026-12-06-fault-wording.md): RECOVERING is a host word, a wild release says so. Text only; needs no flight, read the text if a Hand jam or wild release happens.
@@ -104,3 +109,4 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related: BUG-183.
 - 2026-12-11: Flown at the Sitting of 2026-12-11, verdict unresolved: no Hand jam and no wild release happened in six human Catch goals and four Columns Attempts (151 Catches).
 - 2026-12-12: Sitting 2026-12-12: not flown. The owner jammed the Hand on purpose (stall 70.9 A at 16:36:44.9); the Attempt ended ABORTED_NO_RELEASE with no Hand jam recovery and no wild release, so neither wording was printed. Verdict inconclusive.
 - 2026-12-13: Flown at the Sitting of 2026-12-13, verdict unresolved: no Hand jam recovery and no wild release happened.
+- 2026-12-13: Flown at the Sitting of 2026-12-13 (sheet 2), verdict unresolved: no Hand jam and no wild release happened, so neither message was printed.

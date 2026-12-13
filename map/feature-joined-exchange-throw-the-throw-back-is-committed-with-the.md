@@ -4,7 +4,7 @@ kind: feature
 title: 'Joined exchange Throw: the Throw back is committed with the Catch, so Catch to release is the Dwell'
 status: in_progress
 created: '2026-12-12'
-updated: '2026-12-12T18:44:36Z'
+updated: '2026-12-13T02:42:07Z'
 owners: []
 priority: high
 effort: l
@@ -46,8 +46,16 @@ Owner 2026-12-12: the 1.92 s from Catch to Throw back is too long. Design A (agr
 - verdict: inconclusive
 - notes: (sheet 2026-12-13-robot, step 13) [derived: Not flown: step skipped. temp/logs/launch_2026-12-13_2.log: the joined rehearsal was refused by the planner at the wait Site and 6 of 8 offsets; 0 HUMAN-EXCHANGE-JOINED lines.]
 
+## Sitting result (2026-12-13 13:41)
+
+- verdict: fail
+- notes (split into bullets):
+  - Same result as Step 11: 13:25:03.749 skill HUMAN-CATCH-REFUSED INFEASIBLE (nothing moved) (sheet 2026-12-13-robot-2, step 12) [derived: launch_2026-12-13_3.log lines 1158 and 1212: joined mode attempted in two goals, 0 HUMAN-EXCHANGE-JOINED-RESULT, 9 JOINED-REFUSED (7 + 2; install refused HAND_LIMIT_ACC 5, LIMIT_ACC 2, CATCH_CLOSING_SPEED 2) and the fallback Catch also refused, nothing moved,
+  - no Fault; step 12 stopped by the operator at 2 lobs (13:25:09.793)]
+
 ## Progress
 
 - 2026-12-12: 2026-12-12: built on offline/joined-exchange (stage 2 of the design), switch default off. Sim gate: 40 of 40 Catches, Catch to release within 0.018 s of the Dwell, own Ball never planned; but only 19 of 50 lobs went joined and release to ready is 2.27 s (BUG-222). Unflown.
 - 2026-12-13: Not flown 2026-12-13: the joined rehearsal was refused on the robot. Cause: the robot plans the continuous Hand release, every offline check planned stepped. Continuous: 0 of 39 real lobs plan joined; stepped 20 of 39. Owner: keep continuous and make it work; release near the Catch position, aimed to arrive at the target.
 - 2026-12-13: 2026-12-13: rebuilt for the continuous release on offline/joined-exchange (release clipped to 60 mm, aim capped 550 mm, lever jerk credit I-EXCH-3 PROPOSED). Replay 26 of 27 caught lobs plan; sim gate 50 of 50 planned, 40 of 40 Catches. Full gate result in the branch logbook.
+- 2026-12-13: Failed at the Sitting of 2026-12-13 (sheet 2): 9 of 9 joined lobs refused, nothing moved. Cause: the check solved at about 0.61 s lead, the install solved again 0.1 s later at 0.47-0.51 s, past the Catch-from-rest limit (Hand acc 4606-4811 vs 4500, Leg acc up to 6070 vs 5200). Fix in work: install the plain Catch first, splice the joined Segment on as an upgrade.
