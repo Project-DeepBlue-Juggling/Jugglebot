@@ -243,7 +243,7 @@ class CatchTerminal:
     #: is not a release's un-tilt), and lies in
     #: ``[REST_TAIL_MIN_S, REST_TAIL_MAX_S]``.
     rest_tail_s: Optional[float] = None
-    #: I-EXCH-3 (PROPOSED 2026-12-13, awaiting the owner's acceptance,
+    #: I-EXCH-3 (ACCEPTED by the owner 2026-12-13,
     #: unflown): plan BOTH windows of this carried release (the STEADY and
     #: its SETTLE tail) with the cup lateral jerk box widened by the release
     #: lever, ``max_jerk_xy + tan(theta_rel) * max_jerk_z``
@@ -423,7 +423,7 @@ def release_tan_tilt(site_mm, target_mm, flight_s: float) -> float:
 
 
 def lever_box_cup_cfg(cup_cfg, tt: 'ThrowAfterCatch'):
-    """I-EXCH-3 (PROPOSED, awaiting the owner's acceptance, unflown): the
+    """I-EXCH-3 (ACCEPTED by the owner 2026-12-13, unflown): the
     ``CupCycleConfig`` of a joined exchange Throw's two windows, the cup
     lateral jerk box widened by the release lever:
     ``max_jerk_xy + tan(theta_rel) * max_jerk_z``.
