@@ -4,7 +4,7 @@ kind: feature
 title: A Partner point beyond reach is thrown toward, as far as the Throw reaches
 status: in_progress
 created: '2026-12-13'
-updated: '2026-12-12T17:00:55Z'
+updated: '2026-12-13T02:42:09Z'
 owners: []
 priority: high
 effort: s
@@ -33,6 +33,12 @@ Owner decision 2026-12-13: when the owner's stand is past the Throw back's reach
 - record: the lines the grep prints, and where each clamped return arrived against your hand.
 - minutes: 5
 
+## Sitting result (2026-12-13 13:41)
+
+- verdict: inconclusive
+- notes: (sheet 2026-12-13-robot-2, step 9) [derived: launch_2026-12-13_3.log: 0 HUMAN-EXCHANGE-POINT-CLAMPED and 0 EXCHANGE_POINT_TOO_FAR; all 20 Partner points 580-688 mm from W, so no stand past 700 mm was flown]
+
 ## Progress
 
 - 2026-12-13: Built and gated 2026-12-13 (full gate PASS), unflown: a Partner point past 700 mm is aimed at 700 mm on the same bearing; the limit is unchanged.
+- 2026-12-13: Flown at the Sitting of 2026-12-13 (sheet 2), verdict unresolved: all 20 lob origins were 579-688 mm from W, so no Partner point passed 700 mm and no POINT-CLAMPED line was written. Needs lobs from a stand clearly past 700 mm (stand at about 850 mm).

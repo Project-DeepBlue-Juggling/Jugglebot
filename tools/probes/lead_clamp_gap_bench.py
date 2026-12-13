@@ -37,6 +37,25 @@ GAP INJECTION
     RECOVERABLE MOTOR_FB_STALE output suppression, which must self-clear when frames
     return). A finally (and SIGINT) writes 10 three times, 50 ms apart, then disarms.
 
+USB INJECTION (--inject usb, BUG-19 on can-bridge FW >= 52)
+    FW 52 refuses SDO_WRITE while Armed, so the CAN path above cannot inject on
+    today's bridge. ``--inject usb`` writes the SAME property by name over the bench
+    ODrive's own USB port (odrive.find_sync), which never passes through the bridge:
+    no endpoint id is needed and the Armed gate does not apply. Nothing is saved to
+    the drive, so a power cycle of the bench ODrive always restores its saved rate.
+    The probe reads the drive's own rate first (9 ms in the production configs since
+    2026-11-06), refuses 0 or anything above 20 ms, and restores that rate after each
+    gap and in the finally.
+    One lock serialises every USB call; a poll thread samples pos_estimate,
+    controller.input_pos / input_vel and motor.foc.Iq_measured (~100 Hz) through
+    the series, so analyse() reads the BUG-19 hold flush directly from the drive:
+    during a rate-0 suppression input_pos freezes at the last transmitted command,
+    the flush makes input_vel 0, and the Leg must settle within 0.01 rev of that
+    input_pos (pre-flush FW 33: 0.05-0.056 rev); the iq step at the freeze is the
+    pre-registered jolt check (< ~10 A, the 2026-11-01 BUG-19 hold-flush logbook entry).
+    ``--usb-check`` connects, prints the serial, the rate and one sample, and exits
+    (no bridge link opened).
+
 RUN RECIPE (launch DOWN, bench ODrive powered, venv active)
     python tools/probes/lead_clamp_gap_bench.py --self-test
     python tools/probes/lead_clamp_gap_bench.py --dry-run --endpoint <ID> \\
@@ -44,6 +63,10 @@ RUN RECIPE (launch DOWN, bench ODrive powered, venv active)
     python tools/probes/lead_clamp_gap_bench.py --endpoint <ID> \\
         --endpoint-verified-name axis0.config.can.encoder_msg_rate_ms   # FW 30, then FW 32
     python tools/probes/lead_clamp_gap_bench.py --analyse temp/probes/lead_clamp_gap_bench/<run>
+    # BUG-19 on FW >= 52 (bench ODrive USB plugged into the Jetson):
+    python tools/probes/lead_clamp_gap_bench.py --inject usb --usb-check
+    python tools/probes/lead_clamp_gap_bench.py --inject usb \\
+        --gaps 1.75:0:0.6,3.75:0:0.6,5.75:0:0.6,7.75:0:0.6
 
 OUTPUTS
     temp/probes/lead_clamp_gap_bench/<YYYYmmdd_HHMMSS>_fw<fw>/
@@ -52,8 +75,10 @@ OUTPUTS
       executed command), clamp_diag (LEG_CLAMP_DIAG 0x94, 1 Hz cumulative; an FW 30
       board never sends it -> recorded as never-seen), heartbeat (fault_state,
       lead_clamp_mask, uptime_ms), telemetry (pos/vel), identity (BRIDGE_IDENTITY),
-      knots (every streamed u0/v0) and events (every SDO write, planned + actual).
-    No test currently reads this probe; it underpins the P2 bench verdict.
+      knots (every streamed u0/v0) and events (every rate write, planned + actual);
+      with --inject usb also usb (pos, input_pos, input_vel, iq from the drive).
+    tests/motion/test_bench_fw52_armed_gate.py reads armed_sdo_refusal; --self-test
+    covers analyse(), the BUG-19 hold metrics included.
 """
 from __future__ import annotations
 
@@ -85,6 +110,14 @@ import sysid_lib as sid  # noqa: E402
 
 AXIS = 0
 NOMINAL_RATE_MS = 10
+# --inject usb restores whatever the drive read at start: the production Leg and Hand
+# configs run 9 ms since 2026-11-06 (config/ODrive config Files/odrive_pro_leg_config.json).
+# A start rate of 0 (frames off, left by an aborted run) or above this is refused.
+USB_RATE_MAX_MS = 20
+
+
+def usb_rate_ok(rate_ms) -> bool:
+    return isinstance(rate_ms, int) and 1 <= rate_ms <= USB_RATE_MAX_MS
 # can-bridge FW 52 (BUG-99 D1) refuses SDO_WRITE while Armed. This probe injects its
 # gaps by an SDO write MID-STREAM, by design, so it cannot run on FW >= 52: it refuses
 # up front rather than fly a run whose gaps were never injected.
@@ -103,6 +136,18 @@ def armed_sdo_refusal(fw_version):
             f"SDO write, so no gap would be injected. Refusing to run; fly it on a "
             f"pre-52 bridge or redesign the injection")
 VERIFIED_NAME = 'axis0.config.can.encoder_msg_rate_ms'
+USB_SAMPLE_PATHS = (('pos', 'axis0.pos_estimate'),
+                    ('input_pos', 'axis0.controller.input_pos'),
+                    ('input_vel', 'axis0.controller.input_vel'),
+                    ('iq', 'axis0.motor.foc.Iq_measured'))
+HOLD_PASS_REV = 0.01          # BUG-19 pass: settle within 0.01 rev of the last transmitted command
+IQ_STEP_LIMIT_A = 10.0        # pre-registered fallback threshold (logbook 2026-11-01)
+HELD_VEL_MAX_RPS = 0.05       # the flush's own signature: the drive holds input_vel 0
+# The triangle reverses at t = 0.2 + 0.4 k s from the series start, and the freeze
+# lands 0.15-0.25 s after the gap write: a start of 1.75 + 2 k s puts it mid-ramp.
+# A freeze near a vertex has vel_ff ~ 0, where a Leg without the flush also holds,
+# so such a gap is INCONCLUSIVE, never a pass.
+MIN_EDGE_VEL_RPS = 0.5
 S1_TABLE = {265: 'axis0.config.can.encoder_msg_rate_ms (uint32)',
             275: 'axis0.config.commutation_encoder (uint8) -- DESTRUCTIVE on an S1'}
 MAX_LEAD_REV = bls.BRIDGE_MAX_LEAD_REV          # 0.10, canbridge_config.h MAX_LEAD_REV
@@ -121,6 +166,80 @@ OUT_BASE = os.path.join(_ROOT, 'temp', 'probes', 'lead_clamp_gap_bench')
 # ---------------------------------------------------------------------------
 # SDO packing + schedule parsing (pure)
 # ---------------------------------------------------------------------------
+
+def _resolve(obj, path: str):
+    for part in path.split('.'):
+        obj = getattr(obj, part)
+    return obj
+
+
+class UsbRateInjector:
+    """The bench ODrive over its own USB port: the encoder-rate writes and a sampler.
+
+    One lock serialises every USB call (connect, rate write/readback, sample), so the
+    schedule thread, the poll thread and the finally never interleave on the device.
+    Nothing here calls save_configuration: a drive power cycle restores 10 ms."""
+
+    def __init__(self, serial: Optional[str] = None, timeout_s: float = 15.0):
+        self.serial_req = serial
+        self.timeout_s = timeout_s
+        self.dev = None
+        self.serial = None
+        self._lock = threading.Lock()
+        self.rows: List[dict] = []
+        self.poll_errors = 0
+        self._thread = None
+
+    def connect(self) -> None:
+        import odrive  # the venv's odrive package; imported only for --inject usb
+        kw = {'timeout': self.timeout_s}
+        if self.serial_req:
+            kw['serial_number'] = self.serial_req
+        with self._lock:
+            self.dev = odrive.find_sync(**kw)
+            self.serial = format(int(self.dev.serial_number), 'X')
+
+    def read_rate(self) -> int:
+        with self._lock:
+            return int(self.dev.axis0.config.can.encoder_msg_rate_ms)
+
+    def write_rate(self, rate_ms: int) -> int:
+        """Write, then read back (the returned value is what the drive now holds)."""
+        with self._lock:
+            self.dev.axis0.config.can.encoder_msg_rate_ms = int(rate_ms)
+            return int(self.dev.axis0.config.can.encoder_msg_rate_ms)
+
+    def sample(self) -> dict:
+        with self._lock:
+            row = {'t': time.perf_counter(), 'wall': time.time()}
+            for key, path in USB_SAMPLE_PATHS:
+                row[key] = float(_resolve(self.dev, path))
+            row['t_done'] = time.perf_counter()
+        return row
+
+    def start_polling(self, stop_evt: threading.Event) -> None:
+        def loop():
+            consecutive = 0
+            while not stop_evt.is_set():
+                try:
+                    self.rows.append(self.sample())
+                    consecutive = 0
+                except Exception:  # noqa: BLE001 -- a USB hiccup must not stop the run
+                    self.poll_errors += 1
+                    consecutive += 1
+                    if consecutive >= 20:
+                        print("  USB poll: 20 consecutive read failures, sampler stopped",
+                              file=sys.stderr)
+                        return
+                    time.sleep(0.05)
+                time.sleep(0.002)
+        self._thread = threading.Thread(target=loop, daemon=True)
+        self._thread.start()
+
+    def join(self, timeout: float = 2.0) -> None:
+        if self._thread is not None:
+            self._thread.join(timeout=timeout)
+
 
 def uint32_as_f32(n: int) -> float:
     """The float32 whose bit pattern is uint32 ``n`` (the firmware forwards the
@@ -192,6 +311,8 @@ def running_bridge_owners() -> List[str]:
                 continue
             if 'lead_clamp_gap_bench' in line or 'pgrep' in line:
                 continue
+            if 'pytest' in line:   # test files named after the node; tests bind ephemeral ports
+                continue
             hits.append(line.strip())
     return hits
 
@@ -219,7 +340,10 @@ class GapBench(bls.BridgeSysID):
             track_gains=bls._parse_track_gains(args.gains))
         self.args = args
         self.gaps = gaps
-        self.endpoint = int(args.endpoint)
+        self.inject = getattr(args, 'inject', 'sdo')
+        self.endpoint = None if args.endpoint is None else int(args.endpoint)
+        self.usb: Optional[UsbRateInjector] = None
+        self.nominal_ms = NOMINAL_RATE_MS     # --inject usb: the drive's own start rate
         self.guard = sid.GuardLatchBackoff(max_recoveries=args.max_recoveries,
                                            recoverable_grace=guard_grace_ticks(gaps))
         self.amp = min(sid.TRACK_AMP_MAX_REV,
@@ -277,13 +401,22 @@ class GapBench(bls.BridgeSysID):
 
     def _write_rate(self, rate_ms, kind, gap_index=None, planned=None):
         ev = {'kind': kind, 'rate_ms': int(rate_ms), 'gap_index': gap_index,
-              'planned_rel_s': planned, 'endpoint': self.endpoint,
-              'payload_hex': encode_rate_write(self.endpoint, rate_ms).hex()}
+              'planned_rel_s': planned, 'via': self.inject}
+        if self.inject == 'sdo':
+            ev['endpoint'] = self.endpoint
+            ev['payload_hex'] = encode_rate_write(self.endpoint, rate_ms).hex()
         ev['t'], ev['wall'] = time.perf_counter(), time.time()
         try:
-            self._rpc.call(int(self._RpcMethod.SDO_WRITE),
-                           encode_rate_write(self.endpoint, rate_ms))
-            ev['ok'] = True
+            if self.inject == 'usb':
+                rb = self.usb.write_rate(rate_ms)
+                ev['readback_ms'] = rb
+                ev['ok'] = rb == int(rate_ms)
+                if not ev['ok']:
+                    ev['err'] = f'readback {rb} != {int(rate_ms)}'
+            else:
+                self._rpc.call(int(self._RpcMethod.SDO_WRITE),
+                               encode_rate_write(self.endpoint, rate_ms))
+                ev['ok'] = True
         except Exception as e:  # noqa: BLE001
             ev['ok'], ev['err'] = False, repr(e)
         ev['t_done'] = time.perf_counter()
@@ -295,7 +428,7 @@ class GapBench(bls.BridgeSysID):
         plan = []
         for i, (st, rate, dur) in enumerate(self.gaps):
             plan.append((st, rate, 'gap', i))
-            plan.append((st + dur, NOMINAL_RATE_MS, 'restore', i))
+            plan.append((st + dur, self.nominal_ms, 'restore', i))
         plan.sort(key=lambda x: x[0])
         for rel, rate, kind, i in plan:
             if self._stop_evt.wait(timeout=max(0.0, t0 + rel - time.perf_counter())):
@@ -317,6 +450,7 @@ class GapBench(bls.BridgeSysID):
         fw = None
         meta: Dict = {'created': datetime.datetime.now().isoformat(timespec='seconds'),
                       'args': vars(self.args), 'endpoint': self.endpoint,
+                      'inject': self.inject,
                       'endpoint_verified_name': self.args.endpoint_verified_name,
                       'gaps': [{'start_s': s, 'rate_ms': r, 'duration_s': d}
                                for s, r, d in self.gaps],
@@ -328,6 +462,24 @@ class GapBench(bls.BridgeSysID):
         link_up = False
         sched = None
         try:
+            if self.inject == 'usb':
+                self.usb = UsbRateInjector(self.args.usb_serial)
+                self.usb.connect()
+                r0 = self.usb.read_rate()
+                meta['usb_serial'], meta['usb_rate_ms_start'] = self.usb.serial, r0
+                print(f"  USB: ODrive {self.usb.serial}, encoder_msg_rate_ms={r0}")
+                if not usb_rate_ok(r0):
+                    self._outcome = (f'refused: the drive reads encoder_msg_rate_ms={r0}, '
+                                     f'not 1..{USB_RATE_MAX_MS}; power-cycle the bench ODrive')
+                    print(f"REFUSED: {self._outcome}", file=sys.stderr)
+                    self.usb = None   # never "restore" a drive we refused to touch
+                    return 2
+                self.nominal_ms = r0
+                if any(r == r0 for _, r, _ in self.gaps):
+                    self._outcome = f'refused: a gap rate equals the drive\'s own {r0} ms'
+                    print(f"REFUSED: {self._outcome}", file=sys.stderr)
+                    self.usb = None
+                    return 2
             self._setup_transport()
             link_up = True
             t_w = time.time()
@@ -345,7 +497,7 @@ class GapBench(bls.BridgeSysID):
             meta['uptime_ms_start'] = None if hb is None else int(hb.uptime_ms)
             print(f"  link up: fw={fw if fw is not None else 'never-seen'} "
                   f"uptime_ms={meta['uptime_ms_start']} fault={self._fault_state()}")
-            refusal = armed_sdo_refusal(fw)
+            refusal = armed_sdo_refusal(fw) if self.inject == 'sdo' else None
             if refusal is not None:
                 print(f"REFUSED: {refusal}", file=sys.stderr)
                 self._outcome = 'refused: ' + refusal
@@ -370,6 +522,8 @@ class GapBench(bls.BridgeSysID):
                 guard=True, revert_gains=bls.BASELINE_GAINS)
             series = self.series()
             print(f"  streaming triangle: {len(series)} knots, gaps {self.gaps}")
+            if self.usb is not None:
+                self.usb.start_polling(self._stop_evt)
             t0 = time.perf_counter()
             self._stream_t0 = (t0, time.time())
             sched = threading.Thread(target=self._schedule_worker, args=(t0,),
@@ -391,7 +545,23 @@ class GapBench(bls.BridgeSysID):
             self._stop_evt.set()
             if sched is not None:
                 sched.join(timeout=3.0)
-            if link_up and self._rpc is not None:
+            if self.usb is not None and self.usb.dev is None:
+                print("  USB: never connected, so the drive was not touched", file=sys.stderr)
+            elif self.usb is not None:
+                self.usb.join()
+                for _ in range(3):
+                    self._write_rate(self.nominal_ms, 'final_restore')
+                    time.sleep(0.05)
+                try:
+                    rb = self.usb.read_rate()
+                except Exception as e:  # noqa: BLE001
+                    rb = repr(e)
+                meta['usb_rate_ms_end'] = rb
+                if rb != self.nominal_ms:
+                    print(f"WARNING: the bench ODrive reads encoder_msg_rate_ms={rb} after the "
+                          f"restore: POWER-CYCLE THE BENCH ODRIVE (nothing was saved, so it "
+                          f"boots at its saved rate, {self.nominal_ms} ms)", file=sys.stderr)
+            elif link_up and self._rpc is not None:
                 for _ in range(3):
                     self._write_rate(NOMINAL_RATE_MS, 'final_restore')
                     time.sleep(0.05)
@@ -458,9 +628,17 @@ class GapBench(bls.BridgeSysID):
         finally:
             for f in files.values():
                 f.close()
+        usb_rows = list(self.usb.rows) if self.usb is not None else []
+        if self.usb is not None:
+            with open(os.path.join(run_dir, 'usb.jsonl'), 'w') as f:
+                for r in usb_rows:
+                    f.write(json.dumps(r) + '\n')
+            meta['usb_poll_errors'] = self.usb.poll_errors
         meta['counts'] = {k: sum(1 for r in raw if r[0] == k) for k in
                           ('leg_cmd', 'clamp_diag', 'identity', 'heartbeat', 'telemetry')}
         meta['counts'].update(knots=len(knots), events=len(events))
+        if self.usb is not None:
+            meta['counts']['usb'] = len(usb_rows)
         meta['clamp_diag_seen'] = meta['counts']['clamp_diag'] > 0
         with open(os.path.join(run_dir, 'meta.json'), 'w') as f:
             json.dump(meta, f, indent=2, default=str)
@@ -605,6 +783,90 @@ def _gap_metrics(w, leg, knots, hb, cd, tel) -> dict:
     return out
 
 
+def _hold_metrics(w, usb, hb) -> dict:
+    """BUG-19 hold flush, read from the drive over USB, for one rate-0 window.
+
+    The suppression edge is where the drive's input_pos stops changing (the bridge
+    stopped transmitting): the longest run of identical input_pos inside the window,
+    at least 50 ms long. Over that run input_pos IS the last transmitted command; the
+    flush makes input_vel 0, and the Leg should settle within HOLD_PASS_REV of it.
+    The settle is the median pos over the run after a 100 ms settle allowance.
+    iq step: max |iq - pre| within 150 ms of the edge, pre = median iq over the 50 ms
+    before it. No timing assumption about the 10 Hz fault task is needed."""
+    out = {'hold_measured': False}
+    lo, hi = w['t_on'], w['t_off'] + 0.05
+    rows = [r for r in usb if lo <= r['t'] <= hi]
+    if len(rows) < 5:
+        out['hold_note'] = f'{len(rows)} USB samples in the window'
+        return out
+    best = (0, 0)
+    k = 0
+    while k < len(rows):
+        j = k
+        while j + 1 < len(rows) and rows[j + 1]['input_pos'] == rows[k]['input_pos']:
+            j += 1
+        if rows[j]['t'] - rows[k]['t'] > rows[best[1]]['t'] - rows[best[0]]['t']:
+            best = (k, j)
+        k = j + 1
+    a, b = best
+    run_s = rows[b]['t'] - rows[a]['t']
+    if run_s < 0.05:
+        out['hold_note'] = f'no frozen input_pos run >= 50 ms (longest {run_s * 1e3:.0f} ms)'
+        return out
+    edge = rows[a]['t']
+    held = rows[a:b + 1]
+    settled = [r for r in held if r['t'] >= edge + 0.10]
+    pre = [r for r in usb if edge - 0.05 <= r['t'] < edge]
+    before = [r for r in usb if r['t'] < edge]
+    post = [r for r in usb if edge <= r['t'] <= edge + 0.15]
+    out['hold_measured'] = bool(settled)
+    out['hold_edge_rel_on_s'] = edge - w['t_on']
+    out['hold_run_s'] = run_s
+    out['hold_input_pos'] = held[0]['input_pos']
+    out['hold_input_vel'] = float(np.median([r['input_vel'] for r in held[len(held) // 2:]]))
+    out['last_vel_ff'] = before[-1]['input_vel'] if before else None
+    if settled:
+        off = float(np.median([r['pos'] for r in settled]) - held[0]['input_pos'])
+        out['hold_offset_rev'] = off
+        out['hold_offset_mm'] = off * MM_PER_REV
+        out['hold_pass'] = (abs(off) <= HOLD_PASS_REV
+                            and abs(out['hold_input_vel']) < HELD_VEL_MAX_RPS)
+    else:
+        out['hold_note'] = 'frozen run shorter than the 100 ms settle allowance'
+    if pre and post:
+        iq0 = float(np.median([r['iq'] for r in pre]))
+        out['iq_pre_a'] = iq0
+        out['iq_step_a'] = float(max(abs(r['iq'] - iq0) for r in post))
+        out['iq_ok'] = out['iq_step_a'] < IQ_STEP_LIMIT_A
+    lv = out['last_vel_ff']
+    out['hold_inconclusive'] = lv is None or abs(lv) < MIN_EDGE_VEL_RPS
+    if out['hold_inconclusive']:
+        out['hold_note'] = (f"froze at vel_ff {lv if lv is None else round(lv, 2)} rev/s "
+                            f"(< {MIN_EDGE_VEL_RPS}): a Leg without the flush holds there too")
+    out['fb_stale_seen_hold'] = any(r['fault_state'] == FAULT_MOTOR_FB_STALE
+                                    for r in hb if lo <= r['t'] <= hi)
+    return out
+
+
+def _window_ok(w) -> Optional[bool]:
+    """One rate-0 window: True / False, or None when it cannot judge the flush."""
+    if not w.get('hold_measured') or w.get('hold_inconclusive'):
+        return None
+    return bool(w.get('hold_pass') and w.get('iq_ok', False)
+                and w.get('fault_none_after_restore'))
+
+
+def bug19_verdict(wins) -> str:
+    """FAIL if any judged rate-0 gap fails; PASS only if EVERY rate-0 gap was
+    measured, mid-ramp, and passes; INCOMPLETE otherwise (the pass is 'in every gap')."""
+    r0 = [_window_ok(w) for w in wins if w['rate_ms'] == 0]
+    if not any(w.get('hold_measured') for w in wins if w['rate_ms'] == 0):
+        return 'NO-HOLD-MEASURED'
+    if any(v is False for v in r0):
+        return 'FAIL'
+    return 'PASS' if r0 and all(v is True for v in r0) else 'INCOMPLETE'
+
+
 def analyse(run_dir: str, quiet: bool = False) -> dict:
     with open(os.path.join(run_dir, 'meta.json')) as f:
         meta = json.load(f)
@@ -612,6 +874,11 @@ def analyse(run_dir: str, quiet: bool = False) -> dict:
     cd, tel, ev = _load(run_dir, 'clamp_diag'), _load(run_dir, 'telemetry'), _load(run_dir, 'events')
     wins = [_gap_metrics(w, leg, knots, hb, cd, tel) for w in _windows(meta, ev)
             if w['t_on'] is not None]
+    usb = _load(run_dir, 'usb')
+    if usb:
+        for w in wins:
+            if w['rate_ms'] == 0:
+                w.update(_hold_metrics(w, usb, hb))
     # Baseline encoder interval outside every window.
     tt = [(r['t'], r['pos'][AXIS]) for r in tel
           if not any(w['t_on'] - 0.1 <= r['t'] <= w['t_off'] + 0.3 for w in wins)]
@@ -627,7 +894,10 @@ def analyse(run_dir: str, quiet: bool = False) -> dict:
                'uptime_ms_start': meta.get('uptime_ms_start'),
                'outcome': meta.get('outcome'),
                'clamp_diag_seen': bool(cd), 'baseline_enc_interval_ms': base_ms,
-               'fault_timeline_rel_s': trans, 'windows': wins}
+               'fault_timeline_rel_s': trans, 'windows': wins,
+               'usb_samples': len(usb)}
+    if usb:
+        summary['bug19_hold_verdict'] = bug19_verdict(wins)
     with open(os.path.join(run_dir, 'summary.json'), 'w') as f:
         json.dump(summary, f, indent=2, default=str)
     if not quiet:
@@ -654,6 +924,31 @@ def analyse(run_dir: str, quiet: bool = False) -> dict:
                   f"{g('n_big_steps', '{:3d}')} {w.get('untransmitted_span_s', 0.0):5.2f} "
                   f"({g('untransmitted_max_step_mm', '{:5.2f}')}) | {w['verdict']}")
         print(f"  fault timeline (s rel stream start): {trans}")
+        if usb:
+            print(f"  BUG-19 hold flush (USB, {len(usb)} samples; pass |offset| <= "
+                  f"{HOLD_PASS_REV} rev, iq step < {IQ_STEP_LIMIT_A:.0f} A, stale cleared):")
+            print("  gap | edge s | held s | last vel_ff | held vel | offset rev (mm) | "
+                  "iq pre/step A | stale/clr | pass")
+            for w in wins:
+                if w['rate_ms'] != 0:
+                    continue
+                if not w.get('hold_measured'):
+                    print(f"  {w['index']:3d} | not measured: {w.get('hold_note', '?')}")
+                    continue
+                def g(k, fmt):
+                    v = w.get(k)
+                    return '-' if v is None else fmt.format(v)
+                ok = _window_ok(w)
+                word = 'INCONCLUSIVE' if ok is None else ('PASS' if ok else 'FAIL')
+                print(f"  {w['index']:3d} | {g('hold_edge_rel_on_s', '{:5.2f}')} | "
+                      f"{g('hold_run_s', '{:5.2f}')} | {g('last_vel_ff', '{:+6.2f}')} | "
+                      f"{g('hold_input_vel', '{:+6.2f}')} | "
+                      f"{g('hold_offset_rev', '{:+.4f}')} ({g('hold_offset_mm', '{:+5.2f}')}) | "
+                      f"{g('iq_pre_a', '{:+5.1f}')}/{g('iq_step_a', '{:4.1f}')} | "
+                      f"{'Y' if w.get('fb_stale_seen_hold') else 'N'}/"
+                      f"{g('clear_after_restore_s', '{:4.2f}')} | {word}"
+                      + (f"  ({w['hold_note']})" if ok is None and w.get('hold_note') else ''))
+            print(f"  BUG-19 verdict: {summary['bug19_hold_verdict']}")
     return summary
 
 
@@ -739,6 +1034,37 @@ def _synth(run_dir: str, fw: int, gaps) -> None:
                             for s, r, d in gaps]}, f)
 
 
+def _synth_usb(run_dir: str, gaps, flush: bool, iq_step: float, vel_scale: float = 1.0,
+               drop_gap: Optional[int] = None) -> None:
+    """Drive-side rows for the rate-0 windows: input_pos freezes 200 ms after t_on;
+    with the flush input_vel goes to 0 and the Leg settles AT input_pos, without it
+    the Leg settles at input_pos + vel_ff / 40 (the FW 33 bench behaviour)."""
+    t0, seg, secs = 1000.0, 1.0 / KNOT_HZ, 10.0
+    ser = sid.track_reference_series(center_rev=1.5, amplitude_rev=0.4, peak_vel_rps=2.0,
+                                     duration_s=secs, seg_t_s=seg, wave='triangle')
+    kt = t0 + np.arange(ser.size) * seg
+    kv = np.append(np.diff(ser) / seg, 0.0)
+    rows = []
+    for t in np.arange(t0, t0 + secs, 0.01):
+        ip, iv = float(np.interp(t, kt, ser)), vel_scale * float(np.interp(t, kt, kv))
+        pos, iq = ip, 2.0
+        if drop_gap is not None and t0 + gaps[drop_gap][0] <= t <= (
+                t0 + gaps[drop_gap][0] + gaps[drop_gap][2] + 0.05):
+            continue                     # the sampler saw nothing in this gap
+        for st, rate, dur in gaps:
+            edge = t0 + st + 0.2
+            if rate == 0 and edge <= t < t0 + st + dur + 0.03:
+                ip = float(np.interp(edge, kt, ser))
+                v_edge = vel_scale * float(np.interp(edge, kt, kv))
+                iv = 0.0 if flush else v_edge
+                pos = ip + (iv / 40.0) * (1.0 - math.exp(-(t - edge) / 0.025))
+                iq = 2.0 + iq_step * math.exp(-(t - edge) / 0.03)
+        rows.append({'t': float(t), 'pos': pos, 'input_pos': ip, 'input_vel': iv, 'iq': iq})
+    with open(os.path.join(run_dir, 'usb.jsonl'), 'w') as f:
+        for r in rows:
+            f.write(json.dumps(r) + '\n')
+
+
 def self_test() -> int:
     fails = []
 
@@ -789,6 +1115,42 @@ def self_test() -> int:
               "FW32 LegClampDiag stale_anchor delta > 0 over the rate-0 window")
         check(w30[0]['hb_lead_clamp_bit0'] > 0 and w32[0]['hb_lead_clamp_bit0'] == 0,
               "heartbeat lead_clamp bit0 counted (FW30 > 0, FW32 == 0)")
+    print("BUG-19 hold metrics on synthetic USB rows (flush vs FW 33 no-flush vs jolt):")
+    ugaps = [(1.75, 0, 0.6), (3.75, 0, 0.6), (5.75, 0, 0.6)]
+    with tempfile.TemporaryDirectory() as td:
+        out = {}
+        for name, flush, step, kw in (('flush', True, 7.0, {}), ('noflush', False, 0.5, {}),
+                                      ('jolt', True, 14.0, {}),
+                                      ('vertex', False, 0.5, {'vel_scale': 0.1}),
+                                      ('partial', True, 7.0, {'drop_gap': 1})):
+            d = os.path.join(td, name)
+            _synth(d, 35, ugaps)
+            _synth_usb(d, ugaps, flush, step, **kw)
+            out[name] = analyse(d, quiet=True)
+        wf = out['flush']['windows']
+        check(all(w.get('hold_measured') for w in wf), "flush: every rate-0 window measured")
+        check(all(abs(w['hold_offset_rev']) <= HOLD_PASS_REV and w['hold_input_vel'] == 0.0
+                  for w in wf), "flush: offset <= 0.01 rev, held input_vel 0")
+        check(all(abs(w['last_vel_ff']) > 1.0 for w in wf), "flush: last vel_ff non-zero")
+        check(out['flush']['bug19_hold_verdict'] == 'PASS', "flush: verdict PASS")
+        wn = out['noflush']['windows']
+        check(all(0.04 <= abs(w['hold_offset_rev']) <= 0.06 for w in wn),
+              "no flush: offset 0.04-0.06 rev (FW 33 signature)")
+        check(out['noflush']['bug19_hold_verdict'] == 'FAIL', "no flush: verdict FAIL")
+        check(out['jolt']['bug19_hold_verdict'] == 'FAIL'
+              and all(w['iq_step_a'] > IQ_STEP_LIMIT_A for w in out['jolt']['windows']),
+              "iq step 14 A: verdict FAIL on the jolt check")
+        check(out['vertex']['bug19_hold_verdict'] == 'INCOMPLETE'
+              and all(w.get('hold_inconclusive') for w in out['vertex']['windows']),
+              "freeze at vel_ff ~ 0 (no flush): INCONCLUSIVE gaps, verdict INCOMPLETE, never PASS")
+        check(out['partial']['bug19_hold_verdict'] == 'INCOMPLETE',
+              "one rate-0 gap unmeasured: verdict INCOMPLETE, not PASS")
+        nv = [dict(w, hold_input_vel=2.0, hold_pass=False) for w in wf]
+        check(bug19_verdict(nv) == 'FAIL', "held input_vel 2 (no flush) fails even at a small offset")
+        d = os.path.join(td, 'nousb')
+        _synth(d, 35, ugaps)
+        check('bug19_hold_verdict' not in analyse(d, quiet=True),
+              "no usb.jsonl: no BUG-19 verdict (SDO runs unchanged)")
     print(f"\nself-test: {'PASS' if not fails else 'FAIL (%d)' % len(fails)}")
     return 0 if not fails else 1
 
@@ -801,9 +1163,13 @@ def dry_run(bench: GapBench, gaps) -> int:
     ser = bench.series()
     pv = float(np.max(np.abs(np.diff(ser))) / bench.seg_t_s) if ser.size > 1 else 0.0
     print("=== lead_clamp_gap_bench DRY RUN (no socket opened) ===")
-    print(f"  axis {AXIS}, endpoint {bench.endpoint} "
-          f"(S1-table name: {S1_TABLE.get(bench.endpoint, 'not in S1 table')}); "
-          f"operator-verified as '{bench.args.endpoint_verified_name}'")
+    if bench.inject == 'usb':
+        print(f"  axis {AXIS}, inject over the bench ODrive's USB "
+              f"({VERIFIED_NAME} by name; serial {bench.args.usb_serial or 'first found'})")
+    else:
+        print(f"  axis {AXIS}, endpoint {bench.endpoint} "
+              f"(S1-table name: {S1_TABLE.get(bench.endpoint, 'not in S1 table')}); "
+              f"operator-verified as '{bench.args.endpoint_verified_name}'")
     print(f"  caps: stroke {bench.stroke_cap_rev} rev, bounds [{bench.bounds.lo_rev:.3f},"
           f"{bench.bounds.hi_rev:.3f}], current {bench.current_limit_a} A, vel cap "
           f"{bench.vel_cap_rps} rev/s, gains {bench.track_gains[0]}")
@@ -815,9 +1181,13 @@ def dry_run(bench: GapBench, gaps) -> int:
     print("  plan: link up -> identity/uptime -> telemetry rate -> startup latch clear ->"
           " hold at centre -> apply gains, warm/arm, settle -> stream + schedule")
     for i, (st, rate, dur) in enumerate(gaps):
-        print(f"    gap {i}: t={st:5.2f} s write {rate:4d} ms  "
-              f"[{encode_rate_write(bench.endpoint, rate).hex()}]  -> t={st + dur:5.2f} s "
-              f"write 10 ms [{encode_rate_write(bench.endpoint, 10).hex()}]")
+        if bench.inject == 'usb':
+            print(f"    gap {i}: t={st:5.2f} s write {rate:4d} ms (USB)  -> "
+                  f"t={st + dur:5.2f} s write 10 ms (USB)")
+        else:
+            print(f"    gap {i}: t={st:5.2f} s write {rate:4d} ms  "
+                  f"[{encode_rate_write(bench.endpoint, rate).hex()}]  -> t={st + dur:5.2f} s "
+                  f"write 10 ms [{encode_rate_write(bench.endpoint, 10).hex()}]")
     print("  finally: write 10 x3 (50 ms apart), disarm, teardown")
     owners = running_bridge_owners()
     print(f"  link owners now: {owners or 'none'}"
@@ -826,9 +1196,34 @@ def dry_run(bench: GapBench, gaps) -> int:
     return 0
 
 
+def usb_check(serial: Optional[str]) -> int:
+    """Connect over USB, print what the run will rely on, change nothing."""
+    inj = UsbRateInjector(serial)
+    try:
+        inj.connect()
+        rate = inj.read_rate()
+        row = inj.sample()
+    except Exception as e:  # noqa: BLE001
+        print(f"USB CHECK FAIL: {e!r}", file=sys.stderr)
+        return 1
+    print(f"  ODrive {inj.serial}: {VERIFIED_NAME} = {rate} ms "
+          f"({'usable: the run restores it' if usb_rate_ok(rate) else 'NOT usable: power-cycle the drive'})")
+    print("  sample: " + ', '.join(f"{k}={row[k]:+.4f}" for k, _ in USB_SAMPLE_PATHS)
+          + f" ({(row['t_done'] - row['t']) * 1e3:.1f} ms per sample)")
+    print(f"USB CHECK {'OK' if usb_rate_ok(rate) else 'FAIL'}")
+    return 0 if usb_rate_ok(rate) else 1
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0],
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--inject', choices=('sdo', 'usb'), default='sdo',
+                   help="sdo: CAN SDO write through the bridge (refused on FW >= 52 while "
+                        "Armed); usb: the bench ODrive's own USB port (BUG-19 on FW >= 52)")
+    p.add_argument('--usb-serial', default=None,
+                   help='--inject usb: the ODrive serial (hex) to open; default the first found')
+    p.add_argument('--usb-check', action='store_true',
+                   help='--inject usb: connect, print serial, rate and one sample, exit')
     p.add_argument('--endpoint', type=int, default=None,
                    help='REQUIRED: ODrive endpoint id of axis0.config.can.encoder_msg_rate_ms '
                         'on THIS device (no default -- S1 table 265; 275 is '
@@ -860,11 +1255,21 @@ def main() -> int:
     if args.analyse:
         analyse(args.analyse)
         return 0
-    if args.endpoint is None or args.endpoint_verified_name is None:
+    if args.usb_check:
+        if args.inject != 'usb':
+            print("REJECT: --usb-check needs --inject usb", file=sys.stderr)
+            return 1
+        return usb_check(args.usb_serial)
+    if args.inject == 'usb':
+        if args.endpoint is not None or args.endpoint_verified_name is not None:
+            print("REJECT: --inject usb writes the property by name; drop --endpoint and "
+                  "--endpoint-verified-name", file=sys.stderr)
+            return 1
+    elif args.endpoint is None or args.endpoint_verified_name is None:
         print("REJECT: --endpoint and --endpoint-verified-name are both required",
               file=sys.stderr)
         return 1
-    if args.endpoint_verified_name != VERIFIED_NAME:
+    elif args.endpoint_verified_name != VERIFIED_NAME:
         print(f"REJECT: --endpoint-verified-name '{args.endpoint_verified_name}' != "
               f"'{VERIFIED_NAME}' -- confirm the id on the device first", file=sys.stderr)
         return 1

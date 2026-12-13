@@ -6,7 +6,7 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (26 Items, 722 min)
+## Robot  (28 Items, 742 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
@@ -18,6 +18,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | FEAT-79 Fly the emitter tick instruments and the catch-up rule A/B (emit_catch_up off against on) | 55 | level, armed, bb-fed | `offline/emit-catch-up` | - |
 | FEAT-82 Joined exchange Throw: the Throw back is committed with the Catch, so Catch to release is the Dwell | 30 | level, armed | `offline/joined-exchange` | - |
 | FEAT-83 A Partner point beyond reach is thrown toward, as far as the Throw reaches | 5 | level, armed | - | - |
+| FEAT-84 Two Balls between the owner and the robot in joined mode, own-Throw window off | 15 | level, armed | `offline/joined-exchange` | - |
 | BUG-140 Fresh REST rebases outside the band are uncapped (up to 1.0 s logged) and land off the knot grid | 10 | level, armed, bb-fed | `night-shift/2026-11-27-BUG-140` | - |
 | BUG-144 Juggle action feedback and status topics are in the bag record list but have never been recorded | 5 | level, armed, bridge-cycled | `night-shift/2026-11-26-BUG-144` | - |
 | BUG-146 Aimed Throw from a level rest is refused HAND_LIMIT_C2 past about 6.3 deg of release tilt | 15 | level, armed, bb-fed | `offline/joined-exchange` | - |
@@ -27,6 +28,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | BUG-187 Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand | 2 | level | - | - |
 | BUG-213 The host cannot abort the firmware Activate ladder: a Leg with a wrong commutation reference sits at its current cap until the 10 s timeout | 30 | bridge-cycled | - | - |
 | BUG-214 The robot's stand-still Throw back is not announced to the Tracker, so its own Ball can be promoted to a human Throw | 5 | level, armed | `offline/joined-exchange` | - |
+| BUG-221 A bump install wait blocked the skill tick 2.0 s and ended a Columns Attempt | 5 | level, armed | `offline/bug221-lost-reply` | - |
 | BUG-75 Catch re-aim refused INFEASIBLE on 8.4 % of Throws at the P2 Sitting, 15 of 69 on the turned pair | 20 | level, armed, bb-fed | - | - |
 | BUG-95 A long REST can be refused SPLICE_TOO_LATE: the fresh decision and the Knot choice use different leads | 35 | level, bb-fed | - | - |
 | FEAT-49 Arm a power capture with the fault trigger on the robot Hand to catch a BUG-57 fault | 60 | armed | - | - |
@@ -36,12 +38,6 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | BUG-212 The Cup seat constant used by the probes is about 19 mm off the measured capture centre | 10 | level | - | - |
 | IDEA-27 Measure the Platform ring at Dwell 0.40 with the IMU | 15 | level, armed, bb-fed | - | 2026-12-04-robot |
 | IDEA-32 Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate | 10 | level, armed | - | - |
-
-## Bench leg  (1 Item, 30 min)
-
-| Item | Minutes | Setup | Branch | On a sheet |
-| --- | ---: | --- | --- | --- |
-| BUG-19 Hand ODrive state can silently diverge from what the can-bridge commanded | 30 | bridge-cycled | - | - |
 
 ## Bench hand  (1 Item, 10 min)
 
@@ -93,4 +89,4 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
 ## Questions a Sitting can answer
 
-- TKT-128 IDEA-35: build per-goal Setpoint frame depth, switch the config by Sitting day, or leave it behind the emitter move? (parent IDEA-35)
+- none

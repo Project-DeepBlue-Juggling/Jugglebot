@@ -1,0 +1,75 @@
+closed:
+  at: 2026-12-13 16:26
+  items:
+  - BUG-19
+confirmed:
+  at: 2026-12-13 16:26
+  changed: []
+derived:
+  5:
+    BUG-19:
+      by: sitting-debrief 2026-12-13
+      criterion: 'in every rate-0 gap the Leg settles within 0.01 rev of the drive''s
+        held input_pos with held input_vel 0 (FW 33: 0.05-0.056 rev), MOTOR_FB_STALE
+        self-clears when frames return, no MAX_DEVIATION latch, and the iq step at
+        the edge stays under about 10 A with no visible jolt (else switch to the pre-registered
+        vel_ff ramp, logbook 2026-11-01-jb73-suppress-edge-hold-flush).'
+      evidence: 'temp/probes/lead_clamp_gap_bench/20261213_162004_fw56 (FW 56 / PROTOCOL
+        15, outcome completed): all 4 rate-0 gaps measured mid-ramp (last vel_ff +/-2.00
+        rev/s), held input_vel 0.00 in each (the flush frame reached the drive), offset
+        from the held input_pos -0.0029/-0.0002/-0.0032/-0.0004 rev (max 0.23 mm;
+        FW 33 was 0.05-0.056 rev), iq step at the freeze 5.2/5.0/5.8/5.9 A (< 10 A),
+        MOTOR_FB_STALE seen and cleared 0.09 s after each restore, only fault states
+        NONE and MOTOR_FB_STALE (no MAX_DEVIATION latch), drive rate restored to its
+        own 9 ms (readback). No jolt: owner confirmation at the debrief.'
+      verdict: pass
+schema: 2
+steps:
+  1:
+    comments: ''
+    saved_at: '2026-12-13 16:09:21'
+    status: done
+  2:
+    comments: ''
+    saved_at: '2026-12-13 16:09:37'
+    status: done
+  3:
+    comments: ''
+    saved_at: '2026-12-13 16:16:13'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-13 16:19:37'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-13 16:20:22'
+    status: done
+verdicts:
+  5:
+    BUG-19:
+      notes: '(venv) jetson:/home/jetson/Desktop/Jugglebot/ (main) $ PYTHONUNBUFFERED=1
+        python tools/probes/lead_clamp_gap_bench.py --inject usb --gaps 1.75:0:0.6,3.75:0:0.6,5.75:0:0.6,7.75:0:0.6
+        2>&1 | tee ~/Desktop/Jugglebot/temp/logs/bug19_bench_2026-12-13.log USB: ODrive
+        398535753431, encoder_msg_rate_ms=9 link up: fw=56 uptime_ms=19203 fault=0
+        telemetry 100.0 Hz streaming triangle: 480 knots, gaps [(1.75, 0, 0.6), (3.75,
+        0, 0.6), (5.75, 0, 0.6), (7.75, 0, 0.6)] outcome: completed run dir: /home/jetson/Desktop/Jugglebot/temp/probes/lead_clamp_gap_bench/20261213_162004_fw56
+        fw=56 outcome=completed clamp_diag=seen baseline enc interval=10.0 ms gap
+        rate dur | maxstep mm /exp /lead | flat s | hb lc | diag lc/stale | faults
+        clr s | enc med/long ms ok | nbig untx s (max mm) | verdict 0 0 0.6 | 2.22
+        1.6 0.31 | 0.561 | 5/8 | 14/290 | 0,7 0.09 | -/ 550 Y | 0 0.55 ( 3.62) | SMOOTH
+        1 0 0.6 | 2.24 1.6 0.32 | 0.560 | 4/8 | 0/291 | 0,7 0.09 | -/ 550 Y | 0 0.55
+        ( 5.48) | SMOOTH 2 0 0.6 | 2.24 1.6 0.32 | 0.559 | 4/8 | 0/291 | 0,7 0.09
+        | -/ 550 Y | 0 0.55 ( 4.94) | SMOOTH 3 0 0.6 | 2.24 1.6 0.32 | 0.561 | 4/8
+        | 0/293 | 0,7 0.09 | -/ 550 Y | 0 0.55 ( 4.58) | SMOOTH fault timeline (s
+        rel stream start): [(-6.958, ''NONE''), (1.941, ''MOTOR_FB_STALE''), (2.441,
+        ''NONE''), (3.941, ''MOTOR_FB_STALE''), (4.441, ''NONE''), (5.941, ''MOTOR_FB_STALE''),
+        (6.442, ''NONE''), (7.942, ''MOTOR_FB_STALE''), (8.442, ''NONE'')] BUG-19
+        hold flush (USB, 2841 samples; pass |offset| <= 0.01 rev, iq step < 10 A,
+        stale cleared): gap | edge s | held s | last vel_ff | held vel | offset rev
+        (mm) | iq pre/step A | stale/clr | pass 0 | 0.19 | 0.45 | +2.00 | +0.00 |
+        -0.0029 (-0.20) | -0.8/ 5.2 | Y/0.09 | PASS 1 | 0.19 | 0.45 | -2.00 | +0.00
+        | -0.0002 (-0.01) | +1.0/ 5.0 | Y/0.09 | PASS 2 | 0.19 | 0.46 | +2.00 | +0.00
+        | -0.0032 (-0.23) | -0.7/ 5.8 | Y/0.09 | PASS 3 | 0.19 | 0.46 | -2.00 | +0.00
+        | -0.0004 (-0.03) | +0.9/ 5.9 | Y/0.09 | PASS BUG-19 verdict: PASS'
+      saved_at: '2026-12-13 16:20:18'

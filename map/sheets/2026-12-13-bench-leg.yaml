@@ -1,0 +1,118 @@
+schema: 1
+date: '2026-12-13'
+rig: bench-leg
+omitted: []
+steps:
+- n: 1
+  kind: setup
+  title: Check the launch is down, the box is quiet, and main has the USB gap probe
+  from: []
+  to: []
+  actions:
+  - where: Hands
+    text: 'No launch runs on this sheet: the probe owns the bridge link itself, and it refuses to start while a launch or teensy_bridge_node is up. Terminal 1 is the only terminal. If your physical intuition disagrees with anything on this sheet, stop and say so to a Session.'
+  - where: Terminal 1
+    command: cd ~/Desktop/Jugglebot && source ~/Desktop/PDJ_venv/venv/bin/activate && source /opt/ros/foxy/setup.zsh && source ros_ws/install/setup.zsh && git status -sb && git log --oneline -1 -- tools/probes/lead_clamp_gap_bench.py && uptime
+    text: Terminal 1 is sourced by this line for every later command, and every later command runs from ~/Desktop/Jugglebot.
+  - where: Terminal 1
+    command: bash -c 'source tools/lib/live_session.sh && live_session; echo rc=$?'
+  see: 'The status line reads ## main...origin/main with no modified file (untracked temp/ entries are expected). The log line''s subject starts ''probe: lead_clamp_gap_bench --inject usb''. uptime''s load average is under about 4. The last command prints rc=1 (no launch is live).'
+  stop_if: 'The log line is a different subject (main does not have the USB probe yet): stop and tell a Session. rc=0 (a launch is live): stand it down first. Load above about 4: the probe streams 40 Hz from Python, and a loaded box starves it (a SETPOINT_STALE stop). Find the job (often a test run) and wait for it to finish; if the load will not fall, tell a Session.'
+  serves: []
+- n: 2
+  kind: run
+  title: Put the bench Leg and its USB on, in place of the robot loom, THEN power-cycle the bridge and read its image (can-bridge v56, protocol 15)
+  from: []
+  to:
+  - bridge-cycled
+  actions:
+  - where: Hands
+    text: 'The robot''s drive supply must be OFF before its loom comes off the bridge, and the bench Leg drive supply (45 V) stays OFF for this step. FIRST the cabling: unplug the robot loom from the can-bridge port it is on (the Jugglebot bus, CAN2) and plug the bench Leg drive (node 0) into that same port, so the bench Leg is the ONLY drive on that bus. Plug the bench Leg ODrive''s USB into the Jetson through the USB isolator. THEN power-cycle the can-bridge (off, then on) and wait 10 seconds. The order matters: the bridge remembers every drive it has heard since it booted, so a swap without a power-cycle after it leaves the robot''s drives counted as present and latches CAN_BUS_DOWN.'
+  - where: Terminal 1
+    command: 'python -c "import time; from teensy_link.client import TeensyLinkClient; from teensy_link import protocol as p; r=[]; c=TeensyLinkClient(); c.start(); c.subscribe(int(p.MsgType.BRIDGE_IDENTITY), lambda t,s,pl,a: r.append(p.BridgeIdentity.unpack(pl))); time.sleep(4); c.stop(); print(''BridgeIdentity fw_version=%d protocol_version=%d'' % (r[-1].fw_version, r[-1].protocol_version) if r else ''NO BridgeIdentity decoded in 4 s: board dark, launch still up, or a protocol skew'')"'
+    text: It waits 4 s and prints one line.
+  - where: Hands
+    text: Paste the one line it printed (word for word) into this step's note.
+  see: 'One line: BridgeIdentity fw_version=56 protocol_version=15 (can-bridge v56). The Item''s row was written for FW 35 / PROTOCOL 10 on 2026-11-01; it was corrected today, and FW 56 still carries the FW 35 hold flush.'
+  stop_if: 'It reads anything else, including the line starting ''NO BridgeIdentity decoded'' (wait 10 s and read once more first): flash nothing, go to step 6 and tell a Session. Never flash the bench-sysid image, and flash nothing on this sheet. If the bench Leg cannot be put on that port, or you are unsure which lead is the robot loom: stop and tell a Session.'
+  record: The BridgeIdentity line, pasted word for word into the note.
+  serves:
+  - item: BUG-19
+    do:
+    - 0
+- n: 3
+  kind: run
+  title: Power the bench Leg and check the probe can reach its ODrive over USB
+  from:
+  - bridge-cycled
+  to:
+  - bridge-cycled
+  actions:
+  - where: Hands
+    text: 'E-stop button in hand. Switch the bench Leg''s 45 V supply on and wait 5 s. Nothing moves in this step.'
+  - where: Terminal 1
+    command: python tools/probes/lead_clamp_gap_bench.py --inject usb --usb-check
+    text: It searches USB for up to 15 s, then reads the drive. It writes nothing.
+  see: 'A line ''ODrive <serial>: axis0.config.can.encoder_msg_rate_ms = 9 ms (usable: the run restores it)'' (9 ms is the production Leg config; any 1 to 20 ms is usable), a sample line with pos, input_pos, input_vel and iq (and the ms per sample, a few ms), then ''USB CHECK OK''.'
+  stop_if: 'USB CHECK FAIL with TimeoutError: the drive is not on USB (check the cable and the isolator, run it once more; a second failure: go to step 6 and tell a Session). It says NOT usable (the rate reads 0, frames off, or above 20 ms): power-cycle the bench Leg''s 45 V (nothing is ever saved to the drive, so it boots at its saved rate) and run it once more. Run main''s probe: before the 2026-12-13 afternoon fix it wrongly called 9 ms not nominal. An AttributeError naming a property: the drive''s firmware names it differently; go to step 6 and tell a Session.'
+  record: The ODrive line and the sample line.
+  serves:
+  - item: BUG-19
+    do:
+    - 1
+- n: 4
+  kind: setup
+  title: Encoder index search, then home the bench Leg onto its stop
+  from:
+  - bridge-cycled
+  to:
+  - bridge-cycled
+  actions:
+  - where: Hands
+    text: 'E-stop button in hand. Both commands move the Leg: the index search turns it a little, the home drives it down into the retracted stop at 1.5 rev/s.'
+  - where: Terminal 1
+    command: python tests/hardware/teensy_encoder_search_bench.py 0
+  - where: Terminal 1
+    command: python tests/hardware/teensy_home_bench.py 0
+  see: (The bench Leg's 45 V is on from step 3.) The index search ends with the axis IDLE and a finite position. The home drives the Leg down onto its stop, the axis goes back to IDLE, and the position reads -0.1 rev (the bench Leg read -0.1005 on 2026-10-27).
+  stop_if: 'The Leg moves up during the home, or anything moves that should not: press the E-stop button, go to step 6 and tell a Session. Either tool prints an abort, a timeout or a drive error, or the home does not end near -0.1 rev: run the home ONCE more, only with the Leg at rest and IDLE; a second miss: step 6 and tell a Session.'
+  record: The last position line of each tool.
+  serves: []
+- n: 5
+  kind: run
+  title: 'BUG-19: the 2 rev/s triangle with four rate-0 encoder gaps, written over USB'
+  from:
+  - bridge-cycled
+  to:
+  - bridge-cycled
+  actions:
+  - where: Hands
+    text: 'E-stop button in hand, and watch the Leg. The probe arms the bridge, moves the Leg to the centre (about 1.5 rev, a slow rise), streams a 12 s triangle at up to 2 rev/s over 1.1 to 1.9 rev, and at 1.75, 3.75, 5.75 and 7.75 s stops the drive''s encoder frames for 0.6 s (timed so each freeze lands mid-ramp, at full speed, not where the triangle turns). In each gap the bridge stops sending for a moment and the Leg should HOLD where it is, then pick the triangle up again. Watch and listen at each gap for a knock or a jolt.'
+  - where: Terminal 1
+    command: PYTHONUNBUFFERED=1 python tools/probes/lead_clamp_gap_bench.py --inject usb --gaps 1.75:0:0.6,3.75:0:0.6,5.75:0:0.6,7.75:0:0.6 2>&1 | tee ~/Desktop/Jugglebot/temp/logs/bug19_bench_2026-12-13.log
+    text: About 30 s. It prints its own analysis at the end, so the next command only re-prints it.
+  - where: Terminal 1
+    command: python tools/probes/lead_clamp_gap_bench.py --analyse temp/probes/lead_clamp_gap_bench/<run>
+    text: 'Optional, only to re-print the tables. Before pressing Enter, replace the whole of <run>, angle brackets included, with the run directory name the probe printed on its ''run dir:'' line (it ends _fw56); typed with the brackets, zsh reads them as a redirection and fails.'
+  see: 'The link-up line reads fw=56. ''outcome: completed''. The first table shows each rate-0 gap with faults 0,7 (7 is MOTOR_FB_STALE, so the stale was seen) and a clear time under about 0.1 s. The BUG-19 table lists gaps 0 to 3, each with last vel_ff near +/-2 rev/s, held vel 0.00, an offset within +/-0.0100 rev, an iq step under 10 A, a stale/clr column starting Y, and PASS, then ''BUG-19 verdict: PASS''. A row reading INCONCLUSIVE froze too near a turn to judge, and makes the verdict INCOMPLETE. With no flush the offset would be about 0.05 rev (3.5 mm) and the held vel about 2. No WARNING line about the encoder rate.'
+  stop_if: 'Do not run this step unless step 4 ended with the home near -0.1 rev. A knock or jolt at a gap, or the Leg leaves the 1.1 to 1.9 rev band: press the E-stop button, then step 6, and tell a Session (the jolt itself is the finding: note which gap). The probe refuses at start (link owners, a launch, or the drive rate 0 or above 20 ms): fix that, then run it once more. ''outcome:'' is anything but completed (a guard latch, MAX_DEVIATION, SETPOINT_STALE): do NOT re-run blind; keep the run directory and the log, go to step 6 and tell a Session. A WARNING that the drive still reads a rate other than its start rate: power-cycle the bench Leg''s 45 V at once (that restores it). A FAIL, an INCOMPLETE or a gap ''not measured'' is a result, not a stop: keep everything and do not re-run to chase a PASS.'
+  record: 'The run directory, the BUG-19 table and verdict line, and whether you saw or heard a jolt at any gap. The log is at ~/Desktop/Jugglebot/temp/logs/bug19_bench_2026-12-13.log. In the app''s note for this step type the word pending: the Item''s pass is judged at the debrief from the run directory.'
+  serves:
+  - item: BUG-19
+    do:
+    - 2
+    - 3
+    pass: true
+- n: 6
+  kind: restore
+  title: Power down the bench Leg and put the robot loom back
+  from:
+  - bridge-cycled
+  to:
+  - bridge-cycled
+  actions:
+  - where: Hands
+    text: 'Do only the parts that apply to how far you got (if you came here from step 2 before the swap, there is nothing to undo but the USB). Switch the bench Leg''s 45 V supply off (after a clean run the probe has disarmed the bridge; after an E-stop or a latch, switching the 45 V off is still safe, because the bench Leg may go IDLE anywhere). Unplug the bench ODrive''s USB from the Jetson. Unplug the bench Leg from the can-bridge port and put the robot loom back on it, THEN power-cycle the can-bridge (the same order as step 2, for the same reason).'
+  see: The bench Leg drive supply is off, the robot loom is on the bridge, and the bridge has been power-cycled after the swap.
+  stop_if: 'The bench Leg drive is hot to the touch or smells: leave it off and tell a Session.'
+  serves: []

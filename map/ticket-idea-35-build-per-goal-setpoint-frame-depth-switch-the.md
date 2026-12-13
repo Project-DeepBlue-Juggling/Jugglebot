@@ -2,9 +2,9 @@
 id: TKT-128
 kind: ticket
 title: 'IDEA-35: build per-goal Setpoint frame depth, switch the config by Sitting day, or leave it behind the emitter move?'
-status: open
+status: complete
 created: '2026-12-12'
-updated: '2026-12-11T16:35:00Z'
+updated: '2026-12-13T00:40:35Z'
 owners: []
 priority: low
 effort: xs
@@ -29,3 +29,7 @@ IDEA-35 proposes 7-Knot frames with 4 committed for Columns while human Catch st
 ## Recommendation
 
 C. Two Attempts in 48 were lost to emitter lateness since 2026-12-07, and the catch-up rule flies first; A spends a Sitting on a cover the move retires. B is the cheap hedge if a Columns record needs it before then.
+
+## Answer
+
+Agreed. Go with C.

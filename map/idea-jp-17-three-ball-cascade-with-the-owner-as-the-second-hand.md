@@ -4,7 +4,7 @@ kind: idea
 title: JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them
 status: in_progress
 created: '2026-10-30'
-updated: '2026-12-12T14:54:26Z'
+updated: '2026-12-13T02:42:05Z'
 owners: []
 priority: medium
 effort: xl
@@ -230,6 +230,13 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
   - Result: success: true outcome: COMPLETED throws: 17 caught: 11 per_throw: - 'human_catch result: 11 of 17 human Throws caught, 3 missed, 1 not confirmed (cup history blind or the Attempt ended first), 2 refused by the planner (nothing moved); not counted as Feeds; 7 thrown back (miss at the Partner point p50 42 / max 83 mm over 7 seen flights), 4 not thrown (EXCHANGE_POINT_TOO_FAR 4,
   - NOT_CONFIRMED 1)' Goal finished with status: SUCCEEDED (sheet 2026-12-13-robot, step 10) [derived: temp/logs/launch_2026-12-13_1.log lines 370-664: 11 of 17 lobs caught, 7 thrown back; longest run caught and thrown back 4 (lobs 98, 101, 104, 107); 4 Catches not returned, EXCHANGE_POINT_TOO_FAR 705-747 mm against 700 mm. No HUMAN-CATCH-PLANNED on an own Ball.]
 
+## Sitting result (2026-12-13 13:41)
+
+- verdict: pass
+- notes (split into bullets):
+  - (sheet 2026-12-13-robot-2, step 9) [derived: launch_2026-12-13_3.log lines 743 and 1024: 8 of 15 and 12 of 15 caught (8 and 12 thrown back); longest run of consecutive robot-Catch-and-Throw-back lobs 3 and 7 (upper bound; return catches by the owner are not logged), never 10; 0 HUMAN-CATCH-PLANNED on an own Ball. Owner called pass (not 10 consecutive, 'good enough').
+  - Owner flipped fail to pass at the confirmation (2026-12-13): 8 of 15 and 12 of 15 with every caught Ball thrown back is good enough for the stand-still exchange stage.]
+
 ## Progress
 
 - 2026-11-03: Human-throw bench landed: two human-only Sittings scored, owner decisions recorded, data Sitting section written (detail below)
@@ -277,3 +284,4 @@ Not checked: a replay on the candidate Tracker, a replay with a lowered floor, w
 - 2026-12-12: Sitting section rewritten for plan step P5 (nomination rehearsal, a Stop rehearsal, a 5-Throw goal, a 15-Throw goal). The old re-aim trial and spin trial are dropped: the 0.43 s floor is the default since 2026-12-10, and spin lobs would feed the learned-correction rows.
 - 2026-12-12: Sitting 2026-12-12: P5 passed by owner flip (literal fail: longest run 4 of 10). 15-Throw goal: 11 caught and thrown back, returns catchable, miss p50 39 mm. Misses: 3 rim strikes, 1 out of reach. 4 more lobs declined in a 1.7 s idle gap after the Throw back (fix approved). Catch to release 1.92 s; owner chose to design the joined Throw next.
 - 2026-12-13: Failed at the Sitting of 2026-12-13: 11 of 17 lobs caught, 7 thrown back, longest run 4. Four Catches not returned: stand 705-747 mm against the 700 mm limit. Ready 0.81 s after release (was 2.53). Owner: when too far, throw toward the stand as far as it reaches.
+- 2026-12-13: Sitting 2026-12-13 (sheet 2): stand-still exchange 8 of 15 and 12 of 15 caught, every caught Ball thrown back (20 of 20); longest run 7, not the 10 of the text; owner flipped to pass as good enough for this stage. Next stage is the joined Throw (FEAT-82), then two Balls (FEAT-84).

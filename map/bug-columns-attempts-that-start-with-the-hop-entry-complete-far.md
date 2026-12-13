@@ -4,7 +4,7 @@ kind: bug
 title: Columns Attempts with a Holding start complete far less often than those with an Empty start
 status: in_progress
 created: '2026-12-03'
-updated: '2026-12-12T06:12:05Z'
+updated: '2026-12-13T02:42:17Z'
 owners: []
 priority: medium
 effort: m
@@ -63,6 +63,7 @@ Sitting of 2026-12-02, 50 two-ball Columns Attempts at Sep. 125, Apex 0.95, Dwel
 - 2026-12-09: Data at the Sitting of 2026-12-09 (26 fed Attempts, alternating): after a failure, Empty starts 2/2 completed and Holding starts 6/6 completed, no early end; both early ends (Attempts 1 and 25) followed a clean Attempt or none. Fewer than the 8 of each kind wanted.
 - 2026-12-11: 2026-12-11: Holding starts completed 1 of 3 Columns Attempts (the 100 of 100 was a Holding start), the one Empty start ended at 40. No support either way.
 - 2026-12-12: Sitting 2026-12-12: Empty starts 2, both ended early (a 2 s tick stall at Throw 5 with 4/4 caught; the Hop Ball lost at its first Catch, 27 mm off and 18 ms late). Holding starts 2: one 20/20, one deliberate Hand jam. Neither Empty-start end was caused by the start itself. (An earlier note here said all four were Holding starts; that was a misreading, withdrawn.)
+- 2026-12-13: Sitting 2026-12-13 (sheet 2): two Holding starts. One ended at the 3rd Throw (Ball 1 had a Fit, landed 75 mm from its scheduled Landing, Cup EMPTY, 4/5); one ran 102 Throws. Early Throws of all 3 Attempts land +x 40-55 mm. The Empty start ended on BUG-221. No support either way yet.
 
 ## Sitting
 
