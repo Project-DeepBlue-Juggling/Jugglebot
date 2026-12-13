@@ -1,0 +1,148 @@
+schema: 2
+steps:
+  1:
+    comments: ''
+    saved_at: '2026-12-13 23:26:35'
+    status: done
+  2:
+    comments: ''
+    saved_at: '2026-12-13 23:27:15'
+    status: done
+  3:
+    comments: ''
+    saved_at: '2026-12-13 23:27:44'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-13 23:28:06'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-13 23:28:16'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-13 23:28:17'
+    status: done
+  8:
+    comments: ''
+    saved_at: '2026-12-13 23:30:07'
+    status: done
+  10:
+    comments: ''
+    saved_at: '2026-12-13 23:32:41'
+    status: done
+  11:
+    comments: 'Good. Result: success: true outcome: COMPLETED throws: 5 caught: 4
+      per_throw: - ''human_catch result: 4 of 5 human Throws caught, 1 missed, 0 not
+      confirmed (cup history blind or the Attempt ended first), 0 refused by the planner
+      (nothing moved); not counted as Feeds; 4 thrown back (miss at the Partner point
+      p50 33 / max 36 mm over 4 seen flights), 0 not thrown; own Balls declined: identity
+      1; joined: 4 Segments flown, 3 caught and thrown, 1 empty strokes (missed),
+      0 not confirmed; 1 fallback to the stand-still Throw back (EXCHANGE_JOINED_PLAN
+      1)'' Goal finished with status: SUCCEEDED I reckon if we have the Platform tilted
+      to start with, the required dwell time will go down a lot.'
+    saved_at: '2026-12-13 23:33:53'
+    status: done
+  15:
+    comments: ''
+    saved_at: '2026-12-13 23:40:37'
+    status: done
+  16:
+    comments: ''
+    saved_at: '2026-12-13 23:41:19'
+    status: done
+  17:
+    comments: ''
+    saved_at: '2026-12-13 23:43:09'
+    status: done
+verdicts:
+  7:
+    BUG-178:
+      notes: 'Started with no ball in hand. Ended with a messy throw after 17 throws.
+        Otherwise clean. Outcomes of the other lines below: (venv) jetson:/home/jetson/Desktop/Jugglebot/
+        (offline/joined-exchange) $ grep -c HAND_LIMIT_C2 ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_4.log
+        [23:28:04] 0 (venv) jetson:/home/jetson/Desktop/Jugglebot/ (offline/joined-exchange)
+        $ grep -nE "emitter (hand )?step|LANE_REFUSED|firmware scheduler STOP|MAX_DEVIATION|SPINOUT_DETECTED|NO_ADMISSIBLE_COMMAND|LIMIT_|REJECTED|core
+        bus" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_4.log 145:23:29:06.326
+        skill throw 19/21 CAUGHT apex 0.949 m landed -32, -25 mm release +2 ms arrival
+        -4 ms seat +0.16 s (vs crossing) contact +14 ms settle 150 ms re-aimed 1x,
+        then refused (LIMIT_ACC)'
+      saved_at: '2026-12-13 23:29:52'
+  9:
+    FEAT-83:
+      notes: 'A great result: Result: success: true outcome: COMPLETED throws: 11
+        caught: 10 per_throw: - ''human_catch result: 10 of 11 human Throws caught,
+        0 missed, 0 not confirmed (cup history blind or the Attempt ended first),
+        1 refused by the planner (nothing moved); not counted as Feeds; 10 thrown
+        back (miss at the Partner point p50 31 / max 57 mm over 10 seen flights),
+        10 of them clamped to the reach limit, 0 not thrown; own Balls declined: identity
+        10'' Goal finished with status: SUCCEEDED --- Many clamped throws: (venv)
+        jetson:/home/jetson/Desktop/Jugglebot/ (offline/joined-exchange) $ grep -n
+        "HUMAN-EXCHANGE-POINT-CLAMPED\|EXCHANGE_POINT_TOO_FAR\|human_catch result"
+        ~/Desktop/Jugglebot/temp/logs/launch_2026-12-13_4.log | tail -20 182:23:30:42.467
+        skill HUMAN-EXCHANGE-POINT-CLAMPED: Partner point 959 mm from the wait Site,
+        aiming 700 mm along the same bearing (259 mm short) 200:23:30:47.863 skill
+        HUMAN-EXCHANGE-POINT-CLAMPED: Partner point 925 mm from the wait Site, aiming
+        700 mm along the same bearing (225 mm short) 227:23:30:55.490 skill HUMAN-EXCHANGE-POINT-CLAMPED:
+        Partner point 933 mm from the wait Site, aiming 700 mm along the same bearing
+        (233 mm short) 245:23:31:00.486 skill HUMAN-EXCHANGE-POINT-CLAMPED: Partner
+        point 902 mm from the wait Site, aiming 700 mm along the same bearing (202
+        mm short) 264:23:31:05.490 skill HUMAN-EXCHANGE-POINT-CLAMPED: Partner point
+        874 mm from the wait Site, aiming 700 mm along the same bearing (174 mm short)
+        283:23:31:10.542 skill HUMAN-EXCHANGE-POINT-CLAMPED: Partner point 842 mm
+        from the wait Site, aiming 700 mm along the same bearing (142 mm short) 303:23:31:15.942
+        skill HUMAN-EXCHANGE-POINT-CLAMPED: Partner point 799 mm from the wait Site,
+        aiming 700 mm along the same bearing (99 mm short) 322:23:31:21.348 skill
+        HUMAN-EXCHANGE-POINT-CLAMPED: Partner point 790 mm from the wait Site, aiming
+        700 mm along the same bearing (90 mm short) 340:23:31:26.954 skill HUMAN-EXCHANGE-POINT-CLAMPED:
+        Partner point 791 mm from the wait Site, aiming 700 mm along the same bearing
+        (91 mm short) 359:23:31:32.312 skill HUMAN-EXCHANGE-POINT-CLAMPED: Partner
+        point 784 mm from the wait Site, aiming 700 mm along the same bearing (84
+        mm short) 366:23:31:34.642 skill human_catch result: 10 of 11 human Throws
+        caught, 0 missed, 0 not confirmed (cup history blind or the Attempt ended
+        first), 1 refused by the planner (nothing moved); not counted as Feeds; 10
+        thrown back (miss at the Partner point p50 31 / max 57 mm over 10 seen flights),
+        10 of them clamped to the reach limit, 0 not thrown; own Balls declined: identity
+        10'
+      saved_at: '2026-12-13 23:32:28'
+  12:
+    FEAT-82:
+      notes: 'Generally quite good! There were a few quite slow dwells, though. Not
+        sure why. Result: success: true outcome: COMPLETED throws: 16 caught: 11 per_throw:
+        - ''human_catch result: 11 of 16 human Throws caught, 4 missed, 0 not confirmed
+        (cup history blind or the Attempt ended first), 1 refused by the planner (nothing
+        moved); not counted as Feeds; 11 thrown back (miss at the Partner point p50
+        45 / max 66 mm over 11 seen flights), 1 of them clamped to the reach limit,
+        0 not thrown; own Balls declined: identity 4; joined: 10 Segments flown, 7
+        caught and thrown, 3 empty strokes (missed), 0 not confirmed; 5 fallbacks
+        to the stand-still Throw back (EXCHANGE_JOINED_PLAN 5)'' Goal finished with
+        status: SUCCEEDED'
+      saved_at: '2026-12-13 23:35:50'
+  13:
+    FEAT-84:
+      notes: 'Generally worked quite well! Result from Goal A: Result: success: true
+        outcome: COMPLETED throws: 11 caught: 9 per_throw: - ''human_catch result:
+        9 of 11 human Throws caught, 1 missed, 0 not confirmed (cup history blind
+        or the Attempt ended first), 1 refused by the planner (nothing moved); not
+        counted as Feeds; 9 thrown back (miss at the Partner point p50 45 / max 69
+        mm over 5 seen flights), 1 of them clamped to the reach limit, 0 not thrown;
+        own Balls declined: identity 2; joined: 8 Segments flown, 7 caught and thrown,
+        1 empty strokes (missed), 0 not confirmed; 2 fallbacks to the stand-still
+        Throw back (EXCHANGE_JOINED_PLAN 2)'' Goal finished with status: SUCCEEDED
+        grep in the middle had a huge output. I was kinda doing Goal B stuff in Goal
+        A, but I ran B again anyway, just to be thorough. Result was: Result: success:
+        true outcome: COMPLETED throws: 11 caught: 9 per_throw: - ''human_catch result:
+        9 of 11 human Throws caught, 1 missed, 0 not confirmed (cup history blind
+        or the Attempt ended first), 1 refused by the planner (nothing moved); not
+        counted as Feeds; 9 thrown back (miss at the Partner point p50 49 / max 58
+        mm over 6 seen flights), 1 of them clamped to the reach limit, 0 not thrown;
+        own Balls declined: identity 2; joined: 8 Segments flown, 7 caught and thrown,
+        1 empty strokes (missed), 0 not confirmed; 2 fallbacks to the stand-still
+        Throw back (EXCHANGE_JOINED_PLAN 2)'' Goal finished with status: SUCCEEDED
+        Got a pretty decent run of 4-5 throws from Jugglebot (so total 8-10 throws)'
+      saved_at: '2026-12-13 23:40:24'
+  14:
+    BUG-187:
+      notes: Empty output
+      saved_at: '2026-12-13 23:40:34'

@@ -23,7 +23,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | BUG-144 Juggle action feedback and status topics are in the bag record list but have never been recorded | 5 | level, armed, bridge-cycled | `night-shift/2026-11-26-BUG-144` | - |
 | BUG-146 Aimed Throw from a level rest is refused HAND_LIMIT_C2 past about 6.3 deg of release tilt | 15 | level, armed, bb-fed | `offline/joined-exchange` | - |
 | BUG-173 A Hand SPINOUT_DETECTED leaves the Hand homed, so nothing forces a re-home after it strikes the top stop | 5 | level, armed | `night-shift/2026-12-04-BUG-173` | - |
-| BUG-178 Columns Attempts with a Holding start complete far less often than those with an Empty start | 5 | level, armed, bb-fed | - | - |
+| BUG-178 Columns Attempts with a Holding start complete far less often than those with an Empty start | 5 | level, armed, bb-fed | - | 2026-12-13-robot-3 |
 | BUG-179 The Robot frame moved 146 mm and 10.6 deg through two Columns launches: the base may be creeping on the floor | 2 | level, armed, bb-fed | - | 2026-12-04-robot |
 | BUG-187 Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand | 2 | level | - | - |
 | BUG-213 The host cannot abort the firmware Activate ladder: a Leg with a wrong commutation reference sits at its current cap until the 10 s timeout | 30 | bridge-cycled | - | - |
