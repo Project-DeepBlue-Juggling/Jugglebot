@@ -17,8 +17,8 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | FEAT-39 P4 ramp Sitting: Columns canary at 600 / 8000 and 20 A, then the one-ball oval dwell ladder 0.40 / 0.35 / 0.30 | 50 | level, armed, bb-fed, bridge-cycled | - | - |
 | FEAT-79 Fly the emitter tick instruments and the catch-up rule A/B (emit_catch_up off against on) | 55 | level, armed, bb-fed | `offline/emit-catch-up` | - |
 | FEAT-82 Joined exchange Throw: the Throw back is committed with the Catch, so Catch to release is the Dwell | 30 | level, armed | `offline/joined-exchange` | - |
-| FEAT-83 A Partner point beyond reach is thrown toward, as far as the Throw reaches | 5 | level, armed | - | - |
-| FEAT-84 Two Balls between the owner and the robot in joined mode, own-Throw window off | 15 | level, armed | `offline/joined-exchange` | - |
+| FEAT-83 A Partner point beyond reach is thrown toward, as far as the Throw reaches | 5 | level, armed | - | 2026-12-13-robot-2 |
+| FEAT-84 Two Balls between the owner and the robot in joined mode, own-Throw window off | 15 | level, armed | `offline/joined-exchange` | 2026-12-13-robot-2 |
 | BUG-140 Fresh REST rebases outside the band are uncapped (up to 1.0 s logged) and land off the knot grid | 10 | level, armed, bb-fed | `night-shift/2026-11-27-BUG-140` | - |
 | BUG-144 Juggle action feedback and status topics are in the bag record list but have never been recorded | 5 | level, armed, bridge-cycled | `night-shift/2026-11-26-BUG-144` | - |
 | BUG-146 Aimed Throw from a level rest is refused HAND_LIMIT_C2 past about 6.3 deg of release tilt | 15 | level, armed, bb-fed | `offline/joined-exchange` | - |
