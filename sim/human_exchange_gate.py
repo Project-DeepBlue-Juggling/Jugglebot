@@ -670,6 +670,14 @@ class ExchangeDriver:
             if d.kind == hcp.PLAN:
                 self._plan(t, d)
                 return
+            if d.kind != hcp.PENDING:
+                # declined at its first event (e.g. OWN_THROW by the window
+                # backstop): the lob is scored and the next one comes; until
+                # 2026-12-13 the seed stalled here to its time limit
+                self.cur.catch_code = 'DECLINED_%s' % d.reason
+                self._remove_ball()
+                self._finish_cycle(t, 'declined %s' % d.reason)
+                return
         if self.evt_sent:
             d = pol.poll(t)
             if d is not None:
@@ -1109,8 +1117,12 @@ class ExchangeDriver:
             pol.return_done()
             if self.cur.thrown:
                 self.cur.ready_after_release_s = t - self.t_rel
-        if self.cur.thrown and self.thr is not None:
-            # the partner catches the Ball at the Partner point, then lobs
+        if (self.cur.thrown or self.cur.joined) and self.thr is not None:
+            # the partner catches the Ball at the Partner point, then lobs.
+            # A joined empty stroke keeps the same cadence (2026-12-13):
+            # until then its RETURN REST spaced the next lob, and the policy's
+            # OWN_THROW window (release + 1.356 s, open after an empty
+            # stroke too) declines a lob first seen earlier
             t_lob = self.t_rel + float(self.thr.flight_s) + self.relob_s
             if t < t_lob or not (self.crossed and self.own_sent >= 2):
                 return
