@@ -1644,6 +1644,15 @@ JOINED_LOOKAHEAD_S = 0.05
 #: dispatch tick is inside ``JOINED_LOOKAHEAD_S``.  Zero is the pre-2026-12-13
 #: false green (one solve at the claim's lead): pass it by name only.
 JOINED_SOLVE_LATENCY_S = 0.125
+#: The step of the gap sweep (2026-12-14): one Knot.  The p99 above is
+#: conservative for the lead and the re-aim floor but ANTI-conservative for a
+#: lower-bound fence: at the Sitting of 2026-12-13 (third) the plain Catch
+#: solved in 28-75 ms and 10 of 40 upgrades, asked 31-50 ms after the plain
+#: Catch's grid-snapped origin, were refused at splice Knot 2 by a rule a
+#: fixed 0.125 s (splice Knot 5) can never reach.  So each cell is walked at
+#: every gap from one Knot up to ``solve_latency_s``
+#: (:func:`joined_upgrade_gaps_s`) and the worst gap is the verdict.
+JOINED_GAP_STEP_S = float(hw.JB_TRAJ_KNOT_DT_S)
 JOINED_LOB_APEX_M = 1.17
 JOINED_LOB_RELEASE_Z_MM = 1200.0
 
@@ -1662,6 +1671,29 @@ def joined_cells(wait_xy_mm, point_mm, radii=JOINED_RADII_MM):
     return out
 
 
+def joined_upgrade_gaps_s(solve_latency_s: float = JOINED_SOLVE_LATENCY_S,
+                          step_s: float = JOINED_GAP_STEP_S
+                          ) -> Tuple[float, ...]:
+    """The gaps (s) from the plain Catch's install request to the upgrade's
+    that the joined walk replays: one-Knot steps from ``step_s`` up to
+    ``solve_latency_s``, which is always the last (0.025 ... 0.125 at the
+    defaults; 0.025 ... 0.125, 0.145 for a 0.145 s latency)."""
+    lat, step = float(solve_latency_s), float(step_s)
+    n = int(math.floor(lat / step + 1e-9))
+    gaps = [j * step for j in range(1, n + 1)]
+    if not gaps or abs(gaps[-1] - lat) > 1e-9:
+        gaps.append(lat)
+    return tuple(gaps)
+
+
+def _grid_ceil(t: float, dt: float) -> float:
+    """``trajectory_node._ceil_to_grid``, the snap the node applies to a fresh
+    origin's ``t_now`` (``_snap_t0_to_grid``) before ``install_segment``: the
+    plain Catch's knot 0 is ``ceil_grid(t_request) + LEAD_S``, so the upgrade's
+    splice Knot is ``ceil((t_upgrade - ceil_grid(t_plain)) / dt)``."""
+    return math.ceil(float(t) / float(dt) - 1e-9) * float(dt)
+
+
 def _joined_lob_vel(point_mm, land_xy) -> np.ndarray:
     rise = JOINED_LOB_APEX_M * 1000.0
     h = st.CATCH_CUP_Z_MM + rise
@@ -1676,9 +1708,16 @@ def _joined_lob_vel(point_mm, land_xy) -> np.ndarray:
 class _UpgradeEmitter:
     """The emitter's install path over a local record for the joined walk:
     every solve charged ``solve_latency_s`` against the wire
-    (``install_segment(t_install_s=...)``), the calls kept in order."""
+    (``install_segment(t_install_s=...)``), the calls kept in order.  The
+    plain request is modelled ON a Knot-grid node (grid phase 0), where the
+    node's snap (:func:`_grid_ceil`) is a no-op.  ``fresh_cache`` (shared by
+    the walks of one cell)
+    reuses the fresh-origin install, which is the same pure solve at every
+    gap."""
 
-    def __init__(self, seed, cfg, limits, geom, solve_latency_s, counter):
+    def __init__(self, seed, cfg, limits, geom, solve_latency_s, counter,
+                 fresh_cache=None):
+        self.fresh_cache = fresh_cache
         self.record = None
         self.seed = seed
         self.cfg, self.limits, self.geom = cfg, limits, geom
@@ -1688,12 +1727,19 @@ class _UpgradeEmitter:
 
     def installer(self, kind, terminal, t_abs_s, *, ball_id):
         from jugglebot.motion.skills import executor as ex
-        if self.counter is not None:
-            self.counter[0] += 1
-        rec, res, _seg = ex.install_segment(
-            self.record, self.seed, kind, terminal, t_abs_s, cfg=self.cfg,
-            limits=self.limits, geom=self.geom, reserve_fresh_lead=True,
-            t_install_s=float(t_abs_s) + self.solve_latency_s)
+        fresh = self.record is None
+        key = (kind, float(t_abs_s))
+        if fresh and self.fresh_cache is not None and key in self.fresh_cache:
+            rec, res = self.fresh_cache[key]
+        else:
+            if self.counter is not None:
+                self.counter[0] += 1
+            rec, res, _seg = ex.install_segment(
+                self.record, self.seed, kind, terminal, t_abs_s, cfg=self.cfg,
+                limits=self.limits, geom=self.geom, reserve_fresh_lead=True,
+                t_install_s=float(t_abs_s) + self.solve_latency_s)
+            if fresh and self.fresh_cache is not None:
+                self.fresh_cache[key] = (rec, res)
         if res.accepted:
             self.record = rec
         self.calls.append((kind, res))
@@ -1704,7 +1750,8 @@ def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
                          cfg: sg.SegmentConfig, *, lead_s: float = JOINED_LEAD_S,
                          radii=JOINED_RADII_MM, counter=None,
                          t_now_s: float = 100.0,
-                         solve_latency_s: float = JOINED_SOLVE_LATENCY_S
+                         solve_latency_s: float = JOINED_SOLVE_LATENCY_S,
+                         gaps_s: Optional[Tuple[float, ...]] = None
                          ) -> List[SegmentVerdict]:
     """The joined exchange Throw (I-EXCH-2) over the Catch box: for each cell
     of :func:`joined_cells`, the Level CATCH a claim ``lead_s`` before
@@ -1724,7 +1771,20 @@ def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
     fence and the plan's own margin >= 0, ``require_margin``).  The cell is OK
     only when BOTH install; a refused step names its code.  The old walk
     planned the joined Segment once, as a fresh origin, at the claim lead
-    with zero latency, and passed cells the robot refused."""
+    with zero latency, and passed cells the robot refused.
+
+    **The gap sweep (2026-12-14).**  Step (2) is replayed at every gap of
+    ``gaps_s`` (default :func:`joined_upgrade_gaps_s`: one Knot up to
+    ``solve_latency_s`` in one-Knot steps) after the plain request.  The
+    request is modelled at grid phase 0, so gap ``j`` Knots splices at Knot
+    ``j``: the sweep reaches every splice Knot 1..5 that any solve time and
+    any grid phase can give (on the robot the splice Knot is
+    ``ceil((t_upgrade - ceil_grid(t_plain)) / dt)``, :func:`_grid_ceil`).
+    What phase 0 does NOT model is the origin a late phase costs: up to one
+    Knot later, i.e. up to 25 ms less window for both plans.  The cell
+    is OK only when EVERY gap installs; the verdict text names the WORST gap
+    (the first refused, else the lowest margin, ties to the later gap) in the
+    same words as before, then the sweep."""
     from jugglebot.motion.skills import executor as ex
     w = np.asarray(wait_xy_mm, dtype=float)[:2]
     point = np.array([hx.point_xy_mm[0], hx.point_xy_mm[1], hx.point_z_mm],
@@ -1742,14 +1802,31 @@ def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
             pt = xc.joined_point_throw(land, t_land, point, hx.apex_m,
                                        hx.joined_dwell_s, w,
                                        hx.joined_rest_tail_s)
-            plain = sc.compile_human_catch(land, vel, t_land, t_now_s,
-                                           JOINED_LOOKAHEAD_S)
-            emit = _UpgradeEmitter(seed, cfg, limits, geom,
-                                   float(solve_latency_s), counter)
-            exe = ex.SkillExecutor(plain, emit.installer)
-            t_d = float(plain.skills[0].dispatch_s())
-            exe.tick(t_d + 1e-6)             # the node's tick after dispatch
-            r1 = emit.calls[0][1] if emit.calls else None
+            gaps = (tuple(float(g) for g in gaps_s) if gaps_s is not None
+                    else joined_upgrade_gaps_s(solve_latency_s))
+            fresh_cache: dict = {}
+            runs = []               # (gap, splice knot, upgrade result)
+            r1 = None
+            for gap in gaps:
+                plain = sc.compile_human_catch(land, vel, t_land, t_now_s,
+                                               JOINED_LOOKAHEAD_S)
+                emit = _UpgradeEmitter(seed, cfg, limits, geom,
+                                       float(solve_latency_s), counter,
+                                       fresh_cache=fresh_cache)
+                exe = ex.SkillExecutor(plain, emit.installer)
+                t_d = float(plain.skills[0].dispatch_s())
+                exe.tick(t_d + 1e-6)         # the node's tick after dispatch
+                r1 = emit.calls[0][1] if emit.calls else None
+                if r1 is None or not r1.accepted:
+                    break
+                up = exe.upgrade_live_catch(
+                    t_d + 1e-6 + gap, pt, min_lead_s=hcp.HumanCatchPolicy(
+                        home_xy_mm=w).reaim_min_lead_s)
+                # the splice Knot of an INSTALLED upgrade; a refused one has
+                # none to report
+                k_up = (int(up.result.splice_k) if up.accepted
+                        and getattr(up, 'result', None) is not None else -1)
+                runs.append((gap, k_up, up))
             if r1 is None or not r1.accepted:
                 check = SimpleNamespace(
                     planned=False, margin=float('nan'),
@@ -1760,19 +1837,26 @@ def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
                 steps = ('plain Catch REFUSED %s at planner lead %.3f s'
                          % (check.code, t_land - t_d))
             else:
-                t_ask = t_d + 1e-6 + float(solve_latency_s)
-                up = exe.upgrade_live_catch(
-                    t_ask, pt, min_lead_s=hcp.HumanCatchPolicy(
-                        home_xy_mm=w).reaim_min_lead_s)
+                refused = [r for r in runs if not r[2].accepted]
+                if refused:
+                    gap, k_up, up = refused[0]
+                else:
+                    m_min = min(float(r[2].margin) for r in runs)
+                    gap, k_up, up = [r for r in runs if float(r[2].margin)
+                                     <= m_min + 1e-9][-1]
                 check = SimpleNamespace(
                     planned=bool(up.accepted or up.code == ex.MARGIN),
                     margin=float(up.margin), code='OK' if up.accepted
                     else str(up.code), message=str(up.message))
                 steps = ('plain Catch OK at planner lead %.3f s; upgrade %s '
-                         'at lead %.3f s, margin %.3f'
+                         'at lead %.3f s, margin %.3f; gap sweep %.3f-%.3f s: '
+                         '%d of %d OK, worst gap %.3f s (splice Knot %s)'
                          % (t_land - t_d,
                             'OK' if up.accepted else 'REFUSED ' + str(up.code),
-                            float(up.lead_s), float(up.margin)))
+                            float(up.lead_s), float(up.margin),
+                            gaps[0], gaps[-1], len(runs) - len(refused),
+                            len(gaps), gap,
+                            k_up if k_up >= 0 else 'n/a'))
         except ValueError as exc:
             msg = str(exc)
         # the claim's geometry (exchange.joined_geometry): the release xy
