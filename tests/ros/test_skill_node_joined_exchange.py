@@ -154,7 +154,8 @@ def test_the_goal_line_names_the_dwell_tail_and_the_seed(tmp_path):
     lines = [t for t in _texts(log)
              if t.startswith('HUMAN-EXCHANGE-JOINED mode on')]
     assert len(lines) == 1
-    for words in ('Dwell (Catch-to-release) 0.70 s', 'SETTLE tail 0.40 s',
+    for words in ('Dwell (Catch-to-release) %.2f s'
+                  % xc.ExchangeConfig().joined_dwell_s, 'SETTLE tail 0.40 s',
                   'Partner point seed (550, 300, 1100) mm',
                   'a missed Catch strokes empty', 'falls back'):
         assert words in lines[0], (words, lines[0])
@@ -188,12 +189,13 @@ def test_the_plain_catch_installs_first_then_the_upgrade_splices_onto_it(
     sk = node._executor.schedule.skills[0]
     assert sk.point_throw is not None
     t_land = float(sk.landing_prior.t_land_abs_s)
-    assert hx.t_rel == pytest.approx(t_land + 0.70)
+    assert hx.t_rel == pytest.approx(t_land + xc.ExchangeConfig().joined_dwell_s)
     assert hx.t_end == pytest.approx(hx.t_rel + 0.40)
     planned = [t for t in _texts(log)
                if t.startswith('HUMAN-EXCHANGE-JOINED-PLANNED')]
     assert len(planned) == 1
-    for words in ('Dwell (Catch-to-release) 0.70 s', 'tail 0.40 s',
+    for words in ('Dwell (Catch-to-release) %.2f s'
+                  % xc.ExchangeConfig().joined_dwell_s, 'tail 0.40 s',
                   'margin 0.300', 'release Tilt', 'Partner point (',
                   'upgrade of the streaming plain Catch spliced at knot 6',
                   'at the check', 'at the install'):

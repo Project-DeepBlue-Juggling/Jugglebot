@@ -501,9 +501,11 @@ class ExchangeConfig:
     #: Throw, committed with the Catch as one CATCH-then-THROW Segment
     #: (``human_exchange_joined``, default OFF: the flown MAGAZINE path).
     joined: bool = False
-    #: Catch-to-release of the joined Throw (s): 0.70 first, then 0.55 and
-    #: 0.45 by parameter only (owner decision 4).
-    joined_dwell_s: float = 0.70
+    #: Catch-to-release of the joined Throw (s). Default 0.45 (owner,
+    #: 2026-12-15, FEAT-85): flown 0.70 first, then 0.45 and 0.40 at the
+    #: Sitting of 2026-12-14 (7/10 and 8/9 caught and thrown, no Fault; 0.35
+    #: fell back on margin 4/10). The ONE literal; every consumer derives.
+    joined_dwell_s: float = 0.45
     #: The joined Segment's SETTLE tail (s), per request
     #: (``CatchTerminal.rest_tail_s``): 10 deg of release Tilt needs 0.40 s
     #: to un-tilt inside the admissible box (design probe, 9 of 9 cells).
