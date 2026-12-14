@@ -1722,6 +1722,22 @@ class HumanCatchPolicy:
             window_open_abs_s=t_rel + xc.CHAIN_CATCH_OPEN_AFTER_RELEASE_S,
             log=line if d.log is None else line + '; ' + d.log)
 
+    def chain_unwind(self, cj) -> None:
+        """The chained Catch moved nothing (its compile or its plain install
+        was refused, `on_executor_done` already took it to WAITING): undo the
+        claim's bookkeeping of the streaming Ball B EXACTLY (phase back to
+        JOINED, ``current_joined`` = ``cj``, B's ``joined_caught`` taken back)
+        so B's joined Segment streams on to its rest tail and B's outcome is
+        booked once, by :meth:`_joined_done` at its record end (I-EXCH-5).
+        ``chained_planned`` keeps the attempt (a chained plan was compiled
+        or asked for).  Raises outside WAITING or without ``cj``."""
+        if self.phase != WAITING or cj is None:
+            raise ValueError('chain_unwind in phase %s (cj %s)'
+                             % (self.phase, cj is not None))
+        self.phase = JOINED
+        self.current_joined = cj
+        self.joined_caught -= 1
+
     # -- phase transitions --------------------------------------------------
 
     def opening_done(self) -> None:

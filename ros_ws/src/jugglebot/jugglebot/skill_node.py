@@ -46,7 +46,7 @@ import threading
 import time
 import traceback
 from types import SimpleNamespace
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -202,6 +202,37 @@ _SERVICE_WAIT_S = 2.0
 #: is registered and hands it over at registration.
 _EARLY_REPLY_CAP = 64
 _PENDING_INSTALL_LOCK = threading.Lock()
+
+#: I-EXCH-5's one-writer code: an install a SET-ASIDE executor attempted.
+SET_ASIDE = 'SET_ASIDE'
+
+
+class _SetAsideInstaller:
+    """The installer of a SET-ASIDE executor (I-EXCH-5, 3B2H chained mode):
+    the streaming Ball B's joined executor once the next lob C's executor
+    has become the single writer. It never reaches `trajectory/install_
+    segment`: every call is refused ``SET_ASIDE`` (the executor's own
+    refusal handling then runs; nothing is sent), counted in ``calls`` and
+    reported through ``log`` (an ERROR: a set-aside executor asking to move
+    the robot is a defect). Holding no reference to the node's installer is
+    the enforcement: no code path through this object can write a Knot."""
+
+    def __init__(self, label: str, log: Callable[[str], None]):
+        self.label = str(label)
+        self.calls: List[tuple] = []
+        self._log = log
+
+    def __call__(self, kind, terminal, t_abs_s, *, ball_id) -> InstallResult:
+        self.calls.append((kind, float(t_abs_s), int(ball_id)))
+        msg = ('%s: the executor of %s is set aside (I-EXCH-5): it observes '
+               'its Catch evidence only and cannot install %s; nothing was '
+               'sent' % (SET_ASIDE, self.label,
+                         getattr(kind, 'name', kind)))
+        try:
+            self._log(msg)
+        except Exception:  # noqa: BLE001 -- the refusal must stand
+            pass
+        return InstallResult(False, SET_ASIDE, msg, 0.0)
 
 
 class _EarlyReplyDict(dict):
@@ -1327,6 +1358,11 @@ class SkillNode(Node):
         # take this lock (audit, 2026-10-04).
         self._hand_hist_lock = threading.Lock()
         self._executor = None  # a live SkillExecutor, or None between attempts
+        # I-EXCH-5 (3B2H chained mode only): the streaming Ball B's joined
+        # executor once the next lob's executor became the single writer --
+        # a verdict-only observer whose installer is a `_SetAsideInstaller`.
+        # Always None with `human_exchange_chained` off.
+        self._jx_aside = None
         # The last ACCEPTED install's future event (a THROW's release, or a
         # CATCH-with-throw's carried release) on the schedule's own wall
         # clock -- 0.0 when the streaming plan carries none (a plain CATCH,
@@ -1336,6 +1372,10 @@ class SkillNode(Node):
         # streaming release just because it ended -- every segment is
         # rest-terminal, not event-free.
         self._pending_event_mono = 0.0
+        # I-EXCH-5 (chained mode only, else always 0.0): a LATER future event
+        # behind `_pending_event_mono` (the chained Catch's carried release
+        # while the streaming Ball's release is still ahead), `_chained_installer`
+        self._pending_event_next_mono = 0.0
         # perf_counter of the last ACCEPTED install (`_installer`): the
         # reference `_observations` judges `plan_superseded` against.
         self._last_install_mono = 0.0
@@ -3421,6 +3461,7 @@ class SkillNode(Node):
         # -- a refusal changes nothing about what is actually streaming.
         if result.accepted:
             self._pending_event_mono = release_mono if release_mono > 0.0 else 0.0
+            self._pending_event_next_mono = 0.0
             self._last_install_mono = self._obs_clock()
         self._maybe_announce(kind, terminal, result, release_mono,
                              ball_id=ball_id)
@@ -3958,10 +3999,13 @@ class SkillNode(Node):
         # ~1.79e9) would read every pending event as already past.
         with self._pending_lock:
             forced, self._force_hold = self._force_hold, False
-            pending = (self._pending_event_mono > 0.0
-                       and self._pending_event_mono > time.perf_counter())
+            now_mono = time.perf_counter()
+            pending = ((self._pending_event_mono > 0.0
+                        and self._pending_event_mono > now_mono)
+                       or self._pending_event_next_mono > now_mono)
             if pending:
                 self._pending_event_mono = 0.0
+                self._pending_event_next_mono = 0.0
             if not (forced or pending):
                 return
         why = ('the firmware is holding a REFUSED lane (legs or hand)' if forced
@@ -4765,6 +4809,13 @@ class SkillNode(Node):
             # planned here is ticked (dispatched) on this same tick.
             hc_end = self._hc_service(
                 self.get_clock().now().nanoseconds / 1e9)
+            # I-EXCH-5: the set-aside executor's evidence-only tick (None
+            # with the chained switch off)
+            if self._jx_aside is not None:
+                aside_end = self._jx_aside_service(
+                    self.get_clock().now().nanoseconds / 1e9)
+                if aside_end is not None and hc_end is None:
+                    hc_end = aside_end
             if self._executor is not None:
                 now = self.get_clock().now().nanoseconds / 1e9
                 for line in self._executor.tick(now):
@@ -5218,7 +5269,8 @@ class SkillNode(Node):
         call this method ends)."""
         with self._reload_lock:
             if (self._goal_armed and self._executor is None
-                    and self._reload_ctx is None):
+                    and self._reload_ctx is None
+                    and self._jx_aside is None):
                 if (not self._goal_done_event.is_set()
                         and self._juggle_execute_active):
                     self._goal_result_pending = True
@@ -5242,6 +5294,7 @@ class SkillNode(Node):
         # segment, then a timer collecting the miss report), so it is
         # "running" until _magazine_finish clears its context.
         if (self._executor is None and not reloading
+                and self._jx_aside is None
                 and self._magazine_ctx is None and not self._goal_starting
                 and not self._goal_result_pending):
             return None
@@ -6621,7 +6674,8 @@ class SkillNode(Node):
         with self._reload_lock:
             reloading = self._reload_ctx is not None
         return (self._executor is not None or reloading
-                or self._magazine_ctx is not None)
+                or self._magazine_ctx is not None
+                or self._jx_aside is not None)
 
     def _snapshot_robot_frame(self) -> str:
         """Freeze the robot frame for the attempt about to start (owner
@@ -8294,10 +8348,17 @@ class SkillNode(Node):
             # the lob's own key for the executor's log lines (its one-skill
             # Schedule has ball_id 0 and skill index 0 for every lob)
             executor.lob_label = 'id %d seq %d' % (d.key[0], d.key[1])
+            if getattr(d, 'chained', False):
+                # I-EXCH-5: keeps B's still-pending release for the stops
+                executor.installer = self._chained_installer
         except ValueError as exc:
             ctx.policy.on_executor_done(ex.WINDOW_TOO_SHORT, moved=False)
             if counted:
                 self._goal_human_refused += 1
+            # I-EXCH-5: a chained C refused at compile gives B back JOINED
+            unwound = self._jx_chain_unwind(ctx, d, ex.WINDOW_TOO_SHORT)
+            if unwound:
+                pre = pre + [unwound]
             return pre + ['HUMAN-CATCH-REFUSED %s id %d seq %d: dist %.0f mm lead '
                     '%.3f s -- nothing moved (%s)'
                     % (ex.WINDOW_TOO_SHORT, d.key[0], d.key[1], d.dist_mm,
@@ -8570,6 +8631,269 @@ class SkillNode(Node):
                t_rel - float(evt.landing_time_s), tail,
                float(up.margin), t_rel, pt.rest_site_mm[0],
                pt.rest_site_mm[1], t_rel + tail, splice_k, leads))
+        return None
+
+    # ── 3B2H chained exchange: the executor hand-off (I-EXCH-5, unit 2) ──
+    #
+    # With `human_exchange_chained` on, the next lob C is claimed at ITS plan
+    # instant while the streaming Ball B's joined executor still owes B's
+    # Catch verdict (B's release + 0.15 s). `_jx_chain_service` (inside
+    # `_hc_service`, both locks held) polls the held lob with B's EARLY
+    # evidence; on the chained PLAN, `_jx_set_aside` makes B's executor a
+    # verdict-only observer (its installer replaced by a `_SetAsideInstaller`,
+    # its tracker frozen) BEFORE `_hc_plan` swaps C's executor in: exactly
+    # one executor can write Knots. `_jx_aside_service` ticks the observer
+    # for its evidence only, propagates an Attempt-ending code to the live
+    # writer and books B once at its retire (`_jx_aside_retire`). With the
+    # switch off none of this runs (`_jx_aside` stays None).
+
+    def _jx_early_caught(self, executor, now: float) -> Optional[bool]:
+        """B's CAUGHT evidence at ``now`` for the chained claim (I-CATCH-10,
+        BUG-205): the raw SEATED count of B's OWN pending human Catch window
+        so far, ``[t_open, min(t_close, now - MISSED_CATCH_DECIDE_LAG_S)]``,
+        through the node's real cup history (`_seat_window`). True on any
+        SEATED sample (a raw SEATED sample vetoes B's miss, so B's verdict
+        can no longer be MISSED); False on none; None when the history does
+        not cover the span (blind) or the window is not open yet. Once B's
+        window has resolved, the executor's own count: ``human_caught``."""
+        pend = None
+        for p in (getattr(executor, '_pending_catches', None) or ()):
+            if getattr(p, 'is_human', False):
+                pend = p
+                break
+        if pend is None:
+            if int(getattr(executor, 'human_caught', 0) or 0) > 0:
+                return True
+            if int(getattr(executor, 'missed_human_catches', 0) or 0) > 0:
+                return False
+            return None
+        t0 = float(pend.t_open_s)
+        t1 = min(float(pend.t_close_s),
+                 float(now) - ex.MISSED_CATCH_DECIDE_LAG_S)
+        if not t1 > t0:
+            return None
+        window = self._seat_window(t0, t1)
+        if window is None:
+            return None
+        return int(window.n_seated) > 0
+
+    def _jx_chain_service(self, ctx, pol, now: float, obs, lines: list):
+        """I-EXCH-5, chained mode, phase JOINED with B's joined executor
+        still LIVE (caller `_hc_service`, both locks held): poll the held lob
+        at its plan instant with B's early evidence; on the chained PLAN set
+        B's executor aside and swap C's in (`_hc_plan`). Returns None when
+        this tick is not its business (the caller goes on exactly as today),
+        else ``('handled', end)``."""
+        b = self._executor
+        hx = getattr(ctx, 'hx', None)
+        if not (pol.chained_mode and pol.phase == hcp.JOINED
+                and pol.pending is not None and b is not None
+                and ctx.executor is b and self._jx_aside is None
+                and not b.attempt_ended
+                and getattr(ctx, 'jx_upgrade', None) is None
+                and getattr(ctx, 'closing', None) is None
+                and hx is not None and getattr(hx, 'joined', False)
+                and getattr(hx, 'retired', None) is None):
+            return None
+        if (self._ended_code_for_swap() or obs.machine_fault
+                or obs.guard_latched or obs.hand_lane_refused
+                or not obs.in_trajectory_mode):
+            # B's own tick ends the Attempt on this tick: claim nothing
+            return ('handled', None)
+        ctx.jx_chain_cj = pol.current_joined
+        d = pol.poll(now, prev_caught=self._jx_early_caught(b, now))
+        if d is not None and d.log:
+            lines.append(d.log)
+        if d is None or d.kind != hcp.PLAN:
+            return ('handled', None)
+        self._jx_set_aside(ctx, b, now)
+        lines.append('HUMAN-EXCHANGE-CHAIN-HANDOFF: the executor of %s is set '
+                     'aside (it observes its Catch verdict only and cannot '
+                     'install); the executor of id %d seq %d becomes the '
+                     'single writer' % (self._jx_aside.label, d.key[0],
+                                        d.key[1]))
+        lines.extend(self._hc_plan(ctx, d, now))
+        if ctx.plan_error:
+            return ('handled', self._hc_end_in_lock(ctx, lines, HC_PLAN_ERROR,
+                                                    now=now))
+        return ('handled', None)
+
+    def _jx_set_aside(self, ctx, executor, now: float) -> None:
+        """Make B's joined executor a verdict-only observer (I-EXCH-5; caller
+        holds both locks, B is `self._executor` and `ctx.executor`): its
+        installer becomes a `_SetAsideInstaller` (the one-writer enforcement:
+        nothing it does can reach the wire), its tracker is frozen to B's own
+        last aim (the ctx's `latest` becomes C's), and B's per-lob state is
+        snapshotted for its one booking at its retire. Then neither
+        `self._executor` nor `ctx.executor` names it."""
+        label = getattr(executor, 'lob_label', '') or 'the streaming Ball'
+        guard = _SetAsideInstaller(label, self.get_logger().error)
+        executor.installer = guard
+        latest = ctx.latest
+        landing = (None if latest is None else Landing(
+            pos_mm=np.array(latest.landing_mm, dtype=float),
+            vel_mm_s=np.array(latest.landing_vel_mm_s, dtype=float),
+            t_land_abs_s=float(latest.landing_time_s), from_fit=True))
+        executor.tracker = lambda _ball_id, _l=landing: _l
+        executor.set_aside = True
+        lob = SimpleNamespace(
+            policy=ctx.policy, decision=getattr(ctx, 'decision', None),
+            latest=latest, last_fit=getattr(ctx, 'last_fit', None),
+            plan_lead_s=getattr(ctx, 'plan_lead_s', None),
+            cup_tilt=getattr(ctx, 'cup_tilt', None), hx=ctx.hx,
+            learn=getattr(ctx, 'learn', None))
+        self._jx_aside = SimpleNamespace(
+            executor=executor, guard=guard, ctx=ctx, lob=lob, label=label,
+            since_s=float(now), propagated=False)
+        ctx.executor = None
+        self._executor = None
+
+    def _chained_installer(self, kind, terminal, t_abs_s, *,
+                           ball_id) -> InstallResult:
+        """A chained Catch's installer (I-EXCH-5): `_installer`, then keep
+        the streaming Ball B's release as the stop paths' pending event while
+        it is still ahead. Every splice by the chained writer lands after B's
+        release (the claim's instant + LEAD_S), so B's release is still on
+        the wire, but an accepted plain Catch reports "no future event" and
+        `_installer` would clear it: a Stop in that gap would then not hold
+        B's release. The earlier event is pending, a later one (C's carried
+        release) is kept in `_pending_event_next_mono` for after it."""
+        with self._pending_lock:
+            prev = float(self._pending_event_mono)
+        res = self._installer(kind, terminal, t_abs_s, ball_id=ball_id)
+        if res.accepted and prev > time.perf_counter():
+            with self._pending_lock:
+                new = float(self._pending_event_mono)
+                self._pending_event_mono = prev
+                self._pending_event_next_mono = new if new > prev else 0.0
+        return res
+
+    def _jx_chain_unwind(self, ctx, d, code: str) -> Optional[str]:
+        """C's chained plan moved nothing (``code``: its compile or its plain
+        install refused; the policy is in WAITING): give B back its JOINED
+        phase (`HumanCatchPolicy.chain_unwind`) so B's joined Segment streams
+        on untouched to its rest tail and today's JOINED branch books B once
+        at its record end. Returns the named line, or None (not chained)."""
+        cj = getattr(ctx, 'jx_chain_cj', None)
+        pol = ctx.policy
+        if (not getattr(d, 'chained', False) or cj is None
+                or pol.phase != hcp.WAITING):
+            return None
+        ctx.jx_chain_cj = None
+        pol.chain_unwind(cj)
+        aside = self._jx_aside
+        if aside is not None and aside.ctx is ctx:
+            ctx.hx = aside.lob.hx
+        hx = getattr(ctx, 'hx', None)
+        t_rel = float(cj.point_throw.t_release_abs_s)
+        return ('HUMAN-EXCHANGE-CHAIN-REFUSED id %d seq %d: %s, nothing moved '
+                '(lead %.3f s at the plan, touch-down %.3f s after the release '
+                'at t=%.3f); the streaming joined Segment continues untouched '
+                'to rest at W at t=%.3f'
+                % (d.key[0], d.key[1], code, float(d.lead_s),
+                   float(d.evt.landing_time_s) - t_rel, t_rel,
+                   math.nan if hx is None else float(hx.t_end)))
+
+    def _jx_aside_service(self, now: float):
+        """Tick the set-aside executor (I-EXCH-5; `_on_tick`, under
+        `_tick_lock`, before the live executor's tick) for its Catch
+        evidence only: its lines, notices and reports as the live
+        executor's; an Attempt-ending code is propagated once to the live
+        writer (`_jx_aside_propagate`); at ``done`` B is booked once
+        (`_jx_aside_retire`). Returns None or an end for `_hc_finish`."""
+        aside = self._jx_aside
+        if aside is None:
+            return None
+        b = aside.executor
+        for line in b.tick(now):
+            if _tick_line_is_evidence(line):
+                self.get_logger().info(line)
+            else:
+                self.get_logger().debug(line)
+        self._drain_notices(b)
+        self._drain_reports(b)
+        end = None
+        if b.attempt_ended and not aside.propagated:
+            aside.propagated = True
+            code = str(b.end_code or '')
+            if (code and code not in hcp.CONTINUE_CODES
+                    and code not in hcp.CAUGHT_CODES):
+                end = self._jx_aside_propagate(aside, code, now)
+        if b.done:
+            end2 = self._jx_aside_retire(aside)
+            if end is None:
+                end = end2
+        return end
+
+    def _jx_aside_propagate(self, aside, code: str, now: float):
+        """The set-aside executor ended with ``code`` outside the allowlist
+        (a Fault, a mode change, a refused lane, no release): it never ends
+        the Attempt itself. The live writer is ended with the same code
+        (the `_jx_upgrade_service` precedent: the tick's ended-attempt path
+        then stops and holds), or, with no live writer, the Attempt ends
+        here (`_hc_end_in_lock`, a refused lane arming the forced hold as
+        `_on_tick` does)."""
+        b = aside.executor
+        msg = ('the set-aside executor of %s ended %s: %s'
+               % (aside.label, code, getattr(b, 'end_message', '')))
+        self.get_logger().error('HUMAN-EXCHANGE-CHAIN-END %s' % (msg,))
+        with self._reload_lock:
+            live = self._executor
+            if live is not None:
+                if not live.attempt_ended:
+                    live.attempt_ended = True
+                    live.end_code = code
+                    live.end_message = msg
+                return None
+            ctx = self._reload_ctx
+            if ctx is None or ctx is not aside.ctx:
+                return None
+            if code == ex.LANE_REFUSED and not self._hold_forced_code:
+                self._hold_forced_code = ex.LANE_REFUSED
+                with self._pending_lock:
+                    self._force_hold = True
+            return self._hc_end_in_lock(ctx, [], code, 'human_catch: %s'
+                                        % (msg,), now=now)
+
+    def _jx_aside_retire(self, aside):
+        """The set-aside executor is done: B is booked ONCE. Goal totals as
+        `_on_tick`'s done block books a live executor's; while its Attempt is
+        still live, `_jx_on_retire` on B's snapshot (its per-lob result, the
+        Throw's `hx.retired`); the Attempt gone (ended, cancelled): the
+        executor's own end line, as when an Attempt ends with B live. The
+        aside is released here on every path. Returns None or an end."""
+        b = aside.executor
+        self._jx_aside = None
+        self._goal_feed_missed += int(getattr(b, 'missed_feed_catches', 0)
+                                      or 0)
+        self._goal_missed_catches += int(getattr(b, 'missed_catch_drops', 0)
+                                         or 0)
+        self._goal_human_caught += int(getattr(b, 'human_caught', 0) or 0)
+        self._goal_human_missed += int(getattr(b, 'missed_human_catches', 0)
+                                       or 0)
+        if aside.guard.calls:
+            self.get_logger().error(
+                'HUMAN-EXCHANGE-CHAIN: the set-aside executor of %s asked to '
+                'install %d time(s); every one was refused %s'
+                % (aside.label, len(aside.guard.calls), SET_ASIDE))
+        lines: List[str] = []
+        booked = False
+        with self._reload_lock:
+            ctx = self._reload_ctx
+            code = str(b.end_code or '')
+            code_ = code or 'COMPLETED'
+            if (ctx is not None and ctx is aside.ctx
+                    and getattr(ctx, 'closing', None) is None
+                    and (code_ in hcp.CONTINUE_CODES
+                         or code_ in hcp.CAUGHT_CODES)):
+                keep = self._goal_end_code
+                self._jx_on_retire(aside.lob, ctx.policy, b, code, lines)
+                self._goal_end_code = keep
+                booked = True
+        for line in lines:
+            self.get_logger().info(line)
+        if not booked:
+            self._log_attempt_end(b)
         return None
 
     # ── human_exchange (PWAY-11 P4, I-EXCH-1): the Throw back ────────────
@@ -8986,10 +9310,20 @@ class SkillNode(Node):
                 # Attempt's executors), once no executor is live and the
                 # exit's own retire has decided (`deferred`).
                 if (self._executor is not None or cl.deferred
-                        or cl.executor is not None):
+                        or cl.executor is not None
+                        or self._jx_aside is not None):
+                    # I-EXCH-5: a set-aside Ball's verdict is still owed
                     return None
                 return self._hc_install_closing(ctx, now)
-            if self._executor is not None or self._ended_code_for_swap():
+            if self._executor is not None:
+                # I-EXCH-5 (chained mode only): B's joined executor is live
+                # and C's plan instant may be now (B's verdict comes later)
+                handled = self._jx_chain_service(ctx, ctx.policy, now, obs,
+                                                 lines)
+                for line in lines:
+                    self.get_logger().info(line)
+                return None if handled is None else handled[1]
+            if self._ended_code_for_swap():
                 return None
             # BUG-197: between executors nothing else watches the machine
             # (SkillExecutor.tick does only while an executor is live), so
@@ -9148,8 +9482,19 @@ class SkillNode(Node):
                 if pol.chained_mode and pol.pending is not None:
                     retired = (None if hx is None
                                else getattr(hx, 'retired', None))
-                    d = pol.poll(now, prev_caught=(
-                        None if retired is None else bool(retired[1])))
+                    aside = self._jx_aside
+                    if retired is not None:
+                        prev_caught = bool(retired[1])
+                    elif (aside is not None and aside.ctx is ctx
+                          and aside.lob.hx is hx):
+                        # B set aside (a chained C was refused): its early
+                        # evidence, as at the first claim
+                        prev_caught = self._jx_early_caught(aside.executor,
+                                                            now)
+                    else:
+                        prev_caught = None
+                    ctx.jx_chain_cj = pol.current_joined
+                    d = pol.poll(now, prev_caught=prev_caught)
                     if d is not None and d.log:
                         lines.append(d.log)
                     if d is not None and d.kind == hcp.PLAN:
@@ -9737,6 +10082,13 @@ class SkillNode(Node):
                 if pol.exchange is not None:
                     self._hx_on_catch_done(ctx, pol, out, caught, final_aim,
                                            lines)
+                # I-EXCH-5: a chained C refused at its install (nothing
+                # moved) gives B back JOINED; B's tail streams on untouched
+                unwound = (self._jx_chain_unwind(
+                    ctx, getattr(ctx, 'decision', None), code or 'COMPLETED')
+                    if out.next == hcp.TO_WAITING and not moved else None)
+                if unwound:
+                    lines.append(unwound)
                 if out.next == hcp.TO_WAITING:
                     # a continuing refusal with nothing moved (TILT_PIN,
                     # SETTLE_SITE, ...): the planner took no install, so the
