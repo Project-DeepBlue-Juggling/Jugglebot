@@ -9256,7 +9256,9 @@ def test_bug230_every_true_catch_with_the_tail_is_still_caught(
     """The safe direction: a 20-Throw Columns goal in which every Catch
     seats (late, at L + 0.25 s as at hand reversal, or early, 0.08 s before
     the scheduled landing) and every release leaves the same SEATED tail
-    produces no MISSED_CATCH and no early-SEATED note on any Catch."""
+    produces no MISSED_CATCH on any Catch (asserted below; the absence of an
+    early-SEATED note follows by construction, since that note fires only
+    when no SEATED sample votes, and is not asserted)."""
     sched = _real_columns(20)
     for lag in (0.25, -0.08):
         seat_window = _sample_seat_window(sched, lost_ball=-1,
