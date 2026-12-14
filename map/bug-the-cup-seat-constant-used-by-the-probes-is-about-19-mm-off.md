@@ -2,9 +2,9 @@
 id: BUG-212
 kind: bug
 title: The Cup seat constant used by the probes is about 19 mm off the measured capture centre
-status: inbox
+status: in_progress
 created: '2026-12-11'
-updated: '2026-12-11T16:34:29Z'
+updated: '2026-12-14T09:40:27Z'
 owners: []
 priority: low
 effort: s
@@ -55,3 +55,15 @@ Night Shift resting-Ball check, offline, verdict **inconclusive**; no constant c
 - pass: the mean marker XY over the three turned placements, in the Platform frame, sits within 5 mm of each placement's mean after the Ball-radius offset is removed, giving a seat that a day Session can write to `trapped_cup_seat_x_mm` and `trapped_cup_seat_y_mm`; a marker at the 2026-12-12 position (1.0, 1.8) mm in all three shows the offline marker was the Ball.
 - record: the clock time of each placement and the Hand position; the bag name.
 - minutes: 10
+
+## Sitting result (2026-12-14 19:45)
+
+- verdict: inconclusive
+- notes (split into bullets):
+  - Placement 1 was at 19:02:00. I counted to 10 seconds before removing the ball, then I waited ~5 seconds before placing it back in a different orientation for another 10 seconds.
+  - I repeated this for the third placemnet (sheet 2026-12-14-robot, step 19) [derived: Bag ~/Desktop/rosbags/2026-12-14_18-18-54 (/mocap_data in the Platform frame; robot Active at the Active pose, Level 0.4-0.6 deg, Hand at rest): Ball marker (x, y, z) mm = (-0.41, -9.8, -46.15) at 19:02:00-08.6, (+0.43, -8.87, -45.24) at 19:02:13.5-24.8, (+0.85, +18.88, -28.14) at 19:02:31.4-42.3;
+  - none near the 2026-12-12 (1.0, 1.8, -24.7) in any, so that marker was not reproduced. The marker direction per placement was not recorded, so the Ball-radius (37 mm) offset cannot be removed and the 5 mm clause cannot be judged.]
+
+## Progress
+
+- 2026-12-14: Flown at the Sitting of 2026-12-14, verdict unresolved: the three placements read (-0.4, -9.8), (0.4, -8.9) and (0.9, 18.9) mm in the Platform frame, none at the 2026-12-12 marker (1.0, 1.8). Which way the marker faced was not recorded, so the Ball radius cannot be removed. Next time note the marker side for each placement.

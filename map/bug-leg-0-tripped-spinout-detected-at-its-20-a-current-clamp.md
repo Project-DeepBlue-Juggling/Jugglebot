@@ -2,9 +2,9 @@
 id: BUG-174
 kind: bug
 title: Leg 0 tripped SPINOUT_DETECTED at its 20 A current clamp during a Columns Catch
-status: complete
+status: in_progress
 created: '2026-12-02'
-updated: '2026-12-12T14:54:25Z'
+updated: '2026-12-14T10:06:50Z'
 owners: []
 priority: high
 effort: s
@@ -23,6 +23,7 @@ links:
 - logbook/2026-12-11-sitting-debrief.md
 - logbook/2026-12-12-sitting-debrief-2.md
 - logbook/2026-12-13-sitting-debrief.md
+- logbook/2026-12-14-sitting-debrief.md
 filed_by: claude
 ---
 
@@ -44,7 +45,7 @@ A comparison of Leg 0's ODrive configuration with its backup JSON is also worth 
   - Before powering: check that Leg 0's motor encoder is screwed tight and cannot rotate on its mount, and that its sleeve or coupling to the motor shaft is seated. Put a paint line across the coupling and the shaft so a later slip shows.
   - Before powering: check the encoder cable and its connectors at the encoder and at the ODrive for seating, damaged pins and pinching, and that the cable runs away from the motor phase leads.
   - With the drive logic powered and the axis Idle, turn Leg 0's motor by hand with its position estimate on screen in the ODrive GUI, and wiggle the encoder cable at both ends. Do the same on Leg 1 to compare.
-  - Write down Leg 0's commutation index offset as the ODrive GUI shows it now, after the recalibration of 2026-12-02.
+  - Launch down, over USB: read Leg 0's commutation index offset and compare it with 2.9308 (the readback of 2026-12-11). Moved again means the encoder slipped on its shaft again. Unchanged means it is not the shaft: suspect the drive, its supply or its connectors, because on 2026-12-14 Leg 0's drive reset itself twice while Idle after the fault.
   - Only if a cause was found and fixed, or all four checks found nothing: fly the Sitting's fed two-ball Columns Attempts (Sep. 125, Apex 0.95, Dwell 0.27, Throws 21) and watch Leg 0.
   - At the first Activate of the Sitting (the current check, built 2026-12-12): note that the Activate takes about 2 s longer than before, and read the launch log for a `Leg N draws` Fault line (`grep -n "LEG_CURRENT_IMBALANCE\|draws" ~/Desktop/Jugglebot/temp/logs/launch_<date>_1.log`). None is expected on a healthy robot.
   - If Leg 0 drops out again: support the Platform, press the E-stop button without Ctrl-C, do not use clear_errors on it, and note the time and what the Leg was doing. Re-home after the power cycle.
@@ -88,3 +89,5 @@ A comparison of Leg 0's ODrive configuration with its backup JSON is also worth 
 - 2026-12-12: Leg current check at Activate built 2026-12-12, unflown: a Leg above 3x the median of the others and above 8 A for 2.0 s fails the Activate by name and holds FAULT. Replay trips the bad rise at 2.07 s and spares 7 good ones (max 5.6 A). Every Activate takes about 2 s longer. The host cannot abort the 10 s firmware ladder (logbook 2026-12-12-activate-current-check).
 - 2026-12-12: Sitting 2026-12-12: inconclusive. Inspection found nothing loose; paint lines still aligned after four Columns Attempts and four Activates with no drive fault. The Activate current check was blind (could not read all six Legs, 1.5 to 1.7 s each time), so it gave no evidence; its fix is approved.
 - 2026-12-13: Passed at the Sitting of 2026-12-13 by owner flip (not reproduced): Leg 0 flew 72 Columns Throws and the exchange goals with no drive fault; no cause was found. Reopen on the next SPINOUT or index_offset move.
+- 2026-12-14: Reopened 2026-12-14: Leg 0 SPINOUT at 18:55:57 in a stand-still exchange. Leg at rest under 1.2 A, estimate stepped 59 mrev in one 10 ms sample (31 on 2026-12-11), current to 20 A in 30 ms, in the same sample as a Hand stroke onset. Then the drive reset itself twice while Idle and SPINOUTed on the first Activate after the index search. Owed: index_offset readback against 2.9308.
+- 2026-12-14: 2026-12-14 check of the braking false-positive idea (owner): reconstructed from the bags, 7 of 9 Leg 0 trips had the Leg at rest or under 6 A before a one-sample estimate step; 2 cannot be told. A trip needs about 19.9 A held for tens of ms. No Leg met the condition in 96 min of flight; Legs 1 and 2 brake harder and never trip. Thresholds left alone.
