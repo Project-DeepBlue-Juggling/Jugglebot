@@ -518,31 +518,52 @@ class ExchangeConfig:
     chained: bool = False
     #: Shortest C touch-down after B's scheduled release (s) a chained Catch
     #: is planned for; earlier is declined ``EXCHANGE_CHAIN_TOO_EARLY``.
-    #: 0.45 COMPUTED (study T1: every Delta 0.40 cell refused).
-    chain_delta_min_s: float = 0.45
+    #: 0.59: the smallest Delta whose claim window (lead from
+    #: :func:`chain_plan_lead_s` down to ``chain_min_plan_lead_s``) is two
+    #: 40 Hz ticks wide (0.59 + 0.075 - 0.615 = 0.05 s), so one late tick
+    #: still plans (lead-rule re-derivation 2026-12-15, logbook
+    #: ``2026-12-14-chained-exchange``).  Under it no plan instant satisfies
+    #: both the Splice offset and the minimum lead at latency 0.15 s.
+    chain_delta_min_s: float = 0.59
     #: Longest Delta (s) planned as a CHAINED Catch; a later lob stays held
-    #: and is planned as an ordinary lob once WAITING.  0.60: the largest
-    #: Delta the study computed (no chained plan outside its grid).
-    chain_delta_max_s: float = 0.60
-    #: The plan lead L* (s) by Delta: ``((delta_from_s, lead_s), ...)``,
-    #: ascending; the row with the largest ``delta_from_s <= Delta`` applies.
-    #: The chained claim is made at the first poll with lead <= L* (40 Hz
-    #: ticks: the planned lead lands in (L* - 25 ms, L*]), so L* is the UPPER
-    #: edge of the band.  Defaults from study T1 (two-step machinery, latency
-    #: 0.115 s: L 0.62 OK at Delta 0.45/0.50 in every computed Cup-box cell,
-    #: L 0.66 OK at Delta 0.55/0.60 in every such cell, L 0.57/0.59 refused
-    #: UPGRADE-LEAD, L 0.66 HAND_LIMIT_C2 at Delta 0.50) and the unit-1 probe
-    #: at W (2026-12-14, ``probe_chain.py``, same machinery and latency): OK at
-    #: Delta 0.45 L 0.61/0.635, Delta 0.50 L 0.61/0.635 (margin 0.127/0.449),
-    #: Delta 0.55 and 0.60 L 0.65/0.675; Delta 0.525 L 0.63 OK (0.122).  The
-    #: off-W cells at 0.635/0.675 are NOT computed (``walk_chained_exchange``).
-    chain_lead_table: Tuple[Tuple[float, float], ...] = ((0.45, 0.635),
-                                                         (0.525, 0.675))
-    #: How far under L* the first poll may find the lead and still plan (s):
-    #: one 40 Hz tick; lower = ``EXCHANGE_CHAIN_MISSED_INSTANT`` (the band is
-    #: narrow: C's upgrade needs lead - 0.05 s look-ahead - the plain solve's
-    #: latency >= the 0.43 s re-aim floor; L 0.59 was refused UPGRADE-LEAD).
-    chain_lead_slack_s: float = 0.025
+    #: and is planned as an ordinary lob once WAITING.  1.10: the ordinary
+    #: WAITING plan (lead 0.62 s, after B's record end at its release +
+    #: 0.405 s) covers Delta >= about 1.03 s, so no Delta between the minimum
+    #: and the ordinary path is left unplanned; Delta 0.80-1.20 planned at
+    #: W.  From Delta 0.955 s on the Splice lands after B's record end, i.e.
+    #: a Catch from rest with the ordinary path's 0.150 s solve budget.
+    chain_delta_max_s: float = 1.10
+    #: The plan instant, stated where it acts: C's plain Catch is asked at
+    #: the first poll at which its Splice (the first Knot at or after the ask
+    #: + ``schedule.LEAD_S``, 0.225 s) lands at least this long after B's
+    #: scheduled release, i.e. the claim waits until 0.075 s before B's
+    #: release whatever Delta is (until the span cap below takes over).
+    #: 0.15 s: a plain Splice on B's record up to 0.135 s after the release
+    #: (B's Hand coming off its post-release peak at 0.08 s, its deceleration
+    #: and jerk still large, Tilt 8.2 -> 7.1 deg) is refused HAND_LIMIT_C2
+    #: (the BUG-146 seam class) for every Delta >= 0.50 s, and one within
+    #: 0.055 s of it is QP-infeasible; every Knot from 0.140 s on planned at
+    #: every Delta 0.44-0.80 s at five Knot phases (real planner, W,
+    #: 2026-12-15); 0.15 keeps one 5-10 ms step of margin to that edge.
+    chain_splice_after_release_s: float = 0.15
+    #: For a late lob the Splice moves later: the plain Catch spans at most
+    #: this long from its Splice to C's touch-down (s), so L* never exceeds
+    #: ``schedule.LEAD_S`` + this (0.775 s; the Splice lands ``Delta -
+    #: 0.55`` s after B's release from Delta 0.70 s up).  0.55: a plain
+    #: Catch spanning 0.60 s or more from a Splice in B's un-tilt (0.20-0.25 s
+    #: after the release) is refused LIMIT_JERK (Delta 0.80 at 120 mm toward
+    #: the Partner; Delta >= 0.90 at W), while Splices 0.30-0.40 s after the
+    #: release (B's slow tail end, Tilt under 1 deg) planned at every Delta
+    #: 0.80-1.20 s (real planner, 2026-12-15).
+    chain_max_splice_to_catch_s: float = 0.55
+    #: The shortest lead (s, touch-down minus the claim instant) a chained
+    #: Catch is claimed at; at or after the plan instant with less lead left
+    #: = ``EXCHANGE_CHAIN_MISSED_INSTANT``.  0.615 = the 0.43 s re-aim floor
+    #: C's joined upgrade needs (I-EXCH-4; the upgrade is asked one plain
+    #: solve after the claim, in the same tick) + 0.15 s (p90 of the solve
+    #: latency, 2026-12-14) + 0.035 s (C's upgrade margin went negative at
+    #: 0.45 s of upgrade lead, 120 mm toward the Partner, Delta 0.575 s).
+    chain_min_plan_lead_s: float = 0.615
     #: Lateral separation (study section 2), mm, + = LEFT of the bearing from
     #: W to the stand (looking from the robot at the person).  The joined
     #: release xy moves by this across that bearing (frozen as a vector at the
@@ -797,8 +818,8 @@ JOINED_AIM_MAX_MM = 550.0
 #: 3B2H chained exchange declines (``HumanCatchPolicy``, ``chained`` only).
 #: C would touch down less than ``chain_delta_min_s`` after B's release.
 CHAIN_TOO_EARLY = 'EXCHANGE_CHAIN_TOO_EARLY'
-#: The first poll at or under L* found the lead more than
-#: ``chain_lead_slack_s`` below it: the certified plan instant has passed.
+#: The first poll at or after the plan instant found the lead under
+#: ``chain_min_plan_lead_s``: too little lead left for C's joined upgrade.
 CHAIN_MISSED_INSTANT = 'EXCHANGE_CHAIN_MISSED_INSTANT'
 #: At the plan instant B had no CAUGHT evidence (or the joined Segment is
 #: gone): no chain on an unconfirmed Ball.
@@ -812,36 +833,43 @@ CHAIN_CATCH_OPEN_AFTER_RELEASE_S = 0.10
 
 def chain_plan_lead_s(delta_s: float, cfg: 'ExchangeConfig'
                       ) -> Optional[float]:
-    """L* for a chained Catch touching down ``delta_s`` after B's scheduled
-    release: the ``cfg.chain_lead_table`` row with the largest
-    ``delta_from_s <= delta_s``; None when ``delta_s`` is outside
-    [``chain_delta_min_s``, ``chain_delta_max_s``] (too early: decline;
-    too late: an ordinary lob).  Raises ``ValueError`` on a malformed table
-    (not ascending, a lead not finite and > 0, or no row covering
-    ``chain_delta_min_s``)."""
-    rows = tuple((float(a), float(b)) for a, b in cfg.chain_lead_table)
+    """L*: the lead at the plan instant of a chained Catch touching down
+    ``delta_s`` after B's scheduled release: ``schedule.LEAD_S`` + the
+    time from C's plain Splice to its touch-down, with the Splice at
+    ``chain_splice_after_release_s`` after B's release (the plan instant
+    0.075 s before B's release at the defaults, whatever Delta is) unless
+    that would make the plain Catch longer than
+    ``chain_max_splice_to_catch_s`` (then the Splice lands that long before
+    C's touch-down): ``LEAD_S + min(delta - s_after, max_span)``, continuous
+    in Delta (0.665 s at Delta 0.59 rising to 0.775 s at 0.70 and flat
+    after).  The claim is made at the
+    first poll with lead <= L*, and only while lead >=
+    ``cfg.chain_min_plan_lead_s``.  None when ``delta_s`` is outside
+    [``chain_delta_min_s``, ``chain_delta_max_s``] (too early: decline; too
+    late: an ordinary lob).  Raises ``ValueError`` on a malformed config
+    (bounds not finite, min > max, a Splice offset not in (0, LEAD_S], or a
+    minimum Delta whose claim window is empty)."""
     lo, hi = float(cfg.chain_delta_min_s), float(cfg.chain_delta_max_s)
-    if (not rows or not all(math.isfinite(a) and math.isfinite(b) and b > 0.0
-                            for a, b in rows)
-            or any(rows[i][0] >= rows[i + 1][0] for i in range(len(rows) - 1))
-            or not (math.isfinite(lo) and math.isfinite(hi) and 0.0 < lo <= hi)
-            or rows[0][0] > lo
-            or not (math.isfinite(float(cfg.chain_lead_slack_s))
-                    and float(cfg.chain_lead_slack_s) >= 0.0)):
-        raise ValueError('chain_lead_table %r / chain_delta_min_s %r / '
-                         'chain_delta_max_s %r / chain_lead_slack_s %r: an '
-                         'ascending table of (delta_from_s, lead_s > 0) whose '
-                         'first row covers the minimum, 0 < min <= max'
-                         % (cfg.chain_lead_table, lo, hi,
-                            cfg.chain_lead_slack_s))
+    s_after = float(cfg.chain_splice_after_release_s)
+    l_min = float(cfg.chain_min_plan_lead_s)
+    span = float(cfg.chain_max_splice_to_catch_s)
+    if (not (math.isfinite(lo) and math.isfinite(hi) and 0.0 < lo <= hi)
+            or not (math.isfinite(s_after) and 0.0 < s_after <= sc.LEAD_S)
+            or not (math.isfinite(l_min) and l_min > 0.0)
+            or not (math.isfinite(span) and span > 0.0)
+            or sc.LEAD_S + min(lo - s_after, span) < l_min):
+        raise ValueError('chain_delta_min_s %r / chain_delta_max_s %r / '
+                         'chain_splice_after_release_s %r / '
+                         'chain_max_splice_to_catch_s %r / '
+                         'chain_min_plan_lead_s %r: needs 0 < min <= max, a '
+                         'Splice offset in (0, %.3f] s, a span > 0 and a '
+                         'non-empty claim window at the minimum Delta (the '
+                         'plan lead there >= the minimum plan lead)'
+                         % (lo, hi, s_after, span, l_min, sc.LEAD_S))
     d = float(delta_s)
     if not (math.isfinite(d) and lo <= d <= hi):
         return None
-    lead = rows[0][1]
-    for a, b in rows:
-        if a <= d:
-            lead = b
-    return lead
+    return sc.LEAD_S + min(d - s_after, span)
 
 
 def lateral_unit(from_xy, to_xy) -> np.ndarray:

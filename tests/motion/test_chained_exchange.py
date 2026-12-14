@@ -1,20 +1,25 @@
 """3B2H chained exchange (``ExchangeConfig.chained``, 2026-12-14; study
 ``3b2h-study.md`` sections 1.4, 2 and 4; INVARIANTS I-EXCH-5).
 
-Pure policy and geometry: the chain's plan-instant table, the policy's
+Pure policy and geometry: the chain's plan-instant rule, the policy's
 claim/decline rules in phase JOINED, the chained Catch's verdict-window
 open, and the lateral separation offsets.  With the switch off every path is
 today's (the existing ``test_joined_exchange.py`` and
 ``test_skills_human_catch_policy.py`` pin that, untouched).
 
-The table values (Delta 0.45 -> L* 0.635, Delta 0.525 -> 0.675, max 0.60,
-slack one tick) come from the study's COMPUTED T1 cells (``study/grid4.py`` /
-``study/ss.py``, two-step plain-then-upgrade, latency 0.115 s) and a probe of
-this branch at W on 2026-12-14 (the same chain: B's plain Catch + joined
-upgrade, then C's plain Catch planned at lead L and its upgrade, every solve
-charged 0.115 s): OK at L 0.61 / 0.635 (Delta 0.45, 0.50) and 0.65 / 0.675
-(Delta 0.55, 0.60), refused UPGRADE-LEAD at L 0.59 and 0.57.  The real-planner
-pin is :func:`test_the_policy_instant_plans_on_the_real_planner_at_w`.
+The plan-instant rule (re-derived 2026-12-15, replacing the two-row lead
+table): C is claimed at the first poll 0.075 s before B's release (C's plain
+Splice then lands >= ``chain_splice_after_release_s`` 0.15 s after it, past
+B's post-release Hand transient), so L* = Delta + 0.075 s, capped at
+0.775 s (the plain Catch spans at most ``chain_max_splice_to_catch_s`` 0.55 s
+from Splice to touch-down), and only while C's lead is >=
+``chain_min_plan_lead_s`` 0.615 s (re-aim floor 0.43 + p90 solve 0.15 +
+0.035); Delta 0.59-1.10 s (0.59: two ticks of claim window).  The
+numbers come from the real-planner map of 2026-12-15 (scratchpad
+``deb9/lead/``, node ask timing, W, five Knot phases, latency 0.08 / 0.115 /
+0.150 s) recorded in ``logbook/2026-12-14-chained-exchange.md``.  The
+real-planner pin is
+:func:`test_the_policy_instant_plans_on_the_real_planner_at_w`.
 """
 from __future__ import annotations
 
@@ -34,6 +39,7 @@ _B = math.radians(33.0)
 POINT = (W[0] + 650.0 * math.cos(_B), W[1] + 650.0 * math.sin(_B), 1100.0)
 T_LAND_B = 10.62
 DWELL = 0.45
+MAX = xc.ExchangeConfig().chain_delta_max_s
 
 
 def _hx(**kw):
@@ -98,19 +104,25 @@ def test_the_lateral_offsets_are_bounded(kw):
 
 
 @pytest.mark.parametrize('delta, lead', [
-    (0.44, None), (0.45, 0.635), (0.50, 0.635), (0.5249, 0.635),
-    (0.525, 0.675), (0.60, 0.675), (0.6001, None), (math.nan, None)])
-def test_the_plan_lead_table_is_the_study_t1_band(delta, lead):
-    assert xc.chain_plan_lead_s(delta, _hx()) == lead
+    (0.5899, None), (0.59, 0.665), (0.60, 0.675), (0.69, 0.765),
+    (0.70, 0.775), (0.90, 0.775), (MAX, 0.775), (MAX + 0.0001, None),
+    (math.nan, None)])
+def test_the_plan_lead_is_a_fixed_instant_before_the_release(delta, lead):
+    """L* = LEAD_S (0.225) + min(Delta - 0.15, 0.55): the plan instant is
+    0.075 s before B's release whatever Delta is, until the plain Catch's
+    span cap holds the lead at 0.775 s (Delta >= 0.70); continuous."""
+    got = xc.chain_plan_lead_s(delta, _hx())
+    assert (got is None) if lead is None else got == pytest.approx(lead)
 
 
 @pytest.mark.parametrize('kw', [
-    dict(chain_lead_table=((0.50, 0.62), (0.45, 0.66))),   # not ascending
-    dict(chain_lead_table=((0.50, 0.62),)),                # min not covered
-    dict(chain_lead_table=((0.45, 0.0),)),                 # lead not > 0
+    dict(chain_splice_after_release_s=0.0),                # not > 0
+    dict(chain_splice_after_release_s=0.30),               # > LEAD_S
+    dict(chain_min_plan_lead_s=0.70),     # empty claim window at the min
+    dict(chain_min_plan_lead_s=math.nan),
     dict(chain_delta_max_s=0.40)])                         # max < min
 def test_a_malformed_chain_config_is_refused_at_construction(kw):
-    with pytest.raises(ValueError, match='chain_lead_table'):
+    with pytest.raises(ValueError, match='chain_delta_min_s'):
         _hx(**kw)
 
 
@@ -131,7 +143,7 @@ def test_a_lob_touching_down_too_soon_after_the_release_is_declined_by_name():
     p, t_rel = _joined()
     d = p.on_event(_evt(2, t_rel + 0.40), t_rel + 0.40 - 0.68)
     assert d.kind == hc.IGNORE and d.reason == xc.CHAIN_TOO_EARLY
-    assert '0.400 s after the release' in d.log and '0.450 s' in d.log
+    assert '0.400 s after the release' in d.log and '0.590 s' in d.log
     assert p.chain_declines[xc.CHAIN_TOO_EARLY] == 1
     # final for the key: a later revision is KEY_DECLINED
     d2 = p.on_event(_evt(2, t_rel + 0.50, revision=1), t_rel - 0.2)
@@ -140,14 +152,14 @@ def test_a_lob_touching_down_too_soon_after_the_release_is_declined_by_name():
 
 def test_the_chained_claim_is_made_at_the_plan_instant_with_caught_evidence():
     p, t_rel = _joined()
-    t_c = t_rel + 0.50                     # Delta 0.50 -> L* 0.62
-    d = p.on_event(_evt(2, t_c), t_c - 0.68)
+    t_c = t_rel + 0.65                     # Delta 0.65 -> L* 0.725
+    d = p.on_event(_evt(2, t_c), t_c - 0.80)
     assert d.kind == hc.PENDING and p.pending is not None
-    assert 'HUMAN-EXCHANGE-CHAIN-PENDING' in d.log and 'lead 0.635' in d.log
+    assert 'HUMAN-EXCHANGE-CHAIN-PENDING' in d.log and 'lead 0.725' in d.log
     # a second lob while one is held: BUSY, as today
-    assert p.on_event(_evt(3, t_c + 0.3), t_c - 0.6).reason == hc.BUSY
-    assert p.poll(t_c - 0.64, prev_caught=True) is None     # not yet
-    d = p.poll(t_c - 0.62, prev_caught=True)
+    assert p.on_event(_evt(3, t_c + 0.3), t_c - 0.75).reason == hc.BUSY
+    assert p.poll(t_c - 0.74, prev_caught=True) is None     # not yet
+    d = p.poll(t_c - 0.72, prev_caught=True)
     assert d.kind == hc.PLAN and d.chained
     assert d.window_open_abs_s == pytest.approx(t_rel + 0.10)
     assert 'HUMAN-EXCHANGE-CHAINED' in d.log
@@ -161,7 +173,7 @@ def test_the_chained_claim_is_made_at_the_plan_instant_with_caught_evidence():
 
 def test_the_latest_revision_decides_delta_at_the_plan_instant():
     p, t_rel = _joined()
-    p.on_event(_evt(2, t_rel + 0.56), t_rel + 0.56 - 0.70)   # L* 0.675
+    p.on_event(_evt(2, t_rel + 0.70), t_rel + 0.70 - 0.85)   # L* 0.775
     p.on_event(_evt(2, t_rel + 0.42, revision=1), t_rel - 0.25)
     d = p.poll(t_rel - 0.25, prev_caught=True)
     assert d.reason == xc.CHAIN_TOO_EARLY and p.pending is None
@@ -170,22 +182,34 @@ def test_the_latest_revision_decides_delta_at_the_plan_instant():
 @pytest.mark.parametrize('caught', [None, False])
 def test_no_chain_on_a_ball_without_caught_evidence(caught):
     p, t_rel = _joined()
-    t_c = t_rel + 0.46
+    t_c = t_rel + 0.60
     p.on_event(_evt(2, t_c), t_c - 0.68)
-    d = p.poll(t_c - 0.62, prev_caught=caught)
+    d = p.poll(t_c - 0.66, prev_caught=caught)
     assert d.kind == hc.IGNORE and d.reason == xc.CHAIN_NOT_OPEN
     assert p.phase == hc.JOINED and p.joined_caught == 0
 
 
 def test_a_passed_plan_instant_is_declined_never_planned_late():
-    # what the node does today (FINDING): its first poll comes at B's
-    # executor retire, about the release + 0.15 s
+    # a first poll after the plan instant with less than the minimum plan
+    # lead left (B's release + 0.15 s: lead 0.45 s < 0.615 s)
     p, t_rel = _joined()
-    t_c = t_rel + 0.50
+    t_c = t_rel + 0.60
     p.on_event(_evt(2, t_c), t_c - 0.68)
     d = p.poll(t_rel + 0.15, prev_caught=True)
     assert d.reason == xc.CHAIN_MISSED_INSTANT and p.phase == hc.JOINED
-    assert 'has passed' in d.log
+    assert 'too little lead' in d.log
+
+
+def test_a_late_tick_inside_the_claim_window_still_plans():
+    """Audit 2026-12-15 finding 7: the old slack was exactly one tick, so one
+    late tick was a permanent miss. Now the window runs from L* down to the
+    minimum plan lead: at the minimum Delta (0.59 s, L* 0.665 s) a poll two
+    ticks late (lead 0.615 s) still plans."""
+    p, t_rel = _joined()
+    t_c = t_rel + 0.5901                   # just inside: float sums
+    assert p.on_event(_evt(2, t_c), t_c - 0.68).kind == hc.PENDING
+    d = p.poll(t_c - 0.615, prev_caught=True)
+    assert d.kind == hc.PLAN and d.chained
 
 
 def test_a_late_lob_is_held_for_the_ordinary_waiting_path():
@@ -283,54 +307,67 @@ def test_the_frozen_release_offset_reaches_the_executor_terminal():
 
 # -- the real planner at the policy's instant ---------------------------------------
 
-@pytest.mark.parametrize('delta', [0.45, 0.55])
-def test_the_policy_instant_plans_on_the_real_planner_at_w(delta):
+@pytest.mark.parametrize('delta, lat', [(0.59, 0.115), (0.59, 0.15),
+                                        (0.70, 0.15), (0.90, 0.115)])
+def test_the_policy_instant_plans_on_the_real_planner_at_w(delta, lat):
     """B's joined Segment at W (plain Catch at lead 0.62, then the joined
     upgrade, Dwell 0.45 s, the 2026-12-14 Partner point), then C's chained
-    Catch at the EARLIEST lead the policy plans at for this Delta (L* minus
-    the one-tick slack: the worst case of the 40 Hz poll), every solve charged
-    0.115 s (the measured median, ``exchange-timing.md``): C's plain splice
-    and C's joined upgrade are both accepted with margin >= 0, and C's
-    verdict window opens 0.10 s after B's release.  Confirmed by the probe of
-    2026-12-14 (Delta 0.45 L 0.61: margin 0.474; Delta 0.55 L 0.65: 0.262)."""
+    Catch claimed at the WORST lead the policy plans at for this Delta (L*
+    less two 40 Hz ticks, raised to the minimum plan lead), asked as the node
+    asks it (the plain install IN the claim tick, the upgrade one solve
+    later), every solve charged ``lat`` (B at 0.115 s, the latency it
+    survives): C's plain Splice lands at least 0.15 s after B's release, both
+    of C's installs are accepted with margin >= 0, and C's verdict window
+    opens 0.10 s after B's release.  Confirmed by the probe of 2026-12-15
+    (``deb9/lead/wf_0.45.txt``, W: Delta 0.59 margin 0.40 / 0.35 at 0.115 /
+    0.150 s; Delta 0.70 and 0.90 margin 0.47)."""
     from jugglebot.motion.skills import segments as sg
     from jugglebot.motion.skills import sites as st
     from tests.launch_shape import launch_release_acc_step
     hx = _hx()
-    lat, reaim = 0.115, hc.HumanCatchPolicy(home_xy_mm=W).reaim_min_lead_s
-    L = xc.chain_plan_lead_s(delta, hx) - hx.chain_lead_slack_s
+    reaim = hc.HumanCatchPolicy(home_xy_mm=W).reaim_min_lead_s
+    l_star = xc.chain_plan_lead_s(delta, hx)
+    L = max(hx.chain_min_plan_lead_s, l_star - 0.05)
     cfg = sg.SegmentConfig(planner_mode='pose',
                            release_acc_step=launch_release_acc_step())
     pt3 = np.array([448.0, 440.0, 1100.0])
     w = np.array(W)
     emit = nom._UpgradeEmitter(
         nom.rest_state(np.array([w[0], w[1], st.REST_CUP_Z_MM])), cfg,
-        nom.default_limits(), nom._default_geom(), lat, None)
+        nom.default_limits(), nom._default_geom(), 0.115, None)
     land = np.array([w[0], w[1], st.CATCH_CUP_Z_MM])
     vel = nom._joined_lob_vel(pt3, w)
     t_b = 100.0 + nom.JOINED_LEAD_S
     plain_b = sc.compile_human_catch(land, vel, t_b, 100.0,
                                      nom.JOINED_LOOKAHEAD_S)
-    ex_b = ex.SkillExecutor(plain_b, emit.installer)
-    td = float(plain_b.skills[0].dispatch_s())
-    ex_b.tick(td + 1e-6)
+    ex_b = ex.SkillExecutor(plain_b, emit.installer,
+                            dispatch_lookahead_s=nom.JOINED_LOOKAHEAD_S)
+    ex_b.tick(100.0 + 1e-6)
     up_b = ex_b.upgrade_live_catch(
-        td + 1e-6 + lat, xc.joined_point_throw(land, t_b, pt3, 1.0, DWELL, w,
-                                               0.40), min_lead_s=reaim)
+        100.0 + 1e-6 + 0.115,
+        xc.joined_point_throw(land, t_b, pt3, 1.0, DWELL, w, 0.40),
+        min_lead_s=reaim)
     assert up_b.accepted
     t_rel = t_b + DWELL
     t_c = t_rel + delta
+    t_p = t_c - L
     plain_c = sc.compile_human_catch(
-        land, vel, t_c, t_c - L, nom.JOINED_LOOKAHEAD_S,
+        land, vel, t_c, t_p, nom.JOINED_LOOKAHEAD_S,
         catch_open_abs_s=t_rel + xc.CHAIN_CATCH_OPEN_AFTER_RELEASE_S)
-    assert plain_c.skills[0].catch_open_abs_s == pytest.approx(t_rel + 0.10)
+    # the window opens at B's release + 0.10 s, or at the claim instant
+    # when that is later (Delta 0.90: the claim is 0.175 s after B's release)
+    assert plain_c.skills[0].catch_open_abs_s == pytest.approx(
+        max(t_rel + 0.10, t_p))
+    emit.solve_latency_s = lat
     n0 = len(emit.calls)
-    ex_c = ex.SkillExecutor(plain_c, emit.installer)
-    tdc = float(plain_c.skills[0].dispatch_s())
-    ex_c.tick(tdc + 1e-6)
+    ex_c = ex.SkillExecutor(plain_c, emit.installer,
+                            dispatch_lookahead_s=nom.JOINED_LOOKAHEAD_S)
+    ex_c.tick(t_p + 1e-6)
     assert len(emit.calls) == n0 + 1 and emit.calls[-1][1].accepted
+    r1 = emit.calls[-1][1]
+    assert r1.t0_s + r1.splice_k * 0.025 - t_rel >= 0.15 - 1e-6
     up_c = ex_c.upgrade_live_catch(
-        tdc + 1e-6 + lat, xc.joined_point_throw(land, t_c, pt3, 1.0, DWELL,
+        t_p + 1e-6 + lat, xc.joined_point_throw(land, t_c, pt3, 1.0, DWELL,
                                                 w, 0.40), min_lead_s=reaim)
     assert up_c.accepted and float(up_c.margin) >= 0.0
 
@@ -342,7 +379,7 @@ def test_an_unknown_origin_lob_in_joined_stays_busy_as_today():
     today's BUSY decline, for good; a descending Fit from the person's
     Throw is held as before."""
     p, t_rel = _joined()
-    t_c = t_rel + 0.50
+    t_c = t_rel + 0.65
     up = _evt(2, t_c)
     up = hc.HumanThrowEvt(**{**up.__dict__, 'landing_vel_mm_s':
                              (0.0, 0.0, 500.0)}) if hasattr(up, '__dict__') \

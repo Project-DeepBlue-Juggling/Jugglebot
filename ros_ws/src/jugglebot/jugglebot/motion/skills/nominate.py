@@ -1907,16 +1907,36 @@ def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
 #: and swept over the observed range (min / p50 / p90 of the 65 upgrade lines
 #: of 2026-12-14: 0.081 / 0.115 / 0.150; max 0.176).
 CHAINED_RADII_MM = (60.0, 120.0)
-#: 0.52 and 0.53 sit on both sides of the lead table's switch (0.525 s: L*
-#: 0.635 s below, 0.675 s above; the margins are not monotone in Delta).
-CHAINED_DELTAS_S = (0.45, 0.50, 0.52, 0.53, 0.55, 0.60)
+#: The service's Delta grid spans the chained band (0.59-1.10 s): the
+#: minimum, the kink where the plain Catch's span cap takes over (0.70: the
+#: Splice moves from 0.15 s after B's release to Delta - 0.55), the Splice
+#: reaching B's record end (about 0.955) and the maximum.  The 0.01-0.02 s
+#: grid around each boundary is :data:`CHAINED_DELTAS_FINE_S` (a test and
+#: the logbook's probe run it; the service keeps this one for its runtime).
+CHAINED_DELTAS_S = (0.59, 0.65, 0.70, 0.80, 0.90, 1.00, 1.10)
+CHAINED_DELTAS_FINE_S = (0.59, 0.60, 0.62, 0.65, 0.69, 0.70, 0.71, 0.75,
+                         0.80, 0.85, 0.90, 0.94, 0.96, 1.00, 1.09, 1.10)
 CHAINED_LATENCIES_S = (0.08, 0.115, 0.15)
+#: One 40 Hz poll period (s): the claim lands in ``(L* - tick, L*]``.
+CHAIN_POLL_TICK_S = 0.025
+
+
+def chain_claim_leads_s(l_star: float, hx: xc.ExchangeConfig) -> List[float]:
+    """The claim leads the walk plans for one Delta (the worst is kept):
+    ``L*`` (the poll lands exactly on the plan instant) and ``L*`` less two
+    40 Hz ticks (one tick of phase plus one late or skipped tick), the
+    latter raised to ``chain_min_plan_lead_s`` (the policy claims nothing
+    under it).  A lob first SEEN after its plan instant is claimed anywhere
+    down to that minimum; that case is not walked (see the logbook)."""
+    floor = float(hx.chain_min_plan_lead_s)
+    late = max(floor, float(l_star) - 2 * CHAIN_POLL_TICK_S)
+    return [float(l_star)] + ([late] if abs(late - l_star) > 1e-9 else [])
 
 
 @dataclasses.dataclass(frozen=True)
 class ChainedVerdict:
-    """One (C cell, Delta, latency) of the chained walk: the worse of the two
-    plan-lead ends the 40 Hz poll can claim at (``L*`` and ``L* - slack``)."""
+    """One (C cell, Delta, latency) of the chained walk: the worst of the
+    claim leads the 40 Hz poll can plan at (:func:`chain_claim_leads_s`)."""
     cell: str
     delta_s: float
     latency_s: float
@@ -1965,10 +1985,11 @@ def walk_chained_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
     Level rest at the wait Site at lead :data:`JOINED_LEAD_S`, then B's joined
     upgrade one solve later (Dwell ``hx.joined_dwell_s``, the launch release
     shape in ``cfg``, the live Sitting ``limits``); then C's PLAIN Catch
-    compiled at the plan instant ``t_C - L*`` (``exchange.chain_plan_lead_s``,
-    ``L*`` the lead table's band edge; the 40 Hz poll claims in
-    ``(L* - slack, L*]``, so with ``both_lead_ends`` both ends are planned and
-    the worse kept), its verdict window opened
+    compiled at the claim instant ``t_C - L`` for every ``L`` of
+    :func:`chain_claim_leads_s` (``L*`` from ``exchange.chain_plan_lead_s``,
+    the plan instant a fixed time before B's release; with
+    ``both_lead_ends`` the worst is kept, else ``L*`` only), asked IN the
+    claim tick as the node asks it, its verdict window opened
     ``CHAIN_CATCH_OPEN_AFTER_RELEASE_S`` after B's release, spliced after B's
     release on B's streaming record, then C's joined upgrade (re-aim floor,
     ``require_margin``) one solve later, and THE verdict
@@ -2004,16 +2025,19 @@ def walk_chained_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
             plain_b = sc.compile_human_catch(
                 b_land, _joined_lob_vel(point, w), t_b, float(t_now_s),
                 JOINED_LOOKAHEAD_S)
-            ex_b = ex.SkillExecutor(plain_b, emit_b.installer)
-            td_b = float(plain_b.skills[0].dispatch_s())
-            ex_b.tick(td_b + 1e-6)
+            # the node's executor dispatches with the look-ahead the compile
+            # used, so the plain install is asked IN the claim tick
+            # (t_now_s), not one look-ahead later (2026-12-15)
+            ex_b = ex.SkillExecutor(plain_b, emit_b.installer,
+                                    dispatch_lookahead_s=JOINED_LOOKAHEAD_S)
+            ex_b.tick(float(t_now_s) + 1e-6)
             if not emit_b.calls or not emit_b.calls[-1][1].accepted:
                 r = emit_b.calls[-1][1] if emit_b.calls else None
                 b_fail = ('B_PLAIN_%s' % getattr(r, 'code', 'NO_PLAN'),
                           float('nan'), 'B plain Catch refused')
             else:
                 up_b = ex_b.upgrade_live_catch(
-                    td_b + 1e-6 + float(lat), throw(b_land, t_b),
+                    float(t_now_s) + 1e-6 + float(lat), throw(b_land, t_b),
                     min_lead_s=reaim)
                 if not up_b.accepted:
                     b_fail = ('B_UPGRADE_%s' % up_b.code, float(up_b.margin),
@@ -2042,9 +2066,8 @@ def walk_chained_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
             geo = xc.joined_geometry(land, point, rel_off, hx.aim_lateral_mm)
             for delta in deltas:
                 l_star = xc.chain_plan_lead_s(delta, hx)
-                leads = [l_star] + ([l_star - float(hx.chain_lead_slack_s)]
-                                    if both_lead_ends
-                                    and hx.chain_lead_slack_s > 0 else [])
+                leads = (chain_claim_leads_s(l_star, hx) if both_lead_ends
+                         else [l_star])
                 worst = None
                 for lead in leads:
                     v = _chained_one(hx, ex, name, land, vel, geo, point, w,
@@ -2067,11 +2090,14 @@ def _chained_one(hx, ex, name, land, vel, geo, point, w, seed, cfg, limits,
     asks the plain install in the claim tick itself (the executor's dispatch
     look-ahead equals the compile look-ahead) and the upgrade in the same tick
     one plain solve later (`_jx_upgrade_service`), so the 40 Hz phase is the
-    claim's lead end (``lead``, both ends planned by the caller), not a
+    claim's lead (``lead``, the caller plans every claim lead), not a
     further delay; pinned by the node test
-    ``test_the_plain_and_the_upgrade_are_asked_in_the_claim_tick``.  (The walk's executor has no look-ahead and asks the plain
-    install 0.05 s after the plan instant, which is conservative against the
-    node: see the logbook, open risks.)"""
+    ``test_the_plain_and_the_upgrade_are_asked_in_the_claim_tick``.  Like
+    the node, the walk's executors dispatch with the compile look-ahead
+    (``dispatch_lookahead_s``), so the plain install is asked AT the claim
+    instant (``t_C - lead``) and the upgrade one solve later (2026-12-15;
+    before, the walk asked both 0.05 s late, pessimistic by 0.05 s of
+    lead)."""
     t_c = t_rel + delta
     nan = float('nan')
 
@@ -2087,9 +2113,10 @@ def _chained_one(hx, ex, name, land, vel, geo, point, w, seed, cfg, limits,
         return verdict(False, 'C_COMPILE', nan, 'C', str(exc)[:100])
     emit = _UpgradeEmitter(seed, cfg, limits, geom, lat, counter)
     emit.record = rec_b
-    ex_c = ex.SkillExecutor(plain_c, emit.installer)
-    td_c = float(plain_c.skills[0].dispatch_s())
-    ex_c.tick(td_c + 1e-6)
+    ex_c = ex.SkillExecutor(plain_c, emit.installer,
+                            dispatch_lookahead_s=JOINED_LOOKAHEAD_S)
+    t_p = t_c - lead                     # the claim tick (the plan instant)
+    ex_c.tick(t_p + 1e-6)
     if not emit.calls:
         return verdict(False, 'C_PLAIN_NO_PLAN', nan, 'C plain',
                        'no install was asked')
@@ -2098,7 +2125,7 @@ def _chained_one(hx, ex, name, land, vel, geo, point, w, seed, cfg, limits,
         return verdict(False, 'C_PLAIN_%s' % r1.code,
                        float(getattr(r1, 'margin', nan)), 'C plain',
                        str(getattr(r1, 'message', ''))[:100])
-    up = ex_c.upgrade_live_catch(td_c + 1e-6 + lat, pt_c, min_lead_s=reaim)
+    up = ex_c.upgrade_live_catch(t_p + 1e-6 + lat, pt_c, min_lead_s=reaim)
     check = SimpleNamespace(
         planned=bool(up.accepted or up.code == ex.MARGIN),
         margin=float(up.margin), code='OK' if up.accepted else str(up.code),
@@ -2123,7 +2150,9 @@ def chained_reply_lines(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
     """What ``skills/nominate`` appends for ``chained=1``: the summary line
     (:func:`chained_summary`, the grid size and the solve count), then EVERY
     refused (cell, Delta, latency) with its code and margin.  The full grid
-    runs (never a reduced one): 162 verdicts, two plans each."""
+    service grid runs (:data:`CHAINED_DELTAS_S`, 189 verdicts, up to two
+    claim leads each; the finer :data:`CHAINED_DELTAS_FINE_S` is the probe's
+    and a test's, kept off the service for its runtime)."""
     key = (hx, limits_key(limits), tuple(np.asarray(wait_xy_mm, float)[:2]),
            cfg)
     hit = _CHAINED_CACHE.get(key)
@@ -2134,9 +2163,9 @@ def chained_reply_lines(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
     counter = [0]
     rows = walk_chained_exchange(hx, wait_xy_mm, limits, geom, cfg,
                                  counter=counter)
-    lines = ['%s (grid: %d cells x Delta %s s x latency %s s, both ends of the '
-             'plan-lead tick window, %d solves, %.0f s; B planned from a Level '
-             'rest at W)' % (
+    lines = ['%s (grid: %d cells x Delta %s s x latency %s s, the plan '
+             'instant and one late tick, %d solves, %.0f s; B planned from a '
+             'Level rest at W)' % (
                  chained_summary(rows), len(joined_cells(
                      wait_xy_mm, (hx.point_xy_mm[0], hx.point_xy_mm[1], 0.0),
                      CHAINED_RADII_MM)),

@@ -2,18 +2,22 @@
 I-EXCH-5, 3B2H unit 3, 2026-12-14) on the real planner.
 
 The walk plans the robot's real sequence (B's plain Catch + joined upgrade
-from a Level rest at W, then C's plain Catch at the lead table's plan lead
+from a Level rest at W, then C's plain Catch claimed at the plan instant
 spliced after B's release, then C's joined upgrade, every solve charged the
-latency).  Reduced grids here (one radius, two Deltas, two latencies) keep the
-test to a few seconds; the FULL grid (9 cells x 6 Deltas x 3 latencies = 162
-verdicts + the B rows) is run by ``skills/nominate`` and recorded in
-``logbook/2026-12-14-chained-exchange.md``.
+latency), asking each install AT the claim instant as the node does (the
+executors dispatch with the compile look-ahead; 2026-12-15).  Reduced grids
+here (one radius, two Deltas, two latencies) keep the test to a few seconds;
+the service grid (9 cells x 7 Deltas x 3 latencies) is run by
+``skills/nominate`` and the fine grid (``CHAINED_DELTAS_FINE_S``) at three
+Dwells is recorded in ``logbook/2026-12-14-chained-exchange.md``.
 
-Confirmed by the probe of 2026-12-14 (full grid, Dwell 0.70 s and 0.45 s,
-Partner point (448, 440, 1100), launch release shape): W at Delta 0.45 is OK
-at latency 0.080 and 0.115 (margin 0.474) and REFUSED at 0.150 with
-UPGRADE-LEAD (C's upgrade lead 0.410 s under the 0.430 s floor), and B's own
-plain Catch is refused ORIGIN_TOO_LATE at latency 0.150.
+Confirmed by the probe of 2026-12-15 (fine grid, Dwell 0.70 / 0.45 / 0.40 s,
+Partner point (448, 440, 1100), launch release shape, scratchpad
+``deb9/lead/wf_*.txt``): W at Delta 0.59 is OK at latency 0.115 (margin 0.346,
+worst claim lead 0.615 s) and 0.150 (0.349); at Delta 0.94 latency 0.150 the
+late-tick claim (lead 0.725 s) puts C's Splice after B's record end, a Catch
+from rest, refused ORIGIN_TOO_LATE by the fresh-origin solve budget (0.150 s,
+the fence that refuses B's own plain Catch at that latency).
 """
 from __future__ import annotations
 
@@ -47,34 +51,37 @@ def _walk(**kw):
 
 @pytest.fixture(scope='module')
 def rows():
-    return _walk(radii=(60.0,), deltas=(0.45, 0.55),
+    return _walk(radii=(60.0,), deltas=(0.59, 0.94),
                  latencies_s=(0.115, 0.15))
 
 
 def test_the_default_grid_is_the_briefed_one():
     assert nom.CHAINED_RADII_MM == (60.0, 120.0)
-    assert nom.CHAINED_DELTAS_S == (0.45, 0.50, 0.52, 0.53, 0.55, 0.60)
+    assert nom.CHAINED_DELTAS_S == (0.59, 0.65, 0.70, 0.80, 0.90, 1.00,
+                                    1.10)
     assert nom.CHAINED_LATENCIES_S == (0.08, 0.115, 0.15)
 
 
 def test_a_known_ok_cell_plans_both_catches(rows):
-    r = [v for v in rows if v.cell == 'W' and v.delta_s == 0.45
+    r = [v for v in rows if v.cell == 'W' and v.delta_s == 0.59
          and v.latency_s == 0.115]
     assert len(r) == 1 and r[0].ok and r[0].code == 'OK'
-    assert r[0].margin == pytest.approx(0.474, abs=0.02)
+    assert r[0].margin == pytest.approx(0.346, abs=0.02)
     assert r[0].stage == 'C upgrade'
-    # the worse of the two tick-window ends: L* minus the slack
-    assert r[0].lead_s in (pytest.approx(0.610), pytest.approx(0.635))
+    # the worst claim lead: L* 0.665 less two ticks, raised to the minimum
+    assert r[0].lead_s in (pytest.approx(0.615), pytest.approx(0.665))
+    # the upgrade is asked one solve after the claim (node timing)
+    assert 'upgrade lead 0.500 s' in r[0].message
 
 
 def test_a_known_refused_cell_names_its_code_and_margin_field(rows):
-    r = [v for v in rows if v.cell == 'W' and v.delta_s == 0.45
+    r = [v for v in rows if v.cell == 'W' and v.delta_s == 0.94
          and v.latency_s == 0.15]
     assert len(r) == 1 and not r[0].ok
-    assert r[0].code == xc.JOINED_PLAN
-    assert 'UPGRADE-LEAD' in r[0].message and '0.430' in r[0].message
+    assert r[0].code == 'C_PLAIN_ORIGIN_TOO_LATE'
+    assert r[0].lead_s == pytest.approx(0.725)
     assert 'B planned at 0.115 s' in r[0].message
-    assert 'REFUSED chained W, Delta 0.45 s, latency 0.150 s' in r[0].line()
+    assert 'REFUSED chained W, Delta 0.94 s, latency 0.150 s' in r[0].line()
 
 
 def test_b_refused_at_the_slow_latency_is_reported_once_not_hidden(rows):
@@ -85,7 +92,7 @@ def test_b_refused_at_the_slow_latency_is_reported_once_not_hidden(rows):
 
 def test_the_latency_is_swept_never_one_value(rows):
     assert {v.latency_s for v in rows} == {0.115, 0.15}
-    assert {v.delta_s for v in rows if v.stage != 'B'} == {0.45, 0.55}
+    assert {v.delta_s for v in rows if v.stage != 'B'} == {0.59, 0.94}
     # one verdict per (cell, Delta, latency) plus B's single row
     assert len([v for v in rows if v.stage != 'B']) == 5 * 2 * 2
 
@@ -127,7 +134,43 @@ def test_the_reply_lines_list_every_refusal_after_the_summary(monkeypatch):
     nom._CHAINED_CACHE.clear()
 
 
-def test_the_grid_samples_both_sides_of_the_lead_table_switch():
-    assert 0.52 in nom.CHAINED_DELTAS_S and 0.53 in nom.CHAINED_DELTAS_S
-    assert (xc.chain_plan_lead_s(0.52, _hx()), xc.chain_plan_lead_s(0.53, _hx())
-            ) == (0.635, 0.675)
+def test_the_fine_grid_brackets_every_boundary_of_the_rule():
+    """The minimum (0.59), the span-cap kink (0.70: L* 0.765 at 0.69, flat
+    0.775 from 0.70), the Splice reaching B's record end (about 0.955) and
+    the maximum (1.10) each have a grid point on both sides or at the edge."""
+    hx = _hx()
+    fine = nom.CHAINED_DELTAS_FINE_S
+    assert fine[0] == hx.chain_delta_min_s and fine[-1] == hx.chain_delta_max_s
+    assert {0.69, 0.70, 0.71, 0.94, 0.96, 1.09} <= set(fine)
+    assert set(nom.CHAINED_DELTAS_S) <= set(fine)
+    assert [round(xc.chain_plan_lead_s(d, hx), 3) for d in (0.69, 0.70, 0.71)
+            ] == [0.765, 0.775, 0.775]
+
+
+@pytest.mark.parametrize('delta, leads', [(0.59, [0.665, 0.615]),
+                                          (0.80, [0.775, 0.725])])
+def test_the_walk_plans_the_plan_instant_and_a_late_tick(delta, leads):
+    got = nom.chain_claim_leads_s(xc.chain_plan_lead_s(delta, _hx()), _hx())
+    assert got == pytest.approx(leads)
+
+
+def test_the_walk_asks_each_install_at_the_claim_instant(monkeypatch):
+    """2026-12-15: the walk asks as the node does (the plain install IN the
+    claim tick, the upgrade one solve later), no longer one dispatch
+    look-ahead (0.05 s) late."""
+    asks = []
+    real = nom._UpgradeEmitter.installer
+
+    def spy(self, kind, terminal, t_abs_s, *, ball_id):
+        asks.append(float(t_abs_s))
+        return real(self, kind, terminal, t_abs_s, ball_id=ball_id)
+    monkeypatch.setattr(nom._UpgradeEmitter, 'installer', spy)
+    hx = _hx()
+    rows = _walk(radii=(), deltas=(0.65,), latencies_s=(0.115,),
+                 both_lead_ends=False, t_now_s=100.0)
+    assert len(rows) == 1 and rows[0].ok
+    t_rel = 100.0 + nom.JOINED_LEAD_S + hx.joined_dwell_s
+    t_claim = t_rel + 0.65 - xc.chain_plan_lead_s(0.65, hx)
+    # B plain, B upgrade, C plain, C upgrade
+    assert asks == pytest.approx([100.0, 100.115, t_claim, t_claim + 0.115],
+                                 abs=2e-6)

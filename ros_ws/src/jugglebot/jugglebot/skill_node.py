@@ -985,28 +985,20 @@ _HX_PARAMS = (
     ('joined_dwell_s', float(_HX_CFG.joined_dwell_s)),
     ('joined_rest_tail_s', float(_HX_CFG.joined_rest_tail_s)),
     # 3B2H chained exchange (2026-12-14, study 3b2h-study.md), default OFF;
-    # the lead table flat as [delta_from_s, lead_s, ...]
+    # the plan instant as the plain Splice's offset after the release and
+    # the shortest lead a chained Catch is claimed at (2026-12-15)
     ('chained', bool(_HX_CFG.chained)),
     ('chain_delta_min_s', float(_HX_CFG.chain_delta_min_s)),
     ('chain_delta_max_s', float(_HX_CFG.chain_delta_max_s)),
-    ('chain_lead_table', [float(v) for row in _HX_CFG.chain_lead_table
-                          for v in row]),
-    ('chain_lead_slack_s', float(_HX_CFG.chain_lead_slack_s)),
+    ('chain_splice_after_release_s',
+     float(_HX_CFG.chain_splice_after_release_s)),
+    ('chain_max_splice_to_catch_s',
+     float(_HX_CFG.chain_max_splice_to_catch_s)),
+    ('chain_min_plan_lead_s', float(_HX_CFG.chain_min_plan_lead_s)),
     # lateral separation of the Throw back and the next lob (default 0)
     ('release_lateral_mm', float(_HX_CFG.release_lateral_mm)),
     ('aim_lateral_mm', float(_HX_CFG.aim_lateral_mm)),
 )
-
-
-def _hx_lead_table(flat):
-    """``human_exchange_chain_lead_table`` (flat ``[delta_from_s, lead_s,
-    ...]``) as `ExchangeConfig.chain_lead_table` pairs; ``ValueError`` on
-    an odd length (the goal is refused before motion)."""
-    vals = [float(x) for x in flat]
-    if not vals or len(vals) % 2:
-        raise ValueError('human_exchange_chain_lead_table needs pairs '
-                         '[delta_from_s, lead_s, ...], got %r' % (vals,))
-    return tuple((vals[i], vals[i + 1]) for i in range(0, len(vals), 2))
 
 
 def _stamp_or_nan(stamp) -> float:
@@ -7679,8 +7671,11 @@ class SkillNode(Node):
             chained=bool(v['chained']),
             chain_delta_min_s=float(v['chain_delta_min_s']),
             chain_delta_max_s=float(v['chain_delta_max_s']),
-            chain_lead_table=_hx_lead_table(v['chain_lead_table']),
-            chain_lead_slack_s=float(v['chain_lead_slack_s']),
+            chain_splice_after_release_s=float(
+                v['chain_splice_after_release_s']),
+            chain_max_splice_to_catch_s=float(
+                v['chain_max_splice_to_catch_s']),
+            chain_min_plan_lead_s=float(v['chain_min_plan_lead_s']),
             release_lateral_mm=float(v['release_lateral_mm']),
             aim_lateral_mm=float(v['aim_lateral_mm']))
 
@@ -7736,23 +7731,27 @@ class SkillNode(Node):
     def _chain_goal_line(self, policy) -> str:
         """``HUMAN-EXCHANGE-CHAINED`` at goal start (I-EXCH-5, chained mode
         on): the lob C's Catch is planned while B's joined Segment still
-        streams, the Delta band, the plan-lead table and its slack, the
+        streams, the Delta band, the plan instant and its Splice rule, the
         lateral offsets, and what is declined by name."""
         x = policy.exchange
-        table = ', '.join('Delta >= %.3f s -> lead %.3f s' % (d, lead)
-                          for d, lead in x.chain_lead_table)
         return ("HUMAN-EXCHANGE-CHAINED mode on: the next lob's Level Catch "
                 'is planned while the previous Ball is still in the Cup and '
                 'spliced after its release (one writer; the earlier executor '
                 'only observes its verdict); touch-down %.3f-%.3f s after '
-                'that release; plan lead %s (tick window slack %.3f s); '
+                'that release; planned at the first poll %.3f s before that '
+                'release (the plain Splice lands >= %.3f s after it, past the '
+                "Hand's post-release transient, and at most %.3f s before the "
+                'touch-down) while the lead is >= %.3f s; '
                 'release lateral %+.0f mm, aim lateral %+.0f mm; the '
                 "own-Throw window is off (identity alone); declined by name: "
                 '%s (too early), %s (plan instant passed), %s (no CAUGHT '
                 'evidence for the previous Ball); a chained plan the planner '
                 'refuses moves nothing and the previous Segment finishes'
                 % (float(x.chain_delta_min_s), float(x.chain_delta_max_s),
-                   table, float(x.chain_lead_slack_s),
+                   LEAD_S - float(x.chain_splice_after_release_s),
+                   float(x.chain_splice_after_release_s),
+                   float(x.chain_max_splice_to_catch_s),
+                   float(x.chain_min_plan_lead_s),
                    float(x.release_lateral_mm), float(x.aim_lateral_mm),
                    xc.CHAIN_TOO_EARLY, xc.CHAIN_MISSED_INSTANT,
                    xc.CHAIN_NOT_OPEN))

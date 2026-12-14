@@ -1673,9 +1673,10 @@ class HumanCatchPolicy:
         from its LATEST revision.  Delta under the minimum: CHAIN_TOO_EARLY;
         over ``chain_delta_max_s``: stays held (an ordinary lob once
         WAITING, today's :meth:`poll`); else waits while the lead is above
-        L* (:func:`exchange.chain_plan_lead_s`), and at the first poll at or
-        under it: more than ``chain_lead_slack_s`` under L* ->
-        CHAIN_MISSED_INSTANT, ``prev_caught`` not True -> CHAIN_NOT_OPEN,
+        L* (:func:`exchange.chain_plan_lead_s`: the plan instant, a fixed
+        time before the streaming Ball's release whatever Delta is), and at
+        the first poll at or under it: lead under ``chain_min_plan_lead_s``
+        -> CHAIN_MISSED_INSTANT, ``prev_caught`` not True -> CHAIN_NOT_OPEN,
         else the CHAINED claim: the streaming Ball's joined bookkeeping is
         closed (a CAUGHT Throw), phase JOINED -> CATCHING for this lob and
         the PLAN carries ``chained`` and ``window_open_abs_s`` (the release +
@@ -1703,15 +1704,16 @@ class HumanCatchPolicy:
         if L is None or lead > L:
             return None
         self.pending = None
-        if lead < L - float(x.chain_lead_slack_s):
+        if lead < float(x.chain_min_plan_lead_s) - 1e-9:   # float sums
             self._seen[evt.key] = xc.CHAIN_MISSED_INSTANT
             self.chain_declines[xc.CHAIN_MISSED_INSTANT] += 1
             return self._decline(evt, xc.CHAIN_MISSED_INSTANT, now, lead, dist,
-                                 'lead %.3f s at the first poll < plan lead '
-                                 '%.3f s - %.3f s (Delta %.3f s after the '
-                                 'release at t=%.3f): the chained plan instant '
-                                 'has passed'
-                                 % (lead, L, float(x.chain_lead_slack_s),
+                                 'lead %.3f s at the first poll at or after '
+                                 'the plan instant (lead %.3f s) < %.3f s '
+                                 '(chain_min_plan_lead_s; Delta %.3f s after '
+                                 'the release at t=%.3f): too little lead '
+                                 'left for the joined upgrade'
+                                 % (lead, L, float(x.chain_min_plan_lead_s),
                                     delta, t_rel))
         if prev_caught is not True:
             self._seen[evt.key] = xc.CHAIN_NOT_OPEN
