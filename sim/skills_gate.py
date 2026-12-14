@@ -153,6 +153,7 @@ from sim.ball.noise import BallisticEstimator, JuggleNoise, NoiseConfig  # noqa:
 #: imported: ``skill_node`` pulls in rclpy, which this gate must not need.
 _DISPATCH_LOOKAHEAD_S = 1.0 / 40.0 + float(hw.JB_TRAJ_KNOT_DT_S)
 from sim import stream_chain                                       # noqa: E402
+from sim.launch_shape import resolve_release_acc_step           # noqa: E402
 from sim.gate_common import ViewerClosed, attach_viewer             # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -313,6 +314,11 @@ class SkillsGateConfig:
     #: (``SegmentConfig.carry_zvd``); inert (and
     #: stamped false) under ``planner_mode='level'``.
     carry_zvd: bool = CARRY_ZVD_DEFAULT
+    #: The Hand release shape this run plans with (True = the step, False =
+    #: the continuous release); None = the LAUNCH default read from
+    #: jugglebot_launch.py (BUG-224: never the module default, which is the
+    #: step while the robot flies continuous).
+    release_acc_step: Optional[bool] = None
     noise: NoiseConfig = dataclasses.field(
         default_factory=lambda: NoiseConfig(bb_throw_noise_frac=0.0,
                                             tracking_noise_mm=0.5))
@@ -1123,6 +1129,11 @@ class SelfTossGateConfig:
     #: (``SegmentConfig.carry_zvd``); inert (and
     #: stamped false) under ``planner_mode='level'``.
     carry_zvd: bool = CARRY_ZVD_DEFAULT
+    #: The Hand release shape this run plans with (True = the step, False =
+    #: the continuous release); None = the LAUNCH default read from
+    #: jugglebot_launch.py (BUG-224: never the module default, which is the
+    #: step while the robot flies continuous).
+    release_acc_step: Optional[bool] = None
     #: ``SegmentConfig.pre_release_hold_s`` override in [0, 0.25] s (twin of
     #: trajectory_node's ``pre_release_hold_s``); None = the production default.
     pre_release_hold_s: Optional[float] = None
@@ -1728,6 +1739,9 @@ class SkillsGate:
             _seg_kw['pre_release_hold_s'] = float(_hold)
         self.seg_cfg = SegmentConfig(planner_mode=self.cfg.planner_mode,
                                      carry_zvd=bool(self.cfg.carry_zvd),
+                                     release_acc_step=resolve_release_acc_step(
+                                         getattr(self.cfg, 'release_acc_step',
+                                                 None)),
                                      **_seg_kw)
         self.viewer = None
         self._plant = None
@@ -3725,6 +3739,7 @@ class SkillsGate:
             'separation_mm': self.cfg.separation_mm,
             'dwell_s': self.cfg.dwell_s,
             'planner_mode': self.cfg.planner_mode,
+            'release_shape': _shape_word(self.seg_cfg),
             'carry_zvd': bool(self.cfg.carry_zvd),
             'wall_s': wall_s,
             'plan_wall_ms': _wall_ms_stats(all_wall_s),
@@ -3807,6 +3822,7 @@ def run_learn(cfg: SelfTossGateConfig = None, seeds=(0, 1, 2, 3, 4),
         'apex_m': cfg.apex_m,
         'dwell_s': cfg.dwell_s,
         'planner_mode': cfg.planner_mode,
+        'release_shape': _shape_word(cfg),
         'carry_zvd': bool(cfg.carry_zvd),
         'pre_release_hold_s': float(SegmentConfig().pre_release_hold_s
                                     if cfg.pre_release_hold_s is None
@@ -3859,6 +3875,7 @@ def run_reload_gate(cfg: SelfTossGateConfig = None,
         'apex_m': cfg.apex_m,
         'dwell_s': cfg.dwell_s,
         'planner_mode': cfg.planner_mode,
+        'release_shape': _shape_word(cfg),
         'carry_zvd': bool(cfg.carry_zvd),
         'arrival_angle_deg': SkillsGate._RELOAD_ARRIVAL_ANGLE_DEG,
         'arrival_speed_mmps': SkillsGate._RELOAD_ARRIVAL_SPEED_MMPS,
@@ -3876,6 +3893,13 @@ def run_reload_gate(cfg: SelfTossGateConfig = None,
         json.dump(report, fh, indent=2)
     report['report_path'] = path
     return report
+
+
+def _shape_word(obj) -> str:
+    """'step' | 'continuous': the Hand release shape a config plans with
+    (a ``SegmentConfig``, or a gate config where None = the launch default)."""
+    return ('step' if resolve_release_acc_step(obj.release_acc_step)
+            else 'continuous')
 
 
 def _print_reload_table(rep: dict) -> None:
@@ -3939,7 +3963,8 @@ def _print_learn_table(rep: dict) -> None:
 
 
 def _print_table(rep: dict) -> None:
-    print('[skills_gate] planner %s' % rep.get('planner_mode', '?'))
+    print('[skills_gate] planner %s, release %s'
+          % (rep.get('planner_mode', '?'), rep.get('release_shape', '?')))
     print('[skills_gate] %-6s %-8s %-6s %-6s %-6s %-10s %-10s %-9s'
           % ('seed', 'verdict', 'sched', 'makes', 'drops', 'mir_leg',
              'mir_hand', 'installs'))
@@ -4028,6 +4053,7 @@ def _main_nominate(p, args) -> int:
         orbit_n=int(args.orbit_n if args.orbit_n is not None else 8),
         planner_mode=args.planner_mode,
         carry_zvd=(args.carry_zvd == 'true'),
+        release_acc_step=resolve_release_acc_step(_rel_step(args)),
         n_throws=args.n_throws)
     if pattern == 'human_exchange':
         # every option defaults to ``exchange.ExchangeConfig``'s own value
@@ -4067,6 +4093,12 @@ def _one_blas_thread():
         import contextlib
         return contextlib.nullcontext()
     return threadpool_limits(limits=1)
+
+
+def _rel_step(args):
+    """``--release-acc-step`` as a bool, or None (= the launch default)."""
+    v = getattr(args, 'release_acc_step', None)
+    return None if v is None else v == 'true'
 
 
 def main(argv=None) -> int:
@@ -4119,6 +4151,8 @@ def _main(argv=None) -> int:
                    default=str(CARRY_ZVD_DEFAULT).lower(),
                    help="the pose planner's ZVD ring rows (carry-ring-zvd); "
                         'plans with it (inert under --planner-mode level)')
+    # --release-acc-step is registered by human_exchange_gate.add_arguments
+    # below (one flag for every pattern; absent = the LAUNCH default, BUG-224)
     p.add_argument('--pre-release-hold-s', type=float, default=None,
                    help='--learn only: override SegmentConfig.pre_release_hold_s '
                         '(s, in [0, 0.25]; default = the production value)')
@@ -4314,7 +4348,8 @@ def _main(argv=None) -> int:
         rcfg = SelfTossGateConfig(report_path=args.report,
                                   catch_aim_source=args.catch_aim_source,
                                   planner_mode=args.planner_mode,
-                                  carry_zvd=(args.carry_zvd == 'true'))
+                                  carry_zvd=(args.carry_zvd == 'true'),
+                                  release_acc_step=_rel_step(args))
         if args.reload_bias_mm is not None:
             rcfg.reload_bias_mm = (float(args.reload_bias_mm[0]),
                                    float(args.reload_bias_mm[1]))
@@ -4360,6 +4395,7 @@ def _main(argv=None) -> int:
                                   pattern=args.pattern,
                                   planner_mode=args.planner_mode,
                                   carry_zvd=(args.carry_zvd == 'true'),
+                                  release_acc_step=_rel_step(args),
                                   separation_mm=separation_mm)
         if args.angle_deg:
             if args.pattern != 'columns':
@@ -4411,7 +4447,8 @@ def _main(argv=None) -> int:
     cfg = SkillsGateConfig(report_path=args.report,
                            catch_aim_source=args.catch_aim_source,
                            planner_mode=args.planner_mode,
-                                  carry_zvd=(args.carry_zvd == 'true'))
+                                  carry_zvd=(args.carry_zvd == 'true'),
+                                  release_acc_step=_rel_step(args))
     if args.seeds is not None:
         cfg.seeds = tuple(args.seeds)
     if args.n_throws is not None:
