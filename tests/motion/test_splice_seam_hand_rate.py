@@ -16,7 +16,8 @@ seed at the columns Site W, pose planner, the PWAY-11 P4 Sitting limits) at
 (7 deg, Knot 29) and 2 / 1 / 4 Splices (Knots 27-28 / 27 / 27-30) were
 refused ``HAND_LIMIT_C2``; with the seam rate the spline over the three
 joined Hand Knots, ends pinned to the rates those Knots carry, the step at
-the seam is float noise and all of them are accepted.
+the seam is float noise and all of them are accepted in that sweep (this
+file pins six cases of it).
 
 Unmarked and parallel-safe: pure planner code, no filesystem, no ports.
 """

@@ -2982,8 +2982,11 @@ def _seam_velocity(cup_joined, tilts_joined, k_s: int, limits, hand_nbrs=None):
     checks.  Same sweep: those 7 splices accepted, the peak Hand step over
     ``[k_s−1, k_s+1]`` below the whole-series rule's on every Throw (1.79 /
     2.97 / 2.51 vs 2.16 / 3.59 / 3.11 rev/s^2).  Kept from the window: a
-    level joined series (``decompose`` has no spline there, so the window's
-    analytic rate is already the series value, bit for bit), a saturated
+    joined series with no tilt at ANY knot (the guard is series-wide;
+    ``decompose`` has no spline there, so the window's analytic rate is
+    already the series value, bit for bit; a locally level seam inside a
+    series tilted elsewhere DOES take the spline rate, the C2-correct one,
+    since its carried neighbours came from a series-wide spline), a saturated
     seam knot (the stroke clamp's zero rate), and a seam on a declared
     release step (C-HAND-5: :func:`extend` passes no ``hand_nbrs`` there).
     Only knot ``k_s``'s rate moves; ``k_s−1`` is already on the wire, and the
