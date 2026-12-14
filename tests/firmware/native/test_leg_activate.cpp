@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <vector>
 
 #include "udp_protocol.h"
 #include "protocol_config.h"
@@ -2081,4 +2082,239 @@ TEST_CASE("I-FW-23: the RETURN descends under the Stow limit; arrival restores t
     CHECK(lim_curr_of(cs_sent_at((size_t)k)) == doctest::Approx(ODriveDefaults::LEG_CURR_LIMIT_A));
   }
   CHECK(stow_limit_mask() == 0);
+}
+
+// ── FW 58 (BUG-213): the Activate Leg current check ──────────────────────────
+//  A six-Leg ACTIVATE in COMMAND/MONITOR: a Leg over 3 x the median of the other
+//  five AND over 8 A on every known tick for 2.0 s ends the ladder through the
+//  timeout's abort. Unknown readings (stale, non-finite, never sampled) neither
+//  start nor break a run. Ticks are 10 ms; the Get_Iq stamps are written at the
+//  tick (fresh) unless a case leaves one alone.
+static constexpr float IQ_HI = 20.0f, IQ_LO = 3.0f;
+
+// One MONITOR tick: every Leg confirmed Closed-loop mid-rise (1.0 rev, 2.5 rev/s,
+// so neither dropped nor arrived), Leg i's iq set to iq[i] and its Get_Iq stamp
+// written now when bit i of stamp_mask is set; each value also goes through the
+// CAN decode hook, as task_can_rx would. Then one activate_step().
+static void iq_tick(const float iq[NUM_LEGS], uint8_t stamp_mask = 0x3F) {
+  legs_confirmed(0x3F, ST_CL, 1.0f, 2.5f);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    axes[i].iq_measured = iq[i];
+    if (stamp_mask & (uint8_t)(1u << i)) {
+      axes[i].iq_timestamp_us = micros64();
+      activate_iq_sample(i, iq[i]);
+    }
+  }
+  activate_step();
+}
+// `n` ticks of the same profile, 10 ms apart, each REQUIRE-d to stay in MONITOR.
+static void iq_ticks_monitor(int n, const float iq[NUM_LEGS], uint8_t stamp_mask = 0x3F) {
+  for (int k = 0; k < n; ++k) {
+    iq_tick(iq, stamp_mask);
+    REQUIRE(s_phase == APhase::MONITOR);
+    cs_advance(10000);
+  }
+}
+static const float LEG0_HIGH[NUM_LEGS] = { IQ_HI, IQ_LO, IQ_LO, IQ_LO, IQ_LO, IQ_LO };
+static const float ALL_LOW[NUM_LEGS]   = { IQ_LO, IQ_LO, IQ_LO, IQ_LO, IQ_LO, IQ_LO };
+
+// Mutations caught: the hold shortened or lengthened by a tick (> vs >=, the run
+// clocked from the second over tick); the trip not ending the ladder; the trip bit
+// set on the wrong Leg or not sticky; the Diagnostic constant moved.
+TEST_CASE("BUG-213: one Leg at 20 A against five at 3 A trips at 2.0 s and RETURNS to Stow") {
+  homed(0x3F);
+  to_monitor(JbUdp::RpcArgs::AXIS_ALL);
+  iq_ticks_monitor(200, LEG0_HIGH);                             // run start t0 .. t0 + 1.99 s
+  CHECK(s_iq_running[0]);
+  CHECK_FALSE(activate_iq_tripped(0));
+  cs_clear_sent();
+  iq_tick(LEG0_HIGH);                                           // t0 + 2.00 s
+  CHECK(s_phase == APhase::RETURN);
+  CHECK(activate_iq_tripped(0));
+  for (uint8_t i = 1; i < NUM_LEGS; ++i) CHECK_FALSE(activate_iq_tripped(i));
+  for (uint8_t i = 0; i < NUM_LEGS; ++i)
+    CHECK(sent_exact(ODrive::encode_leg_setpoint(i, STOW_OFF_POSE_REV, 0.0f, 0.0f)));
+  CHECK(n_cmd(ODriveCmd::set_requested_state) == 0);            // no Leg IDLEd above Stow
+  CHECK(DIAG_FLAG_LEG_IQ_TRIP == 0x40u);
+  CHECK((DIAG_FLAG_LEG_IQ_TRIP & (DIAG_FLAG_ACTIVATE_STALL | DIAG_FLAG_LANE_STALL |
+                                  DIAG_FLAG_LEG_HELD | DIAG_FLAG_RIG_BENCH | 0x03u)) == 0);
+  // The rise's summary: Leg 0's raw peak, the trip, not arrived.
+  ActivateIqSummary sm;
+  REQUIRE(activate_iq_summary_pop(sm));
+  CHECK(sm.trip_leg == 0);
+  CHECK(sm.arrived == 0);
+  CHECK(sm.peak_abs_a[0] == doctest::Approx(IQ_HI));
+  CHECK(sm.peak_abs_a[3] == doctest::Approx(IQ_LO));
+  CHECK(sm.max_run_s == doctest::Approx(2.0f).epsilon(0.001));
+  CHECK_FALSE(activate_iq_summary_pop(sm));                     // one summary per rise
+  // The bit is sticky through the return and its arrival at Stow ...
+  cs_advance(10000);
+  legs_confirmed(0x3F, ST_CL, 0.0f, 0.0f);
+  activate_step();
+  REQUIRE_FALSE(activate_active());
+  CHECK(activate_iq_tripped(0));
+  // ... and clears when the next ACTIVATE that targets the Leg starts.
+  cs_advance(10000);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) cs_stage_leg(i, (uint8_t)ST_IDLE, 0.0f, 0.0f, FRESH_HB, FRESH_ENC);
+  REQUIRE(activate_request(JbUdp::RpcArgs::AXIS_ALL) == JbUdp::RpcStatus::OK);
+  activate_step();
+  CHECK_FALSE(activate_iq_tripped(0));
+}
+
+// The measured healthy maximum (Leg 2, 5.6 A) passes the ratio (5.6 against a
+// median of 1 A) but never the 8 A floor; the floor is strict. Mutations caught:
+// the floor dropped, >= for >, the ratio test alone.
+TEST_CASE("BUG-213: 5.6 A (and exactly 8.0 A) never trips; the ratio alone is not enough") {
+  homed(0x3F);
+  to_monitor(JbUdp::RpcArgs::AXIS_ALL);
+  const float healthy[NUM_LEGS] = { 1.0f, 1.0f, 5.6f, 1.0f, 1.0f, 1.0f };
+  iq_ticks_monitor(300, healthy);                               // 3.0 s
+  const float at_floor[NUM_LEGS] = { 8.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+  iq_ticks_monitor(300, at_floor);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) CHECK_FALSE(s_iq_running[i]);
+  // Over the floor but under 3 x the median (9 A against 3.5 A): never over.
+  const float under_ratio[NUM_LEGS] = { 9.0f, 3.5f, 3.5f, 3.5f, 3.5f, 3.5f };
+  iq_ticks_monitor(300, under_ratio);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) CHECK_FALSE(activate_iq_tripped(i));
+}
+
+// Mutations caught: a break not resetting the run (the two halves would add up);
+// a tick of the rule's opposite ignored.
+TEST_CASE("BUG-213: high for less than 2.0 s never trips, and one under sample restarts the run") {
+  homed(0x3F);
+  to_monitor(JbUdp::RpcArgs::AXIS_ALL);
+  iq_ticks_monitor(199, LEG0_HIGH);                             // 1.98 s
+  iq_ticks_monitor(1, ALL_LOW);                                 // a fresh under sample: the run breaks
+  CHECK_FALSE(s_iq_running[0]);
+  iq_ticks_monitor(200, LEG0_HIGH);                             // a new run, 1.99 s
+  CHECK_FALSE(activate_iq_tripped(0));
+  iq_tick(LEG0_HIGH);                                           // its own 2.00 s
+  CHECK(s_phase == APhase::RETURN);
+  CHECK(activate_iq_tripped(0));
+}
+
+// The host's semantics: a tick with any Leg unknown is no verdict for any Leg.
+// Mutations caught: an unknown tick breaking the run (the trip would slip by the
+// gap); an unknown tick starting a run (the trip would come early); a stale stamp
+// or a NaN read as a value.
+TEST_CASE("BUG-213: unknown readings neither start nor break a run") {
+  homed(0x3F);
+  to_monitor(JbUdp::RpcArgs::AXIS_ALL);
+  // (a) NaN on Leg 3 for 1 s while Leg 0 reads 20 A: no run starts.
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float leg3_nan[NUM_LEGS] = { IQ_HI, IQ_LO, IQ_LO, nan, IQ_LO, IQ_LO };
+  iq_ticks_monitor(100, leg3_nan);
+  CHECK_FALSE(s_iq_running[0]);
+  // (b) Leg 5's newest Get_Iq is 50 ms + 1 us old and never refreshed, for 3 s:
+  // no run starts either.
+  axes[5].iq_timestamp_us = micros64() - LEG_IQ_FRESH_US - 1;
+  iq_ticks_monitor(300, LEG0_HIGH, 0x1F);
+  CHECK_FALSE(s_iq_running[0]);
+  CHECK_FALSE(activate_iq_tripped(0));
+  // (c) Known again: the run starts now and holds across 1 s in which Leg 5 is
+  // unknown (NaN) while Leg 0 even reads under the rule, then trips exactly 2.0 s
+  // after its start.
+  const uint64_t t_run = micros64();
+  iq_ticks_monitor(50, LEG0_HIGH);                              // 0.50 s known
+  REQUIRE(s_iq_running[0]);
+  const float leg0_low_leg5_nan[NUM_LEGS] = { IQ_LO, IQ_LO, IQ_LO, IQ_LO, IQ_LO, nan };
+  iq_ticks_monitor(100, leg0_low_leg5_nan);                     // 1.00 s unknown
+  REQUIRE(s_iq_running[0]);
+  CHECK(s_iq_t0_us[0] == t_run);                                // never restarted
+  while (micros64() <= t_run + LEG_IQ_HOLD_US) {               // known again, still over
+    iq_tick(LEG0_HIGH);
+    if (s_phase != APhase::MONITOR) break;
+    cs_advance(10000);
+  }
+  CHECK(s_phase == APhase::RETURN);                             // tripped at t_run + 2.0 s, not later
+  CHECK(micros64() == t_run + LEG_IQ_HOLD_US);
+  CHECK(activate_iq_tripped(0));
+}
+
+// Mutations caught: the six-Leg gate dropped (the bench would be checked); the
+// phase gate widened to SETUP or to the return.
+TEST_CASE("BUG-213: not checked with fewer than six Legs, in SETUP, or during the return") {
+  // Five Legs (a Leg absent): a 20 A Leg for 2.5 s is never evaluated.
+  homed(0x1F);
+  to_monitor(JbUdp::RpcArgs::AXIS_ALL);
+  REQUIRE((s_targets & LEG_BITS) == 0x1F);
+  iq_ticks_monitor(250, LEG0_HIGH);
+  CHECK(s_iq_ticks == 0u);
+  CHECK_FALSE(activate_iq_tripped(0));
+  ActivateIqSummary sm;
+  CHECK_FALSE(activate_iq_summary_pop(sm));                     // no checked rise, no summary
+
+  // Six Legs: SETUP ticks are never evaluated; COMMAND and MONITOR ticks are.
+  homed(0x3F);
+  REQUIRE(activate_request(JbUdp::RpcArgs::AXIS_ALL) == JbUdp::RpcStatus::OK);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) { axes[i].iq_measured = LEG0_HIGH[i]; axes[i].iq_timestamp_us = micros64(); }
+  activate_step();
+  REQUIRE(s_phase == APhase::SETUP);
+  CHECK(s_iq_ticks == 0u);
+  for (int k = 0; k < 20 && s_phase != APhase::MONITOR; ++k) {
+    cs_advance(10000);
+    if (s_phase == APhase::COMMAND) cl_confirm(s_targets);
+    activate_step();
+  }
+  REQUIRE(s_phase == APhase::MONITOR);
+  CHECK(s_iq_ticks > 0u);                                       // COMMAND ticks counted
+
+  // The return (a timeout's): a 20 A Leg for 2.5 s of RETURN sets no trip bit.
+  cs_set_mono(s_t_start_us + A_TIMEOUT_US + 1);
+  legs_confirmed(0x3F, ST_CL, 1.6f, 0.0f);
+  activate_step();
+  REQUIRE(s_phase == APhase::RETURN);
+  const uint32_t ticks_at_return = s_iq_ticks;
+  for (int k = 0; k < 250 && s_phase == APhase::RETURN; ++k) {
+    cs_advance(10000);
+    legs_confirmed(0x3F, ST_CL, 1.0f, -2.5f);
+    for (uint8_t i = 0; i < NUM_LEGS; ++i) { axes[i].iq_measured = LEG0_HIGH[i]; axes[i].iq_timestamp_us = micros64(); }
+    activate_step();
+  }
+  CHECK(s_iq_ticks == ticks_at_return);
+  CHECK_FALSE(activate_iq_tripped(0));
+}
+
+// The trip's abort is the timeout's abort: from identical staging, the frames,
+// the phase, the results and the return's bookkeeping are identical. Mutation
+// caught: the trip given its own abort (an IDLE, a freeze, other arguments).
+TEST_CASE("BUG-213: the trip takes exactly the path a mid-rise timeout takes") {
+  struct Snap { std::vector<CsSentFrame> f; APhase ph; uint8_t res[NUM_AXES]; uint8_t ret_unsent; uint8_t targets; uint8_t held; };
+  auto snap = [](Snap& sn) {
+    for (size_t k = 0; k < cs_sent_count(); ++k) sn.f.push_back(cs_sent_at(k));
+    sn.ph = s_phase; sn.ret_unsent = s_ret_unsent; sn.targets = s_targets; sn.held = leg_held_mask();
+    for (uint8_t i = 0; i < NUM_AXES; ++i) sn.res[i] = activate_result(i);
+  };
+  Snap trip, tmo;
+  // The trip, with the Hand targeted too (AXIS_ALL on the robot).
+  homed((uint8_t)(0x3F | HAND_BIT));
+  to_monitor(JbUdp::RpcArgs::AXIS_ALL);
+  iq_ticks_monitor(200, LEG0_HIGH);
+  legs_confirmed(0x3F, ST_CL, 1.6f, 0.0f);
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) { axes[i].iq_measured = LEG0_HIGH[i]; axes[i].iq_timestamp_us = micros64(); }
+  cs_clear_sent();
+  activate_step();
+  REQUIRE(activate_iq_tripped(0));
+  snap(trip);
+  // The timeout, from the same staging (no Iq sample at all: the check is blind).
+  homed((uint8_t)(0x3F | HAND_BIT));
+  to_monitor(JbUdp::RpcArgs::AXIS_ALL);
+  cs_set_mono(s_t_start_us + A_TIMEOUT_US + 1);
+  legs_confirmed(0x3F, ST_CL, 1.6f, 0.0f);
+  cs_clear_sent();
+  activate_step();
+  REQUIRE_FALSE(activate_iq_tripped(0));
+  snap(tmo);
+  CHECK(trip.ph == APhase::RETURN);
+  CHECK(trip.ph == tmo.ph);
+  CHECK(trip.ret_unsent == tmo.ret_unsent);
+  CHECK(trip.targets == tmo.targets);
+  CHECK(trip.held == tmo.held);
+  for (uint8_t i = 0; i < NUM_AXES; ++i) CHECK(trip.res[i] == tmo.res[i]);
+  REQUIRE(trip.f.size() == tmo.f.size());
+  for (size_t k = 0; k < trip.f.size(); ++k) {
+    CHECK(trip.f[k].id == tmo.f[k].id);
+    CHECK(memcmp(trip.f[k].buf, tmo.f[k].buf, 8) == 0);
+  }
+  CHECK(sent_exact(ODrive::encode_set_state(HAND_AXIS, ODriveState::IDLE)));   // the Hand IDLEd, as ever
 }

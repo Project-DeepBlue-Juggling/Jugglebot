@@ -2,6 +2,7 @@
 //  can_buses.cpp — three subsystem-isolated FlexCAN_T4 buses + RX decode + TX
 // =============================================================================
 #include "can_buses.h"
+#include "leg_activate.h"   // FW 58: activate_iq_sample (the Activate rise's raw-Iq peak record)
 
 #include <FlexCAN_T4.h>
 #include "canbridge_config.h"
@@ -243,6 +244,9 @@ static void decode_into_cache(const CAN_message_t& msg) {
       // Stamp AFTER the value (FW 48): a reader that sees the new stamp sees the
       // new iq; the Hand lane stall guard counts its window on these stamps.
       atomic_write_u64(&a.iq_timestamp_us, micros64());
+      // FW 58 (BUG-213): every Leg frame folds into the Activate rise's peak record
+      // (a no-op unless a checked rise is in COMMAND/MONITOR; instrumentation only).
+      activate_iq_sample(axis, q.b);
       break;
     }
     case ODriveCmd::get_temps: {
