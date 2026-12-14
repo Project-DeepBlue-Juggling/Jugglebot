@@ -5,18 +5,18 @@ consumers gate BB calibration on it:
 
 * ``teensy_bridge_node._svc_bb_calibrate`` — refuses the service call, so a
   manual Calibrate press with QTM dark never dispatches an RPC;
-* ``orchestrator_node._dispatch_request('bb_calibrate')`` — SKIPS the HOMING
-  step instead of calling the service, so homing completes with a WARN.
+* ``orchestrator_node._qtm_ready`` — the Ball Butler auto-calibration
+  (``jugglebot.bb_auto_calibrate``) WAITS instead of calling the service, so
+  an unattended trigger never collects a refusal it could have predicted.
 
 WHY THIS MODULE EXISTS RATHER THAN A ``_qtm_ready`` IN EACH NODE. The two
 consumers must answer the same question the same way. If they drift — one
 node's marker floor raised, the other's not — the failure is silent and
-directional: the orchestrator would skip calibration during HOMING while the
-GUI button still dispatched it (or the reverse, homing calling a service that
-always refuses, which lands on ``operation_result False`` and FAULTs the
-machine). Both nodes keep their own ``_qtm_ready()`` method — the cached
-snapshot and its age are per-node state — but the PREDICATE and the two
-thresholds live here, once.
+directional: the auto-calibration would wait while the GUI button still
+dispatched (or the reverse, the trigger firing into a bridge that always
+refuses and burning its retries). Both nodes keep their own ``_qtm_ready()``
+method — the cached snapshot and its age are per-node state — but the
+PREDICATE and the two thresholds live here, once.
 
 Pure Python: no ROS imports, so ``motion/``-style test access is free and the
 module can be imported from anywhere in the tree.

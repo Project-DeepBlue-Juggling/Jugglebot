@@ -4,7 +4,7 @@ This module is the CANONICAL definition of "QTM is ready for a BB calibration
 sweep". Two nodes gate on it and they must answer identically:
 
 * ``teensy_bridge_node._svc_bb_calibrate`` refuses the service call outright;
-* ``orchestrator_node._dispatch_request('bb_calibrate')`` SKIPS the HOMING step.
+* ``orchestrator_node._qtm_ready`` makes the Ball Butler auto-calibration wait.
 
 Those two node-level behaviours are pinned in test_teensy_bridge_node_bb.py and
 test_orchestrator_node.py respectively. What is pinned HERE is the predicate

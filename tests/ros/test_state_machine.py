@@ -504,35 +504,20 @@ class TestHomingHandler:
         assert handler._phase == 'home'
         assert ctx.request == 'home'
 
-    def test_advances_home_to_bb_calibrate(self):
+    def test_advances_home_to_idle(self):
+        """Home is the last HOMING phase: Ball Butler calibration is no longer
+        a Homing step (owner, 2026-12-14; jugglebot.bb_auto_calibrate)."""
         handler = HomingHandler()
         ctx = Context()
         ctx.encoder_search_complete = True  # Skip encoder search
         handler.on_enter(ctx)
         ctx.drain_requests()  # Simulate orchestrator processing 'home'
-        # Home succeeds
         ctx.operation_result = True
-        assert handler.execute(ctx) is None
-        assert handler._phase == 'bb_calibrate'
-        assert ctx.request == 'bb_calibrate'
+        assert handler.execute(ctx) == RobotState.IDLE
+        assert ctx.drain_requests() == []   # no bb_calibrate request
 
-    def test_advances_bb_calibrate_to_idle(self):
-        handler = HomingHandler()
-        ctx = Context()
-        ctx.encoder_search_complete = True
-        handler.on_enter(ctx)
-        ctx.drain_requests()
-        # Home succeeds
-        ctx.operation_result = True
-        handler.execute(ctx)
-        ctx.drain_requests()
-        # BB calibrate succeeds
-        ctx.operation_result = True
-        result = handler.execute(ctx)
-        assert result == RobotState.IDLE
-
-    def test_full_three_phase_sequence(self):
-        """Run all three phases: encoder_search → home → bb_calibrate → IDLE."""
+    def test_full_two_phase_sequence(self):
+        """Run both phases: encoder_search → home → IDLE."""
         handler = HomingHandler()
         ctx = Context()
         handler.on_enter(ctx)
@@ -546,12 +531,6 @@ class TestHomingHandler:
         ctx.drain_requests()
 
         # Home completes
-        ctx.operation_result = True
-        assert handler.execute(ctx) is None
-        assert ctx.request == 'bb_calibrate'
-        ctx.drain_requests()
-
-        # BB calibrate completes
         ctx.operation_result = True
         assert handler.execute(ctx) == RobotState.IDLE
 
@@ -1849,12 +1828,6 @@ class TestStateFlowIntegration:
         ctx.drain_requests()
 
         # Home completes
-        ctx.operation_result = True
-        sm.tick(ctx)
-        assert ctx.request == 'bb_calibrate'
-        ctx.drain_requests()
-
-        # BB calibrate completes
         ctx.operation_result = True
         sm.tick(ctx)
         assert sm.state == RobotState.IDLE
@@ -3273,8 +3246,7 @@ class TestHomingFaultHold:
     re-entered HOMING, and the machine looped HOMING -> FAULT every 1.6 s with
     clear_errors refused ("robot is HOMING")."""
 
-    _OPS = ('encoder_search', 'home', 'bb_calibrate', 'clear_errors',
-            'deactivate')
+    _OPS = ('encoder_search', 'home', 'clear_errors', 'deactivate')
 
     def _dispatch(self, ctx):
         reqs = ctx.drain_requests()
@@ -3355,10 +3327,7 @@ class TestHomingFaultHold:
         ctx.operation_pending = False                 # Home succeeds this time
         ctx.operation_result = True
         sm.tick(ctx)
-        assert self._dispatch(ctx) == ['bb_calibrate']
-        ctx.operation_pending = False
-        ctx.operation_result = True
-        sm.tick(ctx)
+        assert self._dispatch(ctx) == []
         assert sm.state == RobotState.IDLE
 
     def test_failed_index_search_on_first_boot_holds(self):
@@ -3370,26 +3339,6 @@ class TestHomingFaultHold:
         ctx.operation_pending = False
         ctx.operation_result = True
         assert self._to_homing(sm, ctx) == ['encoder_search']
-
-    def test_failed_ball_butler_calibration_holds_then_boot_skips_to_idle(self):
-        """BB calibration is the last HOMING phase; the Home succeeded, so after
-        the clear BOOT finds is_homed and goes to IDLE (unchanged BOOT rule)."""
-        sm, ctx, _ = self._machine()
-        assert self._to_homing(sm, ctx) == ['home']
-        ctx.operation_pending = False
-        ctx.operation_result = True
-        sm.tick(ctx)
-        assert self._dispatch(ctx) == ['bb_calibrate']
-        ctx.is_homed = True
-        self._fail(sm, ctx, 'bb calibrate failed')
-        self._held(sm, ctx)
-        self._clear(sm, ctx)
-        ctx.operation_pending = False
-        ctx.operation_result = True
-        for _ in range(3):
-            sm.tick(ctx)
-            self._dispatch(ctx)
-        assert sm.state == RobotState.IDLE
 
     def test_fault_forced_from_homing_holds_after_the_errors_clear(self):
         """An E-stop button press during HOMING: undervoltage error[] forces

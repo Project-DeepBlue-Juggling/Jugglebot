@@ -2686,9 +2686,9 @@ class TeensyBridgeNode(Node):
         # ── Ball Butler services (production names, cutover) ────
         # The bb/* services formerly served by can_node. The firmware
         # gates each TX on bb_present(); we translate the ERR_BUS_DOWN that
-        # gate produces into a silent-success for bb/calibrate to preserve
-        # can_node._svc_bb_calibrate's HOMING semantics (allows homing to
-        # complete without BB attached). The other two propagate the
+        # gate produces into a silent-success for bb/calibrate (can_node's
+        # semantics: no BB is not a calibration failure; HOMING no longer
+        # calls it since 2026-12-15). The other two propagate the
         # error so an operator sees a failed reload/reset.
         self.create_service(Trigger, 'bb/reload',    self._svc_bb_reload,
                             callback_group=self._blocking_rpc_cbgroup)
@@ -13042,16 +13042,16 @@ class TeensyBridgeNode(Node):
         Two gates, and their ORDER is load-bearing:
 
         1. BB absent → ``success=True`` silently (mirror
-           can_node._svc_bb_calibrate). The state machine's HOMING phase uses
-           this service; the silent-skip lets homing complete with no BB
-           attached. Pinned by
+           can_node._svc_bb_calibrate): no BB is not a calibration failure.
+           Its callers are the GUI Calibrate button and the orchestrator's
+           once-per-boot auto-calibration (jugglebot.bb_auto_calibrate), which
+           only calls with a connected, Idle BB. Pinned by
            tests/ros/test_teensy_bridge_node_bb.py::test_bb_calibrate_silently_succeeds_when_bb_absent.
         2. QTM not ready (F4/Q2) → ``success=False`` with a named code and
            **no RPC dispatched**. This is second because "no BB" is not a
            calibration failure at all — it is a machine that does not have the
            subsystem — whereas "BB is here but mocap cannot see it" is a real
-           refusal an operator must act on. Gating on QTM first would turn
-           every BB-less homing into a hard failure.
+           refusal an operator must act on.
 
         When both gates pass we forward the RPC's status.
         """
@@ -13066,12 +13066,9 @@ class TeensyBridgeNode(Node):
             # best, and a fittable fragment of garbage at worst.
             res.success = False
             # CODE FIRST, and it is a mocap_status constant (via _qtm_ready →
-            # mocap_st.evaluate), never a literal spelled here. The orchestrator
-            # matches this message's PREFIX against those same constants to tell
-            # a lost-race refusal (skip) from a genuine RPC failure (fault) —
-            # see orchestrator_node._is_qtm_refusal. Prepending anything to this
-            # string, or spelling the code by hand, breaks that match silently
-            # and turns "the mocap PC went quiet" back into a faulted robot.
+            # mocap_st.evaluate), never a literal spelled here, so the log (and
+            # the orchestrator's auto-calibration WARN, which quotes this
+            # message) names the same code mocap/status carries.
             res.message = f"{code}: {detail} — calibration refused"
             self.get_logger().warning(f"bb/calibrate refused — {res.message}")
             return res

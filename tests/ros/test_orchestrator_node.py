@@ -480,189 +480,17 @@ class TestProcessRequests:
         orch._process_requests()
         assert orch.ctx.request is None
 
-    def test_bb_calibrate_skips_when_not_ready(self, orch):
-        """BB calibrate with unavailable service → immediate success."""
-        orch._bb_calibrate_client._ready = False
+    def test_bb_calibrate_is_no_longer_a_request(self, orch):
+        """HOMING no longer asks for a Ball Butler calibration (owner,
+        2026-12-14): a stray 'bb_calibrate' request calls nothing."""
         orch.ctx.request = 'bb_calibrate'
         orch._process_requests()
-        assert orch.ctx.operation_result is True
-        assert orch.ctx.request is None
-
-    def test_bb_calibrate_calls_when_ready(self, orch):
-        """Needs a healthy mocap/status too (F4/Q3) — without one the QTM gate
-        below skips instead of calling."""
-        orch._bb_calibrate_client._ready = True
-        _feed_mocap_status(orch)
-        orch.ctx.request = 'bb_calibrate'
-        orch._process_requests()
-        assert orch.ctx.request is None
-        assert orch._pending_future is not None
-
-    # ── F4/Q3: QTM gate on the HOMING bb_calibrate step ──────────────
-    #
-    # The orchestrator reads mocap/status itself rather than calling the
-    # bridge and interpreting the refusal. That is not a style choice: the
-    # bridge refuses with success=False, and HomingHandler.execute turns
-    # `operation_result is False` straight into FAULT (state_machine.py). So
-    # "the mocap PC is off" would become a faulted robot the operator has to
-    # clear before the platform can home — for a subsystem (BB) that is
-    # optional. Reading the topic lets HOMING SKIP, exactly as it already does
-    # when the BB service itself is absent.
-
-    def test_bb_calibrate_skips_when_qtm_never_reported(self, orch):
-        """Service ready, QTM silent → SKIP, and specifically NOT a failure."""
-        orch._bb_calibrate_client._ready = True
-        orch.ctx.request = 'bb_calibrate'
-        orch._process_requests()
-        assert orch.ctx.bb_calibration_skipped is True
-        assert orch.ctx.operation_result is True
-        assert orch.ctx.request is None
-        assert orch._pending_future is None      # the service was NOT called
-
-    def test_bb_calibrate_skips_when_qtm_not_receiving(self, orch):
-        orch._bb_calibrate_client._ready = True
-        _feed_mocap_status(orch, receiving='0')
-        orch.ctx.request = 'bb_calibrate'
-        orch._process_requests()
-        assert orch.ctx.bb_calibration_skipped is True
-        assert orch.ctx.operation_result is True
         assert orch._pending_future is None
-
-    def test_bb_calibrate_skips_when_bb_markers_not_visible(self, orch):
-        orch._bb_calibrate_client._ready = True
-        _feed_mocap_status(orch, visible='1')
-        orch.ctx.request = 'bb_calibrate'
-        orch._process_requests()
-        assert orch.ctx.bb_calibration_skipped is True
-        assert orch.ctx.operation_result is True
-        assert orch._pending_future is None
-
-    def test_bb_calibrate_skips_on_stale_mocap_status(self, orch):
-        """A status that stopped arriving is the same as no status: mocap_node
-        may have died, in which case nothing would ever say 'not receiving'."""
-        orch._bb_calibrate_client._ready = True
-        _feed_mocap_status(orch, age_s=5.0)
-        orch.ctx.request = 'bb_calibrate'
-        orch._process_requests()
-        assert orch.ctx.bb_calibration_skipped is True
-        assert orch.ctx.operation_result is True
-        assert orch._pending_future is None
-
-    def test_qtm_skip_never_faults_homing(self, orch):
-        """THE point of Q3, asserted against the state machine rather than the
-        dispatcher: run the skip and then tick HOMING, and the machine must not
-        land in FAULT. ``operation_result False`` is the edge that would do it.
-        """
-        from jugglebot.state_machine import RobotState
-
-        orch._bb_calibrate_client._ready = True
-        orch.sm.force_transition(RobotState.HOMING, orch.ctx)
-        orch.ctx.request = 'bb_calibrate'
-        orch._process_requests()
-
-        assert orch.ctx.operation_result is not False
-        orch.sm.tick(orch.ctx)
-        assert orch.sm.state != RobotState.FAULT
-
-    # ── The QTM race between dispatch and the bridge's handler ────────
-    #
-    # _dispatch_request checks _qtm_ready() at DISPATCH; the bridge checks its
-    # own cache when the SERVICE HANDLER runs. Two instants. The cached status
-    # only has to age past MOCAP_STATUS_MAX_AGE_S in between — mocap_node dying
-    # in that window, or the executor being busy — for a call this node judged
-    # healthy to meet a bridge that judges it stale. The bridge then refuses
-    # with success=False, which flows through _check_pending_operations into
-    # ctx.operation_result and FAULTs HOMING: exactly the outcome the Q3 skip
-    # exists to prevent, reached by a different route.
-
-    def _refuse(self, orch, message):
-        """Resolve the in-flight bb/calibrate future with a bridge refusal."""
-        result = Trigger.Response()
-        result.success = False
-        result.message = message
-        orch._pending_future.set_result(result)
-        orch._check_pending_operations()
-
-    def _dispatch_calibrate(self, orch):
-        orch._bb_calibrate_client._ready = True
-        _feed_mocap_status(orch)             # healthy AT DISPATCH
-        orch.ctx.request = 'bb_calibrate'
-        orch._process_requests()
-        assert orch._pending_future is not None, 'precondition: the call went out'
-
-    def test_lost_qtm_race_skips_instead_of_faulting(self, orch):
-        """Orchestrator's view healthy, bridge refuses → SKIP, not failure."""
-        from jugglebot import mocap_status as mocap_st
-        self._dispatch_calibrate(orch)
-        self._refuse(orch, f'{mocap_st.CODE_QTM_STALE}: no mocap status for '
-                           '1.4 s (limit 1.0 s) — calibration refused')
-        assert orch.ctx.operation_result is True
-        assert orch.ctx.bb_calibration_skipped is True
-
-    def test_lost_qtm_race_on_the_marker_code_too(self, orch):
-        """BOTH refusal codes are races, not failures — markers can vanish
-        between dispatch and the sweep just as easily as the stream can."""
-        from jugglebot import mocap_status as mocap_st
-        self._dispatch_calibrate(orch)
-        self._refuse(orch, f'{mocap_st.CODE_BB_MARKERS_NOT_VISIBLE}: 1/7 '
-                           'visible (need >= 3 incl. yaw-anchor Marker 4, seen=no) '
-                           '— calibration refused')
-        assert orch.ctx.operation_result is True
-        assert orch.ctx.bb_calibration_skipped is True
-
-    def test_lost_qtm_race_completes_homing_without_faulting(self, orch):
-        """Asserted against the STATE MACHINE, not the dispatcher — the same
-        shape as test_qtm_skip_never_faults_homing, but for the refusal that
-        arrives after the call has already gone out."""
-        from jugglebot import mocap_status as mocap_st
-        orch.sm.force_transition(RobotState.HOMING, orch.ctx)
-        self._dispatch_calibrate(orch)
-        self._refuse(orch, f'{mocap_st.CODE_QTM_STALE}: mocap_node reports no '
-                           'QTM packets arriving — calibration refused')
-        assert orch.ctx.operation_result is not False
-        orch.sm.tick(orch.ctx)
-        assert orch.sm.state != RobotState.FAULT
-
-    def test_a_genuine_calibrate_failure_still_faults(self, orch):
-        """The carve-out must stay narrow. An RPC that actually failed means the
-        CAN write did not land — a real machine problem, not an optional
-        subsystem being unavailable — and it must keep faulting."""
-        self._dispatch_calibrate(orch)
-        self._refuse(orch, 'Calibrate failed: RPC timeout')
-        assert orch.ctx.operation_result is False
-        assert orch.ctx.bb_calibration_skipped is False
-
-    def test_a_qtm_shaped_failure_on_another_operation_still_faults(self, orch):
-        """The kind tag is load-bearing, not decorative: only bb_calibrate gets
-        the skip. A refusal-shaped message from any other service is a failure."""
-        from jugglebot import mocap_status as mocap_st
-        orch.ctx.request = 'encoder_search'
-        orch._process_requests()
-        assert orch._pending_future is not None
-        assert orch._pending_kind is None, 'only bb_calibrate tags its future'
-        self._refuse(orch, f'{mocap_st.CODE_QTM_STALE}: … — calibration refused')
-        assert orch.ctx.operation_result is False
-        assert orch.ctx.bb_calibration_skipped is False
-
-    def test_the_refusal_prefix_matches_the_bridge_verbatim(self, orch):
-        """Cross-node pin: the predicate matches the string the BRIDGE actually
-        builds, not a hand-copied approximation of it. If the bridge reformats
-        its refusal, this fails here rather than silently faulting a real
-        HOMING run on the robot."""
-        from jugglebot import mocap_status as mocap_st
-        ready, code, detail = mocap_st.evaluate(None, 0.0)
-        assert ready is False
-        bridge_message = f'{code}: {detail} — calibration refused'
-        from jugglebot.orchestrator_node import OrchestratorNode
-        assert OrchestratorNode._is_qtm_refusal(bridge_message) is True
-        assert OrchestratorNode._is_qtm_refusal('Calibrate failed: nope') is False
-        assert OrchestratorNode._is_qtm_refusal('') is False
-        assert OrchestratorNode._is_qtm_refusal(None) is False
 
     def test_qtm_gate_uses_the_shared_predicate(self, orch):
         """Same predicate as the bridge's service gate (jugglebot.mocap_status),
         so the two views of 'ready' cannot drift into disagreeing about whether
-        HOMING skips while the GUI button dispatches."""
+        the auto-calibration waits while the GUI button dispatches."""
         from jugglebot import mocap_status as mocap_st
         _feed_mocap_status(orch, visible='2')
         ready, code, _ = orch._qtm_ready()
@@ -2369,3 +2197,106 @@ def test_ignored_command_text_repeats_the_mixed_case_remedy_only_when_held():
     held = ignored_command_text('clear_errors', 'BOOT', ['FAULT'], True)
     assert held.startswith(plain) and MIXED_CASE_REMEDY in held
     assert 'some Legs are Closed-loop and some are not' in held
+
+
+# ════════════════════════════════════════════════════════════════
+# Ball Butler auto-calibration (jugglebot.bb_auto_calibrate wiring)
+# ════════════════════════════════════════════════════════════════
+
+
+class _RecordingClient(MockServiceClient):
+    """bb/calibrate stand-in that keeps every future it hands out."""
+
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+
+    def call_async(self, request):
+        fut = MockFuture()
+        self.calls.append(fut)
+        return fut
+
+
+def _hb(orch, state, connected=True):
+    from tests.ros.conftest import BallButlerHeartbeatMsg
+    orch._on_bb_heartbeat(BallButlerHeartbeatMsg(connected=connected, state=state))
+
+
+def _answer(fut, success, message):
+    r = Trigger.Response()
+    r.success = success
+    r.message = message
+    fut.set_result(r)
+
+
+class TestBbAutoCalibrate:
+    @pytest.fixture
+    def auto(self, orch):
+        orch._bb_calibrate_client = _RecordingClient()
+        _feed_mocap_status(orch)
+        return orch
+
+    def test_default_is_on(self, orch):
+        assert orch._bb_auto.enabled is True
+
+    def test_fires_once_on_first_idle_heartbeat_with_mocap_up(self, auto):
+        from jugglebot.protocol_config import BallButlerStates as S
+        _hb(auto, S.IDLE)
+        auto._bb_auto_step()
+        assert len(auto._bb_calibrate_client.calls) == 1
+        _answer(auto._bb_calibrate_client.calls[0], True, 'Calibrate command sent.')
+        _hb(auto, S.CALIBRATING)
+        _hb(auto, S.IDLE)
+        for _ in range(5):
+            _feed_mocap_status(auto)
+            auto._bb_auto_step()
+        assert len(auto._bb_calibrate_client.calls) == 1
+
+    def test_waits_for_mocap_and_never_touches_the_state_machine(self, auto):
+        from jugglebot.protocol_config import BallButlerStates as S
+        _feed_mocap_status(auto, receiving='0')
+        _hb(auto, S.IDLE)
+        auto._bb_auto_step()
+        assert auto._bb_calibrate_client.calls == []
+        assert auto._pending_future is None
+        assert auto.ctx.operation_result is None
+
+    def test_waits_through_a_juggle_goal(self, auto):
+        from diagnostic_msgs.msg import DiagnosticStatus
+        from jugglebot.protocol_config import BallButlerStates as S
+        start = DiagnosticStatus(); start.name = 'juggle_start'
+        end = DiagnosticStatus(); end.name = 'juggle_end'
+        auto._on_skills_attempt(start)
+        _hb(auto, S.BOOT)
+        _hb(auto, S.IDLE)
+        auto._bb_auto_step()
+        assert auto._bb_calibrate_client.calls == []
+        auto._on_skills_attempt(end)
+        auto._bb_auto_step()
+        assert len(auto._bb_calibrate_client.calls) == 1
+
+    def test_refusal_never_faults(self, auto):
+        from jugglebot import mocap_status as mocap_st
+        from jugglebot.protocol_config import BallButlerStates as S
+        _hb(auto, S.IDLE)
+        auto._bb_auto_step()
+        _answer(auto._bb_calibrate_client.calls[0], False,
+                f'{mocap_st.CODE_QTM_STALE}: x — calibration refused')
+        auto._bb_auto_step()
+        assert auto.ctx.operation_result is None
+        assert auto.sm.state != RobotState.FAULT
+        assert auto._bb_auto.refusals == 1
+
+    def test_switched_off_never_calls(self, auto):
+        from jugglebot.protocol_config import BallButlerStates as S
+        auto._bb_auto.enabled = False
+        _hb(auto, S.IDLE)
+        auto._bb_auto_step()
+        assert auto._bb_calibrate_client.calls == []
+
+    def test_attempt_names_match_skill_node(self):
+        """The skills/attempt names the trigger listens for are skill_node's."""
+        from jugglebot import bb_auto_calibrate as auto_mod
+        from jugglebot import skill_node
+        assert auto_mod.ATTEMPT_START == skill_node.ATTEMPT_START
+        assert auto_mod.ATTEMPT_END == skill_node.ATTEMPT_END

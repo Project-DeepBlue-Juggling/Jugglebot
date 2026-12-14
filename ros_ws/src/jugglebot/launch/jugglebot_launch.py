@@ -539,6 +539,13 @@ def generate_launch_description():
                     'so a bench probe (tools/probes/fw54_bench_stall.py) can bind the :5557 '
                     'Setpoint funnel that trajectory_node otherwise owns. Nothing plans or '
                     'streams on the host in this mode: never use it on the robot.')
+    bb_auto_calibrate = LaunchConfiguration('bb_auto_calibrate')
+    bb_auto_calibrate_arg = DeclareLaunchArgument(
+        'bb_auto_calibrate', default_value='true',
+        description='true -> the orchestrator calibrates Ball Butler once per BB '
+                    'boot, with no click, when BB is Idle, mocap is ready and no '
+                    'goal runs (jugglebot.bb_auto_calibrate). false -> click '
+                    'Calibrate. Homing no longer calibrates BB either way.')
     cpu_partition = LaunchConfiguration('cpu_partition')
     cpu_partition_arg = DeclareLaunchArgument(
         'cpu_partition', default_value='false',
@@ -551,6 +558,7 @@ def generate_launch_description():
         executable='orchestrator_node',
         parameters=[{
             'auto_arm_setpoint_output': auto_arm,
+            'bb_auto_calibrate': bb_auto_calibrate,
         }],
     )
 
@@ -1140,6 +1148,7 @@ def generate_launch_description():
         enable_setpoint_output_arg,
         record_each_attempt_arg,
         auto_arm_arg,
+        bb_auto_calibrate_arg,
         gc_probe_arg,  # BUG-58 diagnostic
         stall_watchdog_arg,  # BUG-129 diagnostic
         stall_watchdog_timeout_arg,
