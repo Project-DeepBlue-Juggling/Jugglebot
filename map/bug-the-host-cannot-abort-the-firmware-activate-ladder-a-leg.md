@@ -4,11 +4,14 @@ kind: bug
 title: 'The host cannot abort the firmware Activate ladder: a Leg with a wrong commutation reference sits at its current cap until the 10 s timeout'
 status: inbox
 created: '2026-12-12'
-updated: '2026-12-12T01:58:45Z'
+updated: '2026-12-14T15:51:50Z'
 owners: []
 priority: medium
+effort: m
 hardware: robot
 owner: decision
+radius: subsystem
+diagnosis: confirmed
 area: can-bridge
 blocked_by: []
 links:
@@ -28,6 +31,15 @@ The host cannot abort the firmware Activate ladder. A Leg with a wrong commutati
 
 - An `ACTIVATE_ABORT` command in the can-bridge firmware that ends the ladder and runs the existing return to Stow. The host check would send it at its 2.0 s trip, cutting the time at the clamp from about 10 s to about 2 s.
 - It needs a flash and a bench proof first, so it is an owner decision (the firmware is the safety authority on the Leg path).
+
+## Options (2026-12-15)
+
+- A. `ACTIVATE_ABORT` as wanted above: the host's current check sends it at its 2.0 s trip and the firmware runs its existing return to Stow. Effort s in firmware plus the host call.
+- B. The firmware runs the current check itself inside the ladder (a Leg above 3x the median of the others and above 8 A for 2.0 s ends the ladder by name), with no host round trip. Effort s to m; the thresholds move into firmware.
+- C. A host RPC that raises the Soft E-stop, which already ends a running ladder. Effort s; broader than this case (a host Soft E-stop is a new lever on every state).
+- D. Leave it: 10 s at the 20 A cap is what the drive already survives. No build.
+
+Recommendation: B. The firmware is the safety authority on the Leg path, and the host check was blind at the Sitting of 2026-12-12 (it could not read all six Legs), so an abort that waits on the host inherits that blindness. A is the smaller build if you want the host to stay the detector.
 
 ## Sitting
 

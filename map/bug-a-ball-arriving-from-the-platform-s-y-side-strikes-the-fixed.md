@@ -4,12 +4,13 @@ kind: bug
 title: 'A Ball arriving from the Platform''s -y side strikes the fixed pillar beside the Cup: turned Columns loses Ball 2 at its first Catch, and human lobs from that side miss 45 %'
 status: inbox
 created: '2026-12-14'
-updated: '2026-12-14T09:48:48Z'
+updated: '2026-12-14T15:51:56Z'
 owners: []
 priority: high
 effort: m
 hardware: robot
 owner: hands
+radius: subsystem
 diagnosis: hypothesis
 area: skill-stack
 blocked_by: []

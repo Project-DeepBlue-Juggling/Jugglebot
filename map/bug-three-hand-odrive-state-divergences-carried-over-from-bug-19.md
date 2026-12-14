@@ -4,9 +4,15 @@ kind: bug
 title: 'Three Hand ODrive-state divergences carried over from BUG-19: wrong input mode, Guard against the raw plan, RETARGET arbitration'
 status: inbox
 created: '2026-12-13'
-updated: '2026-12-13T05:26:44Z'
+updated: '2026-12-14T15:51:54Z'
 owners: []
 priority: low
+effort: m
+hardware: bench-hand
+owner: none
+radius: subsystem
+diagnosis: unknown
+area: firmware
 blocked_by: []
 links:
 - map/bug-motor-fb-stale-suppression-leaves-the-odrive-holding-its.md
