@@ -116,6 +116,10 @@ CONSTANTS = [
     # (CanInterface.cpp HOST_THROW_CMD decode), so a lead past 32.767 s would be
     # decoded as a time in the PAST; 30 s leaves 2.7 s for bridge↔BB clock offset.
     ("BB_RELEASE_MIN_LEAD_US", 700000,   "u32", "BB_THROW: refuse a release closer than this at bridge receipt (ERR_RELEASE_TOO_SOON); BB wind-up 0.6 s + schedule margin 0.1 s"),
+    # REBOOT_BRIDGE (can-bridge FW 58, FEAT-81). The magic is "RBT0" as a
+    # little-endian u32: a stray or mis-typed request cannot reset the bridge.
+    ("REBOOT_BRIDGE_MAGIC", 0x52425430, "u32", "REBOOT_BRIDGE: ArgRebootBridge.magic must equal this (\"RBT0\"), else ERR_BAD_ARGS"),
+    ("REBOOT_BRIDGE_DELAY_MS", 50, "u16", "REBOOT_BRIDGE: the reset fires this long after the OK reply is sent (task_net)"),
     ("BB_RELEASE_MAX_LEAD_US", 30000000, "u32", "BB_THROW: refuse a release further than this at bridge receipt (ERR_RELEASE_TOO_FAR); BB's 16-bit epoch-ms wrap is ±32.768 s"),
     # Platform IMU upload (IDEA-20 P3a, can-bridge FW 45). Slots in one
     # PLATFORM_IMU_BATCH: 24 x 8 B = 192 B of frames, 220 B payload, 230 B on
@@ -187,6 +191,7 @@ ENUM_WIDTH = {
     "StopRecordFlags": "u8",
     "StopEventKind": "u8",
     "StopEventFlags": "u8",
+    "RebootRefuse": "u8",
 }
 
 ENUMS = {
@@ -384,6 +389,18 @@ ENUMS = {
         # Same gates, same TRAP_TRAJ ladder and Hand park as ACTIVATE(AXIS_ALL);
         # ACTIVATE itself is unchanged.
         ("ACTIVATE_TO",  0x0066, "ACTIVATE(AXIS_ALL) to six caller Leg targets, each within ACTIVATE_TO_BAND_REV of the constant Active pose (the Levelled Active pose)"),
+        # ADDITIVE (2026-12-15, can-bridge FW 58, FEAT-81, no PROTOCOL_VERSION bump:
+        # an FW <= 57 board answers ERR_UNKNOWN_METHOD). A CPU reset of the
+        # can-bridge itself (SCB_AIRCR SYSRESETREQ, never the HalfKay bootloader),
+        # so a bench swap relearns which drives are present without a reflash.
+        # ArgRebootBridge carries REBOOT_BRIDGE_MAGIC (else ERR_BAD_ARGS). Refused
+        # (ERR_REJECTED, ResultRebootBridge names why) unless every drive (six Legs
+        # and the Hand) is never seen since boot or its last heartbeat said IDLE,
+        # nothing is Armed, no Activate / Deactivate / Homing / deferred Stow runs and
+        # the stream output is off. On OK the reply goes out first and the bridge
+        # resets about REBOOT_BRIDGE_DELAY_MS later; until then every RPC is refused
+        # and arming is ignored. NOT idempotent: never retry it.
+        ("REBOOT_BRIDGE", 0x0067, "Reset the can-bridge CPU (not the drives) when every drive is Idle or absent and nothing runs; magic-checked, reply sent before the reset"),
     ],
     "RpcStatus": [
         ("OK",            0x0000, "Success"),
@@ -498,6 +515,16 @@ ENUMS = {
                                "0 means NO SAMPLE — never 'zero frequency error'. The read site must branch "
                                "on this bit, which is why it is a positive assertion rather than an "
                                "invalid flag"),
+    ],
+    "RebootRefuse": [
+        # ResultRebootBridge.refuse_mask (can-bridge FW 58, FEAT-81): every reason a
+        # REBOOT_BRIDGE was refused, all reported at once (0 on OK).
+        ("ARMED",        0x01, "bit0: the robot is Armed (fault_mpc_active)"),
+        ("LADDER",       0x02, "bit1: an Activate / HAND_MOVE_TO, Deactivate or Homing is pending or running"),
+        ("STOW",         0x04, "bit2: a deferred Stow is pending or its descent is running"),
+        ("STREAM",       0x08, "bit3: the stream output is enabled"),
+        ("DRIVE_NOT_IDLE", 0x10, "bit4: a drive seen since boot last reported a state other than IDLE (fresh or silent); axis_mask names which"),
+        ("PENDING",      0x20, "bit5: a REBOOT_BRIDGE is already latched"),
     ],
     "RingDiagFlags": [
         # RingDiag.flags. Both bits exist for the same reason ClockDiag's
@@ -707,7 +734,7 @@ MESSAGES = [
             Field("axis_state",    "u8",  1, "ODrive current_state"),
             Field("ctrl_mode",     "u8",  1, "ODrive controller mode"),
             Field("input_mode",    "u8",  1, "ODrive input mode"),
-            Field("flags",         "u8",  1, "bit0: heartbeat_stale, bit1: heartbeat_seen (ever, this boot), bit2: activate_stall (the cold-start ladder's stall guard IDLEd this axis; sticky until the next ACTIVATE / HAND_MOVE_TO targeting it; can-bridge FW 36, BUG-56); bit3: lane_stall (the Hand lane stall guard IDLEd this axis, only ever axis 6; sticky until the next ACTIVATE / HAND_MOVE_TO targeting it; can-bridge FW 48, BUG-123)"),
+            Field("flags",         "u8",  1, "bit0: heartbeat_stale, bit1: heartbeat_seen (ever, this boot), bit2: activate_stall (the cold-start ladder's stall guard IDLEd this axis; sticky until the next ACTIVATE / HAND_MOVE_TO targeting it; can-bridge FW 36, BUG-56); bit3: lane_stall (the Hand lane stall guard IDLEd this axis, only ever axis 6; sticky until the next ACTIVATE / HAND_MOVE_TO targeting it; can-bridge FW 48, BUG-123); bit4: leg_held, bit5: rig_bench (can-bridge FW 53); bit6: leg_iq_trip (the Activate ladder's Leg current check ended the ladder on this Leg: |Iq| above 3 x the median of the other five and above 8 A for 2.0 s; sticky until the next ACTIVATE targeting it; can-bridge FW 58, BUG-213)"),
             Field("homing_result", "u8",  1, "HomingResult for this Jugglebot axis (0 none/1 running/2 ok/3 failed); 0 for non-leg axes"),
             Field("homing_epoch",  "u8",  1, "Per-home epoch (u8, wraps): bumped on every ACCEPTED HOME of this axis, read with homing_result as one pair; a terminal result belongs to the HOME whose acceptance produced this epoch. 0 on an FW <= 33 board (the former pad byte) and for non-leg axes (can-bridge FW 34, BUG-18)"),
             Field("pad",           "u8",  1, "Alignment pad (zero)"),
@@ -2018,6 +2045,17 @@ RPC_ARGS = [
     # or a board with a Leg absent; it never clips a target into the band.
     RpcArg("ArgActivateTo", "ACTIVATE_TO", [
         Field("target_rev", "f32", 6, "Leg 0..5 targets (rev, Jugglebot convention), each within ACTIVATE_TO_BAND_REV of ACTIVATE_POSITION_REVS[i]"),
+    ]),
+    # REBOOT_BRIDGE (FW 58, additive, FEAT-81). 4 B. No uptime field: the owner
+    # declined an uptime floor (2026-12-15); a retried request is the host's to
+    # prevent (REBOOT_BRIDGE is not idempotent, never retried).
+    RpcArg("ArgRebootBridge", "REBOOT_BRIDGE", [
+        Field("magic", "u32", 1, "must equal REBOOT_BRIDGE_MAGIC (0x52425430), else ERR_BAD_ARGS"),
+    ]),
+    # REBOOT_BRIDGE result, on OK and on ERR_REJECTED alike (absent on ERR_BAD_ARGS).
+    RpcArg("ResultRebootBridge", "REBOOT_BRIDGE (result)", [
+        Field("refuse_mask", "u8", 1, "RebootRefuse bitset; 0 = accepted, the reset follows"),
+        Field("axis_mask",   "u8", 1, "drives (bit i = axis i, bit 6 the Hand) behind DRIVE_NOT_IDLE"),
     ]),
     # HAND_MOVE_TO result, carried by the DEFERRED reply on every terminal path
     # (status OK: ARRIVED / SUPERSEDED; ERR_TIMEOUT / ERR_BUS_DOWN / ERR_REJECTED:

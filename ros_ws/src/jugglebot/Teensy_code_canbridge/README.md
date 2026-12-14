@@ -281,6 +281,52 @@ ODrive states: 1 IDLE, 8 CLOSED_LOOP. `fresh=N/7` counts fully-healthy axes.
 `state` (BB state machine) `ball` (ball-in-hand) `yaw/pitch/hand` (encoder
 positions, deg/deg/mm) `age` (heartbeat age; `!` = stale).
 
+### `[activate-iq]` — one line per checked Activate rise (FW 58, BUG-213)
+
+Printed once when a six-Leg ACTIVATE / ACTIVATE_TO leaves its rise (COMMAND +
+MONITOR) by any path. `peak_A` = each Leg's (0..5) largest raw `|Iq|` over the
+rise, folded from every 9 ms Get_Iq frame in the CAN decode (not the Diagnostic
+cache); `max_run_s` = the longest run over the Leg current rule; `ticks` /
+`unknown` = 10 ms ticks the check evaluated, and those with at least one Leg's
+reading unknown; `trip_leg` = the Leg whose 2.0 s run ended the ladder (-1 =
+none); `ARRIVED` (the Active pose reached) or `ENDED` (any abort). Console only:
+nothing reads it back and it is not on the UDP uplink. Its purpose is the bench
+pass criterion: the healthy margin under the 8 A floor, measured on raw data.
+
+### `[reboot]` — a REBOOT_BRIDGE abandoned at fire time (FW 58, FEAT-81)
+
+Printed when an accepted REBOOT_BRIDGE found a refusal (a `RebootRefuse` bitset)
+when its 50 ms delay ran out, so the bridge did not reset and ran on.
+
+## FW 58: the Activate Leg current check and REBOOT_BRIDGE
+
+**Leg current check (BUG-213).** During a six-Leg ACTIVATE / ACTIVATE_TO, in the
+ladder's COMMAND and MONITOR phases only, a Leg whose measured `|Iq|` is above
+`LEG_IQ_RATIO` (3) times the median of the other five and above `LEG_IQ_FLOOR_A`
+(8 A), on every known tick for `LEG_IQ_HOLD_US` (2.0 s), ends the ladder with the
+overall timeout's own abort (RETURN to Stow mid-rise). A reading older than
+`LEG_IQ_FRESH_US` (50 ms), non-finite, or from a drive whose heartbeat is older
+than `CAN_AXIS_SILENCE_TIMEOUT_US` is unknown and neither starts nor breaks a run.
+The constants live in `canbridge_config.h`; their host twin is
+`jugglebot/activate_current_check.py` (`IQ_RATIO`, `IQ_FLOOR_A`, `IQ_HOLD_S`), so
+a change edits both. The trip is named by the sticky Diagnostic flags bit6
+`DIAG_FLAG_LEG_IQ_TRIP` (0x40), whose flip forces a Diagnostic; it clears when
+the next ACTIVATE targeting the Leg starts. Never on the bench (fewer than six
+Legs), never in HAND_MOVE_TO, never during the return.
+
+**REBOOT_BRIDGE (FEAT-81, RpcMethod 0x0067).** A CPU reset of the bridge
+(`SCB_AIRCR = 0x05FA0004` from `task_net`, `REBOOT_BRIDGE_DELAY_MS` = 50 ms after
+the OK reply), so a bench swap relearns which drives are present without
+reflashing the same image. `ArgRebootBridge.magic` must be `REBOOT_BRIDGE_MAGIC`
+(0x52425430, "RBT0"), else ERR_BAD_ARGS. Refused (ERR_REJECTED, with
+`ResultRebootBridge.refuse_mask` naming every reason and `axis_mask` the drives
+behind DRIVE_NOT_IDLE) unless every drive, the Hand included, was never seen since
+boot or last reported IDLE (a drive gone silent in Closed-loop refuses), nothing is
+Armed, no Activate / Deactivate / Homing or deferred Stow runs and the stream
+output is off. Once accepted, every other RPC is refused and the Jetson heartbeat
+cannot arm until the reset; the refusals are asked again at the reset and any
+refusal abandons it (`[reboot]` line). Not idempotent: the host must never retry it.
+
 ## Module layout
 
 ```

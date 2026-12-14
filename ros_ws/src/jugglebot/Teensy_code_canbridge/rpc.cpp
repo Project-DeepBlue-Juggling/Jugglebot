@@ -19,6 +19,7 @@
 #include "leg_stow_gate.h"   // FW 53 (I-FW-19): the Stow gate every Leg IDLE / reboot / SDO write goes through
 #include "platform_relay.h"
 #include "version_check.h"
+#include "leg_interp.h"      // FW 58 (FEAT-81): interp_output_enabled / interp_stow_active
 
 namespace CanBridge {
 namespace Rpc {
@@ -35,6 +36,8 @@ static constexpr uint16_t RESULT_BUF_CAP = 64;
 // would otherwise fail at run time, on hardware, as a silent truncation.
 static_assert(RESULT_BUF_CAP >= sizeof(JbUdp::RpcArgs::ResultAxisVersions),
               "RESULT_BUF_CAP too small for the largest RPC result blob");
+static_assert(RESULT_BUF_CAP >= sizeof(JbUdp::RpcArgs::ResultRebootBridge),
+              "RESULT_BUF_CAP must hold the REBOOT_BRIDGE result");
 static_assert(RESULT_BUF_CAP >= sizeof(JbUdp::RpcArgs::ResultBbAxisVersions),
               "RESULT_BUF_CAP too small for ResultBbAxisVersions");
 
@@ -361,6 +364,68 @@ static constexpr uint16_t RPC_DEFERRED = 0xFFFFu;
 static_assert(RPC_DEFERRED != JbUdp::RpcStatus::OK &&
               RPC_DEFERRED != JbUdp::RpcStatus::ERR_UNKNOWN_METHOD,
               "RPC_DEFERRED must not alias a wire RpcStatus");
+// ── REBOOT_BRIDGE (FW 58, FEAT-81) ───────────────────────────────────────────
+// A CPU reset of the bridge, so a bench swap relearns which drives are present
+// (heartbeat_seen is never cleared otherwise) without reflashing the same image.
+// The latch and its clock are net-task owned (dispatch and rpc_reboot_service
+// both run on task_net); s_reboot_latched is also read by the heartbeat handler
+// (the same task) through rpc_reboot_pending().
+static volatile bool s_reboot_latched = false;
+static uint64_t      s_reboot_at_us = 0;
+static uint32_t      s_reboot_abandoned = 0;      // fire-time re-checks that failed
+static uint8_t       s_reboot_abandon_mask = 0;   // the last one's RebootRefuse bits
+
+// THE refusal predicate (owner decisions 2026-12-15). Every reason at once, as a
+// RebootRefuse bitset; `axis_mask` names the drives behind DRIVE_NOT_IDLE. Each
+// drive (six Legs AND the Hand) must be one of the owner's three classes:
+//   * never seen since boot (heartbeat_seen false): absent, allowed;
+//   * heartbeat fresh AND IDLE: allowed;
+//   * silent (heartbeat old or gone) AND its last heartbeat said IDLE: allowed.
+// A seen drive's axis_state is its LAST heartbeat's state, fresh or not, so the
+// three classes are exactly "never seen, or last state IDLE", and a drive that
+// went silent in Closed-loop (or any non-IDLE state) refuses: during a BUS_OFF
+// storm such a Leg may still be holding the Platform. Deliberately NOT
+// all_present_legs_idle(), which also refuses a seen-but-silent Idle Leg (the
+// bench-swap case this method exists for) and does not cover the Hand.
+uint8_t reboot_bridge_refusals(uint8_t& axis_mask) {
+  using namespace JbUdp;
+  uint8_t r = 0;
+  axis_mask = 0;
+  for (uint8_t i = 0; i < NUM_AXES; ++i)
+    if (axes[i].heartbeat_seen && axes[i].axis_state != (uint8_t)ODriveState::IDLE)
+      axis_mask = (uint8_t)(axis_mask | (1u << i));
+  if (axis_mask) r |= RebootRefuse::DRIVE_NOT_IDLE;
+  if (fault_mpc_active()) r |= RebootRefuse::ARMED;
+  if (activate_active() || deactivate_active() || homing_active()) r |= RebootRefuse::LADDER;
+  if (fault_stow_pending() || interp_stow_active()) r |= RebootRefuse::STOW;
+  if (interp_output_enabled()) r |= RebootRefuse::STREAM;
+  if (s_reboot_latched) r |= RebootRefuse::PENDING;
+  return r;
+}
+
+bool rpc_reboot_pending() { return s_reboot_latched; }
+uint32_t rpc_reboot_abandoned(uint8_t* last_mask) {
+  if (last_mask) *last_mask = s_reboot_abandon_mask;
+  return s_reboot_abandoned;
+}
+
+// task_net, every pass after the RX work: fire a latched reset once its delay is
+// up. The refusals are asked again first (PENDING aside): anything that began in
+// the window (a drive leaving IDLE by itself, a deferred Stow arming on a link
+// loss) abandons the reset and clears the latch, so the bridge runs on as before.
+void rpc_reboot_service(uint64_t now) {
+  if (!s_reboot_latched || now < s_reboot_at_us) return;
+  uint8_t m = 0;
+  const uint8_t refuse = (uint8_t)(reboot_bridge_refusals(m) & (uint8_t)~JbUdp::RebootRefuse::PENDING);
+  if (refuse) {
+    s_reboot_latched = false;
+    s_reboot_abandon_mask = refuse;
+    ++s_reboot_abandoned;
+    return;
+  }
+  bridge_cpu_reset();   // never returns on the board
+}
+
 // req_id of the request being dispatched (net task only — on_request sets it), so
 // a deferring case can hand it to the op that will answer.
 static uint16_t s_cur_req_id = 0;
@@ -369,9 +434,31 @@ static uint16_t dispatch(uint16_t method, const uint8_t* args, uint16_t arg_len,
                          uint8_t* result, uint16_t& res_len) {
   res_len = 0;
   using namespace JbUdp;
+  // FW 58 (FEAT-81): once a REBOOT_BRIDGE is latched nothing else may start in
+  // the REBOOT_BRIDGE_DELAY_MS before the reset (no ladder, no state change, no
+  // relay op). A repeated REBOOT_BRIDGE is answered below with PENDING named.
+  if (s_reboot_latched && method != RpcMethod::REBOOT_BRIDGE) return RpcStatus::ERR_REJECTED;
   switch (method) {
     case RpcMethod::NOP:
       return RpcStatus::OK;
+
+    case RpcMethod::REBOOT_BRIDGE: {
+      // FW 58, ADDITIVE (an FW <= 57 board answers ERR_UNKNOWN_METHOD). Wrong
+      // length or wrong magic: ERR_BAD_ARGS, no result. Otherwise the result names
+      // every refusal (0 on OK). On OK the latch is set here and on_request sends
+      // this reply synchronously on return, before any later task_net pass can
+      // reach rpc_reboot_service: the reply is always on the wire before the reset.
+      RpcArgs::ArgRebootBridge a; if (!take(args, arg_len, a)) return RpcStatus::ERR_BAD_ARGS;
+      if (a.magic != REBOOT_BRIDGE_MAGIC) return RpcStatus::ERR_BAD_ARGS;
+      RpcArgs::ResultRebootBridge r;
+      r.refuse_mask = reboot_bridge_refusals(r.axis_mask);
+      memcpy(result, &r, sizeof(r));
+      res_len = (uint16_t)sizeof(r);
+      if (r.refuse_mask != 0) return RpcStatus::ERR_REJECTED;
+      s_reboot_at_us = micros64() + (uint64_t)REBOOT_BRIDGE_DELAY_MS * 1000ull;
+      s_reboot_latched = true;
+      return RpcStatus::OK;
+    }
 
     case RpcMethod::SET_AXIS_STATE: {
       ArgAxisState a; if (!take(args, arg_len, a)) return RpcStatus::ERR_BAD_ARGS;
