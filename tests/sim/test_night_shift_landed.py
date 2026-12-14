@@ -270,8 +270,13 @@ def test_exempt_is_pinned():
         "map/*", "docs/night-shift/*", "logbook/*",
         "plans/active/INDEX.md", "plans/parked/INDEX.md", "plans/archived/INDEX.md",
         "docs/project-map.md", "docs/glossary.md", "docs/runbook.md",
+        "plans/active/*.md",
     )
     assert landed.GEN_NOT_EXEMPT == ("CLAUDE.md",)
+    # the owner's plan documents are exempt (2026-12-14); code beside them is not
+    assert landed.is_exempt("plans/active/emitter-process.md")
+    assert not landed.is_exempt("plans/active/probe.py")
+    assert not landed.is_exempt("plans/parked/some-plan.md")
 
 
 def test_exempt_covers_every_path_mapkit_gen_writes(tmp_path):

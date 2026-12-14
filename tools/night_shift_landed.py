@@ -32,7 +32,8 @@ an UNGATED_MERGE: review the commits listed, then delete ``$REPORTS/ungated.hold
 
 Exempt paths are what the night (and the map app) write straight to ``main`` with no
 branch: the map, the night's report, the logbook, and every page ``mapkit gen``
-regenerates EXCEPT ``CLAUDE.md``. ``mapkit gen`` rewrites only the CLAUDE.md term block,
+regenerates EXCEPT ``CLAUDE.md``. The owner's plan documents under ``plans/active/``
+are exempt too (owner, 2026-12-14): they are documentation the owner pushes by hand. ``mapkit gen`` rewrites only the CLAUDE.md term block,
 and only when ``GLOSSARY.md`` changed, which the gate forbids; CLAUDE.md is a gate
 FORBIDDEN path, so an ungated push to it is exactly what this check is for. The list is
 literal and pinned against ``mapkit gen``'s outputs by
@@ -96,6 +97,10 @@ EXEMPT = (
     "docs/project-map.md",
     "docs/glossary.md",
     "docs/runbook.md",
+    # the owner's plan documents: docs only, pushed by hand at any hour (a docs-only
+    # push of plans/active/emitter-process.md inside the night window latched every
+    # night from 2026-12-12 to 2026-12-14; logbook 2026-12-14-night-shift-plans-exempt)
+    "plans/active/*.md",
 )
 
 #: Written by ``mapkit gen`` and deliberately NOT exempt (see the module docstring).
