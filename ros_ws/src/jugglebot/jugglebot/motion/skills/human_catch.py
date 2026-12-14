@@ -981,7 +981,8 @@ class HumanCatchPolicy:
                                  % self._seen[evt.key])
         if (self.phase == JOINED and self.pending is None
                 and self.chained_mode
-                and self._chain_t_release() is not None):
+                and self._chain_t_release() is not None
+                and self._chain_is_person(evt)):
             return self._chain_event(evt, now, lead, dist)
         if self.phase != WAITING or self.pending is not None:
             # not remembered as a verdict: BUSY is about the phase, and a
@@ -1603,6 +1604,20 @@ class HumanCatchPolicy:
         if self.phase != JOINED or cj is None or cj.point_throw is None:
             return None
         return float(cj.point_throw.t_release_abs_s)
+
+    def _chain_is_person(self, evt) -> bool:
+        """True when the identity rule classifies ``evt``'s flight as the
+        owner's lob (:data:`exchange.ORIGIN_PERSON`).  Only such a key is
+        held in phase JOINED: with ``own_throw_window`` forced off in chained
+        mode, a key of UNKNOWN origin (a Fit not yet descending, or not
+        finite) would otherwise be held and planned like a lob, where today
+        it is BUSY for good (I-HX-OWN-1's identity rule, nothing else)."""
+        x = self.exchange
+        org = xc.flight_origin(
+            evt.landing_mm, evt.landing_vel_mm_s, evt.landing_time_s,
+            getattr(evt, 'flight_start_s', float('nan')),
+            x.own_origin_margin_mm, x.own_floor_z_mm, self.workspace_half_mm)
+        return org.kind == xc.ORIGIN_PERSON
 
     def _chain_event(self, evt, now, lead, dist) -> Decision:
         """A new key in phase JOINED, chained mode, nothing held: rule B as

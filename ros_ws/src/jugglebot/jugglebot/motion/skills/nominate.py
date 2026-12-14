@@ -1907,7 +1907,9 @@ def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
 #: and swept over the observed range (min / p50 / p90 of the 65 upgrade lines
 #: of 2026-12-14: 0.081 / 0.115 / 0.150; max 0.176).
 CHAINED_RADII_MM = (60.0, 120.0)
-CHAINED_DELTAS_S = (0.45, 0.50, 0.55, 0.60)
+#: 0.52 and 0.53 sit on both sides of the lead table's switch (0.525 s: L*
+#: 0.635 s below, 0.675 s above; the margins are not monotone in Delta).
+CHAINED_DELTAS_S = (0.45, 0.50, 0.52, 0.53, 0.55, 0.60)
 CHAINED_LATENCIES_S = (0.08, 0.115, 0.15)
 
 
@@ -1937,14 +1939,17 @@ def chained_summary(rows: List[ChainedVerdict]) -> str:
     """``chained OK N of M cells; worst margin X at <cell>, Delta D, latency
     L`` (the worst margin over the OK cells; every refused cell has its own
     line naming its code)."""
-    n_ok = sum(1 for r in rows if r.ok)
-    oks = [r for r in rows if r.ok and math.isfinite(r.margin)]
+    cells = [r for r in rows if r.stage != 'B']      # B's row is not a cell
+    n_b = len(rows) - len(cells)
+    n_ok = sum(1 for r in cells if r.ok)
+    oks = [r for r in cells if r.ok and math.isfinite(r.margin)]
     worst = min(oks, key=lambda r: r.margin) if oks else None
-    return 'chained OK %d of %d cells; %s' % (
-        n_ok, len(rows),
+    return 'chained OK %d of %d cells; %s%s' % (
+        n_ok, len(cells),
         ('worst margin %.3f at %s, Delta %.2f s, latency %.3f s' % (
             worst.margin, worst.cell, worst.delta_s, worst.latency_s))
-        if worst is not None else 'no cell planned')
+        if worst is not None else 'no cell planned',
+        ('; B itself refused at %d latency(ies)' % n_b) if n_b else '')
 
 
 def walk_chained_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
@@ -2058,7 +2063,15 @@ def _chained_one(hx, ex, name, land, vel, geo, point, w, seed, cfg, limits,
                  geom, rec_b, t_rel, delta, lead, lat, reaim, throw, counter
                  ) -> ChainedVerdict:
     """C's plain Catch at plan lead ``lead`` spliced onto B's record, then C's
-    joined upgrade: one :class:`ChainedVerdict`."""
+    joined upgrade: one :class:`ChainedVerdict`.  Tick quantisation: the node
+    asks the plain install in the claim tick itself (the executor's dispatch
+    look-ahead equals the compile look-ahead) and the upgrade in the same tick
+    one plain solve later (`_jx_upgrade_service`), so the 40 Hz phase is the
+    claim's lead end (``lead``, both ends planned by the caller), not a
+    further delay; pinned by the node test
+    ``test_the_plain_and_the_upgrade_are_asked_in_the_claim_tick``.  (The walk's executor has no look-ahead and asks the plain
+    install 0.05 s after the plan instant, which is conservative against the
+    node: see the logbook, open risks.)"""
     t_c = t_rel + delta
     nan = float('nan')
 
@@ -2110,7 +2123,7 @@ def chained_reply_lines(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
     """What ``skills/nominate`` appends for ``chained=1``: the summary line
     (:func:`chained_summary`, the grid size and the solve count), then EVERY
     refused (cell, Delta, latency) with its code and margin.  The full grid
-    runs (never a reduced one): 109 verdicts, measured about 15-20 s."""
+    runs (never a reduced one): 162 verdicts, two plans each."""
     key = (hx, limits_key(limits), tuple(np.asarray(wait_xy_mm, float)[:2]),
            cfg)
     hit = _CHAINED_CACHE.get(key)
@@ -2122,8 +2135,8 @@ def chained_reply_lines(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
     rows = walk_chained_exchange(hx, wait_xy_mm, limits, geom, cfg,
                                  counter=counter)
     lines = ['%s (grid: %d cells x Delta %s s x latency %s s, both ends of the '
-             'plan-lead tick window, %d solves, %.0f s; B planned from a '
-             'Level rest at W)' % (
+             'plan-lead tick window, %d solves, %.0f s; B planned from a Level '
+             'rest at W)' % (
                  chained_summary(rows), len(joined_cells(
                      wait_xy_mm, (hx.point_xy_mm[0], hx.point_xy_mm[1], 0.0),
                      CHAINED_RADII_MM)),

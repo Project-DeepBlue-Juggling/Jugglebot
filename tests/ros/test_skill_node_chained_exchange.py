@@ -24,6 +24,7 @@ at lead 0.750 s, the claim at lead 0.625 s (plan lead 0.635 s, inside the
 """
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from jugglebot import skill_node as sn
@@ -34,7 +35,8 @@ from tests.ros.test_skill_node import _freshen, _response
 from tests.ros.test_skill_node_human_catch import (_event, _fill_cup, _lines,
                                                    _phase, _texts, _tick,
                                                    _tick_until)
-from tests.ros.test_skill_node_human_exchange import (_LOB_VEL, _start,
+from tests.ros.test_skill_node_human_exchange import (_LOB_VEL, _SEATED,
+                                                      _start,
                                                       _stop_root_patches)
 from tests.ros.test_skill_node_joined_exchange import (_installed,
                                                        _jnode,
@@ -163,30 +165,54 @@ def test_a_chained_pair_flies_end_to_end(tmp_path):
 
 def test_a_set_aside_executor_cannot_write(tmp_path):
     """I-EXCH-5's one-writer rule, enforced by the object: after the
-    hand-off, B's executor's installer is a `_SetAsideInstaller`. A direct
-    install, a joined upgrade and a stop REST asked of it never reach
-    `trajectory/install_segment` (the mock client's call count does not
-    move); each is refused SET_ASIDE and counted."""
+    hand-off B's executor holds NO writer. Its installer is a
+    `_SetAsideInstaller` and its `bumper` (the second path to
+    `trajectory/install_segment`, KIND_BUMP) is None with the bump off.
+    Every write path the executor has is then driven for real (a direct
+    install, the joined upgrade, the re-aim re-send, the bump route, the
+    survivor tail's installer reads the same attribute) and each is refused
+    SET_ASIDE or never reaches an installer: the mock client's call count
+    does not move and the guard counted every attempt."""
+    import dataclasses
     node, client, clock, log, b, hx, _t = _claimed_pair(tmp_path)
     _to_claim(node, clock, b)
+    assert isinstance(b.installer, sn._SetAsideInstaller)
+    assert b.bumper is None and b.catch_bump_enabled is False
     n = len(client.calls)
-    term = b._committed_catch
+    guard = b.installer
+    idx, term = b._committed_catch
+    t_early = float(term.t_land_s) - 0.9     # a clock at which fences pass
+    # (1) a direct install
     res = b.installer(ex.CATCH, term, clock.t, ball_id=0)
     assert not res.accepted and res.code == sn.SET_ASIDE
-    try:
-        b.upgrade_live_catch(clock.t, node._reload_ctx.jx_chain_cj
-                             .point_throw if node._reload_ctx.jx_chain_cj
-                             else None, min_lead_s=0.0)
-    except Exception:  # noqa: BLE001 -- a refusal or a raise: never a write
-        pass
-    try:
-        b.stop_terminals(clock.t)
-    except Exception:  # noqa: BLE001
-        pass
+    assert len(guard.calls) == 1
+    # (2) the joined upgrade: B's committed Catch, its Throw taken off so the
+    # executor gets past UPGRADE_NO_CATCH to the installer
+    plain = dataclasses.replace(b.schedule.skills[idx], point_throw=None)
+    skills = list(b.schedule.skills)
+    skills[idx] = plain
+    object.__setattr__(b.schedule, 'skills', tuple(skills))
+    pt = node._reload_ctx.jx_chain_cj.point_throw
+    up = b.upgrade_live_catch(t_early, pt, min_lead_s=0.0)
+    assert not up.accepted and up.code == sn.SET_ASIDE, up
+    assert len(guard.calls) == 2
+    # (3) the re-aim re-send: a live catch whose tracked Landing moved
+    land = b.tracker(0)
+    moved = dataclasses.replace(
+        land, pos_mm=land.pos_mm + np.array([60.0, 0.0, 0.0]))
+    b.tracker = lambda _ball, _l=moved: _l
+    b._live_catch = (idx, term, -1e9)
+    out = b._resend_live_catch(t_early)
+    assert len(guard.calls) == 3, out
+    assert any(sn.SET_ASIDE in line for line in out)
+    # (4) the bump route: no bumper, bump off, so no decision reaches a write
+    b._live_catch = (idx, term, -1e9)
+    b._bump_live_catch(t_early)
+    assert b.bumper is None
     assert len(client.calls) == n
-    assert len(b.installer.calls) >= 1
-    assert all(not hasattr(b.installer, a) for a in ('_installer', 'node'))
-    assert any(sn.SET_ASIDE in t for t in _texts(log))
+    assert len(guard.calls) == 3
+    assert sum(1 for t in _texts(log) if sn.SET_ASIDE in t) >= 3
+    assert all(not hasattr(guard, a) for a in ('_installer', 'node'))
 
 
 def test_a_refused_chained_splice_leaves_b_streaming_and_books_b_once(
@@ -383,3 +409,115 @@ def test_nominate_chained_appends_the_walk_and_every_refusal(tmp_path,
     assert any(ln.startswith(('OK joined', 'REFUSED joined')) for ln in lines)
     assert seen['hx'].chained and seen['hx'].joined_dwell_s == 0.45
     assert client.calls == []
+
+
+# -- the audit of 2026-12-15 (one pass) -----------------------------------------
+
+def test_a_stand_still_throw_back_after_a_chain_scores_b_once(tmp_path):
+    """C's joined upgrade is refused (C plain), C is caught and the
+    stand-still MAGAZINE Throw back installs (`_hx_install`) while B's own
+    Throw back is still in the air: B's unscored `hx` is parked in
+    `ctx.hx_prev` and scored on its own clock, never booked "not measured"
+    (`misses.append(None)`), exactly as `_jx_installed` does."""
+    from tests.ros.test_skill_node_human_exchange import _mags
+    from tests.ros.test_skill_node_joined_exchange import _retire
+    node, client, clock, cup = _cnode(tmp_path)
+    log = _lines(node)
+    _start(node, clock)
+    b, hx = _b_joined(node, client, clock)
+    t_land_c = _c_event(node, clock, hx)
+    client.catch_reply = _response(
+        accepted=False, code='HAND_LIMIT_ACC', margin=float('nan'),
+        message='hand' + sn.adm.BINDING_TAG + 'hand acc 4605.9]')
+    _to_claim(node, clock, b)
+    c = node._executor
+    _tick_until(node, clock, hx.t_rel + 0.20)
+    assert node._jx_aside is None and hx.retired == ('COMPLETED', True)
+    assert not hx.scored and c.schedule.skills[0].point_throw is None
+    n_none = sum(1 for m in node._goal_hx.misses if m is None)
+    _retire(node, clock, caught=True)
+    assert _phase(node) == hcp.HOLDING
+    cup[0] = _SEATED
+    _freshen(node, seated=True, pos_meas=sn.REST_HAND_REV,
+             pos_cmd=sn.REST_HAND_REV)
+    _tick_until(node, clock, t_land_c + 0.60)
+    assert len(_mags(client)) == 1, "\n".join(t[:200] for t in _texts(log)[-14:])
+    ctx = node._reload_ctx
+    assert hx in (getattr(ctx, 'hx_prev', None) or [])
+    assert sum(1 for m in node._goal_hx.misses if m is None) == n_none
+
+
+def test_the_aside_is_cleared_only_after_b_is_booked(tmp_path):
+    """`_jx_aside_retire` books B's goal totals BEFORE it releases
+    `_jx_aside` (`_attempt_running` / `_maybe_signal_goal_done` read it from
+    other threads: a goal must never be signalled done between the release
+    and the booking, which would drop B's `human_caught` from the result).
+    Observed from inside the booking: `_jx_on_retire` runs with the aside
+    still held and the totals already in."""
+    node, client, clock, log, b, hx, _t = _claimed_pair(tmp_path)
+    _to_claim(node, clock, b)
+    seen = []
+    real = node._jx_on_retire
+
+    def spy(*a, **k):
+        seen.append((node._jx_aside is not None, node._goal_human_caught))
+        return real(*a, **k)
+
+    node._jx_on_retire = spy
+    _tick_until(node, clock, hx.t_rel + 0.20)
+    assert node._jx_aside is None
+    assert seen == [(True, 1)], seen
+
+
+def test_an_aside_ending_missed_catch_stops_nothing_and_cannot_cancel_c(
+        tmp_path):
+    """DECIDED (I-EXCH-5, audit 2026-12-15 finding 3): the audit's premise
+    (a stop would hold B's pending release) is wrong. The empty-Cup-before-
+    release MISSED_CATCH needs a previous release in B's own Schedule, which
+    B's one Skill lacks (it is unreachable for B); were it reached it fires
+    at B's release + RELEASE_GRACE_S, after the release went out. So an
+    aside ending MISSED_CATCH is NOT stopped and ends nothing: the code is a
+    continue code, it is not propagated to C's executor and no hold is
+    asked (the one pending event a hold could cancel is C's)."""
+    node, client, clock, log, b, hx, _t = _claimed_pair(tmp_path)
+    _to_claim(node, clock, b)
+    c = node._executor
+    held = []
+    real = node._maybe_hold_pending_event
+    node._maybe_hold_pending_event = (
+        lambda code, **k: held.append(code) or real(code, **k))
+    b.attempt_ended = True
+    b.end_code = ex.MISSED_CATCH
+    b.end_message = 'the Cup was empty at throw 1/1'
+    n = len(client.calls)
+    _tick(node, clock, clock.t + 0.025)
+    assert not c.attempt_ended and c.end_code == ''
+    assert node._executor is c
+    assert not held
+    assert len(client.calls) == n
+    assert not any(t.startswith('HUMAN-EXCHANGE-CHAIN-END')
+                   for t in _texts(log))
+
+
+def test_the_plain_and_the_upgrade_are_asked_in_the_claim_tick(tmp_path):
+    """What the nominate walk's tick model rests on (audit 2026-12-15, finding
+    8): C's plain Catch is asked in the claim tick itself (the executor's
+    dispatch look-ahead equals the compile look-ahead, so there is no further
+    wait for a tick) and C's upgrade is asked in the same tick, one plain
+    solve later (`_jx_upgrade_service`). The 40 Hz phase of C's ask is
+    therefore the claim's lead end, (L* - slack, L*], which the walk plans at
+    both ends: there is no second tick quantisation to model. (Mock clock: the
+    solve latency is 0 here, so both asks carry the same instant.)"""
+    node, client, clock, log, b, hx, t_land_c = _claimed_pair(tmp_path)
+    asks = []
+    real = node._installer
+    node._installer = lambda kind, term, t, **k: (
+        asks.append((getattr(kind, 'name', kind), float(t))),
+        real(kind, term, t, **k))[1]
+    while node._executor is b:
+        _tick(node, clock, clock.t + 0.025)
+    t_claim = clock.t
+    assert [a[0] for a in asks] == ['CATCH', 'CATCH']
+    assert all(abs(a[1] - t_claim) < 1e-6 for a in asks), (asks, t_claim)
+    lead = t_land_c - t_claim
+    assert 0.635 - 0.025 - 1e-9 <= lead <= 0.635 + 1e-9

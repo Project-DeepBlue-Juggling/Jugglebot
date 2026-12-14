@@ -5,7 +5,7 @@ The walk plans the robot's real sequence (B's plain Catch + joined upgrade
 from a Level rest at W, then C's plain Catch at the lead table's plan lead
 spliced after B's release, then C's joined upgrade, every solve charged the
 latency).  Reduced grids here (one radius, two Deltas, two latencies) keep the
-test to a few seconds; the FULL grid (9 cells x 4 Deltas x 3 latencies = 108
+test to a few seconds; the FULL grid (9 cells x 6 Deltas x 3 latencies = 162
 verdicts + the B rows) is run by ``skills/nominate`` and recorded in
 ``logbook/2026-12-14-chained-exchange.md``.
 
@@ -53,7 +53,7 @@ def rows():
 
 def test_the_default_grid_is_the_briefed_one():
     assert nom.CHAINED_RADII_MM == (60.0, 120.0)
-    assert nom.CHAINED_DELTAS_S == (0.45, 0.50, 0.55, 0.60)
+    assert nom.CHAINED_DELTAS_S == (0.45, 0.50, 0.52, 0.53, 0.55, 0.60)
     assert nom.CHAINED_LATENCIES_S == (0.08, 0.115, 0.15)
 
 
@@ -92,9 +92,13 @@ def test_the_latency_is_swept_never_one_value(rows):
 
 def test_the_summary_line_has_the_joined_walks_shape(rows):
     line = nom.chained_summary(rows)
-    n_ok = sum(1 for v in rows if v.ok)
+    cells = [v for v in rows if v.stage != 'B']
+    n_ok = sum(1 for v in cells if v.ok)
+    # the B-refusal row is not a cell (audit 2026-12-15)
+    assert len(cells) == len(rows) - 1
     assert line.startswith('chained OK %d of %d cells; worst margin '
-                           % (n_ok, len(rows)))
+                           % (n_ok, len(cells)))
+    assert line.endswith('B itself refused at 1 latency(ies)')
     assert ' at ' in line and 'Delta ' in line and 'latency ' in line
     worst = min((v for v in rows if v.ok), key=lambda v: v.margin)
     assert '%.3f' % worst.margin in line
@@ -121,3 +125,9 @@ def test_the_reply_lines_list_every_refusal_after_the_summary(monkeypatch):
                                    for l in lines[1:])
     assert 'EXCHANGE_JOINED_MARGIN' in lines[2] and '-0.046' in lines[2]
     nom._CHAINED_CACHE.clear()
+
+
+def test_the_grid_samples_both_sides_of_the_lead_table_switch():
+    assert 0.52 in nom.CHAINED_DELTAS_S and 0.53 in nom.CHAINED_DELTAS_S
+    assert (xc.chain_plan_lead_s(0.52, _hx()), xc.chain_plan_lead_s(0.53, _hx())
+            ) == (0.635, 0.675)

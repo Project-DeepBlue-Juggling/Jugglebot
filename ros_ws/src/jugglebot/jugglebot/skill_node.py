@@ -215,7 +215,8 @@ class _SetAsideInstaller:
     refusal handling then runs; nothing is sent), counted in ``calls`` and
     reported through ``log`` (an ERROR: a set-aside executor asking to move
     the robot is a defect). Holding no reference to the node's installer is
-    the enforcement: no code path through this object can write a Knot."""
+    the enforcement, with the executor's `bumper` nulled beside it
+    (`_jx_set_aside`): the object holds no writer of any kind."""
 
     def __init__(self, label: str, log: Callable[[str], None]):
         self.label = str(label)
@@ -8767,7 +8768,11 @@ class SkillNode(Node):
             vel_mm_s=np.array(latest.landing_vel_mm_s, dtype=float),
             t_land_abs_s=float(latest.landing_time_s), from_fit=True))
         executor.tracker = lambda _ball_id, _l=landing: _l
-        executor.set_aside = True
+        # the bump route is a SECOND writer (`bumper` sends KIND_BUMP straight
+        # to `trajectory/install_segment`, not through `installer`): a
+        # set-aside executor holds no writer at all (I-EXCH-5)
+        executor.bumper = None
+        executor.catch_bump_enabled = False
         lob = SimpleNamespace(
             policy=ctx.policy, decision=getattr(ctx, 'decision', None),
             latest=latest, last_fit=getattr(ctx, 'last_fit', None),
@@ -8896,7 +8901,15 @@ class SkillNode(Node):
         executor's own end line, as when an Attempt ends with B live. The
         aside is released here on every path. Returns None or an end."""
         b = aside.executor
-        self._jx_aside = None
+        try:
+            return self._jx_aside_retire_booked(aside, b)
+        finally:
+            # cleared LAST: `_attempt_running` / `_maybe_signal_goal_done`
+            # read it from other threads and must not see the aside gone
+            # before B's totals are in the goal's result
+            self._jx_aside = None
+
+    def _jx_aside_retire_booked(self, aside, b):
         self._goal_feed_missed += int(getattr(b, 'missed_feed_catches', 0)
                                       or 0)
         self._goal_missed_catches += int(getattr(b, 'missed_catch_drops', 0)
@@ -9084,7 +9097,13 @@ class SkillNode(Node):
                 pol.throw_installed(now, t_rel)
                 old = getattr(ctx, 'hx', None)
                 if old is not None and not old.scored:
-                    self._goal_hx.misses.append(None)
+                    if pol.chained_mode:
+                        # B's Throw back is still in the air: scored on its
+                        # own clock (`_hx_poll_miss`), as `_jx_installed`
+                        ctx.hx_prev = (list(getattr(ctx, 'hx_prev', ()) or ())
+                                       + [old])
+                    else:
+                        self._goal_hx.misses.append(None)
                 ctx.hx = SimpleNamespace(
                     throw=thr, t_install=now, t_rel=t_rel, t_end=t_rel + post,
                     t_score=t_rel + float(thr.flight_s) + _HX_MISS_TAIL_S,

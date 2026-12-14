@@ -333,3 +333,26 @@ def test_the_policy_instant_plans_on_the_real_planner_at_w(delta):
         tdc + 1e-6 + lat, xc.joined_point_throw(land, t_c, pt3, 1.0, DWELL,
                                                 w, 0.40), min_lead_s=reaim)
     assert up_c.accepted and float(up_c.margin) >= 0.0
+
+
+def test_an_unknown_origin_lob_in_joined_stays_busy_as_today():
+    """Audit 2026-12-15 finding 2: with `own_throw_window` forced off in
+    chained mode, only a key the identity rule classifies PERSON is held in
+    phase JOINED. A Fit that is not descending (origin UNKNOWN) keeps
+    today's BUSY decline, for good; a descending Fit from the person's
+    Throw is held as before."""
+    p, t_rel = _joined()
+    t_c = t_rel + 0.50
+    up = _evt(2, t_c)
+    up = hc.HumanThrowEvt(**{**up.__dict__, 'landing_vel_mm_s':
+                             (0.0, 0.0, 500.0)}) if hasattr(up, '__dict__') \
+        else up._replace(landing_vel_mm_s=(0.0, 0.0, 500.0))
+    assert xc.flight_origin(up.landing_mm, up.landing_vel_mm_s,
+                            up.landing_time_s, float('nan'), 75.0, 500.0,
+                            p.workspace_half_mm).kind == xc.ORIGIN_UNKNOWN
+    d = p.on_event(up, t_c - 0.68)
+    assert d.kind == hc.IGNORE and d.reason == hc.BUSY and p.pending is None
+    assert p.chain_declines[xc.CHAIN_TOO_EARLY] == 0
+    # a person's lob in the same phase is still held (the chain's input)
+    d2 = p.on_event(_evt(3, t_c), t_c - 0.68)
+    assert d2.kind == hc.PENDING and p.pending is not None
