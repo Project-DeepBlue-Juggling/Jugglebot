@@ -2,9 +2,9 @@
 id: FEAT-87
 kind: feature
 title: 'Chained exchange: the robot claims the next lob while it still holds the previous Ball, for a 3-Ball exchange with one human hand'
-status: inbox
+status: in_progress
 created: '2026-12-14'
-updated: '2026-12-14T10:11:05Z'
+updated: '2026-12-14T10:11:25Z'
 owners: []
 priority: high
 effort: l
@@ -13,7 +13,9 @@ owner: none
 radius: subsystem
 area: skill-stack
 blocked_by: []
-links: []
+links:
+- logbook/2026-12-14-sitting-debrief.md
+parent: human-partner-juggling
 filed_by: claude
 ---
 
@@ -42,3 +44,7 @@ Build: branch `offline/3b2h-chained-catch`, switch `human_exchange_chained` (def
 - pass: rung 1: in at least 3 of 5 pairs the second lob is caught after the first Ball's release and the two Balls do not touch.
 - record: per pair the chain code logged, whether the Balls touched, and where the owner stood and lobbed.
 - minutes: 25
+
+## Progress
+
+- 2026-12-14: 2026-12-14: policy, plan instant and lateral offsets built on offline/3b2h-chained-catch behind human_exchange_chained (default off). The chain cannot fire on the node yet: the previous Ball's executor is still live at the next lob's plan instant. The executor hand-off is the next unit.
