@@ -2928,9 +2928,13 @@ def _join_contact(win_a, win_b):
     return tuple(out)
 
 
-def _seam_velocity(cup_joined, tilts_joined, k_s: int, limits):
+def _seam_velocity(cup_joined, tilts_joined, k_s: int, limits, hand_nbrs=None):
     """``(pose_vel, hand_vel_rps)`` at seam knot ``k_s`` of the JOINED series, or
     ``(None, None)`` when there is no joined cup track to derive them from.
+
+    ``hand_nbrs`` is ``((rev[k_s−1], rev[k_s], rev[k_s+1]), (rate[k_s−1],
+    rate[k_s+1]))`` of the JOINED plan's Hand, or ``None`` to keep the
+    window's Hand rate (see the Hand paragraph below).
 
     **Why the seam knot's velocity has to be re-derived** (MEASURED 2026-09-23,
     R4 U4; ``scratchpad/probe_r4_seam_vel_channels.py``).  ``_concat_plans``
@@ -2954,15 +2958,36 @@ def _seam_velocity(cup_joined, tilts_joined, k_s: int, limits):
     Same quantity here, over a 3-knot
     window: ``_knot_derivative`` is central at the middle knot of three, so the
     middle knot of ``[k_s−1, k_s, k_s+1]`` is bit-for-bit the full-series value
-    (Hand channel excepted since BUG-146: its interior rate is the whole-series
-    clamped spline, which this 3-knot window only approximates: 7.3e-7 rev/s
-    on the splice test's near-level plan, but up to 0.013 / 0.021 / 0.014
-    rev/s over the interior knots of an aimed THROW at 7 / 9 / 11 deg, about
-    the size of the pre-fix finite-difference error, so a splice landing in a
-    tilt slew can still carry a Hand knot-acceleration step of up to about
-    320 x that at its seam, which ``validate_cycle`` reads as HAND_LIMIT_C2;
-    measured 2026-12-12; the pose channels are still bit-for-bit),
-    and the cost is one ``decompose`` over three knots instead of over the plan.
+    in every POSE channel, and the cost is one ``decompose`` over three knots
+    instead of over the plan.
+
+    **The Hand channel is the exception (BUG-146, BUG-223).**  Since BUG-146 a
+    tilted series' interior Hand rates are a clamped cubic spline, a GLOBAL
+    quantity no window reproduces: the 3-knot window's ends are pinned to
+    one-sided differences, so its middle rate missed the spline by up to
+    0.0098 rev/s on a REST spliced into an aimed THROW's Tilt slew (Apex 1.5 m,
+    7 / 9 / 11 deg; measured 2026-12-15), and 320 x that is a Hand
+    knot-acceleration step at the seam: 3.39 rev/s^2 at 7 deg, and 7 such
+    splices refused ``HAND_LIMIT_C2`` over the three Throws.  Nor is the
+    whole-joined-series spline the right target: the knots either side of
+    the seam do not carry it (``k_s−1`` keeps the ORIGINAL head's spline rate,
+    which saw the discarded tail; ``k_s+1`` keeps the segment's own), so the
+    gate, which rebuilds each span from the plan's (position, rate), still
+    reads a step at ``k_s`` (up to 1.50 / 2.47 / 2.42 rev/s^2 in the same
+    sweep; with the rule below it is float noise, < 1.5e-11).  So when
+    the caller passes ``hand_nbrs`` the Hand rate is the clamped spline over
+    the three JOINED Hand knots with its ends pinned to the rates those two
+    neighbours actually carry: exactly the rate that makes the Hermite
+    acceleration continuous at ``k_s``, the condition ``validate_cycle`` Pass 5
+    checks.  Same sweep: those 7 splices accepted, the peak Hand step over
+    ``[k_s−1, k_s+1]`` below the whole-series rule's on every Throw (1.79 /
+    2.97 / 2.51 vs 2.16 / 3.59 / 3.11 rev/s^2).  Kept from the window: a
+    level joined series (``decompose`` has no spline there, so the window's
+    analytic rate is already the series value, bit for bit), a saturated
+    seam knot (the stroke clamp's zero rate), and a seam on a declared
+    release step (C-HAND-5: :func:`extend` passes no ``hand_nbrs`` there).
+    Only knot ``k_s``'s rate moves; ``k_s−1`` is already on the wire, and the
+    steps at ``k_s ± 1`` are inside the re-gated range (I-PLAN-10's straddle).
 
     **Only a TRUNCATED head is stale, and that is why this is not applied to a
     pure ``extend``** (measured 2026-09-23, both directions).  A ``splice_at``
@@ -3003,9 +3028,17 @@ def _seam_velocity(cup_joined, tilts_joined, k_s: int, limits):
         acc=cup_joined.acc[a:b], jerk=cup_joined.jerk[a:b - 1],
         t=cup_joined.t[a:b] - cup_joined.t[a], dt=cup_joined.dt,
         catch_k=-1, takeoff_vel=cup_joined.takeoff_vel, warm_start=None)
-    realized = cr.decompose(win, np.asarray(tilts_joined, dtype=float)[a:b],
-                            build_realize_config(limits))
-    return realized.pose_vel[1].copy(), float(realized.slider_vel_rev_s[1])
+    tilts = np.asarray(tilts_joined, dtype=float)
+    realized = cr.decompose(win, tilts[a:b], build_realize_config(limits))
+    hand_vel = float(realized.slider_vel_rev_s[1])
+    if (hand_nbrs is not None and np.any(tilts != 0.0)
+            and not bool(realized.slider_saturated[1])):
+        # BUG-223: C2 at the seam against the neighbours the plan carries.
+        p3, (v_prev, v_next) = hand_nbrs
+        hand_vel = float(cr._clamped_spline_rates(
+            np.asarray(p3, dtype=float), float(cup_joined.dt),
+            float(v_prev), float(v_next))[1])
+    return realized.pose_vel[1].copy(), hand_vel
 
 
 def _join_evidence(ev_a, ev_b):
@@ -3436,11 +3469,23 @@ def extend(plan_a: CyclePlan, meta_a: CycleMeta,
     cup_joined = _concat_cup(meta_a.cup_plan, meta_b.cup_plan, float(plan_a.dt),
                              catch_k)
     tilts_joined = np.vstack([meta_a.tilts, meta_b.tilts[1:]])
+    seam_step = _seam_is_release_step(meta_a, n_a)
+    # BUG-223: the joined Hand knots either side of the seam (the head's k_s-1,
+    # the segment's knot 1) and the seam position, for the Hand rate that is C2
+    # at k_s against them.  Not at a declared release step (C-HAND-5): the step
+    # there is the brake, not an error to smooth.
+    hand_nbrs = None
+    if (head_truncated and not seam_step and n_a >= 2
+            and int(plan_b.n_knots) >= 2):
+        hand_nbrs = ((plan_a.hand_rev[n_a - 2], plan_a.hand_rev[n_a - 1],
+                      plan_b.hand_rev[1]),
+                     (plan_a.hand_vel_rps[n_a - 2], plan_b.hand_vel_rps[1]))
     joined = _concat_plans(
         plan_a, plan_b, catch_k,
-        seam_vel=(_seam_velocity(cup_joined, tilts_joined, n_a - 1, limits)
+        seam_vel=(_seam_velocity(cup_joined, tilts_joined, n_a - 1, limits,
+                                 hand_nbrs=hand_nbrs)
                   if head_truncated else (None, None)),
-        seam_step=_seam_is_release_step(meta_a, n_a))
+        seam_step=seam_step)
     # The seam and the new window, not the whole plan — see `_gate_joined` for
     # why that is both sound and necessary (a ring's install cost must be flat).
     report, report_range = _gate_joined(joined, plan_a, plan_b, meta_a, limits,
