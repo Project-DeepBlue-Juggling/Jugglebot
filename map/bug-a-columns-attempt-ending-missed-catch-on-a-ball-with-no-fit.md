@@ -2,20 +2,21 @@
 id: BUG-225
 kind: bug
 title: A Columns Attempt ending MISSED_CATCH on a Ball with no Fit books no Throw and no drop (102/102, not 102/103)
-status: inbox
+status: complete
 created: '2026-12-13'
-updated: '2026-12-13T04:58:06Z'
+updated: '2026-12-14T16:06:08Z'
 owners: []
 priority: medium
 effort: s
 hardware: none
 owner: none
 radius: local
-diagnosis: hypothesis
+diagnosis: confirmed
 area: skill-stack
 blocked_by: []
 links:
 - map/sheets/2026-12-13-robot-2.yaml
+- logbook/2026-12-15-lost-ball-after-release-drop-is-booked.md
 filed_by: claude
 ---
 

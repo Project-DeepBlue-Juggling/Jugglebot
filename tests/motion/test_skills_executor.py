@@ -9597,3 +9597,35 @@ def test_a_throw_released_before_the_end_is_still_counted_after_it(sites):
     assert x.end_code == ex.LANE_REFUSED
     assert len(x.reports) == 1, lines
     assert x.reports[0].caught is False       # the ball flew; the cup never saw it
+
+
+def test_a_lost_ball_whose_row_the_release_rule_dropped_is_still_booked(sites):
+    """BUG-225 (sitting 2026-12-13, Attempt 3, skill 103): Ball 2's Throw never
+    showed release evidence (no Fit, the sensor never read it leave), so the
+    release-evidence rule dropped its row with a survivor still to catch
+    (DROPPED_SURVIVOR_STOPPED) and booked nothing. Its already-dispatched
+    CATCH then read the Cup EMPTY: MISSED_CATCH, 'NO FIT'. The lost Ball is
+    a Throw and a drop (``missed_catch_drops`` 1, not 0). Probe recipe
+    (2026-12-15): the inbound-lost schedule, ball 1's observer always SEATED,
+    tracker None -> DROP at release + 0.5 s, then END MISSED_CATCH at the
+    CATCH with ``missed_catch_drops == 0`` before the fix."""
+    sch, _R, t_land_a = _inbound_lost_schedule(sites)
+    x = ex.SkillExecutor(
+        sch, _FakeInstaller(), tracker=None,
+        observer=lambda b, t: ((bp.EVIDENCE_SEATED if t <= T0_ABS
+                                else bp.EVIDENCE_EMPTY) if b == 0
+                               else bp.EVIDENCE_SEATED),
+        observations=lambda t: _obs(), on_experience=lambda e: None,
+        seat_window=_empty_cup_window)
+    lines = []
+    t = sch.skills[0].dispatch_s() - 0.01
+    while t < t_land_a + 2.0:
+        lines.extend(x.tick(t))
+        t += 0.02
+    assert any('DROPPED_SURVIVOR_STOPPED' in ln for ln in lines)
+    assert any('tracker last fit: NO FIT' in ln for ln in lines)
+    assert x.end_code == ex.MISSED_CATCH
+    assert x.missed_catch_drops == 1
+    # Ball 1 (the survivor) is the only ThrowReport; the lost Ball has none.
+    assert len(x.reports) == 1 and x.reports[0].ball_id == 0
+    assert _rp.drop_count(x.reports, missed_catches=x.missed_catch_drops) == 2
