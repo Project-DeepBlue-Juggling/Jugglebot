@@ -4,9 +4,13 @@ kind: idea
 title: Glossary term Partner point for the plan's hand point
 status: inbox
 created: '2026-12-12'
-updated: '2026-12-12T01:58:49Z'
+updated: '2026-12-14T15:51:52Z'
 owners: []
 priority: low
+effort: xs
+hardware: none
+owner: decision
+radius: normative
 area: docs
 blocked_by: []
 links:
@@ -24,3 +28,11 @@ Add the glossary term **Partner point**: the point a Throw back aims at, in the 
 ## How
 
 Through the `grilling` and `domain-modeling` skills, not by hand. Put "hand point" on the term's `_Avoid_` line.
+
+## Options (2026-12-15)
+
+- A. Add **Partner point** as written above in a day Session, through `grilling` and `domain-modeling`, with "hand point" on its `_Avoid_` line. `GLOSSARY.md` is frozen for the Night Shift, so it cannot do it.
+- B. A different name (for example "Throw-back point"), same route.
+- C. Drop it: the identifiers and log lines already say Partner point, and the plan wording is fixed by hand.
+
+Recommendation: A. The code and the logs already use the name, and "hand point" collides with the glossary's Hand.

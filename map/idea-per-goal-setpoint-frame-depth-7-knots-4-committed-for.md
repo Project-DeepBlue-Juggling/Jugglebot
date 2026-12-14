@@ -2,9 +2,9 @@
 id: IDEA-35
 kind: idea
 title: 'Per-goal Setpoint frame depth: 7 Knots / 4 committed for Columns, 3 / 3 for human Catch'
-status: inbox
+status: backlog
 created: '2026-12-11'
-updated: '2026-12-11T00:44:23Z'
+updated: '2026-12-14T15:51:05Z'
 owners: []
 priority: low
 effort: s
@@ -52,3 +52,7 @@ Night Shift reading of the code (offline, nothing built):
 - C. Leave it: the emitter move (`plans/active/emitter-process.md`) is the cure, and the catch-up rule (FEAT-80 then FEAT-79) is the cover already built; keep this idea as backlog.
 
 Recommendation: C. Two Attempts in 48 were lost to emitter lateness since 2026-12-07, the catch-up rule is built and about to fly, and A spends a Sitting on a cover the emitter move retires. B is the cheap hedge if a Columns record attempt needs it before then.
+
+## Progress
+
+- 2026-12-15: Owner chose C in TKT-128 (2026-12-13): leave it behind the emitter move (plans/active/emitter-process.md); kept as backlog, low priority.
