@@ -9601,7 +9601,8 @@ def test_a_throw_released_before_the_end_is_still_counted_after_it(sites):
 
 def test_a_lost_ball_whose_row_the_release_rule_dropped_is_still_booked(sites):
     """BUG-225 (sitting 2026-12-13, Attempt 3, skill 103): Ball 2's Throw never
-    showed release evidence (no Fit, the sensor never read it leave), so the
+    showed release evidence (no Fit; in this recipe the sensor never reads it
+    leave, which matches the logged signature but was not read from the bag), so the
     release-evidence rule dropped its row with a survivor still to catch
     (DROPPED_SURVIVOR_STOPPED) and booked nothing. Its already-dispatched
     CATCH then read the Cup EMPTY: MISSED_CATCH, 'NO FIT'. The lost Ball is
@@ -9629,3 +9630,8 @@ def test_a_lost_ball_whose_row_the_release_rule_dropped_is_still_booked(sites):
     # Ball 1 (the survivor) is the only ThrowReport; the lost Ball has none.
     assert len(x.reports) == 1 and x.reports[0].ball_id == 0
     assert _rp.drop_count(x.reports, missed_catches=x.missed_catch_drops) == 2
+    # The Juggle result's Throws figure counts the lost Ball too (the Item's
+    # 102/103, not 102/102): one ThrowReport plus the one missed Catch.
+    throws, _caught = _rp.summarise(x.reports,
+                                    missed_catches=x.missed_catch_drops)
+    assert throws == 2
