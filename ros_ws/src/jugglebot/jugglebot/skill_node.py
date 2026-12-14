@@ -192,6 +192,117 @@ _WIRE_KIND = {THROW: InstallSegment.Request.KIND_THROW,
 #: nominal-latency budget.
 _SERVICE_WAIT_S = 2.0
 
+#: BUG-221 (2026-12-13).  Foxy's `rclpy.Client.call_async` sends the request
+#: and only THEN stores its future in `_pending_requests`, with no lock; the
+#: executor thread that takes the reply looks the future up by sequence number
+#: and, on a KeyError, silently drops the reply ("The request was cancelled").
+#: A reply faster than that gap (a 0.6 ms bump refusal) is lost and the caller
+#: polls its full `_SERVICE_WAIT_S`.  `_call_service` closes the gap: the
+#: client's pending-request dict parks a reply that arrives before its future
+#: is registered and hands it over at registration.
+_EARLY_REPLY_CAP = 64
+_PENDING_INSTALL_LOCK = threading.Lock()
+
+
+class _EarlyReplyDict(dict):
+    """`Client._pending_requests` that never drops an early reply.
+
+    A lookup of a sequence number nobody has registered yet (the reply beat
+    `_call_service`'s registration) creates and parks the future the executor
+    then completes; `register` later adopts it.  Both sides take `_lock`."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._lock = threading.Lock()
+        self._parked: Dict[int, float] = {}       # seq -> receive perf_counter
+        self.parked_total = 0
+
+    def __missing__(self, seq):
+        from rclpy.task import Future
+        with self._lock:
+            if dict.__contains__(self, seq):          # registered meanwhile
+                return dict.__getitem__(self, seq)
+            fut = Future()
+            dict.__setitem__(self, seq, fut)
+            self._parked[seq] = time.perf_counter()
+            self.parked_total += 1
+            while len(self._parked) > _EARLY_REPLY_CAP:   # cancelled requests
+                old = next(iter(self._parked))
+                self._parked.pop(old)
+                dict.pop(self, old, None)
+            return fut
+
+    def register(self, seq):
+        """Return ``(future, early_t_recv_or_None)`` for a just-sent request."""
+        from rclpy.task import Future
+        with self._lock:
+            t_early = self._parked.pop(seq, None)
+            if t_early is not None:
+                return dict.__getitem__(self, seq), t_early
+            fut = Future()
+            dict.__setitem__(self, seq, fut)
+            return fut, None
+
+
+def _service_call_supported(cli) -> bool:
+    """True for a real Foxy-shaped `rclpy.Client` (feature-detected; a newer
+    rclpy or a test fake takes the plain `call_async` path)."""
+    try:
+        from rclpy.client import Client
+        from rclpy.impl.implementation_singleton import rclpy_implementation
+    except Exception:                                         # noqa: BLE001
+        return False
+    return (isinstance(cli, Client)
+            and hasattr(rclpy_implementation, 'rclpy_send_request')
+            and isinstance(getattr(cli, '_pending_requests', None), dict)
+            and hasattr(cli, 'handle')
+            and hasattr(cli, 'remove_pending_request')
+            and hasattr(cli, 'srv_type'))
+
+
+def _call_service(cli, req):
+    """`cli.call_async(req)` without the lost-early-reply race (BUG-221).
+
+    Returns the future; a real-client future carries `_jb_trace` (request id,
+    send / registration / receive `perf_counter` stamps) for `_wait_future`'s
+    timeout line.  Any surprise falls back to plain `call_async`."""
+    if not _service_call_supported(cli):
+        return cli.call_async(req)
+    if not isinstance(req, cli.srv_type.Request):
+        raise TypeError()
+    try:
+        from rclpy.impl.implementation_singleton import rclpy_implementation
+        pending = cli._pending_requests
+        if not isinstance(pending, _EarlyReplyDict):
+            with _PENDING_INSTALL_LOCK:
+                pending = cli._pending_requests
+                if not isinstance(pending, _EarlyReplyDict):
+                    pending = _EarlyReplyDict(pending)
+                    cli._pending_requests = pending
+        t_send = time.perf_counter()
+        with cli.handle as capsule:
+            seq = rclpy_implementation.rclpy_send_request(capsule, req)
+        fut, t_early = pending.register(seq)
+        t_reg = time.perf_counter()
+    except Exception:                                         # noqa: BLE001
+        return cli.call_async(req)
+    trace = {'id': int(seq), 't_send': t_send, 't_reg': t_reg,
+             't_recv': t_early, 'early': t_early is not None}
+    if t_early is not None:
+        from rclpy.logging import get_logger
+        get_logger('skill_node').warning(
+            'service reply BEAT its registration (BUG-221 race, absorbed): '
+            'request id %d, sent %.6f s, registered %.6f s, received %.6f s '
+            '(perf_counter)' % (int(seq), t_send, t_reg, t_early))
+    fut._jb_trace = trace
+
+    def _stamp(_f, trace=trace):
+        if trace['t_recv'] is None:
+            trace['t_recv'] = time.perf_counter()
+    fut.add_done_callback(_stamp)
+    fut.add_done_callback(cli.remove_pending_request)
+    return fut
+
 #: P3a: the codes a `check_only` reply carries when the CHECK itself could not
 #: be evaluated (a transport / guard refusal on trajectory_node's side), as
 #: opposed to a planner verdict. Spelled with the names trajectory_node uses:
@@ -2740,7 +2851,7 @@ class SkillNode(Node):
                     'hold only; DEACTIVATE then ACTIVATE (IDLE then '
                     'TRAJECTORY in the GUI) to clear it' % why)
             return False
-        future = self._lane_recovery_cli.call_async(Trigger.Request())
+        future = _call_service(self._lane_recovery_cli, Trigger.Request())
         future.add_done_callback(
             lambda fut, w=why: self._on_lane_recovery_done(fut, w))
         return True
@@ -3225,7 +3336,7 @@ class SkillNode(Node):
             return InstallResult(False, 'SERVICE_UNAVAILABLE',
                                  'trajectory/install_segment unavailable', 0.0)
         self._note_motion_start(str(getattr(kind, 'name', kind)))
-        resp = self._wait_future(self._install_cli.call_async(req))
+        resp = self._wait_future(_call_service(self._install_cli, req))
         if resp is None:
             return InstallResult(
                 False, 'SERVICE_TIMEOUT',
@@ -3465,7 +3576,7 @@ class SkillNode(Node):
             return adm.CommandVerdict(ok=False, margin=nan,
                                       code='SERVICE_UNAVAILABLE',
                                       evaluated=False)
-        resp = self._wait_future(self._install_cli.call_async(req))
+        resp = self._wait_future(_call_service(self._install_cli, req))
         if resp is None:
             return adm.CommandVerdict(ok=False, margin=nan,
                                       code='SERVICE_TIMEOUT', evaluated=False)
@@ -3532,12 +3643,25 @@ class SkillNode(Node):
             return sk_bump.BumpResult(False, 'SERVICE_UNAVAILABLE', True,
                                       'trajectory/install_segment unavailable',
                                       -1, delta_xy_mm=delta)
-        resp = self._wait_future(self._install_cli.call_async(req))
+        # BUG-221: the bump is optional (the catch keeps its committed aim),
+        # and its answer is worthless past the freeze instant
+        # `t_catch - BUMP_FREEZE_LEAD_S`; waiting longer holds the tick lock
+        # past the next dispatch.  Bound the wait by that instant.
+        wait_s = min(_SERVICE_WAIT_S,
+                     max(0.0, float(t_catch_abs_s)
+                         - sk_bump.BUMP_FREEZE_LEAD_S - self._now_s()))
+        resp = self._wait_future(_call_service(self._install_cli, req),
+                                 wait_s)
         if resp is None:
+            # Non-terminal: the bump is dropped, the Attempt goes on.
+            self.get_logger().warning(
+                'BUMP-DECLINED SERVICE_TIMEOUT dropped: no answer in %.3f s '
+                '(schedule bound; the catch keeps its committed plan)'
+                % (wait_s,))
             return sk_bump.BumpResult(
-                False, 'SERVICE_TIMEOUT', True,
-                'trajectory/install_segment did not answer in %.1f s'
-                % (_SERVICE_WAIT_S,), -1, delta_xy_mm=delta)
+                False, 'SERVICE_TIMEOUT', False,
+                'trajectory/install_segment did not answer in %.3f s; bump '
+                'dropped' % (wait_s,), -1, delta_xy_mm=delta)
         return sk_bump.BumpResult(
             bool(resp.accepted), str(resp.code),
             bool(resp.terminal) and not bool(resp.accepted), str(resp.message),
@@ -3733,6 +3857,29 @@ class SkillNode(Node):
             % (ball_label(ball_id), delta_s,
                float(np.linalg.norm(vel)) / 1000.0))
 
+    def _log_service_timeout(self, future, timeout_s: float) -> None:
+        """BUG-221 instrumentation: one line per timed-out wait with the
+        request id and the send / registration / receive stamps (seconds
+        before now; 'none' = no reply seen by the client), so a third
+        occurrence decides lost-reply against slow-server."""
+        trace = getattr(future, '_jb_trace', None)
+        if not trace:
+            self.get_logger().warning(
+                'service wait timed out after %.2f s (plain call_async, no '
+                'request trace)' % (timeout_s,))
+            return
+        now = time.perf_counter()
+
+        def ago(t):
+            return 'none' if t is None else '%.4f s ago' % (now - t,)
+        self.get_logger().warning(
+            'service wait timed out after %.2f s: request id %d, sent %s, '
+            'registered %s, reply received %s%s'
+            % (timeout_s, trace['id'], ago(trace['t_send']),
+               ago(trace['t_reg']), ago(trace['t_recv']),
+               ' (the reply BEAT registration and was parked)'
+               if trace['early'] else ''))
+
     def _wait_future(self, future, timeout_s: float = _SERVICE_WAIT_S):
         """Poll a service future to completion. Mirrors
         `reload_coordinator_node._wait_future` (the MultiThreadedExecutor
@@ -3741,6 +3888,7 @@ class SkillNode(Node):
         while not future.done() and time.perf_counter() < deadline and rclpy.ok():
             time.sleep(0.005)
         if not future.done():
+            self._log_service_timeout(future, timeout_s)
             return None
         try:
             return future.result()
@@ -3804,7 +3952,8 @@ class SkillNode(Node):
                 'END %s: trajectory/hold unavailable -- %s'
                 % (end_code, why))
             return
-        resp = self._wait_future(self._hold_cli.call_async(Trigger.Request()))
+        resp = self._wait_future(
+            _call_service(self._hold_cli, Trigger.Request()))
         if resp is None or not bool(resp.success):
             self.get_logger().error(
                 'END %s: trajectory/hold failed (%s)'
@@ -3929,7 +4078,7 @@ class SkillNode(Node):
                 'but bb/cancel_throw is unavailable -- the ball WILL come'
                 % (end_code, left_s))
             return
-        future = self._bb_cancel_cli.call_async(Trigger.Request())
+        future = _call_service(self._bb_cancel_cli, Trigger.Request())
         future.add_done_callback(
             lambda fut, code=end_code, left=left_s:
                 self._on_bb_cancel_done(fut, code, left))
@@ -4476,7 +4625,7 @@ class SkillNode(Node):
             self._bb_throw_release_window = ti.release_window(
                 window_now, delay_s)
 
-        throw_resp = self._wait_future(self._bb_throw_cli.call_async(req))
+        throw_resp = self._wait_future(_call_service(self._bb_throw_cli, req))
         # Record the pending release BEFORE any end path below can run: an
         # accepted throw, or an unanswered one (it may still have executed --
         # a cancel answered NOTHING_PENDING costs nothing). Not a refusal.
@@ -6618,7 +6767,7 @@ class SkillNode(Node):
                         orientation=Quaternion())
         req.duration_s = 0.0
         self._note_motion_start('prelevel')
-        resp = self._wait_future(self._go_to_pose_cli.call_async(req))
+        resp = self._wait_future(_call_service(self._go_to_pose_cli, req))
         if resp is None:
             return ('trajectory/go_to_pose did not answer in %.1f s'
                     % (_SERVICE_WAIT_S,))
@@ -7287,7 +7436,7 @@ class SkillNode(Node):
                     'rest tail')
                 return response
             reload_resp = self._wait_future(
-                self._reload_cli.call_async(Trigger.Request()))
+                _call_service(self._reload_cli, Trigger.Request()))
             if reload_resp is None:
                 msg = ('reload refused: bb/reload did not answer in %.1f s'
                       % (_SERVICE_WAIT_S,))
