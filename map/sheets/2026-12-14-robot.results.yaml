@@ -4,4 +4,226 @@ steps:
     comments: ''
     saved_at: '2026-12-14 18:18:47'
     status: done
-verdicts: {}
+  2:
+    comments: ''
+    saved_at: '2026-12-14 18:19:00'
+    status: done
+  3:
+    comments: ''
+    saved_at: '2026-12-14 18:19:17'
+    status: done
+  4:
+    comments: ''
+    saved_at: '2026-12-14 18:20:22'
+    status: done
+  5:
+    comments: ''
+    saved_at: '2026-12-14 18:20:33'
+    status: done
+  6:
+    comments: ''
+    saved_at: '2026-12-14 18:20:34'
+    status: done
+  7:
+    comments: Mid-air collision ended the attempt early. A ball was also briefly jammed
+      under the hand.
+    saved_at: '2026-12-14 18:21:52'
+    status: done
+  8:
+    comments: 'Attempts: 1 - clean finish 2 - clean finish 3 - Ball2 had a messy catch
+      for its second last catch, which led to a mis-throw. 4 - Similar to attempt
+      4, but Ball1 had the messy catch/throw 5 - clean finish 6 - clean finish 7 -
+      clean finish 8 (with goal of 40 throws) - mid-air collision after 30 throws.
+      Should still get us up to 150+ throws.'
+    saved_at: '2026-12-14 18:29:55'
+    status: done
+  9:
+    comments: 'Attempts: 90 deg: 1 - Very early mid-air collision bumped Ball1 away
+      from the Hand 2 - Messy throws from Jugglebot. Both throws were yeeted 3 - Similarly
+      messy throws. I think Ball1 hit the top of the Platform 4 - Ball1 collided with
+      top of the Platform 5 - Same as Attempt 4 45 deg: 1 - clean finish 2 - Messy
+      Ball1 throw 3 - Ball1 hit the top of the Platform 135 deg: 1 - Ball2 hit top
+      of Platform 2 - Ball1 hit the edge of the Platform. Looked like it was thrown
+      a smidge too far laterally 3 - Clean finish'
+    saved_at: '2026-12-14 18:38:53'
+    status: null
+  10:
+    comments: ''
+    saved_at: '2026-12-14 18:39:02'
+    status: done
+  11:
+    comments: ''
+    saved_at: '2026-12-14 18:39:21'
+    status: done
+  12:
+    comments: 'Was quite clean! Result: success: true outcome: COMPLETED throws: 16
+      caught: 11 per_throw: - ''human_catch result: 11 of 16 human Throws caught,
+      4 missed, 0 not confirmed (cup history blind or the Attempt ended first), 1
+      refused by the planner (nothing moved); not counted as Feeds; 11 thrown back
+      (miss at the Partner point p50 33 / max 48 mm over 11 seen flights), 0 not thrown;
+      own Balls declined: OWN-THROW-BACKSTOP 1; joined: 15 Segments flown, 11 caught
+      and thrown, 4 empty strokes (missed), 0 not confirmed; 0 fallbacks to the stand-still
+      Throw back'' Goal finished with status: SUCCEEDED ---- $ grep -c "HUMAN-EXCHANGE-JOINED-PLANNED"
+      ~/Desktop/Jugglebot/temp/logs/launch_2026-12-14_1.log [18:41:20] 15 (venv) jetson:/home/jetson/Desktop/Jugglebot/
+      (offline/flight-2026-12-14) $ grep -c "HUMAN-EXCHANGE-JOINED-REFUSED" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-14_1.log
+      [18:41:47] 0 (venv) jetson:/home/jetson/Desktop/Jugglebot/ (offline/flight-2026-12-14)
+      $ grep -c "HUMAN-EXCHANGE-JOINED-REFUSED.*REPLAN_WINDOW" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-14_1.log
+      [18:41:51] 0 The second-last command was too big for me to easily copy+paste.
+      $ grep -n "HUMAN-CATCH-PLANNED\|HUMAN-EXCHANGE-THROWN" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-14_1.log
+      | tail -60 1075:18:40:17.981 skill HUMAN-CATCH-PLANNED id 317 seq 0 rev 1: lead
+      0.619 s, 30 mm from the wait Site 1087:18:40:20.973 skill HUMAN-CATCH-PLANNED
+      id 320 seq 0 rev 0: lead 0.608 s, 123 mm from the wait Site 1102:18:40:24.780
+      skill HUMAN-CATCH-PLANNED id 324 seq 0 rev 2: lead 0.616 s, 98 mm from the wait
+      Site 1118:18:40:28.079 skill HUMAN-CATCH-PLANNED id 328 seq 0 rev 1: lead 0.618
+      s, 174 mm from the wait Site 1133:18:40:31.480 skill HUMAN-CATCH-PLANNED id
+      332 seq 0 rev 0: lead 0.616 s, 126 mm from the wait Site 1148:18:40:34.384 skill
+      HUMAN-CATCH-PLANNED id 337 seq 0 rev 8: lead 0.600 s, 88 mm from the wait Site
+      1162:18:40:37.798 skill HUMAN-CATCH-PLANNED id 341 seq 0 rev 1: lead 0.619 s,
+      81 mm from the wait Site 1176:18:40:41.279 skill HUMAN-CATCH-PLANNED id 345
+      seq 0 rev 0: lead 0.619 s, 29 mm from the wait Site 1192:18:40:47.237 skill
+      HUMAN-CATCH-PLANNED id 348 seq 0 rev 11: lead 0.614 s, 185 mm from the wait
+      Site 1207:18:40:50.873 skill HUMAN-CATCH-PLANNED id 352 seq 0 rev 19: lead 0.597
+      s, 164 mm from the wait Site 1217:18:40:53.881 skill HUMAN-CATCH-PLANNED id
+      354 seq 0 rev 0: lead 0.613 s, 233 mm from the wait Site 1235:18:41:04.552 skill
+      HUMAN-CATCH-PLANNED id 360 seq 0 rev 6: lead 0.604 s, 35 mm from the wait Site
+      1247:18:41:07.901 skill HUMAN-CATCH-PLANNED id 363 seq 0 rev 0: lead 0.572 s,
+      97 mm from the wait Site 1261:18:41:11.471 skill HUMAN-CATCH-PLANNED id 367
+      seq 0 rev 0: lead 0.587 s, 154 mm from the wait Site 1277:18:41:15.181 skill
+      HUMAN-CATCH-PLANNED id 373 seq 0 rev 0: lead 0.611 s, 228 mm from the wait Site
+      1286:18:41:17.584 skill HUMAN-CATCH-PLANNED id 374 seq 0 rev 1: lead 0.611 s,
+      57 mm from the wait Site'
+    saved_at: '2026-12-14 18:42:56'
+    status: done
+  13:
+    comments: 'Really snappy! Result: success: true outcome: COMPLETED throws: 10
+      caught: 7 per_throw: - ''human_catch result: 7 of 10 human Throws caught, 3
+      missed, 0 not confirmed (cup history blind or the Attempt ended first), 0 refused
+      by the planner (nothing moved); not counted as Feeds; 7 thrown back (miss at
+      the Partner point p50 35 / max 78 mm over 7 seen flights), 0 not thrown; joined:
+      10 Segments flown, 7 caught and thrown, 3 empty strokes (missed), 0 not confirmed;
+      0 fallbacks to the stand-still Throw back'' Goal finished with status: SUCCEEDED'
+    saved_at: '2026-12-14 18:44:22'
+    status: done
+  14:
+    comments: 'Really quick! Very nice. Result: success: true outcome: COMPLETED throws:
+      13 caught: 9 per_throw: - ''human_catch result: 9 of 13 human Throws caught,
+      1 missed, 0 not confirmed (cup history blind or the Attempt ended first), 3
+      refused by the planner (nothing moved); not counted as Feeds; 9 thrown back
+      (miss at the Partner point p50 75 / max 100 mm over 9 seen flights), 1 of them
+      clamped to the reach limit, 0 not thrown; own Balls declined: identity 1; joined:
+      9 Segments flown, 8 caught and thrown, 1 empty strokes (missed), 0 not confirmed;
+      1 fallback to the stand-still Throw back (EXCHANGE_JOINED_PLAN 1)'' Goal finished
+      with status: SUCCEEDED I continued with dwell 0.35, and it mostly worked, but
+      a few of the catches were held for a second or so before being tossed back.
+      Result: Result: success: true outcome: COMPLETED throws: 13 caught: 8 per_throw:
+      - ''human_catch result: 8 of 13 human Throws caught, 2 missed, 0 not confirmed
+      (cup history blind or the Attempt ended first), 3 refused by the planner (nothing
+      moved); not counted as Feeds; 8 thrown back (miss at the Partner point p50 56
+      / max 147 mm over 8 seen flights), 1 of them clamped to the reach limit, 0 not
+      thrown; own Balls declined: identity 3; joined: 6 Segments flown, 5 caught and
+      thrown, 1 empty strokes (missed), 0 not confirmed; 4 fallbacks to the stand-still
+      Throw back (EXCHANGE_JOINED_MARGIN 4)'' Goal finished with status: SUCCEEDED'
+    saved_at: '2026-12-14 18:48:07'
+    status: null
+  15:
+    comments: 'Arm A: I dropped one or two balls and had some dodgy throws, but the
+      robot performed well! outcome: COMPLETED throws: 14 caught: 9 per_throw: - ''human_catch
+      result: 9 of 14 human Throws caught, 1 missed, 0 not confirmed (cup history
+      blind or the Attempt ended first), 4 refused by the planner (nothing moved);
+      not counted as Feeds; 9 thrown back (miss at the Partner point p50 47 / max
+      92 mm over 9 seen flights), 0 not thrown; joined: 10 Segments flown, 9 caught
+      and thrown, 1 empty strokes (missed), 0 not confirmed; 0 fallbacks to the stand-still
+      Throw back'' Goal finished with status: SUCCEEDED Arm B: Super clean! I messed
+      up a couple throws. Jugglebot was great! outcome: COMPLETED throws: 12 caught:
+      9 per_throw: - ''human_catch result: 9 of 12 human Throws caught, 1 missed,
+      0 not confirmed (cup history blind or the Attempt ended first), 2 refused by
+      the planner (nothing moved); not counted as Feeds; 9 thrown back (miss at the
+      Partner point p50 43 / max 71 mm over 4 seen flights), 0 not thrown; joined:
+      10 Segments flown, 9 caught and thrown, 1 empty strokes (missed), 0 not confirmed;
+      0 fallbacks to the stand-still Throw back'' Goal finished with status: SUCCEEDED'
+    saved_at: '2026-12-14 18:52:09'
+    status: done
+  16:
+    comments: ''
+    saved_at: '2026-12-14 18:52:30'
+    status: done
+  17:
+    comments: 'Stand A: Decent. Some of my throws were pretty rough outcome: COMPLETED
+      throws: 8 caught: 4 per_throw: - ''human_catch result: 4 of 8 human Throws caught,
+      2 missed, 0 not confirmed (cup history blind or the Attempt ended first), 2
+      refused by the planner (nothing moved); not counted as Feeds; 4 thrown back
+      (miss at the Partner point p50 32 / max 64 mm over 4 seen flights), 4 of them
+      clamped to the reach limit, 0 not thrown; own Balls declined: identity 4'' Goal
+      finished with status: SUCCEEDED Stand B: Went relatively well until a SPINOUT
+      on Leg 0. outcome: Result: success: false outcome: ABORTED_FAULT throws: 7 caught:
+      4 per_throw: - ''human_catch result: 4 of 7 human Throws caught, 1 missed, 0
+      not confirmed (cup history blind or the Attempt ended first), 2 refused by the
+      planner (nothing moved); not counted as Feeds; 4 thrown back (miss at the Partner
+      point p50 57 / max 89 mm over 3 seen flights), 4 of them clamped to the reach
+      limit, 0 not thrown; own Balls declined: identity 3'' Goal finished with status:
+      ABORTED'
+    saved_at: '2026-12-14 19:00:54'
+    status: done
+  18:
+    comments: ''
+    saved_at: '2026-12-14 19:01:16'
+    status: done
+  21:
+    comments: ''
+    saved_at: '2026-12-14 19:03:50'
+    status: done
+  22:
+    comments: ''
+    saved_at: '2026-12-14 19:04:04'
+    status: done
+verdicts:
+  8:
+    BUG-221:
+      notes: '$ grep -n "BEAT its registration\|BUMP-DECLINED SERVICE_TIMEOUT\|SERVICE_TIMEOUT"
+        ~/Desktop/Jugglebot/temp/logs/launch_2026-12-14_1.log | tail -20 152:18:22:38.745
+        skill WARN BUMP-DECLINED SERVICE_TIMEOUT dropped: no answer in 0.016 s (schedule
+        bound; the catch keeps its committed plan) 158:18:22:39.907 skill WARN BUMP-DECLINED
+        SERVICE_TIMEOUT dropped: no answer in 0.004 s (schedule bound; the catch keeps
+        its committed plan) 211:18:23:24.438 skill WARN BUMP-DECLINED SERVICE_TIMEOUT
+        dropped: no answer in 0.000 s (schedule bound; the catch keeps its committed
+        plan) 221:18:23:26.736 skill WARN BUMP-DECLINED SERVICE_TIMEOUT dropped: no
+        answer in 0.007 s (schedule bound; the catch keeps its committed plan) 502:18:26:54.368
+        skill WARN BUMP-DECLINED SERVICE_TIMEOUT dropped: no answer in 0.001 s (schedule
+        bound; the catch keeps its committed plan) 554:18:27:36.966 skill WARN BUMP-DECLINED
+        SERVICE_TIMEOUT dropped: no answer in 0.010 s (schedule bound; the catch keeps
+        its committed plan) 571:18:27:40.986 skill WARN BUMP-DECLINED SERVICE_TIMEOUT
+        dropped: no answer in 0.002 s (schedule bound; the catch keeps its committed
+        plan)'
+      saved_at: '2026-12-14 18:29:55'
+  9:
+    BUG-75:
+      notes: 'Run after all the Attempts: $ grep -c "RESEND-SKIPPED SECOND-WINDOW"
+        ~/Desktop/Jugglebot/temp/logs/launch_2026-12-14_1.log [18:37:51] 0 $ cd ~/Desktop/Jugglebot
+        && python tools/probes/late_reaim/second_reaim_window.py --since 2026-12-14
+        [18:38:32] 1 launch logs 2026-12-14..9999, 18 second re-aims that reached
+        a re-solve; fence 0.200 s Pattern installed refused | declined by the fence:
+        installed, refused columns 2 5 | 0 0 columns_turned 3 8 | 0 0 ALL 5 13 | 0
+        0'
+      saved_at: '2026-12-14 18:38:53'
+  14:
+    FEAT-85:
+      notes: Looks great to me!
+      saved_at: '2026-12-14 18:48:07'
+  19:
+    BUG-212:
+      notes: Placement 1 was at 19:02:00. I counted to 10 seconds before removing
+        the ball, then I waited ~5 seconds before placing it back in a different orientation
+        for another 10 seconds. I repeated this for the third placemnet
+      saved_at: '2026-12-14 19:03:25'
+  20:
+    BUG-187:
+      notes: '(venv) jetson:/home/jetson/Desktop/Jugglebot/ (offline/flight-2026-12-14)
+        $ grep -nE "RECOVERING|left the hand wild|never left the hand" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-14_1.log
+        389:18:25:20.358 skill ERROR columns ENDED (ABORTED_NO_RELEASE): throw 21/21
+        never left the hand (no release evidence by +0.5 s) · 19/20 caught · apex
+        0.94–0.97 m · worst landing 115 mm · landing median 29 mm over 20 · release
+        +5 ms..+8 ms · Empty start 683:18:29:24.471 skill ERROR columns ENDED (ABORTED_NO_RELEASE):
+        throw 32/40 never left the hand (no release evidence by +0.5 s) · 29/30 caught
+        · apex 0.89–0.97 m · worst landing 216 mm · landing median 32 mm over 30 ·
+        release +7 ms..+13 ms · Empty start'
+      saved_at: '2026-12-14 19:03:38'
