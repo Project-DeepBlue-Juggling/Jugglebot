@@ -55,14 +55,19 @@ An Item's `## Sitting` section was written when it was filed. Before copying fro
   - 'Core-bus Fault, LEG_CURRENT_IMBALANCE, or the Platform comes down by itself: stay clear, do not clear it, do not Activate again. ABORT.'
   - Ctrl-C a goal only in Terminal 2. Hands off the Hand, the Cup and the Platform while Armed.
   - Before Activate the GUI Hand position reads between -0.12 and 0.02 rev; stay clear for 15 s after (BUG-194).
-  abort: 'ABORT = Ctrl-C the goal (Terminal 2) > GUI hold IDLE until the Platform is down > Ctrl-C the launch (Terminal 1) > Ball Butler off, Cup empty > the last step (back to main and rebuild, if a branch was checked out) > tell a Session.'
+  abort: 'ABORT = Ctrl-C the goal (Terminal 2) > GUI hold IDLE until the Platform is down > Ctrl-C the launch (Terminal 1) > Ball Butler off, Cup empty > step N (back to main and rebuild) > tell a Session.'
   ```
+
+  In `abort:` write the teardown step's real number for "step N" (drop that part when no branch
+  was checked out).
 
   The Leg drop rule is the owner's decision of 2026-12-15 (recover in the launch; a second drop
   ends the Sitting). The BUG-194 rule goes when BUG-194 closes.
 - **`stop_if` is optional.** Write one only when it changes the operator's next physical action or
   the step order ("count above 0: no more Columns, go to step 5"), in at most 40 words, and say
-  ABORT for the stand-down. Anything the rules already cover is not repeated. A held branch's
+  ABORT for the stand-down. It always names where to go next: "go to step N" or ABORT, never
+  "end this step". Anything the rules already cover is not repeated, in a `stop_if` or in an
+  action's text (the start-up card's Activate line does not restate the Hand window). A held branch's
   first flight, or an Item with an unflown safety path, always gets a `stop_if` naming what ends it. "Tell a Session" and
   "do steps N and M" live in `abort:` only; the check refuses them in a step.
 - **Fly from the GUI.** A goal the Juggle panel can send is a `where: GUI` action whose `text` gives
