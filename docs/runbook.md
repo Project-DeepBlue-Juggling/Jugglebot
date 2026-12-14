@@ -6,7 +6,7 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (26 Items, 725 min)
+## Robot  (28 Items, 760 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
@@ -28,12 +28,14 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | BUG-213 The host cannot abort the firmware Activate ladder: a Leg with a wrong commutation reference sits at its current cap until the 10 s timeout | 30 | bridge-cycled | - | - |
 | BUG-219 The Throw back flies 3.6 deg anticlockwise of its plan and 80 mm high | 8 | level, armed | - | - |
 | BUG-228 Joined Segments end in an empty stroke more often than plain Catches | 10 | level, armed | - | - |
+| BUG-230 Columns ends ABORTED_NO_RELEASE when the Ball was lost at the Catch before: the Catch verdict abstains on SEATED samples left by the previous Ball | 20 | level, armed, bb-fed | `night-shift/2026-12-15-BUG-230` | - |
 | BUG-95 A long REST can be refused SPLICE_TOO_LATE: the fresh decision and the Knot choice use different leads | 35 | level, bb-fed | - | - |
 | FEAT-49 Arm a power capture with the fault trigger on the robot Hand to catch a BUG-57 fault | 60 | armed | - | - |
 | FEAT-50 Live warning when a marker dwells under the Hand | 10 | armed | - | - |
 | IDEA-16 JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them | 45 | level, armed | - | - |
 | IDEA-34 Owner design view: orient each human Catch per Throw so the Cup axis is colinear with the ball velocity at the Catch | 18 | level, armed | - | - |
 | BUG-212 The Cup seat constant used by the probes is about 19 mm off the measured capture centre | 10 | level | - | - |
+| BUG-223 A Splice inside a Tilt slew computes a seam Hand rate up to 0.021 rev/s off the spline | 15 | level, armed | `night-shift/2026-12-15-BUG-223` | - |
 | IDEA-27 Measure the Platform ring at Dwell 0.40 with the IMU | 15 | level, armed, bb-fed | - | 2026-12-04-robot |
 | IDEA-32 Level human Catch with banking off: one more lob planned at a quarter less Leg jerk in the sim gate | 10 | level, armed | - | - |
 
@@ -90,3 +92,4 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 ## Questions a Sitting can answer
 
 - TKT-130 BUG-213: should a stuck Activate be ended by a firmware ACTIVATE_ABORT from the host, by a firmware-side current check, by a host Soft E-stop, or left to its 10 s timeout? (parent BUG-213)
+- TKT-132 BUG-223 held on night-shift/2026-12-15-BUG-223: apply the audit's 1 fix (exemption tests) and fly it, fly it as is, or drop? (parent BUG-223)
