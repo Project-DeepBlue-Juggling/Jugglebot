@@ -16,6 +16,10 @@ blocked_by: []
 links:
 - logbook/2026-12-12-human-exchange-throw-back.md
 filed_by: claude
+night_skip: input-decision
+night_skip_on: '2026-12-15'
+night_skip_note: On A or B, records the choice for the next day Session that edits the glossary (frozen at night); on C, closes the idea.
+night_skip_input: Choose A (add the term Partner point), B (another name) or C (drop it), in TKT-131.
 ---
 
 Add the glossary term **Partner point**: the point a Throw back aims at, in the schedule frame. It is the running mean of the owner's lob origins (each lob's Fit run back on its ascending branch to a release height), seeded by a parameter default.

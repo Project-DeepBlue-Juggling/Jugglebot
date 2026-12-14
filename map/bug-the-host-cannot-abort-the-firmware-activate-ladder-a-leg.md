@@ -17,6 +17,10 @@ blocked_by: []
 links:
 - logbook/2026-12-12-activate-current-check.md
 filed_by: claude
+night_skip: input-decision
+night_skip_on: '2026-12-15'
+night_skip_note: Records your choice on the Item and leaves the firmware build to a day Session, since the night cannot change firmware.
+night_skip_input: Choose A (host ACTIVATE_ABORT), B (firmware-side current check), C (host Soft E-stop) or D (leave it), in TKT-130.
 ---
 
 The host cannot abort the firmware Activate ladder. A Leg with a wrong commutation reference therefore sits at its current cap until the ladder's own 10 s timeout, even though the host's current check (BUG-174) names the fault after about 2.1 s.

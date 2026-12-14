@@ -19,6 +19,9 @@ links:
 - logbook/2026-12-13-sitting-debrief-4.md
 parent: human-partner-juggling
 filed_by: claude
+night_skip: waiting-trigger
+night_skip_on: '2026-12-15'
+night_skip_note: Offline result written 2026-12-14; it recommends stepping the Dwell at Level first (FEAT-85). Reopens after that flight.
 ---
 
 The owner's idea of 2026-12-13: in joined mode, wait and Catch with the Platform already tilted toward the human, so it need not tilt as far between the Catch and the Throw.

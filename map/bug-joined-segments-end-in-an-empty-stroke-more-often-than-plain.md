@@ -19,6 +19,9 @@ links:
 - logbook/2026-12-13-sitting-debrief-4.md
 parent: human-partner-juggling
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-15'
+night_skip_note: '2026-12-14: 8 of 39 lobs with no re-aim ended empty against 3 of 21 with one. Cause unknown; the Sitting section collects more.'
 ---
 
 6 of 30 flown joined Segments were empty strokes against 1 miss in 20 plain Catches (one-sided p about 0.14, not significant).

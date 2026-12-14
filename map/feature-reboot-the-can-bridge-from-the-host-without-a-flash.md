@@ -16,6 +16,10 @@ blocked_by: []
 links:
 - feature-bench-hand-a-late-setpoint-frame-followed-at-once-by-its
 filed_by: claude
+night_skip: input-decision
+night_skip_on: '2026-12-15'
+night_skip_note: Records your choice on the Item; A or B is firmware, so a day Session builds it.
+night_skip_input: Choose A (host REBOOT command), B (FORGET_DRIVES command) or C (keep reflashing at each bench swap), in TKT-129.
 ---
 
 Sitting 2026-12-12. The bench Hand shares the one can-bridge with the robot: the robot loom is swapped for the bench Hand on the Jugglebot bus port.

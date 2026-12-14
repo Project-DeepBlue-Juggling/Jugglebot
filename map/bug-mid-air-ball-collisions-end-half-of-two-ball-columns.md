@@ -24,8 +24,8 @@ links:
 - logbook/2026-12-03-collisions-and-human-throws-after-the-sitting-of-2026-12-02.md
 filed_by: claude
 night_skip: waiting-trigger
-night_skip_on: '2026-12-10'
-night_skip_note: '2026-12-09: 0.55 collisions per 100 Throws with the Hop bias on. Waits on input shaping (IDEA-27).'
+night_skip_on: '2026-12-15'
+night_skip_note: '2026-12-14: one bag-confirmed collision (closest 74 mm) after a re-aimed Feed. Still waits on input shaping (IDEA-27).'
 ---
 
 At the Sitting of 2026-11-06 four of eight two-ball Columns Attempts (Apex 1.00, Dwell 0.27) ended on a mid-air collision between the two balls; a fifth early end is unclassified. Collisions are now the main Attempt killer for Columns.

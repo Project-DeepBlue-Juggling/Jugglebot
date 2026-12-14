@@ -17,6 +17,9 @@ blocked_by: []
 links:
 - map/bug-motor-fb-stale-suppression-leaves-the-odrive-holding-its.md
 filed_by: claude
+night_skip: frozen-path
+night_skip_on: '2026-12-15'
+night_skip_note: 'Checked against the FW 56 source 2026-12-15 (Findings on the Item): every fix is firmware, built in a day Session and proven on the bench Hand.'
 ---
 
 Carried over when BUG-19 closed (Sitting 2026-12-13, bench-leg: the suppress-edge hold flush passed on hardware). The 2026-10-28 IDEA-2 survey folded three more ways the Hand's ODrive state can drift from what the can-bridge believes into BUG-19; none was part of its Sitting and none is verified as still true on FW 56.

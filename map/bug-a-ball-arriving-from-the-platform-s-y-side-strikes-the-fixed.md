@@ -17,6 +17,9 @@ blocked_by: []
 links:
 - logbook/2026-12-14-sitting-debrief.md
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-15'
+night_skip_note: 'Its Sitting section is ready: measure the pillar, then fly turned Columns at 270 deg against 90 deg.'
 ---
 
 At the Sitting of 2026-12-14 turned Columns ended MISSED_CATCH in 9 of 12 Attempts (5 of 5 at 90 deg). In 7 of them the Ball came down on its Site but lost vertical speed and was kicked 25 to 45 mm sideways, 100 to 150 mm above the Cup seat and about 70 mm off the Cup axis, always arriving from the Platform's -y side (bearing -60 to -128 deg) while the Cup was still sliding in from P2 at about 1.1 m/s. The owner watched it: a Platform strut hits the Ball.
