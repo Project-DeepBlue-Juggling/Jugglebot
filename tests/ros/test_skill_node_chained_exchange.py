@@ -293,3 +293,93 @@ def test_b_early_evidence_is_read_from_the_seat_history(tmp_path, history):
     assert len(client.calls) == n
     assert node._jx_early_caught(b, clock.t) is (
         False if history == 'empty' else None)
+
+
+# -- the goal lines and the nomination service (unit 3) -----------------------
+
+def test_the_goal_start_line_states_the_chain_parameters(tmp_path):
+    node, _client, clock, _cup = _cnode(tmp_path)
+    log = _lines(node)
+    _start(node, clock)
+    lines = [t for t in _texts(log) if t.startswith('HUMAN-EXCHANGE-CHAINED')]
+    assert len(lines) == 1, _texts(log)
+    for part in ('Delta >= 0.450 s -> lead 0.635 s',
+                 'Delta >= 0.525 s -> lead 0.675 s',
+                 'touch-down 0.450-0.600 s after', 'slack 0.025 s',
+                 'release lateral +0 mm, aim lateral +0 mm',
+                 xc.CHAIN_TOO_EARLY, xc.CHAIN_MISSED_INSTANT,
+                 xc.CHAIN_NOT_OPEN):
+        assert part in lines[0], (part, lines[0])
+
+
+def test_the_switch_off_goal_says_nothing_of_a_chain(tmp_path):
+    from tests.ros.test_skill_node_joined_exchange import _jnode as _j
+    node, _client, clock, _cup = _j(tmp_path)
+    log = _lines(node)
+    _start(node, clock)
+    assert not [t for t in _texts(log) if 'CHAINED' in t]
+    assert 'chained' not in node._hx_result_text(0)
+
+
+def test_the_result_text_counts_plans_declines_and_refusals(tmp_path):
+    """After a real chained pair (one chained plan) the result text carries
+    the policy's counters, the declines by code and the planner refusals."""
+    node, client, clock, log, b, hx, _t = _claimed_pair(tmp_path)
+    _to_claim(node, clock, b)
+    pol = node._reload_ctx.policy
+    assert pol.chained_planned == 1
+    assert ('; chained: 1 Catch planned behind the previous Ball, 0 '
+            'declined, 0 refused by the planner with nothing moved'
+            in node._hx_result_text(1)), node._hx_result_text(1)
+    pol.chain_declines[xc.CHAIN_TOO_EARLY] += 2
+    node._goal_hx.chain_refused[ex.WINDOW_TOO_SHORT] += 1
+    text = node._hx_result_text(1)
+    assert ('2 declined (%s 2), 1 refused by the planner with nothing moved '
+            '(%s 1)' % (xc.CHAIN_TOO_EARLY, ex.WINDOW_TOO_SHORT)) in text, text
+
+
+def _nominate(node, data):
+    req = sn.SimpleNamespace(data=data)
+    return node._svc_nominate(req, sn.SimpleNamespace(success=None,
+                                                      message=''))
+
+
+def test_nominate_chained_needs_the_own_window_off(tmp_path):
+    node, client, _clock, _cup = _cnode(tmp_path)
+    node._params['human_exchange_own_throw_window'] = True
+    resp = _nominate(node, 'human_exchange,joined=1,chained=1')
+    assert resp.success is False
+    assert 'chained=1 needs joined=1' in resp.message and 'own_throw_window' \
+        in resp.message, resp.message
+    assert client.calls == []
+
+
+def test_nominate_chained_off_the_key_is_refused_for_other_patterns(tmp_path):
+    node, _client, _clock, _cup = _cnode(tmp_path)
+    resp = _nominate(node, 'human_catch,chained=1')
+    assert resp.success is False and 'only for human_exchange' in resp.message
+
+
+def test_nominate_chained_appends_the_walk_and_every_refusal(tmp_path,
+                                                             monkeypatch):
+    """``chained=1`` appends the chained walk's summary and EVERY refusal to
+    the reply (the walk is faked here; its numbers are pinned in
+    tests/motion/test_chained_walk.py), after the joined cells; nothing
+    moves."""
+    node, client, _clock, _cup = _cnode(tmp_path)
+    seen = {}
+
+    def fake(hx, wait, limits, geom, cfg):
+        seen['hx'] = hx
+        return ['chained OK 1 of 2 cells; worst margin 0.1 at W, Delta 0.45 '
+                's, latency 0.115 s (grid)',
+                'REFUSED chained left 60, Delta 0.50 s, latency 0.150 s, '
+                'plan lead 0.610 s: EXCHANGE_JOINED_PLAN, margin nan']
+    monkeypatch.setattr(sn.nom, 'chained_reply_lines', fake)
+    resp = _nominate(node, 'human_exchange,joined=1,chained=1,dwell_s=0.45')
+    lines = resp.message.split('\n')
+    assert lines[-2].startswith('chained OK 1 of 2 cells')
+    assert lines[-1].startswith('REFUSED chained left 60')
+    assert any(ln.startswith(('OK joined', 'REFUSED joined')) for ln in lines)
+    assert seen['hx'].chained and seen['hx'].joined_dwell_s == 0.45
+    assert client.calls == []

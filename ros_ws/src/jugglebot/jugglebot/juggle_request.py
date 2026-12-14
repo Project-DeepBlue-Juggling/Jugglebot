@@ -48,6 +48,9 @@ NOMINATE_EXTRA_FIELDS = {
     # node parameter for this nomination only
     'joined': int,
     'tail_s': float,
+    # human_exchange only (I-EXCH-5, 3B2H): ``chained=1`` (with joined on)
+    # also runs the chained walk and appends its refusals to the reply
+    'chained': int,
 }
 
 

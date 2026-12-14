@@ -1029,7 +1029,12 @@ def _hx_new_tally() -> SimpleNamespace:
                            # flown path, by reason code
                            joined=0, joined_caught=0, empty_strokes=0,
                            joined_unconfirmed=0,
-                           joined_fallbacks=collections.Counter())
+                           joined_fallbacks=collections.Counter(),
+                           # I-EXCH-5 (chained mode only): the policy (its
+                           # `chained_planned` / `chain_declines`) and the
+                           # chained Catches the planner refused with
+                           # nothing moved, by code
+                           policy=None, chain_refused=collections.Counter())
 
 
 #: The Throw back's record has ended this long before the RETURN REST is
@@ -7727,6 +7732,30 @@ class SkillNode(Node):
                    pt[1], pt[2], float(np.hypot(pt[0] - w[0],
                                                 pt[1] - w[1]))))
 
+    def _chain_goal_line(self, policy) -> str:
+        """``HUMAN-EXCHANGE-CHAINED`` at goal start (I-EXCH-5, chained mode
+        on): the lob C's Catch is planned while B's joined Segment still
+        streams, the Delta band, the plan-lead table and its slack, the
+        lateral offsets, and what is declined by name."""
+        x = policy.exchange
+        table = ', '.join('Delta >= %.3f s -> lead %.3f s' % (d, lead)
+                          for d, lead in x.chain_lead_table)
+        return ("HUMAN-EXCHANGE-CHAINED mode on: the next lob's Level Catch "
+                'is planned while the previous Ball is still in the Cup and '
+                'spliced after its release (one writer; the earlier executor '
+                'only observes its verdict); touch-down %.3f-%.3f s after '
+                'that release; plan lead %s (tick window slack %.3f s); '
+                'release lateral %+.0f mm, aim lateral %+.0f mm; the '
+                "own-Throw window is off (identity alone); declined by name: "
+                '%s (too early), %s (plan instant passed), %s (no CAUGHT '
+                'evidence for the previous Ball); a chained plan the planner '
+                'refuses moves nothing and the previous Segment finishes'
+                % (float(x.chain_delta_min_s), float(x.chain_delta_max_s),
+                   table, float(x.chain_lead_slack_s),
+                   float(x.release_lateral_mm), float(x.aim_lateral_mm),
+                   xc.CHAIN_TOO_EARLY, xc.CHAIN_MISSED_INSTANT,
+                   xc.CHAIN_NOT_OPEN))
+
     def _hx_goal_line(self, policy) -> str:
         """``HUMAN-EXCHANGE-GOAL``: the Throw back this goal starts with, in
         the style of ``HC-ATTITUDE``: the seed Partner point, its distance and
@@ -8142,6 +8171,9 @@ class SkillNode(Node):
             self.get_logger().info(self._hx_goal_line(policy))
             if policy.joined_mode:
                 self.get_logger().info(self._jx_goal_line(policy))
+            if policy.chained_mode:
+                self._goal_hx.policy = policy
+                self.get_logger().info(self._chain_goal_line(policy))
         return SimpleNamespace(
             success=True,
             message=('%s started: waiting at (%.0f, %.0f) mm for a '
@@ -8786,6 +8818,7 @@ class SkillNode(Node):
             ctx.hx = aside.lob.hx
         hx = getattr(ctx, 'hx', None)
         t_rel = float(cj.point_throw.t_release_abs_s)
+        self._goal_hx.chain_refused[str(code)] += 1
         return ('HUMAN-EXCHANGE-CHAIN-REFUSED id %d seq %d: %s, nothing moved '
                 '(lead %.3f s at the plan, touch-down %.3f s after the release '
                 'at t=%.3f); the streaming joined Segment continues untouched '
@@ -9267,6 +9300,24 @@ class SkillNode(Node):
                    ' (%s)' % ', '.join('%s %d' % (r, n) for r, n in
                                        sorted(t.joined_fallbacks.items()))
                    if fb else ''))
+        pol = getattr(t, 'policy', None)
+        if pol is not None:
+            # I-EXCH-5: chained plans made, lobs the chain declined by code,
+            # and chained plans the planner refused (nothing moved)
+            dec = pol.chain_declines
+            ref = t.chain_refused
+            joined_text += (
+                '; chained: %d Catch%s planned behind the previous Ball, %d '
+                'declined%s, %d refused by the planner with nothing moved%s'
+                % (int(pol.chained_planned),
+                   '' if int(pol.chained_planned) == 1 else 'es',
+                   sum(dec.values()),
+                   ' (%s)' % ', '.join('%s %d' % (r, n)
+                                       for r, n in sorted(dec.items()))
+                   if dec else '', sum(ref.values()),
+                   ' (%s)' % ', '.join('%s %d' % (r, n)
+                                       for r, n in sorted(ref.items()))
+                   if ref else ''))
         clamped = int(getattr(t, 'clamped', 0))
         return ('%d thrown back (%s)%s, %d not thrown%s%s%s'
                 % (t.thrown, miss,
@@ -11527,7 +11578,11 @@ class SkillNode(Node):
         overrides the node parameter of the same name for THIS nomination
         only; nothing is written). Blank / 0 fields fall back to the node
         parameters (a zero ``dwell_s`` the Pattern's default dwell) exactly as a
-        goal's zero fields do. Reply: ``success`` =
+        goal's zero fields do. ``chained=1`` (human_exchange, joined on, own-
+        Throw window off; I-EXCH-5) appends the chained walk's summary line
+        and every refused (cell, Delta, latency) after the joined cells
+        (``nominate.chained_reply_lines``, the FULL grid, about 15-20 s idle;
+        its refusals do not change ``success``). Reply: ``success`` =
         viable, ``message`` = the one-line summary, then one refusal line per
         line. Never moves anything, never touches ``_executor``, runs while
         own callback group. While an Attempt is running (the predicate
@@ -11567,7 +11622,8 @@ class SkillNode(Node):
                                    'applies' if len(hc_keys) == 1 else 'apply',
                                    pattern, request.data))
             return response
-        hx_keys = sorted(k for k in ('joined', 'tail_s') if k in vals)
+        hx_keys = sorted(k for k in ('joined', 'tail_s', 'chained')
+                         if k in vals)
         if hx_keys and pattern != 'human_exchange':
             response.success = False
             response.message = ('nominate request refused: %s only for '
@@ -11594,6 +11650,21 @@ class SkillNode(Node):
                                         % (request.data,))
                     return response
                 hx_over['joined_rest_tail_s'] = float(vals['tail_s'])
+            if 'chained' in vals:
+                # I-EXCH-5 rehearsal: chained=1 also walks the chained
+                # exchange (the config refuses it without joined or with
+                # the own-Throw window on: said here, before any solve)
+                hx_over['chained'] = bool(int(vals['chained']))
+                try:
+                    self._hx_config(hx_over)
+                except (ValueError, TypeError) as exc:
+                    response.success = False
+                    response.message = ('nominate request refused: chained=1 '
+                                        'needs joined=1 (or the parameter) '
+                                        'and human_exchange_own_throw_window '
+                                        'false (%s), in %r'
+                                        % (exc, request.data))
+                    return response
         if pattern in nom.NOT_NOMINATED_PATTERNS:
             response.success = True
             response.message = ('%s: not nominated (%s); goal acceptance '
@@ -11672,6 +11743,23 @@ class SkillNode(Node):
                 for v in getattr(getattr(res, 'report', None), 'verdicts',
                                  None) or ()
                 if v.idx >= 200 and str(v.message).startswith('joined ')])
+        if hx_over.get('chained'):
+            # I-EXCH-5: the chained walk on the real planner, every refusal
+            # at once (a separate walk: it never gates the goal accept)
+            try:
+                hx_c = self._hx_config(hx_over)
+                config_c = self._nomination_config(
+                    pattern, apex_m, separation_mm, dwell_s,
+                    hx_overrides=hx_over)
+                pat_c = nom.build_pattern(config_c)
+                response.message += '\n' + '\n'.join(nom.chained_reply_lines(
+                    hx_c, pat_c.sites[0].catch_site_mm()[:2],
+                    self._nomination_limits(), nom._default_geom(),
+                    nom.segment_config(config_c)))
+            except Exception as exc:  # noqa: BLE001 -- a call must be answered
+                response.success = False
+                response.message += ('\nchained walk failed: %s: %s'
+                                     % (type(exc).__name__, exc))
         self.get_logger().debug(
             'skills/nominate %r: %s (%.1f s)' % (request.data, res.summary,
                                                  res.seconds))

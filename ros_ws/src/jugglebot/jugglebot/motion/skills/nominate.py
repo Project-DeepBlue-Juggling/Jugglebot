@@ -1901,6 +1901,242 @@ def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
     return out
 
 
+#: The chained walk's grid (3B2H, 2026-12-14): C's Catch cells (W, then these
+#: radii toward / away from / left / right of the Partner bearing), C's Delta
+#: (touch-down after B's release) and the solve latency, charged on EVERY solve
+#: and swept over the observed range (min / p50 / p90 of the 65 upgrade lines
+#: of 2026-12-14: 0.081 / 0.115 / 0.150; max 0.176).
+CHAINED_RADII_MM = (60.0, 120.0)
+CHAINED_DELTAS_S = (0.45, 0.50, 0.55, 0.60)
+CHAINED_LATENCIES_S = (0.08, 0.115, 0.15)
+
+
+@dataclasses.dataclass(frozen=True)
+class ChainedVerdict:
+    """One (C cell, Delta, latency) of the chained walk: the worse of the two
+    plan-lead ends the 40 Hz poll can claim at (``L*`` and ``L* - slack``)."""
+    cell: str
+    delta_s: float
+    latency_s: float
+    lead_s: float
+    ok: bool
+    code: str
+    margin: float
+    stage: str
+    message: str
+
+    def line(self) -> str:
+        return ('%s chained %s, Delta %.2f s, latency %.3f s, plan lead '
+                '%.3f s: %s, margin %.3f (%s: %s)' % (
+                    'OK' if self.ok else 'REFUSED', self.cell, self.delta_s,
+                    self.latency_s, self.lead_s, self.code, self.margin,
+                    self.stage, self.message))
+
+
+def chained_summary(rows: List[ChainedVerdict]) -> str:
+    """``chained OK N of M cells; worst margin X at <cell>, Delta D, latency
+    L`` (the worst margin over the OK cells; every refused cell has its own
+    line naming its code)."""
+    n_ok = sum(1 for r in rows if r.ok)
+    oks = [r for r in rows if r.ok and math.isfinite(r.margin)]
+    worst = min(oks, key=lambda r: r.margin) if oks else None
+    return 'chained OK %d of %d cells; %s' % (
+        n_ok, len(rows),
+        ('worst margin %.3f at %s, Delta %.2f s, latency %.3f s' % (
+            worst.margin, worst.cell, worst.delta_s, worst.latency_s))
+        if worst is not None else 'no cell planned')
+
+
+def walk_chained_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
+                          cfg: sg.SegmentConfig, *,
+                          radii=CHAINED_RADII_MM, deltas=CHAINED_DELTAS_S,
+                          latencies_s=CHAINED_LATENCIES_S,
+                          both_lead_ends: bool = True, counter=None,
+                          t_now_s: float = 100.0) -> List[ChainedVerdict]:
+    """The chained exchange (I-EXCH-5) on the real planner, one verdict per
+    (C cell, Delta, latency), every refusal reported (not the first).
+
+    The robot's sequence (``skill_node``, unit 2): B's PLAIN Catch from a
+    Level rest at the wait Site at lead :data:`JOINED_LEAD_S`, then B's joined
+    upgrade one solve later (Dwell ``hx.joined_dwell_s``, the launch release
+    shape in ``cfg``, the live Sitting ``limits``); then C's PLAIN Catch
+    compiled at the plan instant ``t_C - L*`` (``exchange.chain_plan_lead_s``,
+    ``L*`` the lead table's band edge; the 40 Hz poll claims in
+    ``(L* - slack, L*]``, so with ``both_lead_ends`` both ends are planned and
+    the worse kept), its verdict window opened
+    ``CHAIN_CATCH_OPEN_AFTER_RELEASE_S`` after B's release, spliced after B's
+    release on B's streaming record, then C's joined upgrade (re-aim floor,
+    ``require_margin``) one solve later, and THE verdict
+    ``exchange.joined_refusals`` over C's release xy.  EVERY solve is charged
+    ``latency`` (``install_segment(t_install_s=ask + latency)``); the sweep is
+    ``latencies_s``, never one value.  The lateral offsets of ``hx`` apply to
+    both Balls.  Nothing is tuned: the walk reports what the planner says."""
+    from jugglebot.motion.skills import executor as ex
+    w = np.asarray(wait_xy_mm, dtype=float)[:2]
+    point = np.array([hx.point_xy_mm[0], hx.point_xy_mm[1], hx.point_z_mm],
+                     dtype=float)
+    seed = rest_state(np.array([w[0], w[1], st.REST_CUP_Z_MM]))
+    rel_off = (None if float(hx.release_lateral_mm) == 0.0 else
+               float(hx.release_lateral_mm) * xc.lateral_unit(w, point[:2]))
+    reaim = hcp.HumanCatchPolicy(home_xy_mm=w).reaim_min_lead_s
+    cells = joined_cells(w, point, radii)
+
+    def throw(land, t_land):
+        return xc.joined_point_throw(
+            land, t_land, point, hx.apex_m, hx.joined_dwell_s, w,
+            hx.joined_rest_tail_s, release_offset_mm=rel_off,
+            aim_lateral_mm=hx.aim_lateral_mm)
+
+    out: List[ChainedVerdict] = []
+    b_ok = None            # (B's record, its latency) of the last B that planned
+    for lat in latencies_s:
+        # ball B at W: the plain Catch then the joined upgrade
+        b_land = np.array([w[0], w[1], st.CATCH_CUP_Z_MM])
+        t_b = float(t_now_s) + JOINED_LEAD_S
+        emit_b = _UpgradeEmitter(seed, cfg, limits, geom, float(lat), counter)
+        b_fail = None
+        try:
+            plain_b = sc.compile_human_catch(
+                b_land, _joined_lob_vel(point, w), t_b, float(t_now_s),
+                JOINED_LOOKAHEAD_S)
+            ex_b = ex.SkillExecutor(plain_b, emit_b.installer)
+            td_b = float(plain_b.skills[0].dispatch_s())
+            ex_b.tick(td_b + 1e-6)
+            if not emit_b.calls or not emit_b.calls[-1][1].accepted:
+                r = emit_b.calls[-1][1] if emit_b.calls else None
+                b_fail = ('B_PLAIN_%s' % getattr(r, 'code', 'NO_PLAN'),
+                          float('nan'), 'B plain Catch refused')
+            else:
+                up_b = ex_b.upgrade_live_catch(
+                    td_b + 1e-6 + float(lat), throw(b_land, t_b),
+                    min_lead_s=reaim)
+                if not up_b.accepted:
+                    b_fail = ('B_UPGRADE_%s' % up_b.code, float(up_b.margin),
+                              'B joined upgrade refused')
+        except ValueError as exc:
+            b_fail = ('B_CONFIG', float('nan'), str(exc)[:100])
+        rec_b = emit_b.record
+        b_note = ''
+        if b_fail is not None:
+            # B itself is refused at this latency, so no chain exists there:
+            # say so ONCE, then still plan C behind a B planned at the
+            # largest earlier latency B survived, so C's own figure is
+            # reported (never silently dropped)
+            out.append(ChainedVerdict(
+                'B at W (every cell)', float('nan'), float(lat),
+                JOINED_LEAD_S, False, b_fail[0], b_fail[1], 'B', b_fail[2]))
+            if b_ok is None:
+                continue
+            rec_b, b_note = b_ok[0], 'B planned at %.3f s: ' % b_ok[1]
+        else:
+            b_ok = (rec_b, float(lat))
+        t_rel = t_b + float(hx.joined_dwell_s)
+        for name, xy in cells:
+            land = np.array([xy[0], xy[1], st.CATCH_CUP_Z_MM])
+            vel = _joined_lob_vel(point, xy)
+            geo = xc.joined_geometry(land, point, rel_off, hx.aim_lateral_mm)
+            for delta in deltas:
+                l_star = xc.chain_plan_lead_s(delta, hx)
+                leads = [l_star] + ([l_star - float(hx.chain_lead_slack_s)]
+                                    if both_lead_ends
+                                    and hx.chain_lead_slack_s > 0 else [])
+                worst = None
+                for lead in leads:
+                    v = _chained_one(hx, ex, name, land, vel, geo, point, w,
+                                     seed, cfg, limits, geom, rec_b, t_rel,
+                                     float(delta), float(lead), float(lat),
+                                     reaim, throw, counter)
+                    if (worst is None or (worst.ok and not v.ok)
+                            or (worst.ok == v.ok and v.margin < worst.margin)):
+                        worst = v
+                out.append(dataclasses.replace(
+                    worst, message=b_note + worst.message))
+    return out
+
+
+def _chained_one(hx, ex, name, land, vel, geo, point, w, seed, cfg, limits,
+                 geom, rec_b, t_rel, delta, lead, lat, reaim, throw, counter
+                 ) -> ChainedVerdict:
+    """C's plain Catch at plan lead ``lead`` spliced onto B's record, then C's
+    joined upgrade: one :class:`ChainedVerdict`."""
+    t_c = t_rel + delta
+    nan = float('nan')
+
+    def verdict(ok, code, margin, stage, msg):
+        return ChainedVerdict(name, delta, lat, lead, ok, code, margin, stage,
+                              msg)
+    try:
+        plain_c = sc.compile_human_catch(
+            land, vel, t_c, t_c - lead, JOINED_LOOKAHEAD_S,
+            catch_open_abs_s=t_rel + xc.CHAIN_CATCH_OPEN_AFTER_RELEASE_S)
+        pt_c = throw(land, t_c)
+    except ValueError as exc:
+        return verdict(False, 'C_COMPILE', nan, 'C', str(exc)[:100])
+    emit = _UpgradeEmitter(seed, cfg, limits, geom, lat, counter)
+    emit.record = rec_b
+    ex_c = ex.SkillExecutor(plain_c, emit.installer)
+    td_c = float(plain_c.skills[0].dispatch_s())
+    ex_c.tick(td_c + 1e-6)
+    if not emit.calls:
+        return verdict(False, 'C_PLAIN_NO_PLAN', nan, 'C plain',
+                       'no install was asked')
+    r1 = emit.calls[-1][1]
+    if not r1.accepted:
+        return verdict(False, 'C_PLAIN_%s' % r1.code,
+                       float(getattr(r1, 'margin', nan)), 'C plain',
+                       str(getattr(r1, 'message', ''))[:100])
+    up = ex_c.upgrade_live_catch(td_c + 1e-6 + lat, pt_c, min_lead_s=reaim)
+    check = SimpleNamespace(
+        planned=bool(up.accepted or up.code == ex.MARGIN),
+        margin=float(up.margin), code='OK' if up.accepted else str(up.code),
+        message=str(up.message))
+    reasons = xc.joined_refusals(geo.release_xy_mm, point, hx.apex_m,
+                                 hx.bounds, check=check,
+                                 aim_lateral_mm=hx.aim_lateral_mm)
+    if reasons:
+        return verdict(False, reasons[0][0], float(up.margin), 'C upgrade',
+                       xc.format_joined_refusals(reasons)[:160])
+    return verdict(True, 'OK', float(up.margin), 'C upgrade',
+                   'upgrade lead %.3f s' % float(up.lead_s))
+
+
+#: The chained walk's reply cache (one entry per config, limits and cell):
+#: the full grid is about 15-20 s on an idle Jetson, so a second ask is free.
+_CHAINED_CACHE: 'collections.OrderedDict' = collections.OrderedDict()
+
+
+def chained_reply_lines(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
+                        cfg: sg.SegmentConfig) -> List[str]:
+    """What ``skills/nominate`` appends for ``chained=1``: the summary line
+    (:func:`chained_summary`, the grid size and the solve count), then EVERY
+    refused (cell, Delta, latency) with its code and margin.  The full grid
+    runs (never a reduced one): 109 verdicts, measured about 15-20 s."""
+    key = (hx, limits_key(limits), tuple(np.asarray(wait_xy_mm, float)[:2]),
+           cfg)
+    hit = _CHAINED_CACHE.get(key)
+    if hit is not None:
+        _CHAINED_CACHE.move_to_end(key)
+        return list(hit)
+    t0 = time.perf_counter()
+    counter = [0]
+    rows = walk_chained_exchange(hx, wait_xy_mm, limits, geom, cfg,
+                                 counter=counter)
+    lines = ['%s (grid: %d cells x Delta %s s x latency %s s, both ends of the '
+             'plan-lead tick window, %d solves, %.0f s; B planned from a '
+             'Level rest at W)' % (
+                 chained_summary(rows), len(joined_cells(
+                     wait_xy_mm, (hx.point_xy_mm[0], hx.point_xy_mm[1], 0.0),
+                     CHAINED_RADII_MM)),
+                 '/'.join('%.2f' % d for d in CHAINED_DELTAS_S),
+                 '/'.join('%.3f' % d for d in CHAINED_LATENCIES_S),
+                 counter[0], time.perf_counter() - t0)]
+    lines += [r.line() for r in rows if not r.ok]
+    _CHAINED_CACHE[key] = tuple(lines)
+    while len(_CHAINED_CACHE) > 8:
+        _CHAINED_CACHE.popitem(last=False)
+    return lines
+
+
 def _chain_seed(seg) -> uc.CycleState:
     """The rest state a rest-terminal Segment leaves the machine in (the
     executor's ``_rest_seed``)."""

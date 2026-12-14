@@ -26,6 +26,7 @@ from jugglebot import skill_node as sn
 from jugglebot.motion.skills import exchange as xc
 from jugglebot.motion.skills import executor as ex
 from jugglebot.motion.skills import human_catch as hcp
+from jugglebot.motion.skills import nominate as nom
 from jugglebot.motion.skills import segments as sg
 from tests.ros.test_skill_node import _freshen, _goal, _response
 from tests.ros.test_skill_node_human_catch import (_event, _lines, _phase,
@@ -510,9 +511,16 @@ def test_an_error_in_the_upgrade_leaves_the_plain_catch_streaming(
 
     def boom(*_a, **_k):
         raise RuntimeError('boom-upgrade')
-    monkeypatch.setattr(ex.SkillExecutor, 'upgrade_live_catch', boom)
     log = _lines(node)
+    # The goal-accept nomination (`nominate._CACHE`, per PROCESS) walks
+    # `upgrade_live_catch` unless an earlier test in this process already
+    # cached the config: patched before `_start`, the first test in a worker
+    # was refused "nomination failed: RuntimeError: boom-upgrade" and a later
+    # one passed. Clear the cache (nothing is cached for this goal) and patch
+    # only AFTER the accept, so the outcome never depends on test order.
+    nom.clear_cache()
     _start(node, clock)
+    monkeypatch.setattr(ex.SkillExecutor, 'upgrade_live_catch', boom)
     _claim(node, clock)
     e = node._executor
     for _ in range(4):

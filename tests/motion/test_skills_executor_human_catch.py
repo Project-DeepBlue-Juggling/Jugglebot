@@ -233,7 +233,11 @@ def test_only_compile_human_catch_sets_the_window_start_in_source():
         for f in files:
             if f.endswith('.py') and f != 'schedule.py':
                 with open(os.path.join(root, f)) as fh:
-                    assert 'catch_open_abs_s=' not in fh.read(), f
+                    n = fh.read().count('catch_open_abs_s=')
+                # nominate.py's chained walk (unit 3) passes the ARGUMENT of
+                # compile_human_catch, once, exactly as the node's `_hc_plan`
+                # does; nothing outside the one compile sets the field
+                assert n == (1 if f == 'nominate.py' else 0), (f, n)
 
 
 def test_a_feed_catch_with_no_release_before_it_arms_nothing_as_on_main():
