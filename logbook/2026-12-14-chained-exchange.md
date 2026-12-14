@@ -156,4 +156,4 @@ One `/audit` pass on `05f24582` found 8 behaviour-affecting items and no BLOCKIN
 - Units 1 and 2 verification: see the commits' messages (476 scoped passed; `-m "not nightly" tests/ros/` 5274 passed, 2 skipped, 2026-12-14).
 - 2026-12-15, `flock /tmp/jugglebot-tests.lock python -m pytest -q -n 4 tests/ros/test_skill_node_chained_exchange.py tests/motion/test_chained_exchange.py tests/motion/test_chained_walk.py` (worktree, venv): 58 passed in 13.85 s after the audit fixes; the same command on the pre-fix source of `skill_node.py`, `human_catch.py`, `nominate.py` (tests kept): 7 failed, 51 passed.
 - 2026-12-15, `python /tmp/claude-1000/s/488690367557/scratchpad/deb9/run_walk.py 0.70` and `... 0.45`: `chained OK 101 of 162 cells; worst margin 0.009 ...` (30.3 s) and `... worst margin 0.006 ...` (23.2 s).
-- FULL GATE: <to be filled by the orchestrator>
+- 2026-12-15, `flock /tmp/jugglebot-tests.lock ./run_tests.sh --full -q` on `04133f37` (the tip before this line was filled in; logbook-only edit after it): RESULT PASS, parallel 1069 s rc=0, serial 88 s rc=0, total 1157 s. The pre-audit tip `05f24582` also passed on 2026-12-14 (1153 s).
