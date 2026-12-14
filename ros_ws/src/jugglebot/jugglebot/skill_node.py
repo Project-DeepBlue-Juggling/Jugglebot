@@ -952,7 +952,29 @@ _HX_PARAMS = (
     ('joined', bool(_HX_CFG.joined)),
     ('joined_dwell_s', float(_HX_CFG.joined_dwell_s)),
     ('joined_rest_tail_s', float(_HX_CFG.joined_rest_tail_s)),
+    # 3B2H chained exchange (2026-12-14, study 3b2h-study.md), default OFF;
+    # the lead table flat as [delta_from_s, lead_s, ...]
+    ('chained', bool(_HX_CFG.chained)),
+    ('chain_delta_min_s', float(_HX_CFG.chain_delta_min_s)),
+    ('chain_delta_max_s', float(_HX_CFG.chain_delta_max_s)),
+    ('chain_lead_table', [float(v) for row in _HX_CFG.chain_lead_table
+                          for v in row]),
+    ('chain_lead_slack_s', float(_HX_CFG.chain_lead_slack_s)),
+    # lateral separation of the Throw back and the next lob (default 0)
+    ('release_lateral_mm', float(_HX_CFG.release_lateral_mm)),
+    ('aim_lateral_mm', float(_HX_CFG.aim_lateral_mm)),
 )
+
+
+def _hx_lead_table(flat):
+    """``human_exchange_chain_lead_table`` (flat ``[delta_from_s, lead_s,
+    ...]``) as `ExchangeConfig.chain_lead_table` pairs; ``ValueError`` on
+    an odd length (the goal is refused before motion)."""
+    vals = [float(x) for x in flat]
+    if not vals or len(vals) % 2:
+        raise ValueError('human_exchange_chain_lead_table needs pairs '
+                         '[delta_from_s, lead_s, ...], got %r' % (vals,))
+    return tuple((vals[i], vals[i + 1]) for i in range(0, len(vals), 2))
 
 
 def _stamp_or_nan(stamp) -> float:
@@ -7593,7 +7615,14 @@ class SkillNode(Node):
             own_throw_window=bool(v['own_throw_window']),
             joined=bool(v['joined']),
             joined_dwell_s=float(v['joined_dwell_s']),
-            joined_rest_tail_s=float(v['joined_rest_tail_s']), bounds=bounds)
+            joined_rest_tail_s=float(v['joined_rest_tail_s']), bounds=bounds,
+            chained=bool(v['chained']),
+            chain_delta_min_s=float(v['chain_delta_min_s']),
+            chain_delta_max_s=float(v['chain_delta_max_s']),
+            chain_lead_table=_hx_lead_table(v['chain_lead_table']),
+            chain_lead_slack_s=float(v['chain_lead_slack_s']),
+            release_lateral_mm=float(v['release_lateral_mm']),
+            aim_lateral_mm=float(v['aim_lateral_mm']))
 
     def _hx_accept_refusal(self) -> Optional[str]:
         """The ``human_exchange`` goal's own accept refusals, or None:
@@ -8255,7 +8284,12 @@ class SkillNode(Node):
                                         banking_scale=(
                                             ctx.policy.banking_scale),
                                         # I-LEVEL-6: inert while Level
-                                        axis_rest=ctx.policy.axis_rest)
+                                        axis_rest=ctx.policy.axis_rest,
+                                        # 3B2H chained: the window opens
+                                        # after the previous Ball's release
+                                        # (None on every other PLAN: today)
+                                        catch_open_abs_s=getattr(
+                                            d, 'window_open_abs_s', None))
             executor = self._build_hc_executor(sched, ctx.policy)
             # the lob's own key for the executor's log lines (its one-skill
             # Schedule has ball_id 0 and skill index 0 for every lob)
@@ -8491,7 +8525,12 @@ class SkillNode(Node):
         t_rel = float(pt.t_release_abs_s)
         old = getattr(ctx, 'hx', None)
         if old is not None and not old.scored:
-            self._goal_hx.misses.append(None)
+            if pol.chained_mode:
+                # 3B2H chained: the previous Ball is still in the air toward
+                # the person; it is scored on its own clock (`_hx_poll_miss`)
+                ctx.hx_prev = list(getattr(ctx, 'hx_prev', ()) or ()) + [old]
+            else:
+                self._goal_hx.misses.append(None)
         # the miss at the Partner point is measured exactly as the MAGAZINE
         # Throw back's (`_hx_collect` / `_hx_poll_miss`)
         ctx.hx = SimpleNamespace(
@@ -8760,24 +8799,31 @@ class SkillNode(Node):
         unless a Throw back is in the air (`/balls` arrives at the mocap
         rate)."""
         ctx = self._reload_ctx
-        if getattr(getattr(ctx, 'hx', None), 'scored', True):
+        if (getattr(getattr(ctx, 'hx', None), 'scored', True)
+                and not getattr(ctx, 'hx_prev', None)):
             return
         with self._reload_lock:
             ctx = self._reload_ctx
-            hx = getattr(ctx, 'hx', None) if ctx is not None else None
-            if hx is None or hx.scored:
-                return
-            for b in msg.balls:
-                bid = int(b.id)
-                if bid in hx.preexisting:
-                    continue
-                t = (float(b.header.stamp.sec)
-                     + float(b.header.stamp.nanosec) * 1e-9)
-                if t < hx.t_rel - 0.2 or t > hx.t_score:
-                    continue
-                hx.samples.setdefault(bid, []).append(
-                    (t, float(b.position.x), float(b.position.y),
-                     float(b.position.z)))
+            hxs = [h for h in ([getattr(ctx, 'hx', None)]
+                               + list(getattr(ctx, 'hx_prev', None) or ()))
+                   if h is not None and not h.scored] if ctx is not None else []
+            for hx in hxs:
+                self._hx_collect_into(hx, msg)
+
+    @staticmethod
+    def _hx_collect_into(hx, msg) -> None:
+        """`_hx_collect`'s per-Throw-back body (caller holds the lock)."""
+        for b in msg.balls:
+            bid = int(b.id)
+            if bid in hx.preexisting:
+                continue
+            t = (float(b.header.stamp.sec)
+                 + float(b.header.stamp.nanosec) * 1e-9)
+            if t < hx.t_rel - 0.2 or t > hx.t_score:
+                continue
+            hx.samples.setdefault(bid, []).append(
+                (t, float(b.position.x), float(b.position.y),
+                 float(b.position.z)))
 
     def _hx_poll_miss(self, now: float) -> Optional[str]:
         """Score the Throw back once its Ball is past the Partner point
@@ -8787,6 +8833,15 @@ class SkillNode(Node):
             ctx = self._reload_ctx
             hx = (getattr(ctx, 'hx', None) if ctx is not None
                   and getattr(ctx, 'kind', '') == 'human_catch' else None)
+            prev = (getattr(ctx, 'hx_prev', None) if hx is not None
+                    else None)
+            if prev:
+                # 3B2H chained: a previous Throw back still to be scored
+                # (one per call; the live one waits a tick)
+                due = [h for h in prev if not h.scored and now >= h.t_score]
+                ctx.hx_prev = [h for h in prev if not h.scored]
+                if due:
+                    hx = due[0]
             if hx is None or hx.scored or now < hx.t_score:
                 return None
             hx.scored = True
@@ -9084,9 +9139,26 @@ class SkillNode(Node):
                 # (a CAUGHT verdict can come before the release): nothing is
                 # planned or installed until its record has ended at rest at
                 # W (plus the fresh-origin margin, as after the MAGAZINE);
-                # then WAITING at once when ready at W, else the RETURN REST
+                # then WAITING at once when ready at W, else the RETURN REST.
+                # 3B2H chained mode (`human_exchange_chained`) is the one
+                # exception: a lob the policy holds is planned at ITS plan
+                # instant (`HumanCatchPolicy._chain_poll`) as a splice onto
+                # this streaming Segment, after its release (I-EXCH-5).
                 hx = getattr(ctx, 'hx', None)
-                if (hx is not None and getattr(hx, 'retired', None) is not None
+                if pol.chained_mode and pol.pending is not None:
+                    retired = (None if hx is None
+                               else getattr(hx, 'retired', None))
+                    d = pol.poll(now, prev_caught=(
+                        None if retired is None else bool(retired[1])))
+                    if d is not None and d.log:
+                        lines.append(d.log)
+                    if d is not None and d.kind == hcp.PLAN:
+                        lines.extend(self._hc_plan(ctx, d, now))
+                        if ctx.plan_error:
+                            return self._hc_end_in_lock(ctx, lines,
+                                                        HC_PLAN_ERROR,
+                                                        now=now)
+                if (pol.phase == hcp.JOINED and hx is not None and getattr(hx, 'retired', None) is not None
                         and now >= hx.t_end + _HX_END_MARGIN_S):
                     ready, why_not = self._hx_ready_at_w(hx, pol)
                     code_, caught_ = hx.retired

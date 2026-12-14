@@ -508,6 +508,51 @@ class ExchangeConfig:
     #: (``CatchTerminal.rest_tail_s``): 10 deg of release Tilt needs 0.40 s
     #: to un-tilt inside the admissible box (design probe, 9 of 9 cells).
     joined_rest_tail_s: float = 0.40
+    #: 3B2H chained exchange (``human_exchange_chained``, default OFF; study
+    #: ``3b2h-study.md`` 2026-12-14, owner "Build it"): in phase JOINED, ONE
+    #: next lob C is held and its Catch spliced onto the streaming joined
+    #: Segment after B's release (:func:`chain_plan_lead_s`).  Needs
+    #: ``joined`` and ``own_throw_window`` False (I-HX-OWN-1: the cascade runs
+    #: on identity alone; with the backstop window on, C's first event, about
+    #: 0.2-0.4 s before B's release, would be declined OWN_THROW).
+    chained: bool = False
+    #: Shortest C touch-down after B's scheduled release (s) a chained Catch
+    #: is planned for; earlier is declined ``EXCHANGE_CHAIN_TOO_EARLY``.
+    #: 0.45 COMPUTED (study T1: every Delta 0.40 cell refused).
+    chain_delta_min_s: float = 0.45
+    #: Longest Delta (s) planned as a CHAINED Catch; a later lob stays held
+    #: and is planned as an ordinary lob once WAITING.  0.60: the largest
+    #: Delta the study computed (no chained plan outside its grid).
+    chain_delta_max_s: float = 0.60
+    #: The plan lead L* (s) by Delta: ``((delta_from_s, lead_s), ...)``,
+    #: ascending; the row with the largest ``delta_from_s <= Delta`` applies.
+    #: The chained claim is made at the first poll with lead <= L* (40 Hz
+    #: ticks: the planned lead lands in (L* - 25 ms, L*]), so L* is the UPPER
+    #: edge of the band.  Defaults from study T1 (two-step machinery, latency
+    #: 0.115 s: L 0.62 OK at Delta 0.45/0.50 in every computed Cup-box cell,
+    #: L 0.66 OK at Delta 0.55/0.60 in every such cell, L 0.57/0.59 refused
+    #: UPGRADE-LEAD, L 0.66 HAND_LIMIT_C2 at Delta 0.50) and the unit-1 probe
+    #: at W (2026-12-14, ``probe_chain.py``, same machinery and latency): OK at
+    #: Delta 0.45 L 0.61/0.635, Delta 0.50 L 0.61/0.635 (margin 0.127/0.449),
+    #: Delta 0.55 and 0.60 L 0.65/0.675; Delta 0.525 L 0.63 OK (0.122).  The
+    #: off-W cells at 0.635/0.675 are NOT computed (``walk_chained_exchange``).
+    chain_lead_table: Tuple[Tuple[float, float], ...] = ((0.45, 0.635),
+                                                         (0.525, 0.675))
+    #: How far under L* the first poll may find the lead and still plan (s):
+    #: one 40 Hz tick; lower = ``EXCHANGE_CHAIN_MISSED_INSTANT`` (the band is
+    #: narrow: C's upgrade needs lead - 0.05 s look-ahead - the plain solve's
+    #: latency >= the 0.43 s re-aim floor; L 0.59 was refused UPGRADE-LEAD).
+    chain_lead_slack_s: float = 0.025
+    #: Lateral separation (study section 2), mm, + = LEFT of the bearing from
+    #: W to the stand (looking from the robot at the person).  The joined
+    #: release xy moves by this across that bearing (frozen as a vector at the
+    #: claim, ``PointThrow.release_offset_mm``), still clipped to
+    #: +-:data:`JOINED_RELEASE_HALF_MM`; 0 = today.
+    release_lateral_mm: float = 0.0
+    #: The joined Throw's aim moves by this across the bearing from the
+    #: release to the stand (same sign); the bounds check judges the moved
+    #: aim (:func:`joined_refusals`); 0 = today.
+    aim_lateral_mm: float = 0.0
 
     def __post_init__(self):
         for name in ('point_z_mm', 'apex_m', 'dwell_s', 'release_lead_s',
@@ -520,6 +565,22 @@ class ExchangeConfig:
                                  % (name, v))
         if int(self.mean_n) < 1:
             raise ValueError('mean_n must be >= 1, got %r' % (self.mean_n,))
+        for name, cap in (('release_lateral_mm', JOINED_RELEASE_HALF_MM),
+                          ('aim_lateral_mm', JOINED_AIM_MAX_MM)):
+            v = float(getattr(self, name))
+            if not (math.isfinite(v) and abs(v) <= cap):
+                raise ValueError('%s must be finite and within +-%.0f mm, '
+                                 'got %r' % (name, cap, v))
+        if self.chained:
+            if not self.joined:
+                raise ValueError('chained needs the joined Throw (joined '
+                                 'True)')
+            if self.own_throw_window:
+                raise ValueError('chained needs own_throw_window False: the '
+                                 'next lob\'s first event comes inside the '
+                                 'joined Throw\'s backstop window '
+                                 '(I-HX-OWN-1: identity alone)')
+            chain_plan_lead_s(self.chain_delta_min_s, self)   # validates
 
 
 @dataclasses.dataclass(frozen=True)
@@ -733,6 +794,66 @@ JOINED_RELEASE_HALF_MM = 60.0
 #: Owner, 2026-12-13: a stand beyond reach is thrown TOWARD, never refused.
 JOINED_AIM_MAX_MM = 550.0
 
+#: 3B2H chained exchange declines (``HumanCatchPolicy``, ``chained`` only).
+#: C would touch down less than ``chain_delta_min_s`` after B's release.
+CHAIN_TOO_EARLY = 'EXCHANGE_CHAIN_TOO_EARLY'
+#: The first poll at or under L* found the lead more than
+#: ``chain_lead_slack_s`` below it: the certified plan instant has passed.
+CHAIN_MISSED_INSTANT = 'EXCHANGE_CHAIN_MISSED_INSTANT'
+#: At the plan instant B had no CAUGHT evidence (or the joined Segment is
+#: gone): no chain on an unconfirmed Ball.
+CHAIN_NOT_OPEN = 'EXCHANGE_CHAIN_NOT_OPEN'
+#: A chained Catch's verdict window opens this long after the streaming
+#: Ball's scheduled release (s): ``executor.MISSED_CATCH_OPEN_AFTER_RELEASE_S``,
+#: the anchor every Catch after a scheduled release already uses (pinned
+#: equal by test; not imported, the executor imports this module).
+CHAIN_CATCH_OPEN_AFTER_RELEASE_S = 0.10
+
+
+def chain_plan_lead_s(delta_s: float, cfg: 'ExchangeConfig'
+                      ) -> Optional[float]:
+    """L* for a chained Catch touching down ``delta_s`` after B's scheduled
+    release: the ``cfg.chain_lead_table`` row with the largest
+    ``delta_from_s <= delta_s``; None when ``delta_s`` is outside
+    [``chain_delta_min_s``, ``chain_delta_max_s``] (too early: decline;
+    too late: an ordinary lob).  Raises ``ValueError`` on a malformed table
+    (not ascending, a lead not finite and > 0, or no row covering
+    ``chain_delta_min_s``)."""
+    rows = tuple((float(a), float(b)) for a, b in cfg.chain_lead_table)
+    lo, hi = float(cfg.chain_delta_min_s), float(cfg.chain_delta_max_s)
+    if (not rows or not all(math.isfinite(a) and math.isfinite(b) and b > 0.0
+                            for a, b in rows)
+            or any(rows[i][0] >= rows[i + 1][0] for i in range(len(rows) - 1))
+            or not (math.isfinite(lo) and math.isfinite(hi) and 0.0 < lo <= hi)
+            or rows[0][0] > lo
+            or not (math.isfinite(float(cfg.chain_lead_slack_s))
+                    and float(cfg.chain_lead_slack_s) >= 0.0)):
+        raise ValueError('chain_lead_table %r / chain_delta_min_s %r / '
+                         'chain_delta_max_s %r / chain_lead_slack_s %r: an '
+                         'ascending table of (delta_from_s, lead_s > 0) whose '
+                         'first row covers the minimum, 0 < min <= max'
+                         % (cfg.chain_lead_table, lo, hi,
+                            cfg.chain_lead_slack_s))
+    d = float(delta_s)
+    if not (math.isfinite(d) and lo <= d <= hi):
+        return None
+    lead = rows[0][1]
+    for a, b in rows:
+        if a <= d:
+            lead = b
+    return lead
+
+
+def lateral_unit(from_xy, to_xy) -> np.ndarray:
+    """The LEFT normal (unit, xy) of the bearing ``from_xy`` -> ``to_xy``
+    (+90 deg); zeros when the two coincide."""
+    d = (np.asarray(to_xy, dtype=float).reshape(-1)[:2]
+         - np.asarray(from_xy, dtype=float).reshape(-1)[:2])
+    n = float(np.hypot(d[0], d[1]))
+    if not (math.isfinite(n) and n > 0.0):
+        return np.zeros(2)
+    return np.array([-d[1] / n, d[0] / n])
+
 
 @dataclasses.dataclass(frozen=True)
 class JoinedGeometry:
@@ -748,35 +869,52 @@ class JoinedGeometry:
     short_mm: float
 
 
-def joined_release_xy(landing_xy_mm) -> Tuple[float, float]:
-    """THE release xy of a joined Throw caught at ``landing_xy_mm``: each
-    axis clipped to +-:data:`JOINED_RELEASE_HALF_MM`.  The one spelling,
+def joined_release_xy(landing_xy_mm, offset_mm=None) -> Tuple[float, float]:
+    """THE release xy of a joined Throw caught at ``landing_xy_mm``, moved
+    by ``offset_mm`` (xy, the claim's frozen ``PointThrow.release_offset_mm``;
+    None = no offset, today bit for bit): each axis clipped to
+    +-:data:`JOINED_RELEASE_HALF_MM`.  The one spelling,
     shared by the claim (:meth:`HumanCatchPolicy.begin_joined`), the verdict
     (:func:`joined_refusals`), the terminal
     (``executor.joined_exchange_terminal``) and the nomination
     (``nominate.walk_joined_exchange``)."""
     v = np.asarray(landing_xy_mm, dtype=float).reshape(-1)[:2]
+    if offset_mm is not None:
+        v = v + np.asarray(offset_mm, dtype=float).reshape(-1)[:2]
     h = float(JOINED_RELEASE_HALF_MM)
     return (float(np.clip(v[0], -h, h)), float(np.clip(v[1], -h, h)))
 
 
-def joined_geometry(landing_mm, point_mm) -> JoinedGeometry:
+def joined_geometry(landing_mm, point_mm, release_offset_mm=None,
+                    aim_lateral_mm: float = 0.0) -> JoinedGeometry:
     """The joined Throw from a Catch at ``landing_mm`` toward the Partner
     point ``point_mm``: release at :func:`joined_release_xy`, aim at
     ``release + min(JOINED_AIM_MAX_MM, d) * u`` at the point's z, ``d`` and
     ``u`` the horizontal distance and bearing from the release to the
     point.  A point ON the release xy (``d`` = 0) is its own aim (the bounds
-    check refuses it as too near)."""
-    rel = joined_release_xy(np.asarray(landing_mm, dtype=float).reshape(-1))
+    check refuses it as too near).  3B2H lateral separation (both default
+    off, today bit for bit): ``release_offset_mm`` moves the release
+    (:func:`joined_release_xy`), ``aim_lateral_mm`` moves the aim across
+    the release -> stand bearing (+ = left, :func:`lateral_unit`)."""
+    rel = joined_release_xy(np.asarray(landing_mm, dtype=float).reshape(-1),
+                            release_offset_mm)
     p = np.asarray(point_mm, dtype=float).reshape(3)
     stand = (float(p[0]), float(p[1]), float(p[2]))
     d = p[:2] - np.asarray(rel)
     dist = float(np.hypot(d[0], d[1]))
+    lat = float(aim_lateral_mm)
     if not (math.isfinite(dist) and dist > JOINED_AIM_MAX_MM):
-        return JoinedGeometry(rel, stand, stand, 0.0)
-    r = float(JOINED_AIM_MAX_MM) / dist
-    aim = (float(rel[0] + d[0] * r), float(rel[1] + d[1] * r), float(p[2]))
-    return JoinedGeometry(rel, aim, stand, dist - float(JOINED_AIM_MAX_MM))
+        if lat == 0.0:
+            return JoinedGeometry(rel, stand, stand, 0.0)
+        aim_xy, short = p[:2].copy(), 0.0
+    else:
+        r = float(JOINED_AIM_MAX_MM) / dist
+        aim_xy = np.array([rel[0] + d[0] * r, rel[1] + d[1] * r])
+        short = dist - float(JOINED_AIM_MAX_MM)
+    if lat != 0.0:
+        aim_xy = aim_xy + lat * lateral_unit(rel, p[:2])
+    aim = (float(aim_xy[0]), float(aim_xy[1]), float(p[2]))
+    return JoinedGeometry(rel, aim, stand, short)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -807,8 +945,9 @@ class JoinedThrow:
 def joined_point_throw(landing_mm, t_land_abs_s: float, point_mm,
                        apex_m: float, dwell_s: float, wait_xy_mm,
                        rest_tail_s: Optional[float],
-                       catch_plane_z_mm: float = st.CATCH_CUP_Z_MM
-                       ) -> sc.PointThrow:
+                       catch_plane_z_mm: float = st.CATCH_CUP_Z_MM,
+                       release_offset_mm=None,
+                       aim_lateral_mm: float = 0.0) -> sc.PointThrow:
     """The joined Throw a Level Catch at ``landing_mm`` carries: released
     ``dwell_s`` after the touch-down from :func:`joined_release_xy` of the
     Landing xy at the stroke's release height, toward ``point_mm`` (the
@@ -819,7 +958,8 @@ def joined_point_throw(landing_mm, t_land_abs_s: float, point_mm,
     ``rest_tail_s``.  Raises ``ValueError`` when the Apex is not above the
     release and the point."""
     w = np.asarray(wait_xy_mm, dtype=float).reshape(-1)[:2]
-    geo = joined_geometry(landing_mm, point_mm)
+    geo = joined_geometry(landing_mm, point_mm, release_offset_mm,
+                          aim_lateral_mm)
     pt = np.asarray(geo.aim_mm, dtype=float)
     rz = float(st.RELEASE_CUP_Z_MM)
     flight = flight_to_point_s(rz, float(pt[2]), apex_m, catch_plane_z_mm)
@@ -827,14 +967,18 @@ def joined_point_throw(landing_mm, t_land_abs_s: float, point_mm,
         t_release_abs_s=float(t_land_abs_s) + float(dwell_s),
         target_mm=pt, flight_s=flight, release_z_mm=rz,
         rest_site_mm=np.array([w[0], w[1], float(st.REST_CUP_Z_MM)]),
-        rest_tail_s=(None if rest_tail_s is None else float(rest_tail_s)))
+        rest_tail_s=(None if rest_tail_s is None else float(rest_tail_s)),
+        release_offset_mm=(None if release_offset_mm is None else
+                           tuple(float(v) for v in np.asarray(
+                               release_offset_mm, dtype=float).reshape(-1)[:2])))
 
 
 def joined_refusals(release_xy_mm, point_mm, apex_m: float,
                     bounds: ExchangeBounds = ExchangeBounds(),
                     catch_plane_z_mm: float = st.CATCH_CUP_Z_MM, *,
                     tilted: bool = False, check=None,
-                    require_check: bool = True
+                    require_check: bool = True,
+                    aim_lateral_mm: float = 0.0
                     ) -> Tuple[Tuple[str, str], ...]:
     """THE I-EXCH-2 verdict: every reason the joined Throw from
     ``release_xy_mm`` (:func:`joined_release_xy` of the caught xy, not W)
@@ -864,12 +1008,12 @@ def joined_refusals(release_xy_mm, point_mm, apex_m: float,
     p = np.asarray(point_mm, dtype=float).reshape(3)
     if np.all(np.isfinite(p)) and np.all(np.isfinite(rel)):
         # joined_geometry of a Catch AT the release xy: the clip is a no-op
-        geo = joined_geometry(rel, p)
-        aimed = geo.short_mm > 0.0
+        geo = joined_geometry(rel, p, aim_lateral_mm=aim_lateral_mm)
+        aimed = geo.short_mm > 0.0 or float(aim_lateral_mm) != 0.0
     else:
         geo, aimed = None, False
     stand_bounds = (dataclasses.replace(bounds, point_max_mm=math.inf)
-                    if aimed else bounds)
+                    if geo is not None and geo.short_mm > 0.0 else bounds)
     bad = partner_point_refusal(point_mm, rel, apex_m, stand_bounds,
                                 catch_plane_z_mm)
     if bad is not None:

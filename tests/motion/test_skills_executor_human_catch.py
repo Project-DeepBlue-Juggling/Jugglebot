@@ -219,9 +219,14 @@ def test_no_other_compile_sets_the_window_start():
 def test_only_compile_human_catch_sets_the_window_start_in_source():
     """A structural pin on top of the compiles above: the keyword is passed
     in ``motion/`` only by ``compile_human_catch`` (its literal) and
-    ``_shifted`` (which moves it with every other absolute instant)."""
+    ``_shifted`` (which moves it with every other absolute instant).
+    3B2H chained exchange (2026-12-14): ``compile_human_catch`` also sets a
+    LATER open after the shift when its ``catch_open_abs_s`` argument is
+    given (the third occurrence, still inside the one compile)."""
     src = inspect.getsource(sc)
-    assert src.count('catch_open_abs_s=') == 2
+    assert src.count('catch_open_abs_s=') == 3
+    assert inspect.getsource(sc.compile_human_catch).count(
+        'catch_open_abs_s=') == 2
     assert 'catch_open_abs_s=0.0' in inspect.getsource(sc.compile_human_catch)
     motion = os.path.dirname(os.path.dirname(os.path.abspath(sc.__file__)))
     for root, _dirs, files in os.walk(motion):

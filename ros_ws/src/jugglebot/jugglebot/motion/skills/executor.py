@@ -1794,7 +1794,7 @@ def joined_exchange_terminal(skill: Skill, landing) -> CatchTerminal:
     from jugglebot.motion.skills import exchange as xc
     pt = skill.point_throw
     pos = np.asarray(landing.pos_mm, dtype=float)
-    rx, ry = xc.joined_release_xy(pos)
+    rx, ry = xc.joined_release_xy(pos, getattr(pt, 'release_offset_mm', None))
     rel = np.array([rx, ry, float(pt.release_z_mm)])
     then = ThrowAfterCatch(t_release_s=float(pt.t_release_abs_s),
                            site_mm=rel, target_mm=pt.target_mm,
@@ -1830,11 +1830,13 @@ def _release_kind(skill: Skill, landing=None) -> str:
     if getattr(skill, 'entry_hop', False):
         return 'holding_start'
     if getattr(skill, 'point_throw', None) is not None:
-        return 'carried' if _joined_is_carried(landing) else 'free_cup'
+        return ('carried' if _joined_is_carried(
+            landing, getattr(skill.point_throw, 'release_offset_mm', None))
+            else 'free_cup')
     return 'carried' if _is_carried(skill) else 'free_cup'
 
 
-def _joined_is_carried(landing) -> bool:
+def _joined_is_carried(landing, release_offset_mm=None) -> bool:
     """The joined exchange Throw (``skill.point_throw``, I-EXCH-2) releases
     at ``exchange.joined_release_xy`` of ITS Landing (I-CARRY-1): carried
     iff that differs from the caught xy (a Catch outside +-60 mm), so its
@@ -1849,7 +1851,7 @@ def _joined_is_carried(landing) -> bool:
     from jugglebot.motion.skills import exchange as xc
     pos = np.asarray(getattr(landing, 'pos_mm', landing),
                      dtype=float).reshape(-1)[:2]
-    rel = xc.joined_release_xy(pos)
+    rel = xc.joined_release_xy(pos, release_offset_mm)
     return bool(rel[0] != pos[0] or rel[1] != pos[1])
 
 

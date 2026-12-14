@@ -547,6 +547,11 @@ class PointThrow:
     release_z_mm: float
     rest_site_mm: np.ndarray
     rest_tail_s: Optional[float] = None
+    #: 3B2H lateral separation (``exchange.ExchangeConfig.release_lateral_mm``):
+    #: the release xy's offset from the caught xy (mm, xy), frozen at the
+    #: claim; ``exchange.joined_release_xy`` applies it before the +-60 mm
+    #: clip.  None = no offset (today, bit for bit).
+    release_offset_mm: Optional[Tuple[float, float]] = None
 
     def __post_init__(self):
         object.__setattr__(self, 'target_mm', _vec3(self.target_mm,
@@ -3062,7 +3067,8 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
                         t_now_s: float, dispatch_lead_s: float,
                         fixed_tilt=None, banking_scale: float = 1.0,
                         axis_rest: bool = False,
-                        point_throw: Optional['PointThrow'] = None
+                        point_throw: Optional['PointThrow'] = None,
+                        catch_open_abs_s: Optional[float] = None
                         ) -> Schedule:
     """The per-Throw Schedule of the ``human_catch`` Pattern (PWAY-11 P2,
     ``design-human-catch.md`` section 2.1): ONE level CATCH at a human
@@ -3137,6 +3143,15 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
     flight at least ``first_lead_s`` from touch-down; ``flight_start`` is the
     Tracker segment's first admitted sample, a fit-dependent estimate that
     adds nothing to that guarantee and is not carried into the policy event.
+
+    ``catch_open_abs_s`` (3B2H chained exchange only; None = the plan
+    instant, today bit for bit): a LATER open, absolute.  A chained Catch is
+    planned while the previous Ball is still seated in the Cup (its release
+    comes after the plan instant), so the window must open after that
+    release (I-CATCH-10: the previous Ball's seat is never this Catch's
+    evidence); the caller passes the release + the executor's
+    ``MISSED_CATCH_OPEN_AFTER_RELEASE_S``.  Raises ``ValueError`` when it is
+    not finite or not before the touch-down.
     """
     landing = _vec3(landing_mm, 'landing_mm')
     vel = _vec3(landing_vel_mm_s, 'landing_vel_mm_s')
@@ -3152,6 +3167,13 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
     if not t_land > t_now:
         raise ValueError('the landing (%.3f) is not after now (%.3f)'
                          % (t_land, t_now))
+    open_rel = 0.0
+    if catch_open_abs_s is not None:
+        co = float(catch_open_abs_s)
+        if not (np.isfinite(co) and co < t_land):
+            raise ValueError('catch_open_abs_s %r must be finite and before '
+                             'the landing (%.3f)' % (catch_open_abs_s, t_land))
+        open_rel = max(0.0, co - t_now)
     t_rel = t_land - t_now
     window = t_rel - lookahead - LEAD_S
     _check_window('the human_catch CATCH (event + dispatch look-ahead + '
@@ -3174,6 +3196,10 @@ def compile_human_catch(landing_mm, landing_vel_mm_s, t_land_abs_s: float,
                     catch_open_abs_s=0.0)]
     skills = _assign_leads(skills)
     skills = [_shifted(s, t_now) for s in skills]
+    if open_rel > 0.0:
+        # 3B2H chained only: the later open, absolute after the shift
+        skills[0] = dataclasses.replace(skills[0],
+                                        catch_open_abs_s=t_now + open_rel)
     if point_throw is not None:
         # The joined exchange Throw (I-EXCH-2): already on the wall clock
         # (``exchange.joined_point_throw``), so it joins AFTER the shift.  A

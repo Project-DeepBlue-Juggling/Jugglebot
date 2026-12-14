@@ -492,6 +492,14 @@ class Decision:
     #: On PLAN: the raw Fit Landing the plan was made from, before the drag
     #: correction and the edge aim (the lob summary line's plan Fit).
     plan_fit_mm: Optional[Tuple[float, float, float]] = None
+    #: 3B2H chained exchange (``ExchangeConfig.chained``): this PLAN is the
+    #: next lob's Catch, spliced onto the streaming joined Segment after the
+    #: previous Ball's release; compile it with ``window_open_abs_s`` as
+    #: ``compile_human_catch``'s ``catch_open_abs_s`` (its
+    #: verdict window opens after that release, I-CATCH-10).  False / None
+    #: on every other PLAN (today).
+    chained: bool = False
+    window_open_abs_s: Optional[float] = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -843,6 +851,9 @@ class HumanCatchPolicy:
         self.claimed_key: Optional[Tuple[int, int]] = None
         #: the held key's LATEST revision (plan window not yet reached)
         self.pending: Optional[HumanThrowEvt] = None
+        #: 3B2H chained exchange: chained claims, and the chain's declines
+        self.chained_planned = 0
+        self.chain_declines: 'collections.Counter' = collections.Counter()
         self.claimed = 0
         #: PLANs aimed at the box edge (:meth:`edge_aim`), for the debrief
         self.edge_aims = 0
@@ -968,6 +979,10 @@ class HumanCatchPolicy:
             return self._decline(evt, KEY_DECLINED, now, lead, dist,
                                  'a later revision of a declined Throw (%s)'
                                  % self._seen[evt.key])
+        if (self.phase == JOINED and self.pending is None
+                and self.chained_mode
+                and self._chain_t_release() is not None):
+            return self._chain_event(evt, now, lead, dist)
         if self.phase != WAITING or self.pending is not None:
             # not remembered as a verdict: BUSY is about the phase, and a
             # revision 0 that arrives busy is never planned later (B)
@@ -1537,14 +1552,21 @@ class HumanCatchPolicy:
             evt=aimed, fit_mm=tuple(float(v) for v in evt.landing_mm),
             outside_mm=outside, plan_fit_mm=plan_fit)
 
-    def poll(self, now_s: float) -> Optional[Decision]:
+    def poll(self, now_s: float,
+             prev_caught: Optional[bool] = None) -> Optional[Decision]:
         """The plan window for a held key, called every tick: None while
         nothing is held or its lead is still above ``plan_lead_s``; else the
         held key is resolved ONCE from its LATEST revision -- PLAN (the policy
         moves to CATCHING), or IGNORE with the reason (``NOT_AT_ROBOT`` if the
         revisions walked it out of association, ``LEAD_TOO_SHORT`` if the
-        window was first seen below ``first_lead_s``), logged once."""
+        window was first seen below ``first_lead_s``), logged once.
+
+        Chained mode, phase JOINED (:meth:`_chain_poll`): ``prev_caught`` is
+        the streaming Ball's CAUGHT evidence at this tick (True / False /
+        None unknown); only True opens the chain."""
         evt = self.pending
+        if evt is not None and self.phase == JOINED and self.chained_mode:
+            return self._chain_poll(evt, now_s, prev_caught)
         if evt is None or self.phase != WAITING:
             return None
         now = float(now_s)
@@ -1566,6 +1588,139 @@ class HumanCatchPolicy:
                                  'lead %.3f s < first-plan lead %.3f s'
                                  % (lead, self.first_lead_s))
         return self._claim(evt, lead, dist)
+
+    # -- 3B2H chained exchange (ExchangeConfig.chained) ----------------------
+
+    @property
+    def chained_mode(self) -> bool:
+        """The chained exchange is on (``human_exchange_chained``)."""
+        return self.joined_mode and bool(self.exchange.chained)
+
+    def _chain_t_release(self) -> Optional[float]:
+        """The streaming joined Segment's scheduled release (absolute s), or
+        None outside phase JOINED."""
+        cj = self.current_joined
+        if self.phase != JOINED or cj is None or cj.point_throw is None:
+            return None
+        return float(cj.point_throw.t_release_abs_s)
+
+    def _chain_event(self, evt, now, lead, dist) -> Decision:
+        """A new key in phase JOINED, chained mode, nothing held: rule B as
+        in WAITING (revision 0, Fit age, first lead), then the chain's own
+        rule: touch-down at least ``chain_delta_min_s`` after the streaming
+        Ball's scheduled release, else :data:`exchange.CHAIN_TOO_EARLY`
+        (final for the key).  Passing keys are HELD (PENDING): the plan
+        instant is :meth:`_chain_poll`'s."""
+        x = self.exchange
+        if int(evt.revision) != 0:
+            self._seen[evt.key] = NOT_FIRST_REVISION
+            return self._decline(evt, NOT_FIRST_REVISION, now, lead, dist,
+                                 'revision %d is not the first of its key'
+                                 % evt.revision)
+        if float(evt.fit_age_s) > self.max_fit_age_s:
+            self._seen[evt.key] = STALE_FIT
+            return self._decline(evt, STALE_FIT, now, lead, dist,
+                                 'Fit age %.3f s > %.3f s'
+                                 % (evt.fit_age_s, self.max_fit_age_s))
+        if not lead >= self.first_lead_s:
+            self._seen[evt.key] = LEAD_TOO_SHORT
+            return self._decline(evt, LEAD_TOO_SHORT, now, lead, dist,
+                                 'lead %.3f s < first-plan lead %.3f s'
+                                 % (lead, self.first_lead_s))
+        t_rel = self._chain_t_release()
+        delta = float(evt.landing_time_s) - t_rel
+        if not delta >= float(x.chain_delta_min_s):
+            return self._chain_too_early(evt, now, lead, dist, delta, t_rel)
+        self._seen[evt.key] = PENDING
+        self.pending = evt
+        L = xc.chain_plan_lead_s(delta, x)
+        return Decision(
+            PENDING, PENDING, evt.key, lead, dist,
+            'HUMAN-EXCHANGE-CHAIN-PENDING id %d seq %d: touch-down %.3f s '
+            'after the release at t=%.3f (lead %.3f s); %s'
+            % (evt.key[0], evt.key[1], delta, t_rel, lead,
+               ('chained Catch planned at lead %.3f s' % L) if L is not None
+               else ('Delta > %.2f s: planned as an ordinary lob once '
+                     'WAITING' % float(x.chain_delta_max_s))))
+
+    def _chain_too_early(self, evt, now, lead, dist, delta, t_rel):
+        self._seen[evt.key] = xc.CHAIN_TOO_EARLY
+        self.chain_declines[xc.CHAIN_TOO_EARLY] += 1
+        return self._decline(evt, xc.CHAIN_TOO_EARLY, now, lead, dist,
+                             'touch-down %.3f s after the release of the Ball '
+                             'in the Cup (t=%.3f) < %.3f s (chain_delta_min_s);'
+                             ' lead %.3f s: lob later'
+                             % (delta, t_rel,
+                                float(self.exchange.chain_delta_min_s), lead))
+
+    def _chain_poll(self, evt, now_s, prev_caught) -> Optional[Decision]:
+        """The plan instant of a key held in phase JOINED (chained mode),
+        from its LATEST revision.  Delta under the minimum: CHAIN_TOO_EARLY;
+        over ``chain_delta_max_s``: stays held (an ordinary lob once
+        WAITING, today's :meth:`poll`); else waits while the lead is above
+        L* (:func:`exchange.chain_plan_lead_s`), and at the first poll at or
+        under it: more than ``chain_lead_slack_s`` under L* ->
+        CHAIN_MISSED_INSTANT, ``prev_caught`` not True -> CHAIN_NOT_OPEN,
+        else the CHAINED claim: the streaming Ball's joined bookkeeping is
+        closed (a CAUGHT Throw), phase JOINED -> CATCHING for this lob and
+        the PLAN carries ``chained`` and ``window_open_abs_s`` (the release +
+        :data:`exchange.CHAIN_CATCH_OPEN_AFTER_RELEASE_S`)."""
+        x = self.exchange
+        now = float(now_s)
+        t_rel = self._chain_t_release()
+        if t_rel is None:
+            return None
+        lead = float(evt.landing_time_s) - now
+        xy = np.asarray(evt.landing_mm, dtype=float)[:2]
+        dist = float(np.linalg.norm(xy - self.wait_xy_mm))
+        delta = float(evt.landing_time_s) - t_rel
+        if dist > self.assoc_radius_mm:
+            self.pending = None
+            self._seen[evt.key] = NOT_AT_ROBOT
+            return self._decline(evt, NOT_AT_ROBOT, now, lead, dist,
+                                 'Landing %.0f mm from the wait Site > %.0f '
+                                 '(not thrown at the robot)'
+                                 % (dist, self.assoc_radius_mm))
+        if not delta >= float(x.chain_delta_min_s):
+            self.pending = None
+            return self._chain_too_early(evt, now, lead, dist, delta, t_rel)
+        L = xc.chain_plan_lead_s(delta, x)
+        if L is None or lead > L:
+            return None
+        self.pending = None
+        if lead < L - float(x.chain_lead_slack_s):
+            self._seen[evt.key] = xc.CHAIN_MISSED_INSTANT
+            self.chain_declines[xc.CHAIN_MISSED_INSTANT] += 1
+            return self._decline(evt, xc.CHAIN_MISSED_INSTANT, now, lead, dist,
+                                 'lead %.3f s at the first poll < plan lead '
+                                 '%.3f s - %.3f s (Delta %.3f s after the '
+                                 'release at t=%.3f): the chained plan instant '
+                                 'has passed'
+                                 % (lead, L, float(x.chain_lead_slack_s),
+                                    delta, t_rel))
+        if prev_caught is not True:
+            self._seen[evt.key] = xc.CHAIN_NOT_OPEN
+            self.chain_declines[xc.CHAIN_NOT_OPEN] += 1
+            return self._decline(evt, xc.CHAIN_NOT_OPEN, now, lead, dist,
+                                 'the Ball in the Cup has no CAUGHT evidence '
+                                 '(%s) at the plan instant (lead %.3f s, Delta '
+                                 '%.3f s): no chain on an unconfirmed Ball'
+                                 % (prev_caught, lead, delta))
+        # the streaming Ball: a CAUGHT joined Throw, booked now (its record
+        # still ends with its release and tail, now followed by this Catch)
+        self.joined_caught += 1
+        self.chained_planned += 1
+        self.current_joined = None
+        d = self._claim(evt, lead, dist)
+        line = ('HUMAN-EXCHANGE-CHAINED id %d seq %d: lead %.3f s (plan lead '
+                '%.3f s), touch-down %.3f s after the release at t=%.3f; its '
+                'verdict window opens at t=%.3f'
+                % (evt.key[0], evt.key[1], lead, L, delta, t_rel,
+                   t_rel + xc.CHAIN_CATCH_OPEN_AFTER_RELEASE_S))
+        return dataclasses.replace(
+            d, chained=True,
+            window_open_abs_s=t_rel + xc.CHAIN_CATCH_OPEN_AFTER_RELEASE_S,
+            log=line if d.log is None else line + '; ' + d.log)
 
     # -- phase transitions --------------------------------------------------
 
@@ -1841,20 +1996,27 @@ class HumanCatchPolicy:
         land = np.asarray(evt.landing_mm, dtype=float).reshape(3)
         # the release xy is the caught xy pulled in to +-60 mm and the aim is
         # capped at 550 mm toward the stand (exchange.joined_geometry, J+)
-        geo = xc.joined_geometry(land, point)
+        # 3B2H lateral separation (0 = today): the release offset is frozen
+        # as a vector across the bearing W -> stand
+        rel_off = (None if float(x.release_lateral_mm) == 0.0 else
+                   float(x.release_lateral_mm)
+                   * xc.lateral_unit(self.wait_xy_mm, point[:2]))
+        geo = xc.joined_geometry(land, point, rel_off, x.aim_lateral_mm)
         rel_xy = geo.release_xy_mm
         pt3 = (float(point[0]), float(point[1]), float(point[2]))
         aim = geo.aim_mm
         reasons = xc.joined_refusals(rel_xy, point, x.apex_m, x.bounds,
                                      self._plane_z_mm, tilted=self.tilted,
-                                     require_check=False)
+                                     require_check=False,
+                                     aim_lateral_mm=x.aim_lateral_mm)
         pt = None
         if not reasons:
             try:
                 pt = xc.joined_point_throw(
                     land, float(evt.landing_time_s), point, x.apex_m,
                     x.joined_dwell_s, self.wait_xy_mm, x.joined_rest_tail_s,
-                    self._plane_z_mm)
+                    self._plane_z_mm, release_offset_mm=rel_off,
+                    aim_lateral_mm=x.aim_lateral_mm)
             except ValueError as exc:
                 reasons = ((xc.JOINED_CONFIG, str(exc)),)
         line = ('HUMAN-EXCHANGE-JOINED id %d seq %d: Catch at (%.0f, %.0f) '
@@ -1887,7 +2049,8 @@ class HumanCatchPolicy:
         x = self.exchange
         reasons = xc.joined_refusals(cj.release_xy_mm, cj.point_mm, x.apex_m,
                                      x.bounds, self._plane_z_mm,
-                                     tilted=self.tilted, check=check)
+                                     tilted=self.tilted, check=check,
+                                     aim_lateral_mm=x.aim_lateral_mm)
         if reasons:
             self.current_joined = dataclasses.replace(cj, refusals=reasons)
             return self._joined_fallback(key, reasons)
