@@ -2,9 +2,9 @@
 id: BUG-227
 kind: bug
 title: Joined upgrade is refused when its request arrives within 50 ms of the plain Catch install
-status: in_progress
+status: complete
 created: '2026-12-14'
-updated: '2026-12-13T23:06:58Z'
+updated: '2026-12-14T10:08:16Z'
 owners: []
 priority: high
 effort: s
@@ -18,6 +18,7 @@ links:
 - map/feature-joined-exchange-throw-the-throw-back-is-committed-with-the.md
 - logbook/2026-12-13-sitting-debrief-4.md
 - logbook/2026-12-14-splice-rule-applies-only-after-a-release.md
+- logbook/2026-12-14-sitting-debrief.md
 parent: human-partner-juggling
 filed_by: claude
 ---
@@ -42,7 +43,13 @@ Scope the rule to a record that follows a release. It is on held branch `offline
 - minutes: 10
 - branch: offline/splice-rule-scope
 
+## Sitting result (2026-12-14 19:45)
+
+- verdict: pass
+- notes: (sheet 2026-12-14-robot, step 12) [derived: temp/logs/launch_2026-12-14_1.log L1066-1296 (dwell 0.70): 15 HUMAN-EXCHANGE-JOINED-PLANNED, 0 JOINED-REFUSED, 0 REPLAN_WINDOW, 15 of 15 upgrades installed (11 caught and thrown, 4 empty strokes); whole launch 60 PLANNED, 5 REFUSED (1 SPLICE_TOO_LATE at 0.40, 4 EXCHANGE_JOINED_MARGIN at 0.35), 0 with REPLAN_WINDOW.]
+
 ## Progress
 
 - 2026-12-14: Diagnosis confirmed; fix on held branch offline/splice-rule-scope (unflown, not on main)
 - 2026-12-14: Fix built 2026-12-14 on held branch offline/splice-rule-scope (tip 9e637c7f): the Knot 1..2 splice bound applies only to a plan that follows a release (I-PLAN-11 amended). Full gate 2026-12-14, flock /tmp/jugglebot-tests.lock ./run_tests.sh --full -q: RESULT PASS, 1139 s. Unflown. The rehearsal now sweeps the gap between the two installs from 0.025 to 0.125 s.
+- 2026-12-14: Passed at the Sitting of 2026-12-14: 15 of 15 upgrades installed at Dwell 0.70 and no REPLAN_WINDOW refusal in 60 joined lobs (10 of 40 on 2026-12-13). The fix landed on main 2026-12-14.

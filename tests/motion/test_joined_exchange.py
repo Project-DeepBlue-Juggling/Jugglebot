@@ -1,8 +1,8 @@
 """The joined exchange Throw (I-EXCH-2, stage 2 of
 ``joined-throw-design.md``, 2026-12-13): a human_exchange lob's Catch commits
 the Throw back as ONE CATCH-then-THROW Segment (the Columns fold), Dwell
-0.70 s by default, a 0.40 s per-request SETTLE tail, rest at W; any refusal
-falls back to the flown plain Catch + stand-still MAGAZINE Throw back.
+0.45 s by default (0.70 s until 2026-12-15), a 0.40 s per-request SETTLE
+tail, rest at W; any refusal falls back to the flown plain Catch + stand-still MAGAZINE Throw back.
 
 Every planner number here is real ``executor.check_segment`` output at the
 live Sitting limits (600 / 5200 / 200000 / 4500) in the LAUNCH release shape
@@ -222,11 +222,11 @@ def test_the_joined_claim_freezes_a_point_that_holds_this_lobs_origin():
     assert p.partner.n == 1          # recorded at the claim, not at done
     j = p.begin_joined(d.evt)
     assert j.ok and p.phase == hc.CATCHING
-    assert j.point_throw.t_release_abs_s == pytest.approx(10.62 + 0.70)
+    assert j.point_throw.t_release_abs_s == pytest.approx(10.62 + xc.ExchangeConfig().joined_dwell_s)
     p.joined_checked(d.key, _Check(True, 0.3))
     assert p.phase == hc.JOINED and p.joined_planned == 1
     p.joined_installed(10.07)
-    assert p._own_window[0] == 10.07 and p._own_window[1] > 10.62 + 0.70
+    assert p._own_window[0] == 10.07 and p._own_window[1] > 10.62 + xc.ExchangeConfig().joined_dwell_s
 
 
 @pytest.mark.parametrize('code, caught, tag', [

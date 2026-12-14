@@ -14,7 +14,7 @@ steps:
   - {id: P1, title: Human Throw event, kind: phase, status: complete, effort: m, hardware: none}
   - {id: P2, title: Reactive Catch, kind: phase, status: complete, effort: l, hardware: none}
   - {id: P3, title: Catch one pass, kind: rung, status: complete, effort: s, hardware: robot}
-  - {id: P4, title: Throw back to a fixed hand point, kind: phase, status: complete, effort: m, hardware: none}
+  - {id: P4, title: Throw back to a fixed Partner point, kind: phase, status: complete, effort: m, hardware: none}
   - {id: P5, title: Catch and throw back, kind: rung, status: complete, effort: s, hardware: robot}
   - {id: P6, title: Held tilt, kind: phase, status: not_started, effort: l, hardware: none}
   - {id: P7, title: Exchange at a held tilt, kind: rung, status: not_started, effort: s, hardware: robot}
@@ -95,9 +95,9 @@ Every Rung needs its Sitting section dress-rehearsed on the loaded Jetson, `./ru
 - Status: complete. The Rung gate passed twice, at 14 of 19 on 2026-12-10 and 13 of 19 on 2026-12-11 (15 planned each, no phantom found; `2026-12-10-sitting-debrief.md`, `2026-12-11-sitting-debrief.md`). Over the two Sittings every miss was a rim or edge event of 40 to 89 mm, on the lobs whose Fit at plan time scatters most.
 - Depends on: P2. Plus the three standing Rung preconditions.
 
-### P4: Throw back to a fixed hand point
+### P4: Throw back to a fixed Partner point
 
-- Adds: after the Catch and a Dwell, a Throw aimed at a fixed point where the owner's hand waits. Platform level first: the aimed-throw reach inside a catch-and-throw window was measured at 250 to 300 mm (IDEA-16, untraced), so the hand point sits beside the Cup.
+- Adds: after the Catch and a Dwell, a Throw aimed at a fixed point where the Partner's hand waits. Platform level first: the aimed-throw reach inside a catch-and-throw window was measured at 250 to 300 mm (IDEA-16, untraced), so the Partner point sits beside the Cup.
 - Status: complete (flown 2026-12-12 at P5's first Sitting: 14 Throws back, returns catchable, miss p50 39 mm; `2026-12-12-sitting-debrief-2.md`). Pattern `human_exchange`: after a CAUGHT verdict and a Dwell of 0.1 s the robot makes a stand-still (MAGAZINE-shape) Throw to the Partner point, then returns level to the wait Site. The Partner point is the running mean of the last 4 origins of the owner's lobs, seeded at (340, 225) mm; Level only. Narrative, numbers and what the sim cannot show: `2026-12-12-human-exchange-throw-back.md`.
 - Gate (Phase check): (2026-12-12, `python sim/skills_gate.py --pattern human_exchange --seeds 0 1 2 3 4 --n-throws 10`, lobs from 580 mm) 50 of 50 Catches, 50 Throws installed, 0 refused, crossing at the Partner point's z p50 7.85 mm and max 8.77 mm, time 3.7 ms, 0 own Throws planned, back at rest at W 50 of 50 (the p50 line was moved from 8 to 10 mm after the first run, for the sim Hand's 7 ms release lag; max line 15 mm). (2026-12-12, `python sim/skills_gate.py --nominate --pattern human_exchange`) rc 0, nomination OK, worst Leg margin 0.413, Catch-to-release 1.788 s; after the audit's release-lead fix (1.15 to 1.25 s) both reran the same day: the gate 50 of 50, 0 refused, p50 7.85 mm, max 8.77 mm, PASS; the nomination OK, margin 0.413, Catch-to-release 1.888 s. `./run_tests.sh --full` is owed before the P5 Sitting.
 - Depends on: P3.

@@ -459,7 +459,6 @@ class Context:
         self.levelling_complete = False          # Persisted in the PLATFORM Teensy's RAM (RobotState.msg)
         self.pose_offset_rad = [0.0, 0.0]        # Accumulated [tiltX, tiltY] correction
         self.tilt_reading = [0.0, 0.0]           # Raw tilt from inclinometer (set by orchestrator)
-        self.bb_calibration_skipped = False       # True if BB calibration was skipped (BB unavailable)
 
         # ── Levelled ACTIVATE (BUG-130, C-LEVEL-1.A in levelling_frame.md) ──
         # Set by the orchestrator from trajectory/status (C-LEVEL-1.O: the
@@ -726,7 +725,12 @@ class BootHandler(StateHandler):
 
 
 class HomingHandler(StateHandler):
-    """Run encoder search, then homing, then optional BB calibration."""
+    """Run encoder search, then homing, then IDLE.
+
+    Ball Butler calibration is no longer a Homing step (owner, 2026-12-14): the
+    orchestrator calibrates BB once per BB boot (jugglebot.bb_auto_calibrate),
+    which also covers a BB powered after Homing, the usual Sitting order.
+    """
 
     def __init__(self):
         self._phase = 'encoder_search'
@@ -756,8 +760,6 @@ class HomingHandler(StateHandler):
         if self._phase == 'encoder_search':
             self._phase = 'home'
         elif self._phase == 'home':
-            self._phase = 'bb_calibrate'
-        elif self._phase == 'bb_calibrate':
             return RobotState.IDLE
 
         ctx.operation_result = None

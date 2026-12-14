@@ -3612,6 +3612,13 @@ class SkillExecutor:
         self._learned_u = set()
         #: Released balls awaiting outcome finalisation (:class:`_PendingOutcome`).
         self._pending_outcomes: List[_PendingOutcome] = []
+        #: BUG-225: rows the release-evidence rule dropped with a survivor
+        #: still to catch (DROPPED_SURVIVOR_STOPPED), by ball. That ball's
+        #: already-dispatched CATCH still gets its own verdict; if the Cup
+        #: reads EMPTY there, the Ball was thrown and lost, and the drop
+        #: counter must see this row (it is no longer in ``_pending_outcomes``).
+        #: Accounting only: nothing on the dispatch path reads it.
+        self._release_dropped_rows: Dict[int, List[_PendingOutcome]] = {}
         #: Accepted CATCHes awaiting their own :data:`MISSED_CATCH` verdict
         #: (:class:`_PendingCatch`) -- empty, and never appended to, when
         #: :attr:`seat_window` is ``None``.
@@ -7501,6 +7508,10 @@ class SkillExecutor:
             self._pending_outcomes = [
                 p for p in self._pending_outcomes
                 if p.ball_id != pend.ball_id]
+            # BUG-225: a flight whose row the release-evidence rule already
+            # dropped (survivor ending, no Fit, nothing booked) is the same
+            # lost Ball: the Cup read EMPTY over a live window, so it left.
+            lost = lost + self._release_dropped_rows.pop(pend.ball_id, [])
             # FEAT-47: the inbound flight (released before this landing) of a
             # ball the Cup never received was thrown and lost; it has no
             # ThrowReport because its row is dropped here. The carried Throw's
@@ -7684,6 +7695,8 @@ class SkillExecutor:
                     and t_abs_s >= pend.t_release_s + RELEASE_GRACE_S):
                 survivor = self._survivor_catch(pend.ball_id)
                 if survivor is not None and not self.attempt_ended:
+                    self._release_dropped_rows.setdefault(
+                        pend.ball_id, []).append(pend)
                     # D3 (owner decision, 2026-09-30, R5 rescope): another
                     # ball still has a CATCH coming -- keep catching it
                     # instead of ending the attempt. Cut the schedule to

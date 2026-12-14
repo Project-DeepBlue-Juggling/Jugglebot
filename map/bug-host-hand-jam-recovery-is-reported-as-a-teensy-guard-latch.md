@@ -4,7 +4,7 @@ kind: bug
 title: Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand
 status: in_progress
 created: '2026-12-06'
-updated: '2026-12-13T22:20:30Z'
+updated: '2026-12-14T09:40:29Z'
 owners: []
 priority: medium
 effort: m
@@ -23,8 +23,8 @@ links:
 - logbook/2026-12-13-sitting-debrief.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-12'
-night_skip_note: On main since 2026-12-10; 2026-12-11 inconclusive, no Hand jam or wild release. The end-line wording is read when one happens.
+night_skip_on: '2026-12-15'
+night_skip_note: 'Flown again 2026-12-14, still unresolved: no Hand jam recovery and no wild release happened. The new wording is read when one does.'
 ---
 
 Two end messages say the wrong thing. Both were found at the Sitting of 2026-12-06 and the owner approved the wording fixes. No threshold changes.
@@ -103,6 +103,14 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related: BUG-183.
 - verdict: inconclusive
 - notes: Empty output (sheet 2026-12-13-robot-3, step 14) [derived: launch_2026-12-13_4.log whole log: 0 lines for RECOVERING, left the hand wild, never left the hand, guard latched; no Hand jam or wild release happened, so no verdict is drawn]
 
+## Sitting result (2026-12-14 19:45)
+
+- verdict: inconclusive
+- notes (split into bullets):
+  - (venv) jetson:/home/jetson/Desktop/Jugglebot/ (offline/flight-2026-12-14) $ grep -nE "RECOVERING|left the hand wild|never left the hand" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-14_1.log 389:18:25:20.358 skill ERROR columns ENDED (ABORTED_NO_RELEASE): throw 21/21 never left the hand (no release evidence by +0.5 s) · 19/20 caught · apex 0.94–0.97 m · worst landing 115 mm · landing median 29 mm
+  - over 20 · release +5 ms..+8 ms · Empty start 683:18:29:24.471 skill ERROR columns ENDED (ABORTED_NO_RELEASE): throw 32/40 never left the hand (no release evidence by +0.5 s) · 29/30 caught · apex 0.89–0.97 m · worst landing 216 mm · landing median 32 mm over 30 · release +7 ms..+13 ms · Empty start (sheet 2026-12-14-robot,
+  - step 20) [derived: temp/logs/launch_2026-12-14_1.log: grep RECOVERING|left the hand wild|never left the hand prints only the two ABORTED_NO_RELEASE ends (L389, L683, missed release evidence, not a Hand jam or an identity-bound refusal); RECOVERING 0 and wild 0 in the tee and full logs, so neither event named happened. The Leg 0 SPINOUT (L2609) is a real Teensy guard latch, not a Hand jam.]
+
 ## Progress
 
 - 2026-12-07: Wording fix built and gated on the held branch offline/fixes-2026-12-06-int; awaits a robot Sitting (entry logbook/2026-12-06-fault-wording.md): RECOVERING is a host word, a wild release says so. Text only; needs no flight, read the text if a Hand jam or wild release happens.
@@ -116,3 +124,4 @@ Evidence: `logbook/2026-12-06-sitting-debrief-2.md`. Related: BUG-183.
 - 2026-12-13: Flown at the Sitting of 2026-12-13, verdict unresolved: no Hand jam recovery and no wild release happened.
 - 2026-12-13: Flown at the Sitting of 2026-12-13 (sheet 2), verdict unresolved: no Hand jam and no wild release happened, so neither message was printed.
 - 2026-12-14: Flown at the Sitting of 2026-12-13, verdict unresolved: no Hand jam or wild release happened
+- 2026-12-14: Flown at the Sitting of 2026-12-14, verdict unresolved: no Hand jam recovery and no wild release happened, so neither wording was exercised. New: two Columns ends read ABORTED_NO_RELEASE although the Ball was lost at the Catch before (the Catch verdict abstained on SEATED samples left by the previous Ball).

@@ -17,6 +17,9 @@ blocked_by: []
 links:
 - feature-bench-hand-a-late-setpoint-frame-followed-at-once-by-its
 filed_by: claude
+night_skip: waiting-trigger
+night_skip_on: '2026-12-15'
+night_skip_note: The catch-up verdict line it fixes exists only on branch offline/emit-catch-up. The night fixes it once that branch is on main.
 ---
 
 Sitting 2026-12-12 (FEAT-80, sheet 2026-12-12-bench-hand-2). The probe on branch offline/emit-catch-up ended exit 1 on its line "no catch-up cell worse than its skip cell", naming six cells by hand_step_rev.

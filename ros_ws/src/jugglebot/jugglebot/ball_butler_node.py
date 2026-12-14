@@ -43,7 +43,7 @@ from rclpy.qos import (
 )
 from geometry_msgs.msg import Point, Vector3
 from rcl_interfaces.msg import SetParametersResult
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 
 from ament_index_python.packages import get_package_share_directory
@@ -440,6 +440,13 @@ class BallButlerNode(Node):
         # nothing else is created: no /balls subscription, no timer, no file.
         self.aim_learner_status_pub = self.create_publisher(
             String, 'bb/aim_learner_status', latched)
+        # `bb/accuracy_calibration_active` (latched): True while an accuracy-
+        # calibration session runs. The orchestrator's Ball Butler auto-
+        # calibration waits on it: a fresh BB calibration mid-session would move
+        # the frame the session is measuring in.
+        self.accuracy_calibration_active_pub = self.create_publisher(
+            Bool, 'bb/accuracy_calibration_active', latched)
+        self._publish_accuracy_calibration_active()
         if self._aim_learner is not None:
             self.create_subscription(
                 BallStateArray, 'balls', self._on_balls, 10)
@@ -1458,6 +1465,7 @@ class BallButlerNode(Node):
         self._cal_active = True
         self._cal_cancelled = False
         self._cal_phase = self._CAL_PHASE_IDLE
+        self._publish_accuracy_calibration_active()
 
         self.get_logger().info(
             f'Accuracy calibration starting: {len(schedule)} throws to '
@@ -1612,6 +1620,16 @@ class BallButlerNode(Node):
                 else:
                     self._aim_at_current_calibration_throw()
 
+    def _publish_accuracy_calibration_active(self) -> None:
+        """Latch whether an accuracy-calibration session runs. Never raises."""
+        try:
+            msg = Bool()
+            msg.data = bool(self._cal_active)
+            self.accuracy_calibration_active_pub.publish(msg)
+        except Exception as exc:  # noqa: BLE001 -- a status never stops a session
+            self.get_logger().warning(
+                f'bb/accuracy_calibration_active publish failed: {exc}')
+
     def _complete_calibration(self) -> None:
         self.get_logger().info(
             f'Accuracy calibration COMPLETE: {self._cal_idx} throws done'
@@ -1622,6 +1640,7 @@ class BallButlerNode(Node):
     def _stop_calibration(self) -> None:
         self._stop_calibration_keepalive()
         self._cal_active = False
+        self._publish_accuracy_calibration_active()
         self._cal_phase = self._CAL_PHASE_IDLE
         self._cal_throws = []
         self._cal_idx = 0

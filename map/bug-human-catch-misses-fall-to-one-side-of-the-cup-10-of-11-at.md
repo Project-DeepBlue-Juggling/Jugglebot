@@ -4,7 +4,7 @@ kind: bug
 title: 'Human Catch misses fall to one side of the Cup: 10 of 11 at the Sitting of 2026-12-11'
 status: complete
 created: '2026-12-11'
-updated: '2026-12-11T10:05:29Z'
+updated: '2026-12-14T09:48:52Z'
 owners: []
 priority: medium
 effort: m
@@ -29,3 +29,4 @@ Numbers: the bag unit's table in the debrief entry.
 ## Progress
 
 - 2026-12-11: Closed 2026-12-11, premise withdrawn by the offline study (136 lobs, 17 misses, both bags): no aim misses (the 157 to 207 mm were rebounds; all 17 arrived 40 to 89 mm from the Cup seat) and not one-sided (the two Sittings' misses sit on opposite sides). Misses are the lobs whose plan-time Fit scatters most (56 mm against 29 mm). No small fix gains a Catch.
+- 2026-12-14: 2026-12-14: over 124 human Catches in the bags of 2026-12-13 and 2026-12-14, Balls arriving at y below -20 mm in the Platform frame missed 10 of 22 against 10 of 102 elsewhere. A fixed pillar stands on that side of the Cup, so part of these rim strikes are probably pillar strikes (see the Bug filed 2026-12-14).

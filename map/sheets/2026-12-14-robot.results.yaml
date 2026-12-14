@@ -1,3 +1,136 @@
+closed:
+  at: 2026-12-14 19:45
+  items:
+  - BUG-178
+  - BUG-187
+  - BUG-212
+  - BUG-219
+  - BUG-221
+  - BUG-227
+  - BUG-228
+  - BUG-75
+  - FEAT-85
+confirmed:
+  at: 2026-12-14 19:45
+  changed: []
+derived:
+  8:
+    BUG-178:
+      by: sitting-debrief 2026-12-14
+      criterion: a data row. The debrief compares completed Attempts and ends at skill
+        6 or earlier between Empty starts and Holding starts that followed a failure.
+      evidence: 'temp/logs/launch_2026-12-14_1.log L81-683: 9 fed Attempts, 8 Empty
+        starts (4 completed) and 1 Holding start (completed, after the ABORTED_NO_RELEASE
+        of L389); after a failure Empty 2 (1 completed) and Holding 1 (completed);
+        no end at skill 6 or earlier; HAND_LIMIT_C2 count 0. n far below 8 of each
+        kind.'
+      verdict: data
+    BUG-221:
+      by: sitting-debrief 2026-12-14
+      criterion: over at least 150 Columns Throws no Attempt ends `WINDOW_TOO_SHORT`
+        after a `SERVICE_TIMEOUT`; a `BEAT its registration` line, if any, is followed
+        by normal juggling.
+      evidence: 'temp/logs/launch_2026-12-14_1.log: about 181 Columns Throws (170
+        caught) over 9 fed Attempts, 0 ENDED lines with WINDOW_TOO_SHORT, 0 BEAT its
+        registration lines; 7 BUMP-DECLINED SERVICE_TIMEOUT lines (L152 158 211 221
+        502 554 571) are 0-16 ms schedule-bound bump drops inside Attempts that kept
+        juggling (one spot-checked reply was a LIMIT_ACC refusal 1.5 ms late), none
+        ended an Attempt. The BEAT branch itself was not exercised.'
+      verdict: pass
+  9:
+    BUG-75:
+      by: sitting-debrief 2026-12-14
+      criterion: 'at least one `RESEND-SKIPPED SECOND-WINDOW` line, the probe''s two
+        "declined by the fence" counts for the day are both 0 (or only asks within
+        1 ms of 0.200 s, the log''s rounding), and no Catch is MISSED because its
+        second re-aim was fenced: a MISSED Catch after a SECOND-WINDOW line counts
+        only if its Throw''s landing error is within the fenced ask plus the Catch
+        authority (reworded 2026-11-30).'
+      evidence: 'Full ROS log (~/.ros/log/2026-12-14-18-18-54-761549-jetson-2645362/launch.log):
+        12 RESEND-SKIPPED SECOND-WINDOW lines (DEBUG, so 0 in the tee log); tools/probes/late_reaim/second_reaim_window.py
+        --since 2026-12-14: 18 second re-aims re-solved (5 installed, 13 refused),
+        declined by the fence 0 and 0; the one missed Catch with a SECOND-WINDOW line
+        (skill 2, 18:36:06, ask 1.8 mm) landed about 50 mm off its aim, beyond ask
+        plus 35 mm authority.'
+      verdict: pass
+  12:
+    BUG-227:
+      by: sitting-debrief 2026-12-14
+      criterion: no lob falls back with `REPLAN_WINDOW` and at least 12 of 15 upgrades
+        install.
+      evidence: 'temp/logs/launch_2026-12-14_1.log L1066-1296 (dwell 0.70): 15 HUMAN-EXCHANGE-JOINED-PLANNED,
+        0 JOINED-REFUSED, 0 REPLAN_WINDOW, 15 of 15 upgrades installed (11 caught
+        and thrown, 4 empty strokes); whole launch 60 PLANNED, 5 REFUSED (1 SPLICE_TOO_LATE
+        at 0.40, 4 EXCHANGE_JOINED_MARGIN at 0.35), 0 with REPLAN_WINDOW.'
+      verdict: pass
+  14:
+    FEAT-85:
+      by: sitting-debrief 2026-12-14
+      criterion: at 0.45 s and at 0.40 s at least 7 of 10 joined lobs are caught and
+        thrown with no Fault, and the owner catches the returns.
+      evidence: 'temp/logs/launch_2026-12-14_1.log result lines: dwell 0.45 7 of 10
+        joined caught and thrown (L1521), dwell 0.40 8 caught and thrown of 9 joined
+        Segments (13 lobs, L1736), 0 Faults in those goals; sensed Cup time (bag ball_held_raw
+        rise to planned release, median) 0.59 s at 0.70, 0.35 s at 0.45, 0.31 s at
+        0.40, 0.26 s at 0.35; owner confirms returns caught (Really snappy, Looks
+        great to me). 0.35 had 4 EXCHANGE_JOINED_MARGIN fallbacks (the catches held
+        for a second).'
+      verdict: pass
+  15:
+    BUG-228:
+      by: sitting-debrief 2026-12-14
+      criterion: 'a data row: no threshold.'
+      evidence: 'temp/logs/launch_2026-12-14_1.log L1968-2319 two Balls at dwell 0.40:
+        arm A 9 of 14 caught, 10 joined, 9 thrown, 1 empty stroke, 4 SETTLE_SITE refusals;
+        arm B 9 of 12, 10 joined, 9 thrown, 1 empty, 2 refusals; 0 fallbacks, 0 own-Ball
+        declines; 4 lobs (arm B 604 606 609 611) first planned 0.85-0.96 s after the
+        robot''s own release and were handled normally. Over all 60 joined lobs: 8
+        of 39 with no re-aim installed ended empty (20.5 %), 3 of 21 with one installed
+        (14.3 %).'
+      verdict: data
+  17:
+    BUG-219:
+      by: sitting-debrief 2026-12-14
+      criterion: 'a data row. The debrief reads each miss vector per stand: a constant
+        (dx about -2, dy about +43 mm) at both stands means an offset, a vector that
+        turns with the bearing means a yaw.'
+      evidence: 'temp/logs/launch_2026-12-14_1.log L2340-2614 (misses are at the clamped
+        700 mm aim point): stand A bearing 13.9 deg, 4 misses mean (dx +21, dy +26.5)
+        mm, across counter-clockwise +20.7 mm, along +26.8 mm; stand B bearing 122.1
+        deg, 3 misses mean (dx -46, dy +42.7) mm, across +16.3 mm, along +60.6 mm.
+        Robot-frame vector turns with the bearing, across error counter-clockwise
+        on 7 of 7 (smaller than the 32-43 mm of 2026-12-13). Fourth stand B Throw
+        cut off by the Leg 0 SPINOUT.'
+      verdict: data
+  19:
+    BUG-212:
+      by: sitting-debrief 2026-12-14
+      criterion: the mean marker XY over the three turned placements, in the Platform
+        frame, sits within 5 mm of each placement's mean after the Ball-radius offset
+        is removed, giving a seat that a day Session can write to `trapped_cup_seat_x_mm`
+        and `trapped_cup_seat_y_mm`; a marker at the 2026-12-12 position (1.0, 1.8)
+        mm in all three shows the offline marker was the Ball.
+      evidence: 'Bag ~/Desktop/rosbags/2026-12-14_18-18-54 (/mocap_data in the Platform
+        frame; robot Active at the Active pose, Level 0.4-0.6 deg, Hand at rest):
+        Ball marker (x, y, z) mm = (-0.41, -9.8, -46.15) at 19:02:00-08.6, (+0.43,
+        -8.87, -45.24) at 19:02:13.5-24.8, (+0.85, +18.88, -28.14) at 19:02:31.4-42.3;
+        none near the 2026-12-12 (1.0, 1.8, -24.7) in any, so that marker was not
+        reproduced. The marker direction per placement was not recorded, so the Ball-radius
+        (37 mm) offset cannot be removed and the 5 mm clause cannot be judged.'
+      verdict: inconclusive
+  20:
+    BUG-187:
+      by: sitting-debrief 2026-12-14
+      criterion: 'a Hand jam recovery reads "a host recovery is in progress" and never
+        "Teensy guard latched"; a refused-by-identity-bound release reads "left the
+        hand wild: landed N mm from the Site"; if neither happened, the check is not
+        flown and no verdict is drawn.'
+      evidence: 'temp/logs/launch_2026-12-14_1.log: grep RECOVERING|left the hand
+        wild|never left the hand prints only the two ABORTED_NO_RELEASE ends (L389,
+        L683, missed release evidence, not a Hand jam or an identity-bound refusal);
+        RECOVERING 0 and wild 0 in the tee and full logs, so neither event named happened.
+        The Leg 0 SPINOUT (L2609) is a real Teensy guard latch, not a Hand jam.'
+      verdict: inconclusive
 schema: 2
 steps:
   1:

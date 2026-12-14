@@ -2,9 +2,9 @@
 id: IDEA-35
 kind: idea
 title: 'Per-goal Setpoint frame depth: 7 Knots / 4 committed for Columns, 3 / 3 for human Catch'
-status: inbox
+status: backlog
 created: '2026-12-11'
-updated: '2026-12-11T00:44:23Z'
+updated: '2026-12-14T15:51:05Z'
 owners: []
 priority: low
 effort: s
@@ -16,10 +16,9 @@ blocked_by: []
 links: []
 parent: stream-delivery-no-attempt-lost-to-a-host-delay
 filed_by: claude
-night_skip: input-decision
-night_skip_on: '2026-12-12'
-night_skip_note: On A, builds the twin handover test and the plumbing on a held branch; on B or C, records the choice and closes or parks the idea.
-night_skip_input: Choose A (build per-goal frame depth), B (switch config by Sitting day) or C (leave it behind the emitter move), in its question ticket.
+night_skip: low-priority
+night_skip_on: '2026-12-15'
+night_skip_note: 'You chose C in TKT-128 (2026-12-13): left behind the emitter move, kept as backlog.'
 ---
 
 Per-goal Setpoint frame depth: the Columns goal flies 7-Knot frames with 4 committed, the human Catch goal stays at 3 / 3.
@@ -52,3 +51,7 @@ Night Shift reading of the code (offline, nothing built):
 - C. Leave it: the emitter move (`plans/active/emitter-process.md`) is the cure, and the catch-up rule (FEAT-80 then FEAT-79) is the cover already built; keep this idea as backlog.
 
 Recommendation: C. Two Attempts in 48 were lost to emitter lateness since 2026-12-07, the catch-up rule is built and about to fly, and A spends a Sitting on a cover the emitter move retires. B is the cheap hedge if a Columns record attempt needs it before then.
+
+## Progress
+
+- 2026-12-15: Owner chose C in TKT-128 (2026-12-13): leave it behind the emitter move (plans/active/emitter-process.md); kept as backlog, low priority.

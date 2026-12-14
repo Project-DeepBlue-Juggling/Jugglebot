@@ -1392,3 +1392,14 @@ class TestAimLearnerAuditFixes:
                                  _MockParameter(0.7, name='calib_settle_time_s')])
         assert all(x.successful for x in r)
         assert node.get_parameter('calib_settle_time_s').value == 0.7
+
+
+def test_accuracy_calibration_active_is_latched_false_at_start_and_on_stop(node):
+    """bb/accuracy_calibration_active: the orchestrator's Ball Butler
+    auto-calibration waits on it (owner, 2026-12-14)."""
+    pub = node.accuracy_calibration_active_pub
+    assert [msg.data for msg in pub.published] == [False]
+    node._cal_active = True
+    node._publish_accuracy_calibration_active()
+    node._stop_calibration()
+    assert [msg.data for msg in pub.published] == [False, True, False]

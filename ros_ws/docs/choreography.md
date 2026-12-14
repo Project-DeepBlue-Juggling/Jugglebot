@@ -37,6 +37,12 @@
 - **subscribers:** `ball_butler_node`, `skill_node`
 - **type:** `jugglebot_interfaces.msg.BallStateArray`
 
+### `bb/accuracy_calibration_active`
+
+- **publishers:** `ball_butler_node`
+- **subscribers:** `orchestrator_node`
+- **type:** `std_msgs.msg.Bool`
+
 ### `bb/aim_learner_status`
 
 - **publishers:** `ball_butler_node`
@@ -58,7 +64,7 @@
 ### `bb/calibration_attempt`
 
 - **publishers:** `mocap_node`
-- **subscribers:** _none_
+- **subscribers:** `orchestrator_node`
 - **type:** `jugglebot_interfaces.msg.BallButlerCalibrationResult`
 
 ### `bb/calibration_result`
@@ -70,7 +76,7 @@
 ### `bb/heartbeat`
 
 - **publishers:** `teensy_bridge_node`
-- **subscribers:** `ball_butler_node`, `mocap_node`, `skill_node`
+- **subscribers:** `ball_butler_node`, `mocap_node`, `orchestrator_node`, `skill_node`
 - **type:** `jugglebot_interfaces.msg.BallButlerHeartbeat`
 
 ### `bb/markers`
@@ -311,7 +317,7 @@
 ### `skills/attempt`
 
 - **publishers:** `skill_node`
-- **subscribers:** `teensy_bridge_node`
+- **subscribers:** `orchestrator_node`, `teensy_bridge_node`
 - **type:** `diagnostic_msgs.msg.DiagnosticStatus`
 - **name source:** `constant`
 
@@ -699,7 +705,6 @@ broken wire cannot hide among them.
 
 - `activate` — service with no clients
 - `bb/aim` — service with no clients
-- `bb/calibration_attempt` — topic with no subscribers
 - `bb/cancel_accuracy_calibration` — service with no clients
 - `bb/markers` — topic with no subscribers
 - `bb/odrive_diag` — topic with no subscribers

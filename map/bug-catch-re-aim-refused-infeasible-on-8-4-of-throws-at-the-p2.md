@@ -2,9 +2,9 @@
 id: BUG-75
 kind: bug
 title: Catch re-aim refused INFEASIBLE on 8.4 % of Throws at the P2 Sitting, 15 of 69 on the turned pair
-status: in_progress
+status: complete
 created: '2026-11-06'
-updated: '2026-12-12T06:12:07Z'
+updated: '2026-12-14T09:40:43Z'
 owners: []
 priority: medium
 effort: s
@@ -19,10 +19,8 @@ links:
 - logbook/2026-11-29-second-reaim-window-fence.md
 - logbook/2026-11-30-sitting-debrief.md
 - logbook/2026-12-12-sitting-debrief-2.md
+- logbook/2026-12-14-sitting-debrief.md
 filed_by: claude
-night_skip: sitting
-night_skip_on: '2026-12-07'
-night_skip_note: '2026-12-06: rotating Columns refused 62 of 292 re-aims against 12 of 311 fixed; nothing offline named, the next checks fly.'
 ---
 
 `RESEND-REFUSED INFEASIBLE ... QP infeasible: unbounded dual step` on 29 of 346 Throws at the Sitting of 2026-11-06 15:53, against 2.3 % at the 13:19 Sitting and 0 to 0.4 % in the endurance logs the same afternoon.
@@ -238,6 +236,14 @@ From TKT-113, option 1. A second re-aim with under 0.20 s between its splice and
   - 1 - Ball-ball collision and a ball jammed under the hand 2 - Seemed a little wobbly, Ended by a messy (uncatchable) throw 3 - Ball-ball collision (sheet 2026-11-30-robot, step 23) [derived: Clauses 1 and 2 met: 18 SECOND-WINDOW lines on launch 2; tools/probes/late_reaim/second_reaim_window.py --since 2026-11-30 reports declined by the fence 0 installed, 0 refused.
   - Clause 3 fails literally: 3 of the 18 fenced Catches were then missed (launch log 2026-11-30-19-47-17 lines 12442/12459, 13429/13464, 17370/17405). At step 23 Attempt 3 the missed Catch followed a Throw 176 mm off its landing, with a fenced ask of 16.8 mm, so the fence did not cause it.]
 
+## Sitting result (2026-12-14 19:45)
+
+- verdict: pass
+- notes (split into bullets):
+  - Run after all the Attempts: $ grep -c "RESEND-SKIPPED SECOND-WINDOW" ~/Desktop/Jugglebot/temp/logs/launch_2026-12-14_1.log [18:37:51] 0 $ cd ~/Desktop/Jugglebot && python tools/probes/late_reaim/second_reaim_window.py --since 2026-12-14 [18:38:32] 1 launch logs 2026-12-14..9999, 18 second re-aims that reached a re-solve; fence 0.200 s Pattern installed refused | declined by the fence: installed,
+  - refused columns 2 5 | 0 0 columns_turned 3 8 | 0 0 ALL 5 13 | 0 0 (sheet 2026-12-14-robot, step 9) [derived: Full ROS log (~/.ros/log/2026-12-14-18-18-54-761549-jetson-2645362/launch.log): 12 RESEND-SKIPPED SECOND-WINDOW lines (DEBUG, so 0 in the tee log); tools/probes/late_reaim/second_reaim_window.py --since 2026-12-14: 18 second re-aims re-solved (5 installed, 13 refused),
+  - declined by the fence 0 and 0; the one missed Catch with a SECOND-WINDOW line (skill 2, 18:36:06, ask 1.8 mm) landed about 50 mm off its aim, beyond ask plus 35 mm authority.]
+
 ## Progress
 
 - 2026-11-08: Night Shift 2026-11-08: the turned pair's first ask is not later; it asks twice more often, at no measurable cost (detail below)
@@ -263,3 +269,4 @@ From TKT-113, option 1. A second re-aim with under 0.20 s between its splice and
 - 2026-12-06: Sitting 2026-12-06 (4 committed Knots): rotating Columns 62 of 292 re-aims refused (0.21) against 12 of 311 on fixed Columns (0.04); INFEASIBLE 27, WINDOW_TOO_SHORT 26, SPLICE_TOO_LATE 5. A refusal sat on the ending Catch in 3 of 12 rotating Attempts.
 - 2026-12-07: 2026-12-07: the negative re-aim margin class flew again. LIMIT_ACC at fed Attempt 25 (5388 and 5396 mm/s2 against 5200) and NO_ADMISSIBLE_COMMAND at rotating Attempt 6 (candidate 4933 against 4888 mm/s2, 100.9 percent; model command 100.1 percent). Every nomination warned RE-AIM MARGIN NEGATIVE (-0.150 fed, -0.518 rotating). (detail in logbook/2026-12-07-sitting-debrief.md)
 - 2026-12-12: 2026-12-12 Attempt 3: the Hop Ball's first Catch re-aim was skipped PINNED-BUDGET (26.7 mm, +19 ms off) and bumps declined (BUMP-LAUNCH 59 vs 50 mm/s, WINDOW, FREEZE); Ball bounced out, MISSED_CATCH. Margin was positive (0.281), so not the INFEASIBLE class. Sitting totals: PINNED-BUDGET 11, BUMP-LAUNCH 10.
+- 2026-12-14: Passed at the Sitting of 2026-12-14: 12 SECOND-WINDOW lines in the full ROS log (they are DEBUG, so the tee log shows 0), 18 second re-aims re-solved, 0 declined by the fence, and the one Catch missed after such a line landed 50 mm off its aim, outside the fenced ask plus authority.
