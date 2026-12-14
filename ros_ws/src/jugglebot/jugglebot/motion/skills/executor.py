@@ -1612,6 +1612,13 @@ class _PendingCatch:
     #: ``feed_score_target_xy_mm`` overrides it (a Columns Feed, whose prior is
     #: bias-corrected for the Catch). Report-only.
     target_xy_mm: Optional[Tuple[float, float]] = None
+    #: BUG-230: the earliest instant a raw-SEATED sample may VOTE for this
+    #: Catch: ``L - CAUGHT_LEAD_S`` on a release-anchored window.  ``None``
+    #: (a human Catch's stated open, or a hand-built row) means ``t_open_s``,
+    #: unchanged.  Liveness is still judged over the whole
+    #: ``[t_open_s, t_close_s]``; only the SEATED veto starts here
+    #: (:meth:`SkillExecutor._advance_catch_evidence`).
+    t_seat_from_s: Optional[float] = None
 
 
 #: Where, around the tracker's crossing, the cup strike is searched for
@@ -6612,6 +6619,7 @@ class SkillExecutor:
                 and bool(skill.then_throw.shadow_landing)):
             return
         L = float(t_land_scheduled_s)
+        t_seat_from = None
         if skill.catch_open_abs_s is not None:
             # A CATCH whose Schedule holds no release (human_catch, the one
             # compile that sets the field): its own stated open, the instant
@@ -6624,6 +6632,16 @@ class SkillExecutor:
             if latest_release is None:
                 return
             t_open = latest_release + MISSED_CATCH_OPEN_AFTER_RELEASE_S
+            # BUG-230: the window opens 0.10 s after the PREVIOUS Ball left
+            # (for liveness), but a SEATED sample votes for THIS Catch only
+            # from the OUTCOME ladder's own lead before the landing on: the
+            # raw bit of a departing Ball still read SEATED 0.107 s after its
+            # release on 2026-12-14, inside this window, and vetoed a lost
+            # Catch.  A Ball cannot seat before it arrives (earliest seat
+            # measured 48 ms before the crossing, CAUGHT_LEAD_S), and a held
+            # Ball stays SEATED up to its carried release, so a true Catch
+            # always has samples at or after this instant.
+            t_seat_from = L - CAUGHT_LEAD_S
         if t_open > L - CAUGHT_LEAD_S:
             return
         if skill.then_throw is not None or skill.point_throw is not None:
@@ -6652,7 +6670,8 @@ class SkillExecutor:
                 else (float(skill.landing_prior.pos_mm[0]),
                       float(skill.landing_prior.pos_mm[1]))),
             last_fit_landing=self._fit_latch_by_idx.get(idx),
-            ends_on_stop=self._ends_on_stop_final_catch(idx, skill)))
+            ends_on_stop=self._ends_on_stop_final_catch(idx, skill),
+            t_seat_from_s=t_seat_from))
 
     def _ends_on_stop_final_catch(self, idx: int, skill: Skill) -> bool:
         """True iff CATCH ``idx`` is a plain CATCH (no carried Throw), the
@@ -7294,7 +7313,9 @@ class SkillExecutor:
         sample at all (``n_seated == 0``, the raw bit only -- see
         :class:`SeatWindow`) -- a single raw-seated sample anywhere in the
         window vetoes the miss, the safe direction (a real but messy catch
-        is never worth risking a false positive over).
+        is never worth risking a false positive over) -- except, on a
+        release-anchored window, a sample before ``L - CAUGHT_LEAD_S``
+        (BUG-230: the previous Ball leaving the Cup; it does not vote).
 
         On fire: every one of ball ``b``'s own pending OUTCOME rows
         (:attr:`_pending_outcomes`) is dropped too -- no row: ball ``b``'s
@@ -7399,6 +7420,30 @@ class SkillExecutor:
                     % (t_abs_s, ball_label(pend.ball_id), pend.catch_idx,
                        t_open_rel, t_close_rel))
                 continue
+            if (window.n_seated > 0 and not pend.is_human
+                    and pend.t_seat_from_s is not None
+                    and pend.t_seat_from_s > pend.t_open_s):
+                # BUG-230: only SEATED samples from `t_seat_from_s` on vote
+                # (see _register_catch); earlier ones are the previous Ball
+                # leaving the Cup.  Liveness keeps the whole window's numbers.
+                voting = self.seat_window(pend.t_seat_from_s, pend.t_close_s)
+                if voting is not None and voting.n_seated < window.n_seated:
+                    if voting.n_seated == 0:
+                        lines.append(
+                            '%.3f CATCH-EVIDENCE-EARLY-SEATED the CATCH of %s '
+                            '(skill %d): %d SEATED sample(s) before %+.2f s of '
+                            'its scheduled landing (first at %+.3f s from the '
+                            'window open) are the previous Ball leaving the '
+                            'Cup -- not counted for this Catch'
+                            % (t_abs_s, ball_label(pend.ball_id),
+                               pend.catch_idx, window.n_seated,
+                               pend.t_seat_from_s - pend.t_land_scheduled_s,
+                               (float(window.t_first_seated_s) - pend.t_open_s
+                                if window.t_first_seated_s is not None
+                                else float('nan'))))
+                    window = dataclasses.replace(
+                        window, n_seated=voting.n_seated,
+                        t_first_seated_s=voting.t_first_seated_s)
             span_s = pend.t_close_s - pend.t_open_s
             expected = 100.0 * span_s
             live = seat_window_live(window, span_s)

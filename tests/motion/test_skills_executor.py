@@ -9189,6 +9189,86 @@ def test_seat_window_live_adds_the_read_count_and_never_removes_liveness():
         thin, n_reads=23, max_read_gap_s=0.04), span)           # under 80 %
 
 
+# ── BUG-230: the previous Ball's leaving samples never vote for this Catch ──
+#
+# Sitting 2026-12-14 (launch 18-18-54, L7087-7097): Ball 2 was lost at the
+# Catch of skill 31 (throw 28 MISSED, landed -216, +44 mm).  The window opened
+# 0.10 s after Ball 1's release and held 2 raw-SEATED samples at +0.007 s from
+# its open (Ball 1 still reading SEATED as it left), none later: the verdict
+# abstained, the empty Cup threw, and the Attempt ended ABORTED_NO_RELEASE.
+# Skill 29 (the same Ball's earlier Catch) abstained the same way on 1 sample.
+
+def _sample_seat_window(sched, lost_ball, lost_from_s, tail_s=0.115,
+                        seat_lag_s=0.05):
+    """A ``seat_window`` counted from ONE 100 Hz raw-bit history:
+    each Catch's Ball reads SEATED from ``L + seat_lag_s`` to its own carried
+    release plus ``tail_s`` (the raw bit lagging a departing Ball, as flown);
+    a plain final Catch holds to ``L + 0.5``.  Every Catch of ``lost_ball``
+    landing at or after ``lost_from_s`` never seats."""
+    spans = []
+    for sk in sched.skills:
+        if sk.kind != sg.CATCH:
+            continue
+        L = float(sk.t_abs_s)
+        if sk.ball_id == lost_ball and L >= lost_from_s - 1e-9:
+            continue
+        end = (ex._carried_release_abs_s(sk) + tail_s
+               if (sk.then_throw is not None or sk.point_throw is not None)
+               else L + 0.5)
+        spans.append((L + seat_lag_s, end))
+
+    def seated_at(t):
+        return any(a <= t <= b for a, b in spans)
+
+    def seat_window(t0, t1):
+        ts = np.arange(np.ceil(t0 * 100.0) / 100.0, t1 + 1e-9, 0.01)
+        hits = [float(t) for t in ts if seated_at(float(t))]
+        return ex.SeatWindow(n_valid=len(ts), n_seated=len(hits),
+                             max_gap_s=0.01,
+                             t_first_seated_s=hits[0] if hits else None)
+    return seat_window
+
+
+def test_bug230_a_lost_catch_with_the_previous_balls_tail_is_a_miss(
+        limits_r5, geom):
+    sched = _real_columns(20)
+    catches = [i for i, sk in enumerate(sched.skills) if sk.kind == sg.CATCH]
+    k = catches[8]
+    ball = sched.skills[k].ball_id
+    L = float(sched.skills[k].t_abs_s)
+    seat_window = _sample_seat_window(sched, ball, L)
+    # The fixture reproduces the flown window: SEATED samples at its open.
+    t_open = ex._latest_release_before(sched, L) + \
+        ex.MISSED_CATCH_OPEN_AFTER_RELEASE_S
+    w = seat_window(t_open, L + 0.3)
+    assert w.n_seated >= 1 and w.t_first_seated_s - t_open < 0.02, w
+    x, lines, _v = _run_real_goal(sched, limits_r5, geom, seat_window,
+                                  _seated_but(1e18))
+    text = _one_verdict_naming(x, lines, sched, k, ball)
+    assert 'CATCH-EVIDENCE-ABSTAIN the CATCH of %s (skill %d)' % (
+        ex.ball_label(ball), k) not in text
+    assert ('CATCH-EVIDENCE-EARLY-SEATED the CATCH of %s (skill %d)'
+            % (ex.ball_label(ball), k)) in text
+
+
+def test_bug230_every_true_catch_with_the_tail_is_still_caught(
+        limits_r5, geom):
+    """The safe direction: a 20-Throw Columns goal in which every Catch
+    seats (late, at L + 0.25 s as at hand reversal, or early, 0.08 s before
+    the scheduled landing) and every release leaves the same SEATED tail
+    produces no MISSED_CATCH and no early-SEATED note on any Catch."""
+    sched = _real_columns(20)
+    for lag in (0.25, -0.08):
+        seat_window = _sample_seat_window(sched, lost_ball=-1,
+                                          lost_from_s=1e18, seat_lag_s=lag)
+        x, lines, _v = _run_real_goal(sched, limits_r5, geom, seat_window,
+                                      _seated_but(1e18))
+        text = '\n'.join(lines)
+        assert ex.MISSED_CATCH not in text and 'MISSED-BALL' not in text, text
+        assert x.end_code != ex.MISSED_CATCH
+        assert x.missed_feed_catches == 0
+
+
 # ── BUG-68: a fault inside a Catch's judging window is a fault, not a miss ──
 #
 # 2026-11-05 (launch.log L2589-2615): a Hand SPINOUT disarm fell 0.03 s before
