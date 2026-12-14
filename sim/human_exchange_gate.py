@@ -1319,26 +1319,7 @@ class SeedReport:
     solve_latency_s: Optional[float] = None
 
 
-_LAUNCH_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
-                            'ros_ws', 'src', 'jugglebot', 'launch',
-                            'jugglebot_launch.py')
-
-
-def launch_release_acc_step() -> bool:
-    """The release shape the robot flies: ``jugglebot_launch.py``'s
-    ``release_acc_step`` argument default, READ from the file (never the
-    module default ``unified_cycle.RELEASE_ACC_STEP``, which is the step:
-    the 2026-12-13 joined refusals were planned offline in the wrong
-    shape).  Raises ``RuntimeError`` when the argument is not found."""
-    import re
-    with open(_LAUNCH_FILE) as fh:
-        text = fh.read()
-    m = re.search(r"DeclareLaunchArgument\(\s*'release_acc_step',\s*"
-                  r"default_value='([^']*)'", text)
-    if not m or m.group(1).lower() not in ('true', 'false'):
-        raise RuntimeError('release_acc_step default not found in %s'
-                           % _LAUNCH_FILE)
-    return m.group(1).lower() == 'true'
+from sim.launch_shape import launch_release_acc_step  # noqa: E402,F401  (BUG-224: one parser)
 
 
 def run_seed(seed: int, n_throws: int, hx: xc.ExchangeConfig,
