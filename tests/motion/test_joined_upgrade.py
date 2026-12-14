@@ -253,6 +253,66 @@ def test_no_streaming_catch_is_declined():
     assert not calls
 
 
+# -- an upgrade asked within 50 ms of the plain install (2026-12-14) ---------
+
+class _GridEmitter(_Emitter):
+    """:class:`_Emitter` with the node's fresh-origin grid snap
+    (``trajectory_node._snap_t0_to_grid``): the plain Catch's knot 0 is
+    ``ceil_grid(t_request) + LEAD_S``, as on the robot."""
+
+    def installer(self, kind, terminal, t_abs_s, *, ball_id):
+        if self.record is not None:
+            return super().installer(kind, terminal, t_abs_s, ball_id=ball_id)
+        rec, res, _seg = ex.install_segment(
+            None, SEED, kind, terminal,
+            nom._grid_ceil(t_abs_s, nom.JOINED_GAP_STEP_S), cfg=CFG,
+            limits=self.limits, geom=GEOM, reserve_fresh_lead=True,
+            t_install_s=t_abs_s + self.solve_s)
+        if res.accepted:
+            self.record = rec
+        self.calls.append((kind, terminal, float(t_abs_s), res))
+        return res
+
+
+@pytest.mark.parametrize('lid', [284, 303])
+@pytest.mark.parametrize('delta_s', [0.026, 0.0308, 0.0497, 0.050])
+def test_the_sitting_upgrades_asked_within_50_ms_of_the_plain_install_splice_at_knot_2(
+        lid, delta_s):
+    """The Sitting of 2026-12-13 (third): 10 of 40 upgrades were asked
+    30.8-49.7 ms after the plain Catch's grid-snapped origin request
+    (``delta_s`` = t_upgrade - ceil_grid(t_plain)), which is splice Knot 2,
+    and the formerly unconditional first detach-cone bound refused every one
+    (``splice knot 2 <= detach knots 2``) although the plain Catch, planned
+    from rest, follows no release.  Now each installs at Knot 2 with its own
+    margin >= 0, and the plain head (Knots 0..2) streams on unchanged.
+
+    Fail-before, on the same record: stating ``follows_release=True`` on the
+    plain record (what every meta read before 2026-12-14) refuses the same
+    upgrade REPLAN_WINDOW by the detach bound."""
+    em = _GridEmitter()
+    exe, pt, t_p = _plain_streaming(lid, em)
+    assert em.calls[0][3].accepted and em.calls[0][3].splice_k == 0
+    plain = em.record
+    assert plain.meta.follows_release is False
+    t_up = nom._grid_ceil(t_p, nom.JOINED_GAP_STEP_S) + delta_s
+    up = exe.upgrade_live_catch(t_up, pt, min_lead_s=REAIM_FLOOR_S)
+    assert up.accepted, (lid, delta_s, up.code, up.message)
+    assert up.result.splice_k == 2
+    assert up.margin >= 0.0
+    for name in ('pose', 'hand_rev'):
+        assert np.array_equal(getattr(em.record.plan, name)[:3],
+                              getattr(plain.plan, name)[:3])
+
+    em2 = _GridEmitter()
+    exe2, pt2, t_p2 = _plain_streaming(lid, em2)
+    em2.record = dataclasses.replace(
+        em2.record, meta=dataclasses.replace(em2.record.meta,
+                                             follows_release=True))
+    up2 = exe2.upgrade_live_catch(t_up, pt2, min_lead_s=REAIM_FLOOR_S)
+    assert not up2.accepted and up2.code == 'REPLAN_WINDOW', up2.code
+    assert 'detach knots' in up2.message
+
+
 # -- the offline gates charge real time (2026-12-13 gate + nominate) ---------
 
 def test_the_nominate_walk_charges_the_robots_solve_latency_by_default():
@@ -281,8 +341,30 @@ def test_the_nominate_walk_runs_both_steps_at_the_realistic_lead():
     assert len(vs) == 9 and all(v.ok for v in vs), [v.line() for v in vs]
     for v in vs:
         assert 'plain Catch OK at planner lead 0.570' in v.message
-        assert 'upgrade OK at lead 0.445' in v.message, v.message
+        assert 'upgrade OK at lead' in v.message, v.message
+        assert 'gap sweep 0.025-0.125 s: 5 of 5 OK' in v.message, v.message
         assert 'margin' in v.message and v.margin >= 0.0
+
+
+def test_the_nominate_walk_sweeps_the_gap_one_knot_to_p99():
+    """2026-12-14: the gaps are one Knot up to the p99 latency in one-Knot
+    steps (the p99 always last), so with the grid snap the upgrade splices at
+    every Knot 1..5 a real solve time gives.  A fixed 0.125 s always spliced
+    at Knot 5 and could not see the Knot-2 refusals of the Sitting."""
+    assert nom.joined_upgrade_gaps_s() == pytest.approx(
+        (0.025, 0.05, 0.075, 0.1, 0.125))
+    assert nom.joined_upgrade_gaps_s(0.145)[-1] == pytest.approx(0.145)
+    assert len(nom.joined_upgrade_gaps_s(0.145)) == 6
+    knots = []
+    vs = nom.walk_joined_exchange(_hx(), W, LIMITS, GEOM, CFG,
+                                  radii=(), gaps_s=(0.025, 0.05))
+    assert len(vs) == 1 and vs[0].ok, vs[0].message
+    for gap, k in ((0.025, 1), (0.05, 2)):
+        v = nom.walk_joined_exchange(_hx(), W, LIMITS, GEOM, CFG,
+                                     radii=(), gaps_s=(gap,))[0]
+        assert v.ok and '(splice Knot %d)' % k in v.message, v.message
+        knots.append(k)
+    assert knots == [1, 2]
 
 
 def test_the_nominate_walk_refuses_when_the_real_flow_would():

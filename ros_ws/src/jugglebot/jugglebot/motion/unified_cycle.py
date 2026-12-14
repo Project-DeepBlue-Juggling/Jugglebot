@@ -1008,6 +1008,15 @@ class CycleMeta:
     #: Instant after which the hand motion of the release the window FOLLOWS has
     #: finished.  ``None`` when the window does not follow a release.
     stroke_clear_s: Optional[float] = None
+    #: True when knots ``1..protected_release_knots()`` of this plan carry the
+    #: detach cone or post-release hold of a release the plan's SEED followed
+    #: (the seed's ``state.post_release``, which is exactly what makes
+    #: ``cup_cycle`` assemble those rows).  Read by ONE place,
+    #: :func:`_refuse_splice_into_a_detach_cone`.  Defaults True (fail
+    #: closed): a constructor that does not state it keeps the refusal of a
+    #: splice at those knots.  Deliberately not ``stroke_clear_s``, which is
+    #: set from the window KIND (a LANDING planned from rest carries one).
+    follows_release: bool = True
     #: The TERMINAL window's take-off velocity (m/s), straight off
     #: ``cup_cycle.CupCyclePlan.takeoff_vel`` — a per-WINDOW quantity, not a
     #: per-plan one.  On a JOINED meta it is ``meta_b``'s, so a
@@ -2724,14 +2733,16 @@ def _realize(kind, cup, goals, state, limits, geom, rcfg, *, t_wall,
                      limits, geom, t_wall=t_wall, stages=stages,
                      correction=correction, planner_mode=planner_mode,
                      cup_cfg=cup_cfg,
-                     correction_source=state.levelling_source)
+                     correction_source=state.levelling_source,
+                     follows_release=bool(state.post_release))
     return plan, meta
 
 
 def _meta_for(kind, plan, cup, goals, tilts, recv, throw_tilt, limits, geom, *,
               t_wall, stages: Optional[Dict[str, float]] = None,
               correction=None, planner_mode: str = PLANNER_LEVEL,
-              cup_cfg=None, correction_source=None):
+              cup_cfg=None, correction_source=None,
+              follows_release: bool = True):
     t_stage = time.perf_counter()
     report = fz.validate_cycle(plan, limits, geom)
     if stages is not None:
@@ -2791,6 +2802,10 @@ def _meta_for(kind, plan, cup, goals, tilts, recv, throw_tilt, limits, geom, *,
         throw_tilt=np.asarray(throw_tilt, dtype=float),
         stroke_clear_s=(plan_stroke_clear_s(plan, 0.0) if post_release
                         else None),
+        # The SEED's fact, not the kind's: `plan_cycle` passes
+        # `state.post_release`, the flag the cone and hold rows are built on
+        # (a kind that cannot follow a release refuses a post_release state).
+        follows_release=bool(follows_release),
         takeoff_vel_mps=np.asarray(cup.takeoff_vel, dtype=float),
         warm_start=getattr(cup, 'warm_start', None),
         cup_plan=cup, goals=goals, levelling_correction=correction,
@@ -3479,6 +3494,10 @@ def extend(plan_a: CyclePlan, meta_a: CycleMeta,
                       else meta_b.receive_tilt),
         throw_tilt=meta_b.throw_tilt,
         stroke_clear_s=meta_a.stroke_clear_s,
+        # Knots 1..n of the joined plan are the HEAD's; meta_b's own cone
+        # (when it was seeded at a release) is the head's last release, which
+        # the second bound of `_refuse_splice_into_a_detach_cone` covers.
+        follows_release=meta_a.follows_release,
         takeoff_vel_mps=meta_b.takeoff_vel_mps,
         warm_start=meta_b.warm_start,
         # The HEAD's formulation: a folded CATCH+throw segment is always a
@@ -3576,7 +3595,12 @@ def _refuse_splice_into_a_detach_cone(meta: CycleMeta, k_s: int, dt: float,
     Two bounds, both inherited from ``replan_tail``:
 
     * ``k_s <= n_detach`` — the cone of the release THIS plan itself follows,
-      which sits at knots ``1..n_detach``.  Unconditional, as it has always been.
+      which sits at knots ``1..n_detach``.  Only when ``meta.follows_release``
+      (2026-12-14): a plan whose seed followed no release (a Catch planned
+      from rest) has neither cone nor hold rows there, and refusing it there
+      refused 10 of 40 joined exchange upgrades at the Sitting of 2026-12-13
+      for a ball that did not exist.  The field defaults True, so any meta
+      that does not state it keeps this bound (fail closed).
     * ``k_s <= k_rel + n_detach`` for a release the head carries at ``k_rel``.
 
     The second is taken over releases with ``k_rel < k_s`` only, and the
@@ -3595,14 +3619,16 @@ def _refuse_splice_into_a_detach_cone(meta: CycleMeta, k_s: int, dt: float,
     # landing inside that block re-solves it as ordinary motion — the same defect
     # class, with the ball leaving into a platform that has started moving again.
     n_detach = protected_release_knots(cup_cfg)
-    if k_s <= n_detach:
+    if meta.follows_release and k_s <= n_detach:
         raise CycleInfeasible(REPLAN_WINDOW, [
             bound_msg('splice knot', k_s, '<=', n_detach, knob='lead_s',
                       digits=0, limit_label='detach knots',
                       tail=('knots 1..%d carry the detach-cone equalities of the '
-                            'release this window follows and the new window is '
-                            'solved without them; raise lead_s so the splice '
-                            'lands after them' % n_detach))])
+                            'release this window follows (a plan that does '
+                            'not state follows_release is treated as '
+                            'following one) and the new window is solved '
+                            'without them; raise lead_s so the splice lands '
+                            'after them' % n_detach))])
     head_release_knots = [k for k in
                           (int(round(float(r.t_s) / dt)) for r in meta.releases)
                           if k < k_s]
@@ -3714,6 +3740,7 @@ def _head_view(plan: CyclePlan, meta: CycleMeta,
         plan_wall_s=0.0, tilts=np.asarray(meta.tilts)[:n_head],
         receive_tilt=meta.receive_tilt, throw_tilt=meta.throw_tilt,
         stroke_clear_s=meta.stroke_clear_s,
+        follows_release=meta.follows_release,
         takeoff_vel_mps=meta.takeoff_vel_mps, warm_start=meta.warm_start,
         cup_plan=cup_head, goals=meta.goals,
         levelling_correction=meta.levelling_correction,
