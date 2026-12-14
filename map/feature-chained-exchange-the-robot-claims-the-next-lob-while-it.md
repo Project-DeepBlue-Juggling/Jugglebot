@@ -4,7 +4,7 @@ kind: feature
 title: 'Chained exchange: the robot claims the next lob while it still holds the previous Ball, for a 3-Ball exchange with one human hand'
 status: in_progress
 created: '2026-12-14'
-updated: '2026-12-14T10:11:25Z'
+updated: '2026-12-14T22:31:57Z'
 owners: []
 priority: high
 effort: l
@@ -51,3 +51,4 @@ Build: branch `offline/3b2h-chained-catch`, switch `human_exchange_chained` (def
 ## Progress
 
 - 2026-12-14: 2026-12-14: policy, plan instant and lateral offsets built on offline/3b2h-chained-catch behind human_exchange_chained (default off). The chain cannot fire on the node yet: the previous Ball's executor is still live at the next lob's plan instant. The executor hand-off is the next unit.
+- 2026-12-15: 2026-12-15: built and gated on offline/3b2h-chained-catch (full gate PASS on 04133f37, one audit pass applied). Unflown. The rehearsal walk plans 101 of 162 cells: lobs landing 0.52 to 0.53 s after the release are refused nearly everywhere (a hole at the lead table's switch), and at solve latency 0.150 s those landing 0.45 to 0.50 s lose their joined Throw back.
