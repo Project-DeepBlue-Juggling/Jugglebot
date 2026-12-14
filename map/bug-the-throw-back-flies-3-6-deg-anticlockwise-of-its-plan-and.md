@@ -4,11 +4,11 @@ kind: bug
 title: The Throw back flies 3.6 deg anticlockwise of its plan and 80 mm high
 status: in_progress
 created: '2026-12-12'
-updated: '2026-12-13T04:57:22Z'
+updated: '2026-12-14T01:42:58Z'
 owners: []
 priority: medium
 effort: m
-hardware: none
+hardware: robot
 owner: none
 radius: subsystem
 diagnosis: unknown
@@ -21,6 +21,18 @@ filed_by: claude
 ---
 
 Sitting 2026-12-12 (IDEA-16), 14 Throws back: across error +35 mm mean (+9 to +56) to the left, Ball bearing 3.6 deg anticlockwise of plan, and the Platform's measured Tilt azimuth rotated the same way. Apex 1.08 m against 1.00 m; the Ball leaves the Cup about 50 ms after the release Knot. Returns were catchable. Cause not found; probe the commanded against measured Tilt azimuth first.
+
+## Sitting
+
+- setup: level, armed
+- why: the sideways miss of the Throw back (about 43 mm anticlockwise) cannot be told apart as a constant offset or a rotation, because 20 of 28 Throws came from bearings 37 to 42 deg; Throws back from two clearly different bearings separate them.
+- do:
+  - Detection on, joined mode OFF (the stand-still exchange). Stand A: hand releasing about 850 mm from the wait Site (-50, 0) mm at Robot-frame bearing about 0 deg, which is the point (800, 0) mm. `ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_exchange, num_cycles: 6}" --feedback`; lob, catch each return.
+  - Stand B: the same goal from Robot-frame bearing about 90 deg, the point (-50, 850) mm, 850 mm out.
+  - After both: `grep -nE "HUMAN-EXCHANGE-ORIGIN|HUMAN-EXCHANGE-MISS|human_catch result" ~/Desktop/Jugglebot/temp/logs/launch_<date>_1.log`
+- pass: a data row. The debrief reads each miss vector per stand: a constant (dx about -2, dy about +43 mm) at both stands means an offset, a vector that turns with the bearing means a yaw.
+- record: the per-lob HUMAN-EXCHANGE-MISS lines, the HUMAN-EXCHANGE-ORIGIN lines, the result line of each goal, and where each stand was on the floor (tape reading).
+- minutes: 8
 
 ## Progress
 
