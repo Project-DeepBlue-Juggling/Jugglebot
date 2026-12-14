@@ -42,6 +42,9 @@ def test_cli_flag_maps_to_override():
 
 
 def test_one_parser_everywhere():
+    # identity, not just equal values: both names ARE sim.launch_shape's parser
+    assert tls.launch_release_acc_step is ls.launch_release_acc_step
+    assert hxg.launch_release_acc_step is ls.launch_release_acc_step
     want = ls.launch_release_acc_step()
     assert tls.launch_release_acc_step() is want
     assert hxg.launch_release_acc_step() is want
