@@ -34,6 +34,8 @@ def debrief() -> str:
 
 
 PROMISES = {
+    # Owner, 2026-12-15: read-back and count steps are off the sheet; the debrief does them.
+    "carries out the do steps the sheet left to it (after:)": r"list the sheet's\s+`after:` entries(?s:.*)for every `after:` entry of the sheet, carry\s+out its `how`",
     "reads the Sitting results": r"## Sitting result \(<date>\)",
     "merges per Item, never the candidate branch": r"never merge the candidate\s+branch",
     "merges each held branch by name": r"night-shift/<d>-<ID>",
