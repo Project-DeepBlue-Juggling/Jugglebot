@@ -2,9 +2,9 @@
 id: TKT-132
 kind: ticket
 title: 'BUG-223 held on night-shift/2026-12-15-BUG-223: apply the audit''s 1 fix (exemption tests) and fly it, fly it as is, or drop?'
-status: open
+status: complete
 created: '2026-12-15'
-updated: '2026-12-14T18:43:05Z'
+updated: '2026-12-14T22:17:45Z'
 owners: []
 priority: low
 effort: xs
@@ -29,3 +29,7 @@ Options:
 - C. Drop the branch: the Splices stay refused at the seam (fail-closed, no worse than before).
 
 Recommendation: A. The tests are cheap and guard the paths a later edit is most likely to break.
+
+## Answer
+
+Agreed. Go with Option A
