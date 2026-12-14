@@ -9,26 +9,6 @@ shape.
 """
 from __future__ import annotations
 
-import os
-import re
-
-LAUNCH_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
-                           'ros_ws', 'src', 'jugglebot', 'launch',
-                           'jugglebot_launch.py')
-
-
-def launch_default(name: str) -> str:
-    """The default of ``DeclareLaunchArgument(name, default_value=...)``."""
-    with open(LAUNCH_FILE) as fh:
-        text = fh.read()
-    m = re.search(r"DeclareLaunchArgument\(\s*'%s',\s*default_value='([^']*)'"
-                  % re.escape(name), text)
-    assert m, 'launch argument %r not found' % name
-    return m.group(1)
-
-
-def launch_release_acc_step() -> bool:
-    """``True`` = the step, ``False`` = the continuous release."""
-    v = launch_default('release_acc_step').lower()
-    assert v in ('true', 'false'), v
-    return v == 'true'
+from sim.launch_shape import LAUNCH_FILE  # noqa: F401
+from sim.launch_shape import launch_default  # noqa: F401
+from sim.launch_shape import launch_release_acc_step  # noqa: F401

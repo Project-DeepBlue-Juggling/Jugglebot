@@ -2,9 +2,9 @@
 id: BUG-224
 kind: bug
 title: Nomination and offline gates plan the stepped Hand release while the robot flies continuous
-status: in_progress
+status: complete
 created: '2026-12-13'
-updated: '2026-12-12T17:01:03Z'
+updated: '2026-12-14T16:02:15Z'
 owners: []
 priority: high
 effort: s
@@ -17,6 +17,7 @@ blocked_by: []
 links:
 - logbook/2026-12-13-sitting-debrief.md
 - logbook/2026-12-13-exchange-reach-and-release-shape-parity.md
+- logbook/2026-12-15-skills-gate-release-shape-one-parser.md
 filed_by: claude
 ---
 
