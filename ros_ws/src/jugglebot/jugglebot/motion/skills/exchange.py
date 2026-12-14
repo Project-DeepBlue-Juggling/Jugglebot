@@ -20,9 +20,8 @@ throw-back mode), the nomination (``nominate``) and the sim gate:
   given Apex above the Catch plane: the flight time is the DESCENDING root to
   the point's z.
 
-"Partner point" is this module's word for the plan's "hand point" (the
-glossary's Hand is the robot's stroke axis); the glossary term is proposed,
-not yet added.
+"Partner point" is the glossary term (GLOSSARY.md): the point where the
+Partner's hand releases and receives the ball.
 
 Every number here is an OWNER DECISION (design ``p4/design.md`` section 4 and
 its OWNER DECISIONS 2-4); none is a planner or machine limit.  The planner's

@@ -190,6 +190,22 @@ A Throw by Ball Butler to Jugglebot.
 
 _Avoid: reload_
 
+**Lob**
+
+A Throw by the Partner to Jugglebot.
+
+**Partner**
+
+The human who exchanges balls with Jugglebot.
+
+_Avoid: owner, human (when the role is meant)_
+
+**Partner point**
+
+The point where the Partner's hand releases and receives the ball, as the robot estimates it. A Throw back aims at it, or toward it when it is out of reach.
+
+_Avoid: hand point_
+
 **Catch**
 
 The Cup receiving a ball in flight. In capitals, CATCH is a Skill kind.
