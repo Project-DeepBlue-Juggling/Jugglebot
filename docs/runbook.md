@@ -6,7 +6,7 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (28 Items, 760 min)
+## Robot  (29 Items, 775 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
@@ -32,6 +32,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | BUG-95 A long REST can be refused SPLICE_TOO_LATE: the fresh decision and the Knot choice use different leads | 35 | level, bb-fed | - | - |
 | FEAT-49 Arm a power capture with the fault trigger on the robot Hand to catch a BUG-57 fault | 60 | armed | - | - |
 | FEAT-50 Live warning when a marker dwells under the Hand | 10 | armed | - | - |
+| FEAT-88 Ball Butler calibrates itself once per BB boot with no click | 15 | armed | - | - |
 | IDEA-16 JP-17 Three-ball cascade with the owner as the second Hand, Platform held tilted toward them | 45 | level, armed | - | - |
 | IDEA-34 Owner design view: orient each human Catch per Throw so the Cup axis is colinear with the ball velocity at the Catch | 18 | level, armed | - | - |
 | BUG-212 The Cup seat constant used by the probes is about 19 mm off the measured capture centre | 10 | level | - | - |
