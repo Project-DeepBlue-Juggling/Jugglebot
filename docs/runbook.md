@@ -92,4 +92,4 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
 ## Questions a Sitting can answer
 
-- TKT-130 BUG-213: should a stuck Activate be ended by a firmware ACTIVATE_ABORT from the host, by a firmware-side current check, by a host Soft E-stop, or left to its 10 s timeout? (parent BUG-213)
+- none
