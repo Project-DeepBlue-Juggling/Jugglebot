@@ -23,6 +23,8 @@ Unmarked and parallel-safe: pure planner code, no filesystem, no ports.
 """
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -126,3 +128,92 @@ def test_a_level_series_keeps_the_windows_hand_rate_bit_for_bit(limits, geom):
     got = uc._seam_velocity(meta.cup_plan, level, k_s, limits, hand_nbrs=nbrs)
     assert np.array_equal(got[0], plain[0])
     assert got[1] == plain[1]
+
+
+def _tilted_nbrs(throw, k_s):
+    """``hand_nbrs`` as ``extend`` builds them at ``k_s``, but with the
+    outer neighbours' rates moved so the clamped spline's seam rate differs
+    from the window's."""
+    plan = throw.plan
+    p3 = (plan.hand_rev[k_s - 1], plan.hand_rev[k_s], plan.hand_rev[k_s + 1])
+    rates = (plan.hand_vel_rps[k_s - 1] + 0.5, plan.hand_vel_rps[k_s + 1] - 0.5)
+    return (p3, rates)
+
+
+def test_a_saturated_seam_knot_keeps_the_windows_hand_rate_bit_for_bit(
+        limits, geom, monkeypatch):
+    """A seam Knot whose Hand stroke is at its clamp in the window keeps the
+    window's rate: a spline through it would ask for a rate the clamped
+    position cannot carry.  ``cr.decompose`` is monkeypatched so the window's
+    ``slider_saturated[1]`` is True (no aimed Throw saturates the stroke at a
+    seam Knot inside the Sitting limits); the control call with saturation
+    left False proves the spline path WOULD have moved the rate, so only the
+    guard keeps it."""
+    throw = _aimed_throw(7.0, limits, geom)
+    meta = throw.meta
+    k_s = 28
+    tilts = np.asarray(meta.tilts, dtype=float)
+    assert np.any(tilts != 0.0)
+    nbrs = _tilted_nbrs(throw, k_s)
+
+    real_decompose = uc.cr.decompose
+    force = {'sat': True}
+
+    def decompose(*a, **kw):
+        out = real_decompose(*a, **kw)
+        sat = np.array(out.slider_saturated, dtype=bool)
+        sat[1] = force['sat']
+        return dataclasses.replace(out, slider_saturated=sat)
+
+    monkeypatch.setattr(uc.cr, 'decompose', decompose)
+
+    plain = uc._seam_velocity(meta.cup_plan, tilts, k_s, limits)
+    got = uc._seam_velocity(meta.cup_plan, tilts, k_s, limits, hand_nbrs=nbrs)
+    assert np.array_equal(got[0], plain[0])
+    assert got[1] == plain[1]
+
+    # Control: not saturated, the same call takes the spline path and moves it.
+    force['sat'] = False
+    moved = uc._seam_velocity(meta.cup_plan, tilts, k_s, limits,
+                              hand_nbrs=nbrs)
+    assert abs(moved[1] - plain[1]) > 1e-6
+
+
+def test_a_declared_release_step_seam_gets_no_hand_nbrs(limits, geom,
+                                                        monkeypatch):
+    """C-HAND-5: at a seam on a declared release step the Hand step is the
+    brake, so ``extend`` passes ``hand_nbrs=None`` and the seam keeps the
+    window's rate.  ``_seam_is_release_step`` is forced True by monkeypatch on
+    a tilted Splice that otherwise WOULD get ``hand_nbrs`` (the control run,
+    asserted non-None); ``_seam_velocity`` is spied on for its ``hand_nbrs``
+    kwarg and the seam Hand rate is compared to the ``hand_nbrs=None`` call."""
+    throw = _aimed_throw(7.0, limits, geom)
+    plan, meta = throw.plan, throw.meta
+    k_s = 28
+    tail = _rest_from(plan, meta, k_s, limits, geom)
+
+    seen = []
+    real_sv = uc._seam_velocity
+
+    def spy(*a, **kw):
+        seen.append(kw.get('hand_nbrs'))
+        return real_sv(*a, **kw)
+
+    monkeypatch.setattr(uc, '_seam_velocity', spy)
+
+    # Control: the real, unforced Splice passes a non-None hand_nbrs.
+    uc.splice_at(plan, meta, k_s, tail.plan, tail.meta, limits, geom)
+    assert seen and seen[-1] is not None
+    seen.clear()
+
+    monkeypatch.setattr(uc, '_seam_is_release_step', lambda m, n: True)
+    try:
+        spliced, new_meta = uc.splice_at(plan, meta, k_s, tail.plan, tail.meta,
+                                         limits, geom)
+    except uc.CycleInfeasible:
+        spliced = None   # the gate may refuse a forged step; the spy saw it
+    assert seen == [None]
+    if spliced is not None:
+        _pv, window_hv = real_sv(new_meta.cup_plan, new_meta.tilts, k_s,
+                                 limits, hand_nbrs=None)
+        assert spliced.hand_vel_rps[k_s] == window_hv
