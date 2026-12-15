@@ -4,12 +4,12 @@ kind: bug
 title: 'The host cannot abort the firmware Activate ladder: a Leg with a wrong commutation reference sits at its current cap until the 10 s timeout'
 status: in_progress
 created: '2026-12-12'
-updated: '2026-12-15T00:08:49Z'
+updated: '2026-12-15T16:22:26Z'
 owners: []
 priority: medium
 effort: m
 hardware: robot
-owner: decision
+owner: hands
 radius: subsystem
 diagnosis: confirmed
 area: can-bridge
