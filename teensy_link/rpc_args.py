@@ -48,6 +48,11 @@ from .protocol import (
     ArgPlatformFwData,
     ArgPlatformFwVerify,
     ArgWaveCmd,
+    ArgRebootBridge,
+    ResultRebootBridge,
+    RebootRefuse,
+    REBOOT_BRIDGE_MAGIC,
+    REBOOT_BRIDGE_DELAY_MS,
 )
 
 RpcMethod = p.RpcMethod
@@ -62,7 +67,8 @@ __all__ = [
     "encode_set_axis_state", "encode_set_controller_mode",
     "encode_set_vel_curr_limits", "encode_set_pos_gain", "encode_set_vel_gains",
     "encode_set_absolute_position", "encode_clear_errors", "encode_reboot",
-    "encode_encoder_search", "encode_home", "encode_activate", "encode_activate_to",
+    "encode_encoder_search", "encode_reboot_bridge", "decode_reboot_bridge_result",
+    "describe_reboot_refusal", "REBOOT_REFUSE_WORDS", "encode_home", "encode_activate", "encode_activate_to",
     "ACTIVATE_TO_BAND_REV", "activate_to_out_of_band", "encode_deactivate",
     "encode_sdo_read", "encode_sdo_write", "encode_state_write",
     "ArgHandFanSet", "HAND_FAN_MODES", "HandFanStatus", "encode_hand_fan_set", "decode_hand_fan_status",
@@ -138,6 +144,53 @@ def encode_clear_errors(axis: int = AXIS_ALL) -> bytes:
 def encode_reboot(axis: int = AXIS_ALL) -> bytes:
     """REBOOT_ODRIVES: reboot one axis or all (AXIS_ALL)."""
     return ArgAxisOnly(axis=int(axis)).pack()
+
+
+def encode_reboot_bridge() -> bytes:
+    """REBOOT_BRIDGE (can-bridge FW 58, FEAT-81): reset the can-bridge CPU, never the drives.
+
+    The magic is supplied HERE, by the host function, never by the operator: a stray or
+    mistyped call cannot reset the board by accident. There is deliberately no uptime
+    argument (owner decision). The call is NON-IDEMPOTENT (``rpc.NON_IDEMPOTENT_METHODS``):
+    a retry after a lost reply could land on the fresh boot and reset it again.
+    """
+    return ArgRebootBridge(magic=int(REBOOT_BRIDGE_MAGIC)).pack()
+
+
+def decode_reboot_bridge_result(blob: bytes) -> ResultRebootBridge:
+    """Decode the REBOOT_BRIDGE result (exact 2 B: refuse_mask, axis_mask). The firmware
+    sends it with OK (both 0) and with ERR_REJECTED; it sends NONE with ERR_BAD_ARGS."""
+    return ResultRebootBridge.unpack(blob)
+
+
+#: Operator words for each ``RebootRefuse`` bit (glossary terms).
+REBOOT_REFUSE_WORDS = {
+    int(RebootRefuse.ARMED): "ARMED: the robot is Armed",
+    int(RebootRefuse.LADDER): "LADDER: an Activate, Deactivate or Homing is pending or running",
+    int(RebootRefuse.STOW): "STOW: a Stow is pending or its descent is running",
+    int(RebootRefuse.STREAM): "STREAM: the setpoint stream output is enabled",
+    int(RebootRefuse.DRIVE_NOT_IDLE): "DRIVE_NOT_IDLE: a drive last reported a state other than Idle",
+    int(RebootRefuse.PENDING): "PENDING: a bridge reboot is already latched",
+}
+
+
+def describe_reboot_refusal(refuse_mask: int, axis_mask: int) -> list:
+    """One line per set refuse bit, naming drives in glossary words (Leg 0-5, Hand =
+    axis 6) after DRIVE_NOT_IDLE. Unknown bits are reported by number, never dropped."""
+    out = []
+    known = 0
+    for bit, words in REBOOT_REFUSE_WORDS.items():
+        known |= bit
+        if refuse_mask & bit:
+            line = words
+            if bit == int(RebootRefuse.DRIVE_NOT_IDLE):
+                names = [("Hand" if a == 6 else f"Leg {a}") for a in range(7) if axis_mask & (1 << a)]
+                line += f" ({', '.join(names) if names else 'none named'})"
+            out.append(line)
+    extra = refuse_mask & ~known & 0xFF
+    if extra:
+        out.append(f"unknown refuse bits 0x{extra:02X}")
+    return out
 
 
 def encode_encoder_search(axis: int = AXIS_ALL) -> bytes:
@@ -1110,7 +1163,11 @@ def platform_fw_window_end(window_start_frame: int, total_frames: int) -> int:
 # 55 -> 56 (2026-12-03): the stall work formerly called "FW 54" above (deep frames,
 # STOP_EVENT, PROTOCOL_VERSION 14 -> 15), merged onto main's FW 55 Stow current limit.
 # The number 54 was never flashed and is skipped.
-EXPECTED_BRIDGE_FW_VERSION = 56
+# 56 -> 58 (2026-12-15): BUG-213 the firmware's own Activate Leg current check (Diagnostic
+# flags bit6 LEG_IQ_TRIP) and FEAT-81 REBOOT_BRIDGE. 57 is skipped on purpose: it names the
+# held offline/fw57-ladder-lane build, which has never moved a motor. No wire-layout change,
+# PROTOCOL_VERSION stays 15.
+EXPECTED_BRIDGE_FW_VERSION = 58
 
 # ── The Armed reconfiguration gate (can-bridge FW 52, BUG-99 D1) ─────────────
 # Twin of rpc.cpp refused_while_armed, the firmware's one enforcement point
@@ -1280,6 +1337,7 @@ METHOD = {
     RpcMethod.BB_FW_VERIFY: ArgPlatformFwVerify,
     RpcMethod.HAND_MOVE_TO: ArgHandMoveTo,         # FW 26, deferred reply
     RpcMethod.WAVE_CMD: ArgWaveCmd,                # FW 33, cone-bus intent frame
+    RpcMethod.REBOOT_BRIDGE: ArgRebootBridge,      # FW 58, FEAT-81 (magic-checked)
     # BB_RELOAD/RESET/CALIBRATE_LOC/CANCEL are payloadless — no entry (matches NOP).
     # TILT_READ/STATE_READ are payloadless too (reply arrives as a PLATFORM_FRAME).
     # PLATFORM_FW_COMMIT is payloadless too — no entry (matches NOP).

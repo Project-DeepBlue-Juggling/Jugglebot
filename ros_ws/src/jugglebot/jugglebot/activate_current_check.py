@@ -76,6 +76,38 @@ NUM_LEGS = 6
 # constant (never on prose) to hold FAULT until clear_errors.
 TRIP_TAG = 'LEG_CURRENT_IMBALANCE'
 
+def firmware_trip_axes(failed: Mapping[int, str]) -> List[int]:
+    """The Legs the can-bridge FIRMWARE named as ending the ladder (Diagnostic flags
+    bit6 LEG_IQ_TRIP, FW 58): the ActivateMonitor reasons that start with TRIP_TAG.
+    The other Legs' HELD / IDLE reasons are collateral and are not listed."""
+    return sorted(int(a) for a, r in failed.items() if str(r).startswith(TRIP_TAG))
+
+
+def firmware_trip_message(failed: Mapping[int, str],
+                          host_reason: Optional[str] = None,
+                          host_after_s: Optional[float] = None) -> Optional[str]:
+    """ONE end name when the firmware ended the Activate on a Leg current trip, else None.
+
+    Two checks watch the same rule and can fire together: the firmware at 2.0 s into its
+    run, and this host check (an independent clock over a slower Diagnostic read) at about
+    the same moment. The operator must get one name, LEG_CURRENT_IMBALANCE, with the
+    FIRMWARE named as the party that ended the ladder (the Platform is already returning to
+    Stow or held, by the firmware's own abort). The host's own verdict, if it also tripped,
+    is a clause of the same line, never a second headline. Bit6 is the authority: it says
+    the ladder ended; the host check stays the reporter for the rest-window case.
+    """
+    axes = firmware_trip_axes(failed)
+    if not axes:
+        return None
+    which = "; ".join(f"axis {a}: {failed[a]}" for a in axes)
+    msg = (f"activate FAILED by the Leg current check ({TRIP_TAG}): the can-bridge "
+           f"FIRMWARE ended the ladder - {which}")
+    if host_reason:
+        after = f" after {host_after_s:.1f} s" if host_after_s is not None else ""
+        msg += f" | the host check agrees{after}: {host_reason}"
+    return msg
+
+
 # After the Legs reach the Active pose the check keeps watching the Platform at
 # rest for one full persistence window, so a Leg whose current climbs only once
 # the position loop's integrator takes the static load is still timed out. A

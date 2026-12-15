@@ -58,6 +58,10 @@ NON_IDEMPOTENT_METHODS = frozenset({
     int(p.RpcMethod.ACTIVATE_TO),   # FW 51: the same busy latch as ACTIVATE
     int(p.RpcMethod.DEACTIVATE),
     int(p.RpcMethod.REBOOT_ODRIVES),
+    # FW 58 (FEAT-81, owner decision): NEVER retried. The firmware does not dedup by
+    # req_id and has no uptime floor, so a retry after a lost reply could land on the
+    # fresh boot and reset it a second time.
+    int(p.RpcMethod.REBOOT_BRIDGE),
     int(p.RpcMethod.BB_THROW),
     # A re-dispatched HAND_MOVE_TO (same req_id) would RETARGET the move in
     # flight, and the firmware would answer the original as SUPERSEDED under the
@@ -69,9 +73,12 @@ NON_IDEMPOTENT_METHODS = frozenset({
 class RpcError(Exception):
     """Raised when an RPC completes with a non-OK status."""
 
-    def __init__(self, method: int, status: int, message: str = ""):
+    def __init__(self, method: int, status: int, message: str = "", payload: bytes = b""):
         self.method = method
         self.status = status
+        #: The result blob the firmware sent WITH a non-OK status (REBOOT_BRIDGE's
+        #: ERR_REJECTED carries refuse_mask / axis_mask); b"" when it sent none.
+        self.payload = bytes(payload)
         try:
             status_name = p.RpcStatus(status).name
         except ValueError:
@@ -314,7 +321,8 @@ class RpcClient:
                 raise RpcTimeout(int(method), retries, timeout)
 
             if pending.response_status != int(p.RpcStatus.OK):
-                raise RpcError(int(method), pending.response_status)
+                raise RpcError(int(method), pending.response_status,
+                               payload=pending.response_payload)
             return pending.response_payload
         finally:
             with self._pending_lock:
