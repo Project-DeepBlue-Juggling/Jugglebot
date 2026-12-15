@@ -4,11 +4,12 @@ kind: feature
 title: Ball Butler calibrates itself once per BB boot with no click
 status: inbox
 created: '2026-12-15'
-updated: '2026-12-14T20:10:19Z'
+updated: '2026-12-15T16:22:32Z'
 owners: []
 priority: medium
 effort: s
 hardware: robot
+owner: hands
 radius: subsystem
 area: ball-butler
 blocked_by: []
