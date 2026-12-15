@@ -126,3 +126,85 @@ def test_a_level_series_keeps_the_windows_hand_rate_bit_for_bit(limits, geom):
     got = uc._seam_velocity(meta.cup_plan, level, k_s, limits, hand_nbrs=nbrs)
     assert np.array_equal(got[0], plain[0])
     assert got[1] == plain[1]
+
+
+# -- the two exemptions the audit asked for (TKT-132, option A) ----------------------
+
+def test_a_saturated_seam_knot_keeps_the_windows_zero_rate(limits, geom,
+                                                           monkeypatch):
+    """A seam Knot on the stroke clamp carries the clamp's zero Hand rate;
+    ``hand_nbrs`` must not replace it with a spline through positions the
+    clamp flattened."""
+    from jugglebot.motion.trajectory import cup_realize as cr
+    throw = _aimed_throw(7.0, limits, geom)
+    meta = throw.meta
+    k_s = 27
+    nbrs = ((0.0, 1.0, 5.0), (3.0, -3.0))
+    free = uc._seam_velocity(meta.cup_plan, meta.tilts, k_s, limits,
+                             hand_nbrs=nbrs)
+    real = cr.decompose
+
+    class _Saturated:
+        def __init__(self, r):
+            self._r = r
+            sat = np.array(r.slider_saturated, dtype=bool)
+            sat[1] = True
+            self.slider_saturated = sat
+            vel = np.array(r.slider_vel_rev_s, dtype=float)
+            vel[1] = 0.0
+            self.slider_vel_rev_s = vel
+
+        def __getattr__(self, name):
+            return getattr(self._r, name)
+
+    monkeypatch.setattr(cr, 'decompose',
+                        lambda *a, **kw: _Saturated(real(*a, **kw)))
+    got = uc._seam_velocity(meta.cup_plan, meta.tilts, k_s, limits,
+                            hand_nbrs=nbrs)
+    assert got[1] == 0.0
+    assert free[1] != 0.0          # the same call, unsaturated, took the spline
+    assert np.array_equal(got[0], free[0])
+
+
+def test_a_declared_release_step_seam_is_given_no_hand_neighbours(
+        limits, geom, monkeypatch):
+    """C-HAND-5: at a seam on a declared release step the Hand acceleration
+    step IS the brake, so ``extend`` passes no ``hand_nbrs`` and the seam
+    keeps the window's rate; one Knot later (no declared step) it passes
+    them."""
+    seed, term, _got = _throw(APEX_M, _d_for_tilt(APEX_M, 7.0), 0.0, 0.6)
+    cfg = sg.SegmentConfig(planner_mode='pose', rest_tail_s=0.30,
+                           release_acc_step=True)
+    seg = sg.plan_segment(sg.THROW, seed, term, cfg, limits, geom)
+    plan, meta = seg.plan, seg.meta
+    k_rel = int(round(float(meta.releases[-1].t_s) / float(plan.dt)))
+    assert k_rel in tuple(plan.release_step_knots or ())
+    assert 0 < k_rel < int(plan.n_knots) - 3
+
+    seen = []
+    real = uc._seam_velocity
+
+    def spy(cup_joined, tilts_joined, k_s, lim, hand_nbrs=None):
+        seen.append(hand_nbrs)
+        return real(cup_joined, tilts_joined, k_s, lim, hand_nbrs=hand_nbrs)
+    monkeypatch.setattr(uc, '_seam_velocity', spy)
+
+    def rejoin(k, seed_of):
+        head, head_meta = uc._head_view(plan, meta, k)
+        site = st.Site('W', np.array([-50.0, 0.0, st.CATCH_CUP_Z_MM]))
+        rest = sg.RestTerminal(rest_site_mm=site.rest_site_mm(), t_rest_s=0.6,
+                               holds_ball=False)
+        tail = sg.plan_segment(sg.REST, seed_of(head, head_meta), rest,
+                               sg.SegmentConfig(planner_mode='pose',
+                                                release_acc_step=True),
+                               limits, geom)
+        try:
+            uc.extend(head, head_meta, tail.plan, tail.meta, limits, geom,
+                      head_truncated=True)
+        except uc.CycleInfeasible:
+            pass                    # the gate's verdict is not the subject
+
+    rejoin(k_rel, lambda h, m: uc.release_state_from_meta(m, h))
+    assert seen == [None]
+    rejoin(k_rel + 3, lambda h, m: uc.state_at_knot(plan, meta, k_rel + 3))
+    assert len(seen) == 2 and seen[1] is not None
