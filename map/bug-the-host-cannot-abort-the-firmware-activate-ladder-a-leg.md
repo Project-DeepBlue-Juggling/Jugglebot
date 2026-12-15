@@ -44,7 +44,7 @@ Recommendation: B. The firmware is the safety authority on the Leg path, and the
 
 ## Decision (2026-12-15)
 
-Option B, built as can-bridge FW 58 (logbook `2026-12-15-fw58-activate-current-check-and-reboot`; branch `offline/fw58-iq-check-reboot`, not on `main`, not flashed).
+Option B, built as can-bridge FW 58 (logbook `2026-12-15-fw58-activate-current-check-and-reboot`; on `main` and flashed to the robot can-bridge board 2026-12-15).
 
 - The firmware is the Leg path's safety authority and receives every Leg's Iq about every 9 ms. The host saw Leg current only in the roughly 1 Hz Diagnostic frame, which is why the host check was blind on 2026-12-12.
 - Enforced from the first flash: report-only would leave the Leg at the cap for 10 s.
@@ -65,4 +65,4 @@ Option B, built as can-bridge FW 58 (logbook `2026-12-15-fw58-activate-current-c
 
 ## Progress
 
-- 2026-12-15: Owner chose option B; built as can-bridge FW 58 on branch offline/fw58-iq-check-reboot (not flashed); awaits its Sitting (detail above)
+- 2026-12-15: Owner chose option B; built as can-bridge FW 58 now on main and flashed 2026-12-15; the check has not yet seen an Activate and awaits its Sitting (detail above)

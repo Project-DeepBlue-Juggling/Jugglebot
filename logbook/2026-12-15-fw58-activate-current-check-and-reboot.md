@@ -54,7 +54,7 @@ tags:
 
 ## Summary
 
-Two firmware changes, built as one image (can-bridge FW 58, protocol stays 15), owner decisions of 2026-12-15 on TKT-130 (BUG-213) and TKT-129 (FEAT-81). First, the can-bridge now ends a six-Leg Activate by itself when one Leg draws more than 3 times the median of the other five and more than 8 A for 2.0 s, instead of letting the Leg sit at its 20 A cap for the 10 s ladder timeout. Second, a new RPC, REBOOT_BRIDGE, resets the can-bridge CPU from the host so a bench swap no longer needs a flash. The host half (client, launch-down CLI, trip reporting, expected FW 58) is in the same branch. Nothing is flashed or flown; the Hardware validation section below is a placeholder for the orchestrator.
+Two firmware changes, built as one image (can-bridge FW 58, protocol stays 15), owner decisions of 2026-12-15 on TKT-130 (BUG-213) and TKT-129 (FEAT-81). First, the can-bridge now ends a six-Leg Activate by itself when one Leg draws more than 3 times the median of the other five and more than 8 A for 2.0 s, instead of letting the Leg sit at its 20 A cap for the 10 s ladder timeout. Second, a new RPC, REBOOT_BRIDGE, resets the can-bridge CPU from the host so a bench swap no longer needs a flash. The host half (client, launch-down CLI, trip reporting, expected FW 58) is in the same branch. Flashed to the robot can-bridge board and the REBOOT validated on 2026-12-15 (Hardware validation below); the Leg current check has not yet seen an Activate.
 
 ## Discussion
 
@@ -115,11 +115,19 @@ Dates are 2026-12-15 unless stated.
 - `pytest -q tests/firmware/ tests/teensy_link/ tests/ros/ -m "not nightly" -n 4 --dist loadfile` on the host commit: 6708 passed, 6 skipped, 560 s.
 - Rebased onto `origin/main` (five commits ahead, no conflicts) before the docs commit.
 - Pre-flash audit fixes (F1-F4): see the results line below the pre-audit gate.
+- Final full gate on the flashed tip, after the audit fixes and a rebase onto main (`flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`, run 2026-12-15): **RESULT: PASS**, parallel phase 13690 passed, 64 skipped, 1 xfailed in 1061 s; serial phase 18 passed in 66 s. An earlier run the same day on the pre-rebase tip failed: one real failure (a FEAT-81 Item bullet over the 500 character cap, fixed) and 5 serial failures in `tests/rclpy_smoke/test_rclpy_smoke.py` that did not reproduce on a quiet box (`flock /tmp/jugglebot-tests.lock pytest -q tests/rclpy_smoke/test_rclpy_smoke.py -m serial -p no:cacheprovider`, 2026-12-15: 6 passed, twice on this branch and once on main).
 - Pre-audit full gate (`flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`, run 2026-12-15 on the rebased branch at the docs commit): **RESULT: PASS**, parallel phase 13687 passed, 64 skipped, 1 xfailed in 1076 s; serial phase 18 passed in 66 s; total 1162 s.
 
-## Hardware validation (to be filled by the orchestrator after the flash)
+## Hardware validation (2026-12-15, robot can-bridge board, launch down)
 
-TODO: flash FW 58 (launch down, bridge power-cycle after), read the BridgeIdentity receipt; run `python tools/teensy_link_bridge.py --reboot-bridge` once on the bench and record the CLI verdict and the heartbeat-gap timing; run one watched robot Activate and record the per-Leg `[activate-iq]` peaks against the 8 A floor.
+- Flash: `pio run -e teensy41 -t upload` from `Teensy_code_canbridge/`, SUCCESS in 10.2 s. Receipt: the CLI's identity read, can-bridge FW 58 / protocol 15.
+- REBOOT, run twice with `python tools/teensy_link_bridge.py --reboot-bridge`:
+  - Run 1, 12.6 s after the flash boot: accepted, `RESET CONFIRMED: uptime went 17.1 s -> 4.4 s, link back 4.5 s after the request`, exit 0. This is the just-powered-up case the audit's CLI fix covers.
+  - Run 2, uptime 30.7 s: accepted, `RESET CONFIRMED: uptime went 35.2 s -> 4.4 s, link back 4.5 s after the request`, exit 0.
+  - After the second reset a 4 s link probe read telemetry at 100 Hz with Leg 0's position present, so the Jugglebot bus came back.
+- Shown: the SCB_AIRCR reset works on the board, the reply reaches the Jetson before the reset, Ethernet and CAN come back, and the CLI tells a reset from an abandon. The link is back about 4.5 s after the request.
+- Not shown: a refusal on hardware (every drive was Idle or absent both times), the ABANDONED path, a reboot after an actual bench swap, and anything about the Leg current check, which has not seen an Activate. BUG-213's Sitting section is the watched robot Activate that reads the per-Leg `[activate-iq]` peaks.
+- The relay refusal the audit suggested (refuse REBOOT while a firmware relay to the Platform Teensy or Ball Butler is open) was left out by owner decision, 2026-12-15: the relays are stateless and both tools are launch-down and single-client.
 
 ## Items
 

@@ -57,9 +57,9 @@ A question ticket carries this to the owner; the answer under its `## Answer` re
 ## Sitting
 
 - setup: bridge-cycled
-- why: confirm the can-bridge suppress-edge hold flush (FW 35, still in FW 56) leaves the bench Leg at the last transmitted command instead of input_pos + vel_ff/pos_gain, and measure the current step it costs. FW 52 refuses the old SDO gap write while Armed, so the probe now writes the gaps over the bench ODrive's own USB (2026-12-13).
+- why: confirm the can-bridge suppress-edge hold flush (FW 35, still in FW 58) leaves the bench Leg at the last transmitted command instead of input_pos + vel_ff/pos_gain, and measure the current step it costs. FW 52 refuses the old SDO gap write while Armed, so the probe now writes the gaps over the bench ODrive's own USB (2026-12-13).
 - do:
-  - Launch down. Re-cable the bridge to the bench Leg, plug the bench ODrive's USB into the Jetson and power-cycle the bridge. The probe's link-up line must read fw=56 (can-bridge v56, PROTOCOL 15).
+  - Launch down. Re-cable the bridge to the bench Leg, plug the bench ODrive's USB into the Jetson and reboot the bridge with `python tools/teensy_link_bridge.py --reboot-bridge` (it must print RESET CONFIRMED). The probe's link-up line must read fw=58 (can-bridge v58, PROTOCOL 15).
   - `python tools/probes/lead_clamp_gap_bench.py --inject usb --usb-check` prints USB CHECK OK (encoder_msg_rate_ms is the drive's own rate, 9 ms in the production Leg config; the run restores it).
   - `python tools/probes/lead_clamp_gap_bench.py --inject usb --gaps 1.75:0:0.6,3.75:0:0.6,5.75:0:0.6,7.75:0:0.6` streams the 2.0 rev/s triangle with four rate-0 gaps placed so each freeze lands mid-ramp (the triangle reverses every 0.4 s), where vel_ff is 2 rev/s.
   - `python tools/probes/lead_clamp_gap_bench.py --analyse temp/probes/lead_clamp_gap_bench/<run>` (the run also prints it; the BUG-19 table and verdict come last).
