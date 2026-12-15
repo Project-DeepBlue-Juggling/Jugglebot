@@ -234,8 +234,15 @@ static DeResult send(const ODrive::CanFrame& f, uint8_t cls) {
   return tx_reached_the_wire(can_jugglebot_tx(f, cls)) ? DeResult::SENT : DeResult::TX_FAILED;
 }
 
+// FW 58 (pre-flash audit F1): the REBOOT_BRIDGE refusal reads this, stamped BEFORE the
+// send (a failed send errs toward refusing).
+static void stamp_state_req(uint8_t axis) {
+  atomic_write_u64(&axes[axis].last_state_req_us, micros64());
+}
+
 DeResult odrive_set_state_tx(uint8_t axis, uint32_t state, uint8_t cls, Who who) {
   if (axis >= NUM_AXES) return DeResult::REFUSED;
+  if (state != ODriveState::IDLE) stamp_state_req(axis);
   if (axis == HAND_AXIS) return send(ODrive::encode_set_state(axis, state), cls);   // exempt
   if (state == ODriveState::CLOSED_LOOP) {
     atomic_write_u64(&s_cl_cmd_us[axis], micros64());   // stamp BEFORE the send
@@ -255,6 +262,10 @@ DeResult odrive_reboot_tx(uint8_t axis, uint8_t cls, Who who) {
 
 DeResult odrive_sdo_write_tx(uint8_t axis, uint16_t endpoint_id, float value, uint8_t cls, Who who) {
   if (axis >= NUM_AXES) return DeResult::REFUSED;
+  // An SDO write can set requested_state and the endpoint id is (board, fw)-qualified, so
+  // stamp on ANY host write; the Hand ball-sensor poller (TxCls::POLLER, a Function-Invoke
+  // that cannot set a state) is the one firmware sender and would otherwise stamp forever.
+  if (cls != TxCls::POLLER) stamp_state_req(axis);
   if (axis != HAND_AXIS && !leg_deenergise_allowed(axis, who)) return DeResult::REFUSED;
   return send(ODrive::encode_sdo_write(axis, endpoint_id, value), cls);
 }

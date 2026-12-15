@@ -11,7 +11,11 @@ An ordered merge by a model can drop or paraphrase a step, so ``check_sheet`` ho
 the Items say. Everything a tool can verify is verified here; what it cannot (whether a step
 needs something a free-text ``do:`` never states) is the command's read-through.
 
-- every ``do:`` step of every in-scope Item is on the sheet or ``omitted`` with a reason;
+- every ``do:`` step of every in-scope Item is on the sheet, ``omitted`` with a reason, or listed
+  under ``after`` (a step the debrief does from the logs and the bag once the Sitting is over, so
+  the operator never sees it: a read-back, a count, a grep);
+- the sheet is short: the one ``abort`` sequence is stated once at the top (standing safety rules
+  are not written at all: the operator knows them, owner 2026-12-15), a step's ``stop_if`` is optional, and each field keeps to ``WORD_CAPS``;
 - every command an Item's ``do:`` quotes appears on the sheet, placeholders aside, so a
   ``ros2 param set`` cannot be retyped wrongly;
 - an Item's ``do:`` steps keep their order;
@@ -73,7 +77,14 @@ _NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-(robot|bench-leg|bench-hand)(-\d+)?$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _TICKED = re.compile(r"`([^`]+)`")
 _PLACEHOLDER = re.compile(r"<[^<>]+>")
-_STEP_KEYS = ("n", "kind", "title", "from", "to", "actions", "see", "stop_if", "serves")
+_STEP_KEYS = ("n", "kind", "title", "from", "to", "actions", "see", "serves")
+#: Word caps the author's check holds a sheet to (2026-12-15: the sheet of 2026-12-14 was 13,800
+#: words, 38% of them ``stop_if`` text the operator never read; the named ``abort``
+#: sequence is stated once, so no step repeats it).
+WORD_CAPS = {"title": 16, "see": 30, "stop_if": 40, "record": 25}
+ACTION_TEXT_CAP = 50
+#: Phrases that belong to the sheet's one ``abort`` line, never to a step.
+_ABORT_BOILERPLATE = re.compile(r"tell a session|do steps? \d+ and \d+", re.I)
 #: The firmware the Jetson tree expects; a sheet that names another can-bridge version is stale
 #: (2026-11-10: the bridge went from 42 to 43 between writing a sheet and flying it).
 FW_SOURCE = os.path.join("teensy_link", "rpc_args.py")
@@ -173,7 +184,7 @@ def validate_shape(sheet: Dict[str, Any]) -> List[str]:
             errs.append("%s: n must be %d (numbered from 1 with no gaps)" % (where, pos))
         if st.get("kind") not in KINDS:
             errs.append("%s: kind must be one of %s" % (where, ", ".join(KINDS)))
-        for key in ("title", "see", "stop_if"):
+        for key in ("title", "see", "stop_if", "record"):
             if key in st and not str(st.get(key) or "").strip():
                 errs.append("%s: '%s' is empty" % (where, key))
         for key in ("from", "to"):
@@ -189,6 +200,8 @@ def validate_shape(sheet: Dict[str, Any]) -> List[str]:
             if not isinstance(act, dict) or not str(act.get("where") or "").strip() \
                     or not (act.get("text") or act.get("command")):
                 errs.append("%s: each action needs 'where' and 'text' or 'command'" % where)
+            elif act.get("fallback") and not act.get("text"):
+                errs.append("%s: 'fallback' is the terminal command behind a GUI action's 'text'" % where)
         if st.get("new_launch") and "ros2 launch" not in _step_text(st):
             errs.append("%s: new_launch needs its 'ros2 launch' command" % where)
         errs += _shape_serves(st, where)
@@ -198,6 +211,50 @@ def validate_shape(sheet: Dict[str, Any]) -> List[str]:
     for om in sheet.get("omitted") or []:
         if not isinstance(om, dict) or not om.get("item") or not str(om.get("reason") or "").strip():
             errs.append("omitted: each entry needs 'item' and a 'reason'")
+    if "abort" in sheet and not (isinstance(sheet.get("abort"), str) and sheet["abort"].strip()):
+        errs.append("abort: must be one non-empty line")
+    for af in sheet.get("after") or []:
+        do = af.get("do") if isinstance(af, dict) else None
+        if not isinstance(af, dict) or not af.get("item") or not str(af.get("how") or "").strip() \
+                or not isinstance(do, list) or not do \
+                or not all(isinstance(i, int) and not isinstance(i, bool) for i in do):
+            errs.append("after: each entry needs 'item', 'do' (step indices) and 'how'")
+    return errs
+
+
+def _words(text: Any) -> int:
+    return len(str(text or "").split())
+
+
+def _check_lean(sheet: Dict[str, Any]) -> List[str]:
+    """The author's rules that keep a sheet short (never run on a flown sheet).
+
+    The ``abort`` sequence is stated once at the top; a step holds
+    only what is particular to it, within ``WORD_CAPS``. A step's ``stop_if`` is optional and
+    says only what changes the next physical action or the step order.
+    """
+    errs: List[str] = []
+    if "rules" in sheet:
+        errs.append("rules: standing rules are not written on a sheet; the operator knows them "
+                    "(owner, 2026-12-15). A hazard particular to this Sitting goes in its step's stop_if")
+    if not str(sheet.get("abort") or "").strip():
+        errs.append("abort: a sheet names its one stand-down sequence (ABORT = ...)")
+    for st in sheet.get("steps") or []:
+        if not isinstance(st, dict):
+            continue
+        where = "step %s" % st.get("n")
+        for key, cap in WORD_CAPS.items():
+            if _words(st.get(key)) > cap:
+                errs.append("%s: '%s' is %d words, at most %d" % (where, key, _words(st.get(key)), cap))
+        for act in st.get("actions") or []:
+            if isinstance(act, dict) and _words(act.get("text")) > ACTION_TEXT_CAP:
+                errs.append("%s: an action's text is %d words, at most %d" % (
+                    where, _words(act.get("text")), ACTION_TEXT_CAP))
+        m = _ABORT_BOILERPLATE.search(" ".join(
+            [str(st.get(k) or "") for k in ("title", "see", "stop_if", "record")]
+            + [str(a.get("text") or "") for a in st.get("actions") or [] if isinstance(a, dict)]))
+        if m:
+            errs.append("%s: '%s' belongs to the sheet's abort line; write ABORT" % (where, m.group(0)))
     return errs
 
 
@@ -242,7 +299,8 @@ def _step_text(st: Dict[str, Any]) -> str:
     parts: List[str] = []
     for act in st.get("actions") or []:
         if isinstance(act, dict):
-            parts += [str(act.get("command") or ""), str(act.get("text") or "")]
+            parts += [str(act.get("command") or ""), str(act.get("fallback") or ""),
+                      str(act.get("text") or "")]
     return " ".join(" ".join(parts).split())
 
 
@@ -300,6 +358,27 @@ def check_sheet(sheet: Dict[str, Any], repo_root: str, live: bool = False) -> Li
     errs += _check_firmware(sheet, repo_root)
     if not live:  # a flown sheet is a record: the app's re-check must not banner it for authoring rules
         errs += _check_shell(steps)
+        errs += _check_lean(sheet)
+    after: Dict[str, List[int]] = {}
+    for af in sheet.get("after") or []:
+        if isinstance(af, dict) and af.get("item") and isinstance(af.get("do"), list):
+            if af["item"] not in rows and af["item"] not in closed:
+                errs.append("after: %s is not an in-scope Item" % af["item"])
+            after.setdefault(str(af["item"]), []).extend(i for i in af["do"] if isinstance(i, int))
+            row = rows.get(str(af["item"]))
+            for i in af["do"] if row is not None else []:
+                if isinstance(i, int) and not 0 <= i < len(row.spec.do):
+                    errs.append("after: %s do index %d does not exist (the Item has %d)" % (
+                        af["item"], i, len(row.spec.do)))
+            if af["item"] in omitted and omitted[str(af["item"])] is None:
+                errs.append("after: %s is omitted whole" % af["item"])
+            if _words(af.get("how")) > WORD_CAPS["stop_if"]:
+                errs.append("after: %s: 'how' is %d words, at most %d" % (
+                    af["item"], _words(af.get("how")), WORD_CAPS["stop_if"]))
+            served = {i for st in steps for sv in (st.get("serves") or []) if isinstance(sv, dict)
+                      and sv.get("item") == af["item"] for i in (sv.get("do") or [])}
+            for i in sorted(served & {i for i in af["do"] if isinstance(i, int)}):
+                errs.append("after: %s do step %d is also on a step; it is one or the other" % (af["item"], i))
     for st in steps:
         if GOAL_COMMAND in _step_text(st) and isinstance(st.get("from"), list):
             lacks = [w for w in GOAL_NEEDS if w not in st["from"]]
@@ -310,7 +389,7 @@ def check_sheet(sheet: Dict[str, Any], repo_root: str, live: bool = False) -> Li
         skip = omitted.get(item, [])
         if item in omitted and skip is None:
             continue
-        errs += _check_item(item, row, steps, list(skip or []))
+        errs += _check_item(item, row, steps, list(skip or []) + after.get(item, []))
     return errs
 
 
@@ -348,7 +427,8 @@ def _check_shell(steps: List[Dict[str, Any]]) -> List[str]:
         for act in st.get("actions") or []:
             if not isinstance(act, dict):
                 continue
-            atext = " ".join(" ".join([str(act.get("command") or ""), str(act.get("text") or "")]).split())
+            atext = " ".join(" ".join([str(act.get("command") or ""), str(act.get("fallback") or ""),
+                                       str(act.get("text") or "")]).split())
             for m in _TEE_PATH.finditer(atext):
                 target = m.group(2).strip("\"'")
                 if not target.startswith(("/", "~", "$")):

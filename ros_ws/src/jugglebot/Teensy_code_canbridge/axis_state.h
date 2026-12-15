@@ -56,6 +56,12 @@ struct AxisState {
   volatile bool     heartbeat_stale  = false;
   volatile bool     heartbeat_seen   = false;  // ever received a heartbeat
   volatile uint64_t last_heartbeat_us = 0;     // monotonic micros64 at last heartbeat
+  // FW 58 (pre-flash audit F1): monotonic micros64 of the last request that can
+  // leave this drive non-IDLE (a non-IDLE Set_Axis_State, or a host SDO write, which
+  // can set requested_state). 0 = none since boot. Written by the send wrappers in
+  // leg_stow_gate.cpp BEFORE the send; read by reboot_bridge_refusals (rpc.cpp), which
+  // trusts an IDLE heartbeat only if it is newer than this. atomic_*_u64 only.
+  volatile uint64_t last_state_req_us = 0;
   // ── AXIS LIVENESS (FW 23) ────────────────────────────────────────────────
   // monotonic micros64 at the last frame of ANY kind decoded from this node:
   // heartbeat, get_error, encoder estimate, iq, temps, bus voltage, version.

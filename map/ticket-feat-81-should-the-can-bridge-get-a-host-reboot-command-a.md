@@ -2,9 +2,9 @@
 id: TKT-129
 kind: ticket
 title: 'FEAT-81: should the can-bridge get a host REBOOT command, a FORGET_DRIVES command, or stay reflashed at each bench swap?'
-status: open
+status: complete
 created: '2026-12-15'
-updated: '2026-12-14T15:52:08Z'
+updated: '2026-12-14T22:19:50Z'
 owners: []
 priority: medium
 effort: xs
@@ -27,3 +27,7 @@ Options (detail in FEAT-81's `## Options (2026-12-15)`):
 - C. Keep reflashing at each bench swap. Unblocks: nothing to build; the Item is closed.
 
 Recommendation: A, because a reboot returns every part of the firmware to the boot state it was written against. Both A and B touch firmware, so the Night Shift cannot build them; your answer sets what a day Session builds.
+
+## Answer
+
+Yes! Good thinking. I like option A.

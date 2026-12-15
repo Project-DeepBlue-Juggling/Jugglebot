@@ -107,7 +107,11 @@ static void send_diag(uint8_t axis) {
                               // bit3 (FW 48, BUG-123): the lane stall guard IDLEd the Hand.
                               (hand_lane_stalled(axis) ? DIAG_FLAG_LANE_STALL : 0x0u) |
                               // bits 4-5 (FW 53, I-FW-19): see fw53_gate_flags.
-                              fw53_gate_flags(axis, now));
+                              fw53_gate_flags(axis, now) |
+                              // bit6 (FW 58, BUG-213): the Activate Leg current check
+                              // ended the ladder on this Leg. Previously-zero bit, so
+                              // PROTOCOL_VERSION stays 15.
+                              (activate_iq_tripped(axis) ? DIAG_FLAG_LEG_IQ_TRIP : 0x0u));
   d.active_errors = a.active_errors;
   d.disarm_reason = a.disarm_reason;
   d.iq_setpoint   = a.iq_setpoint;
@@ -807,6 +811,9 @@ void telemetry_step() {
                              ((s_base[i].flags & DIAG_FLAG_ACTIVATE_STALL) != 0)) ||
                             (hand_lane_stalled(i) !=
                              ((s_base[i].flags & DIAG_FLAG_LANE_STALL) != 0)) ||
+                            // FW 58 (BUG-213): a current-check trip is news the same way.
+                            (activate_iq_tripped(i) !=
+                             ((s_base[i].flags & DIAG_FLAG_LEG_IQ_TRIP) != 0)) ||
                             // FW 53: a Leg going HELD (or the rig reading bench) is news.
                             ((fw53_gate_flags(i, micros64()) & (DIAG_FLAG_LEG_HELD | DIAG_FLAG_RIG_BENCH)) !=
                              (s_base[i].flags & (DIAG_FLAG_LEG_HELD | DIAG_FLAG_RIG_BENCH)));

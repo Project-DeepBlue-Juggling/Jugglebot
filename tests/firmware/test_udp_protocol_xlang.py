@@ -605,7 +605,13 @@ def test_wire_layout_frozen(gen):
     # one new RpcMethod 0x0066. No existing message, arg or MsgType changed, so
     # PROTOCOL_VERSION stays 14 and an FW <= 50 board answers 0x66 ERR_UNKNOWN_METHOD.
     # Previous pin: e5e2803131cbb1be94af13bf7b03cb8bd87cf22bc5562b93c47359f94912f343
-    _EXPECTED = "d2c42f68973f34c7fe3347cecad22f9e3de75948cdb28409d56f3c7667aa4de2"
+    # Re-pinned for the ADDITIVE REBOOT_BRIDGE RPC (2026-12-15, can-bridge FW 58,
+    # FEAT-81): one new arg struct ArgRebootBridge (u32 magic, 4 B) and one new
+    # result struct ResultRebootBridge (2 B) behind one new RpcMethod 0x0067. No
+    # existing message, arg or MsgType changed, so PROTOCOL_VERSION stays 15 and an
+    # FW <= 57 board answers 0x67 ERR_UNKNOWN_METHOD.
+    # Previous pin: d2c42f68973f34c7fe3347cecad22f9e3de75948cdb28409d56f3c7667aa4de2
+    _EXPECTED = "8a451d202cb9dfd14a911161f4ff4c1dbb9155f42f60ec543cbe8719c2cfc990"
     assert digest == _EXPECTED, (
         "The UDP wire LAYOUT changed (a message/arg field layout, a framed MsgType "
         "value, or a framing constant). If INCOMPATIBLE, bump PROTOCOL_VERSION. Either "

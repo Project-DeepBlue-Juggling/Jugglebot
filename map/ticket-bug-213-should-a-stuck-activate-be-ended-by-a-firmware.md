@@ -2,9 +2,9 @@
 id: TKT-130
 kind: ticket
 title: 'BUG-213: should a stuck Activate be ended by a firmware ACTIVATE_ABORT from the host, by a firmware-side current check, by a host Soft E-stop, or left to its 10 s timeout?'
-status: open
+status: complete
 created: '2026-12-15'
-updated: '2026-12-14T15:52:15Z'
+updated: '2026-12-14T22:21:23Z'
 owners: []
 priority: medium
 effort: xs
@@ -28,3 +28,7 @@ Options (detail in BUG-213's `## Options (2026-12-15)`):
 - D. Leave it. Unblocks: the Item is closed.
 
 Recommendation: B, because the firmware is the Leg path's safety authority and the host check was blind at the 2026-12-12 Sitting. Every option but D is firmware, built in a day Session.
+
+## Answer
+
+Agreed. Go with B.

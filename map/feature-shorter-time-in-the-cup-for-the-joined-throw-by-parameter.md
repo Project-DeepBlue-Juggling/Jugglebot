@@ -4,7 +4,7 @@ kind: feature
 title: Shorter time in the Cup for the joined Throw, by parameter
 status: complete
 created: '2026-12-14'
-updated: '2026-12-14T09:40:45Z'
+updated: '2026-12-14T23:44:25Z'
 owners: []
 priority: high
 effort: xs
@@ -17,6 +17,7 @@ links:
 - map/feature-joined-exchange-throw-the-throw-back-is-committed-with-the.md
 - logbook/2026-12-13-sitting-debrief-4.md
 - logbook/2026-12-14-sitting-debrief.md
+- logbook/2026-12-15-joined-dwell-default-045.md
 parent: human-partner-juggling
 filed_by: claude
 ---
@@ -51,3 +52,4 @@ Whether the Ball seats in a Dwell under 0.3 s. Ball seating was not modelled bey
 ## Progress
 
 - 2026-12-14: Passed at the Sitting of 2026-12-14: Dwell 0.45 flew 7 of 10 and 0.40 flew 8 of 9 joined Segments caught and thrown, no Fault; measured hold 0.40 and 0.37 s against 0.65 s at 0.70. At 0.35 four of ten lobs fell back on margin (Leg jerk 4 to 8 % over its cap), so 0.40 is the floor to use. The default stays 0.70 until the owner changes it.
+- 2026-12-15: 2026-12-15: the default joined Dwell is now 0.45 s (owner decision), landed on main after the full gate; the joined walk plans 9 of 9 cells at the default, worst margin 0.342.

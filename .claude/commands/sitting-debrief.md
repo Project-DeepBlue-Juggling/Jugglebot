@@ -82,7 +82,13 @@ every end (`grep -n ' ENDED' launch.log`: reason) and every success (`grep -nE '
 `<pattern> done...: N/M caught`; the older `goal dispatched (pattern=` and `ENDED (.*caught` greps
 match nothing or too little on current logs), plus the bag path and the sheet the Sitting flew
 (`map/sheets/<name>.yaml` and `<name>.results.yaml`: its steps, each verdict-carrying Item's
-step and the Item's `pass:` criterion, the owner's notes per step). A Sitting flown with no sheet
+step and the Item's `pass:` criterion, the owner's notes per step). **Also list the sheet's
+`after:` entries** (`{item, do, how}`): each is a `do:` step of an Item that the sheet left to
+you, because it needs no hands at the robot (a count, a grep, a read-back of a value the launch
+log or the bag holds). Carry every one out in B below, from the logs and the bag, and put its
+result in that Item's evidence; one you cannot do from the data is said so in the table, never
+skipped silently. The same goes for what a card's `record:` no longer asks for: clock times,
+counts, end codes and the bag directory are yours to derive (owner, 2026-12-15). A Sitting flown with no sheet
 has no such file: use the Items' own `## Sitting` sections (`do:`, `pass:`, `record:`). Then ONE
 `AskUserQuestion`: (1) the verdict source is not asked: on a schema 2 sheet you derive every
 verdict from the logs and the owner confirms the table once (a sheet-less or schema 1 Sitting,
@@ -95,7 +101,9 @@ answers in `context.md`; every unit below reads it.
 **B. Parallel units** (one `Agent` each, Sonnet by default; Opus only for diagnosis that is
 safety- or control-bearing, one line of justification in its brief; each under ~80 tool
 calls, writes `<unit>.md` to the scratchpad, reports only its path and a verdict line):
-1. *Sheet verdicts*: for every verdict-carrying Item of every step (`pass: true` on the step's
+1. *Sheet verdicts*, which also does the *after steps*: for every `after:` entry of the sheet, carry
+   out its `how` against the logs and the bag and output Item, do index and result (or "not
+   derivable from the data"); the result joins that Item's evidence. Then, for every verdict-carrying Item of every step (`pass: true` on the step's
    `serves`, `python -c` over `mapkit.sheet.verdict_items`), extract exactly what the step's
    `record:` line and the Item's `pass:` criterion ask, from the logs and bags, and judge the
    criterion literally. Output per Item: `verdict` (`pass` | `fail` | `data` | `inconclusive`),

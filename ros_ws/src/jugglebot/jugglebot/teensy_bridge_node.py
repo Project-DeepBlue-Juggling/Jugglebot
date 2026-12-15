@@ -159,7 +159,7 @@ from teensy_link.homing import (
 )
 from teensy_link.activate import (
     ActivateMonitor, AxisStatus as ActivateAxisStatus,
-    DIAG_FLAG_LEG_HELD, DIAG_FLAG_RIG_BENCH,
+    DIAG_FLAG_LEG_HELD, DIAG_FLAG_RIG_BENCH, DIAG_FLAG_LEG_IQ_TRIP,
     REASON_HELD as ACTIVATE_REASON_HELD, REASON_RETURNED as ACTIVATE_REASON_RETURNED,
 )
 from teensy_link.deactivate import (
@@ -2686,9 +2686,9 @@ class TeensyBridgeNode(Node):
         # ── Ball Butler services (production names, cutover) ────
         # The bb/* services formerly served by can_node. The firmware
         # gates each TX on bb_present(); we translate the ERR_BUS_DOWN that
-        # gate produces into a silent-success for bb/calibrate to preserve
-        # can_node._svc_bb_calibrate's HOMING semantics (allows homing to
-        # complete without BB attached). The other two propagate the
+        # gate produces into a silent-success for bb/calibrate (can_node's
+        # semantics: no BB is not a calibration failure; HOMING no longer
+        # calls it since 2026-12-15). The other two propagate the
         # error so an operator sees a failed reload/reset.
         self.create_service(Trigger, 'bb/reload',    self._svc_bb_reload,
                             callback_group=self._blocking_rpc_cbgroup)
@@ -10935,7 +10935,8 @@ class TeensyBridgeNode(Node):
                 vel_rps=float(telem.vel_rps[int(axis)]),
                 active_errors=int(d.active_errors),
                 stalled=bool(int(d.flags) & _DIAG_FLAG_ACTIVATE_STALL),
-                held=bool(int(d.flags) & DIAG_FLAG_LEG_HELD))
+                held=bool(int(d.flags) & DIAG_FLAG_LEG_HELD),
+                iq_trip=bool(int(d.flags) & DIAG_FLAG_LEG_IQ_TRIP))
         return out
 
     def _activate_leg_iq_abs(self, now_mono):
@@ -11061,9 +11062,11 @@ class TeensyBridgeNode(Node):
         # bench activate has nothing to compare with. The host cannot abort the
         # firmware ladder (DEACTIVATE is refused while it runs, and no RPC raises
         # a Soft E-stop), so a trip during the rise is held until the ladder
-        # ends: by arrival, after which the check fails the activate and the
-        # orchestrator's FAULT exit lowers the Platform; or by the ladder's own
-        # 10 s timeout, which returns the Platform to Stow (FW 53 RETURN).
+        # ends. From FW 58 the firmware ends a rise itself on a trip (the same
+        # IQ check, 2.0 s of imbalance) and returns the Platform to Stow (FW 53
+        # RETURN), flagging DIAG_FLAG_LEG_IQ_TRIP; the host check is the
+        # backstop (an FW < 58 board, where a trip waits for arrival, after
+        # which the FAULT exit lowers the Platform, or the ladder's 10 s timeout).
         iq_check = (_iq_check.ActivateCurrentCheck()
                     if sorted(axes) == list(range(p.NUM_LEGS)) else None)
         t_arrived = None
@@ -11098,6 +11101,16 @@ class TeensyBridgeNode(Node):
         hand_stall = (hand_mon.failed.get(_HAND_AXIS, '') if hand_mon is not None else '')
         if not hand_stall.startswith('STALL'):
             hand_stall = ''          # only the named stall fails the leg activate
+        fw_trip_msg = _iq_check.firmware_trip_message(
+            mon.failed,
+            iq_check.reason if (iq_check is not None and iq_check.tripped) else None,
+            iq_check.trip_after_s if (iq_check is not None and iq_check.tripped) else None)
+        if fw_trip_msg is not None:
+            # FW 58 (BUG-213): the firmware's own check ended the ladder (Diagnostic bit6).
+            # ONE end name even when the host check tripped at the same moment: the
+            # firmware's verdict is the headline, the host's is a clause of the same line.
+            self.get_logger().error(fw_trip_msg)
+            return False, fw_trip_msg
         if iq_check is not None and iq_check.tripped:
             # I-ACT-1: fail by name. The Platform is either back at Stow (the
             # ladder's own return) or held at the Active pose with all six Legs
@@ -13042,16 +13055,16 @@ class TeensyBridgeNode(Node):
         Two gates, and their ORDER is load-bearing:
 
         1. BB absent → ``success=True`` silently (mirror
-           can_node._svc_bb_calibrate). The state machine's HOMING phase uses
-           this service; the silent-skip lets homing complete with no BB
-           attached. Pinned by
+           can_node._svc_bb_calibrate): no BB is not a calibration failure.
+           Its callers are the GUI Calibrate button and the orchestrator's
+           once-per-boot auto-calibration (jugglebot.bb_auto_calibrate), which
+           only calls with a connected, Idle BB. Pinned by
            tests/ros/test_teensy_bridge_node_bb.py::test_bb_calibrate_silently_succeeds_when_bb_absent.
         2. QTM not ready (F4/Q2) → ``success=False`` with a named code and
            **no RPC dispatched**. This is second because "no BB" is not a
            calibration failure at all — it is a machine that does not have the
            subsystem — whereas "BB is here but mocap cannot see it" is a real
-           refusal an operator must act on. Gating on QTM first would turn
-           every BB-less homing into a hard failure.
+           refusal an operator must act on.
 
         When both gates pass we forward the RPC's status.
         """
@@ -13066,12 +13079,9 @@ class TeensyBridgeNode(Node):
             # best, and a fittable fragment of garbage at worst.
             res.success = False
             # CODE FIRST, and it is a mocap_status constant (via _qtm_ready →
-            # mocap_st.evaluate), never a literal spelled here. The orchestrator
-            # matches this message's PREFIX against those same constants to tell
-            # a lost-race refusal (skip) from a genuine RPC failure (fault) —
-            # see orchestrator_node._is_qtm_refusal. Prepending anything to this
-            # string, or spelling the code by hand, breaks that match silently
-            # and turns "the mocap PC went quiet" back into a faulted robot.
+            # mocap_st.evaluate), never a literal spelled here, so the log (and
+            # the orchestrator's auto-calibration WARN, which quotes this
+            # message) names the same code mocap/status carries.
             res.message = f"{code}: {detail} — calibration refused"
             self.get_logger().warning(f"bb/calibrate refused — {res.message}")
             return res

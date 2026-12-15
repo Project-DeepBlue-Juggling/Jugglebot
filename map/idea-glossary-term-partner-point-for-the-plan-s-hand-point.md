@@ -2,9 +2,9 @@
 id: IDEA-36
 kind: idea
 title: Glossary term Partner point for the plan's hand point
-status: inbox
+status: complete
 created: '2026-12-12'
-updated: '2026-12-14T15:51:52Z'
+updated: '2026-12-14T22:31:20Z'
 owners: []
 priority: low
 effort: xs
@@ -36,3 +36,11 @@ Through the `grilling` and `domain-modeling` skills, not by hand. Put "hand poin
 - C. Drop it: the identifiers and log lines already say Partner point, and the plan wording is fixed by hand.
 
 Recommendation: A. The code and the logs already use the name, and "hand point" collides with the glossary's Hand.
+
+## Progress
+
+- 2026-12-15: Glossary terms Partner, Lob and Partner point added (owner chose A in TKT-131).
+
+## Decision (2026-12-15)
+
+The owner chose A in TKT-131. Grilling settled: the Partner point is where the Partner's hand is, distinct from a Throw's aim, which can fall short; the mechanism and the frame are left out of the glossary. Partner and Lob were added too. "Throw back" stays plain English.

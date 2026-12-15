@@ -23,8 +23,8 @@ links:
 - logbook/2026-12-13-sitting-debrief.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-12'
-night_skip_note: On main since 2026-12-10; 2026-12-11 inconclusive, no Hand jam or wild release. The end-line wording is read when one happens.
+night_skip_on: '2026-12-15'
+night_skip_note: 'Flown again 2026-12-14, still unresolved: no Hand jam recovery and no wild release happened. The new wording is read when one does.'
 ---
 
 Two end messages say the wrong thing. Both were found at the Sitting of 2026-12-06 and the owner approved the wording fixes. No threshold changes.

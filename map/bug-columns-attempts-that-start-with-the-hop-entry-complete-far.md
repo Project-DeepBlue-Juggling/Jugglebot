@@ -22,8 +22,8 @@ links:
 - logbook/2026-12-12-sitting-debrief-2.md
 filed_by: claude
 night_skip: sitting
-night_skip_on: '2026-12-12'
-night_skip_note: '2026-12-11: Holding starts completed 1 of 3 Columns Attempts, the one Empty start ended at 40; no support either way yet.'
+night_skip_on: '2026-12-15'
+night_skip_note: Results through 2026-12-14 still do not separate Holding from Empty starts. The Sitting section asks for 8 Attempts of each.
 ---
 
 Sitting of 2026-12-02, 50 two-ball Columns Attempts at Sep. 125, Apex 0.95, Dwell 0.27: Attempts with an Empty start completed 16 of 31; Attempts with a Holding start (Ball 1 already held, thrown cross-Site as Ball Butler feeds Ball 2; the launch log says `hop entry`) completed 3 of 19.

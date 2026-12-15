@@ -55,6 +55,11 @@
 //      ACTIVATE ends FAILED either way; HELD only if the return itself fails;
 //    * the Hand's PASSTHROUGH hand-off refused after arrival: only the Hand is
 //      IDLEd; the Legs hold the Active pose in TRAP_TRAJ, OK.
+//
+//  FW 58 (BUG-213): the Leg current check (leg_iq_check, leg_activate.h) is one
+//  more end in the guard block, checked after the timeout and the Hand stall
+//  guard. It ends the ladder with the timeout's own abort_ladder call, so it takes
+//  exactly the paths listed above for a timeout.
 // =============================================================================
 #include "leg_activate.h"
 
@@ -131,6 +136,21 @@ static uint64_t      s_lane_t0_us        = 0;      // iq stamp of the run's firs
 static uint64_t      s_lane_last_iq_us   = 0;      // iq stamp of the last sample consumed
 static bool          s_lane_idle_pending = false;  // a trip whose IDLE the TX path refused
 static volatile bool s_lane_stalled      = false;  // sticky, Diagnostic flags bit3
+// ── Activate Leg current check (FW 58, BUG-213) — activate-task owned except
+//    s_iq_tripped (read by the telemetry task) and the raw-Iq record (s_iq_rec_on /
+//    s_iq_peak, written by task_can_rx through activate_iq_sample). ────────────
+static bool           s_iq_running[NUM_LEGS] = { false };   // this Leg is in an over run
+static uint64_t       s_iq_t0_us[NUM_LEGS]   = { 0 };       // tick of the run's first over sample
+static volatile bool  s_iq_tripped[NUM_LEGS] = { false };   // sticky, Diagnostic flags bit6
+static uint32_t       s_iq_ticks = 0;           // ticks the check evaluated, this ladder
+static uint32_t       s_iq_unknown_ticks = 0;   // of those, ticks with a Leg unknown
+static uint64_t       s_iq_max_run_us = 0;      // longest over run, this ladder
+static uint8_t        s_iq_trip_leg = 0xFF;     // the Leg that ended this ladder, or 0xFF
+static volatile bool  s_iq_rec_on = false;      // task_can_rx folds peaks while true
+static volatile float s_iq_peak[NUM_LEGS] = { 0.0f };
+static ActivateIqSummary s_iq_sum;               // the last rise's summary (task_diag prints it)
+static volatile bool     s_iq_sum_ready = false;
+static uint32_t          s_iq_sum_seq = 0;
 // A new ladder run starts with a clean stall record for the axes it targets.
 // BUG-131 (FW 49): a ladder that targets the Hand also drops a lane trip's
 // still-refused IDLE. The ladder owns the Hand from here: SETUP issues its own
@@ -146,6 +166,9 @@ static void stall_reset_for_targets() {
   for (uint8_t i = 0; i < NUM_AXES; ++i)
     if (s_targets & (uint8_t)(1u << i)) s_stalled[i] = false;
   if (s_targets & (uint8_t)(1u << HAND_AXIS)) { s_lane_stalled = false; s_lane_idle_pending = false; }
+  // FW 58 (BUG-213): the current-check trip bit has the bit2 lifecycle.
+  for (uint8_t i = 0; i < NUM_LEGS; ++i)
+    if (s_targets & (uint8_t)(1u << i)) s_iq_tripped[i] = false;
 }
 
 // ── HAND_MOVE_TO (FW 26) — the same ladder, a caller target (leg_activate.h) ──
@@ -410,6 +433,12 @@ void activate_init() {
   s_lane_last_iq_us = 0;
   s_lane_idle_pending = false;
   s_lane_stalled = false;
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    s_iq_running[i] = false; s_iq_t0_us[i] = 0; s_iq_tripped[i] = false; s_iq_peak[i] = 0.0f;
+  }
+  s_iq_ticks = 0; s_iq_unknown_ticks = 0; s_iq_max_run_us = 0; s_iq_trip_leg = 0xFF;
+  s_iq_rec_on = false; s_iq_sum_ready = false; s_iq_sum_seq = 0;
+  memset(&s_iq_sum, 0, sizeof(s_iq_sum));
   s_hm_req = false;
   s_mode = AMode::ACTIVATE;
   s_hm_box_head = 0;
@@ -690,7 +719,128 @@ static void hand_lane_stall_guard() {
     s_lane_idle_pending = true;
 }
 
+bool activate_iq_tripped(uint8_t axis) { return axis < NUM_LEGS && s_iq_tripped[axis]; }
+
+// ── Activate Leg current check (FW 58, BUG-213) ──────────────────────────────
+// The check applies to a six-Leg ACTIVATE / ACTIVATE_TO in its rise phases only.
+// Six targeted Legs is the owner's "never on the bench" (the bench has fewer).
+static bool iq_check_applies() {
+  return s_mode == AMode::ACTIVATE && (s_targets & LEG_BITS) == LEG_BITS &&
+         (s_phase == APhase::COMMAND || s_phase == APhase::MONITOR);
+}
+
+// A new ladder starts with no run and a fresh record (the trip bits are cleared
+// per targeted Leg by stall_reset_for_targets).
+static void iq_check_reset() {
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) { s_iq_running[i] = false; s_iq_t0_us[i] = 0; }
+  s_iq_ticks = 0; s_iq_unknown_ticks = 0; s_iq_max_run_us = 0; s_iq_trip_leg = 0xFF;
+}
+
+// One Leg's |Iq| (A), or false = UNKNOWN. The host twin's reading_iq_abs maps
+// case by case: "the frame is older than fresh_s" -> no Get_Iq since boot or the
+// newest older than LEG_IQ_FRESH_US (the raw 9 ms frame here, so 50 ms instead of
+// the host's 2.2 s Diagnostic bound); "hb_stale" -> the Diagnostic's bit0, the
+// heartbeat older than CAN_AXIS_SILENCE_TIMEOUT_US, the same constant send_diag
+// uses; "not finite" -> the same. The host's "link not live" has no counterpart:
+// the firmware reads its own cache, not a UDP stream. A stamp after `now` (a frame
+// decoded between the tick's clock read and this read) is fresh.
+static bool leg_iq_abs(uint8_t i, uint64_t now, float& abs_a) {
+  const uint64_t ts = atomic_read_u64(&axes[i].iq_timestamp_us);
+  if (ts == 0 || (ts < now && now - ts > LEG_IQ_FRESH_US)) return false;
+  const uint64_t hb = atomic_read_u64(&axes[i].last_heartbeat_us);
+  if (!axes[i].heartbeat_seen || hb == 0 || (hb < now && now - hb > CAN_AXIS_SILENCE_TIMEOUT_US))
+    return false;
+  const float iq = axes[i].iq_measured;   // single-word atomic read
+  if (!std::isfinite(iq)) return false;
+  abs_a = fabsf(iq);
+  return true;
+}
+
+// One tick of the rule (the host's ActivateCurrentCheck.step, case by case):
+//   * any Leg unknown -> leg_over is None for EVERY Leg (the host's rule needs the
+//     Leg's own and all five other readings), so no run starts, breaks or trips;
+//   * a Leg under the rule (a known sample, not over) -> its run breaks;
+//   * a Leg over the rule -> its run starts at this tick if none is running;
+//   * a run whose age reaches LEG_IQ_HOLD_US (>=, as the host) trips; Legs are
+//     taken 0..5 and the first to trip is the verdict, as the host.
+// Over = |iq| > LEG_IQ_RATIO x median(|iq| of the other five) AND |iq| >
+// LEG_IQ_FLOOR_A, both strict, as the host. Returns the tripping Leg or 0xFF.
+static uint8_t leg_iq_check(uint64_t now) {
+  float a[NUM_LEGS];
+  bool all_known = true;
+  for (uint8_t i = 0; i < NUM_LEGS; ++i)
+    if (!leg_iq_abs(i, now, a[i])) all_known = false;
+  ++s_iq_ticks;
+  if (!all_known) { ++s_iq_unknown_ticks; return 0xFF; }   // the runs HOLD
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) {
+    float o[NUM_LEGS - 1];   // the other five, insertion-sorted: o[2] is their median
+    uint8_t n = 0;
+    for (uint8_t j = 0; j < NUM_LEGS; ++j) {
+      if (j == i) continue;
+      uint8_t k = n++;
+      while (k > 0 && o[k - 1] > a[j]) { o[k] = o[k - 1]; --k; }
+      o[k] = a[j];
+    }
+    const float med = o[(NUM_LEGS - 1) / 2];
+    const bool over = a[i] > LEG_IQ_RATIO * med && a[i] > LEG_IQ_FLOOR_A;
+    if (!over) { s_iq_running[i] = false; continue; }
+    if (!s_iq_running[i]) { s_iq_running[i] = true; s_iq_t0_us[i] = now; }
+    const uint64_t run = now - s_iq_t0_us[i];
+    if (run > s_iq_max_run_us) s_iq_max_run_us = run;
+    if (run >= LEG_IQ_HOLD_US) return i;
+  }
+  return 0xFF;
+}
+static_assert(NUM_LEGS == 6, "leg_iq_check takes the median of exactly five other Legs");
+
+void activate_iq_sample(uint8_t axis, float iq_measured) {
+  if (!s_iq_rec_on || axis >= NUM_LEGS) return;
+  const float v = fabsf(iq_measured);
+  if (v > s_iq_peak[axis]) s_iq_peak[axis] = v;   // a NaN fails the compare
+}
+
+bool activate_iq_summary_pop(ActivateIqSummary& out) {
+  const uint32_t pm = __get_PRIMASK(); __disable_irq();
+  const bool have = s_iq_sum_ready;
+  if (have) { out = s_iq_sum; s_iq_sum_ready = false; }
+  __set_PRIMASK(pm);
+  return have;
+}
+
+// After every tick: the raw-Iq record follows iq_check_applies(). It opens when a
+// checked rise enters COMMAND and closes (one summary latched) when the rise
+// leaves COMMAND/MONITOR by any path: arrival, an abort into ABORT_WAIT / RETURN
+// or straight to IDLE. Instrumentation only: nothing reads it back into a decision.
+static void iq_record_update() {
+  const bool want = iq_check_applies();
+  if (want && !s_iq_rec_on) {
+    for (uint8_t i = 0; i < NUM_LEGS; ++i) s_iq_peak[i] = 0.0f;
+    s_iq_rec_on = true;
+    return;
+  }
+  if (want || !s_iq_rec_on) return;
+  s_iq_rec_on = false;
+  ActivateIqSummary sm;
+  sm.seq = ++s_iq_sum_seq;
+  for (uint8_t i = 0; i < NUM_LEGS; ++i) sm.peak_abs_a[i] = s_iq_peak[i];
+  sm.max_run_s = (float)s_iq_max_run_us * 1.0e-6f;
+  sm.ticks = s_iq_ticks;
+  sm.unknown_ticks = s_iq_unknown_ticks;
+  sm.trip_leg = s_iq_trip_leg;
+  sm.arrived = (s_phase == APhase::IDLE && s_result[0] == ACTIVATE_OK) ? 1u : 0u;
+  const uint32_t pm = __get_PRIMASK(); __disable_irq();
+  s_iq_sum = sm;
+  s_iq_sum_ready = true;
+  __set_PRIMASK(pm);
+}
+
+static void activate_step_ladder();
 void activate_step() {
+  activate_step_ladder();
+  iq_record_update();   // FW 58 (BUG-213): the rise's raw-Iq record
+}
+
+static void activate_step_ladder() {
   // ── FW 48 (BUG-123): the Hand stall guard outside the ladder. ──
   hand_lane_stall_guard();
 
@@ -714,6 +864,7 @@ void activate_step() {
     for (uint8_t i = 0; i < NUM_AXES; ++i)
       if (s_targets & (uint8_t)(1u << i)) s_result[i] = ACTIVATE_RUNNING;
     stall_reset_for_targets();
+    iq_check_reset();  // FW 58 (BUG-213)
     s_setup_idx = 0;   // SETUP configures one leg per tick starting here
     s_t_start_us = micros64();
     s_t_phase_us = s_t_start_us;
@@ -741,6 +892,19 @@ void activate_step() {
     abort_ladder(now, JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_TIMEOUT); return;
   }
   if (hand_stall_guard(now)) return;   // FW 36: a stalled hand is IDLEd and dropped
+  // FW 58 (BUG-213): the Leg current check, six-Leg ACTIVATE in COMMAND/MONITOR
+  // only (iq_check_applies). A trip ends the ladder with the timeout's call above,
+  // verbatim (the HAND_MOVE_TO arguments are inert: a HAND_MOVE_TO is never
+  // checked), so its outcome is exactly a timeout's: RETURN to Stow from MONITOR
+  // (or the gated IDLE where Idle is already permitted), ABORT_WAIT from COMMAND.
+  if (iq_check_applies()) {
+    const uint8_t trip = leg_iq_check(now);
+    if (trip != 0xFF) {
+      s_iq_tripped[trip] = true;
+      s_iq_trip_leg = trip;
+      abort_ladder(now, JbUdp::RpcStatus::ERR_TIMEOUT, HAND_MOVE_TIMEOUT); return;
+    }
+  }
 
   switch (s_phase) {
     case APhase::SETUP: {

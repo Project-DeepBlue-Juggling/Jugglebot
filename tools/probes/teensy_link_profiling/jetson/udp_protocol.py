@@ -11,6 +11,8 @@ from enum import IntEnum
 # ── Constants ──────────────────────────────────────────────────────────
 PROTOCOL_VERSION = 15  # Bumped on any incompatible wire change (4→5: 2026-07-31 Profile gains the 3rd CAN slot can3_* — cone traffic; 5→6: 2026-09-01 Setpoint widens 6→7 — index 6 = hand — and gains the v1[7] exact-knot-velocity array, unified-7dof-planner Phase 2; 6→7: 2026-09-11 skill-stack R1 — HAND_TRAJ_CMD/HAND_SOURCE_SET/ERR_HAND_SOURCE removed, HeartbeatT2J bit 6 retired, BridgeTxDiag hand_ops counters removed; 7→8: 2026-09-14 hand C2 (can-bridge FW 22) — Setpoint GROWS 208→240 B: v2[7] (exact u2-knot velocity, flags bit4 HAS_V2) + hand_ff_gain (K, clamped [0,1.5] at ingest), flags bit5 HAS_SCHED plays the frame on its t_origin_us stamp instead of on UDP arrival; HeartbeatT2J GROWS by the scheduled-playback promotion-continuity diagnostics and flags bits 14 HAND_TORQUE_CLAMP / 15 SCHED_HOLD_LATCHED. Growing a struct is as incompatible as shrinking one: darkness against any FW ≤ 21 board is the INTENDED failure. Removing message types and shrinking a struct are incompatible wire changes: darkness against any FW ≤ 20 board is the INTENDED failure. TOTAL LINK DARKNESS against any FW ≤ 16 board until the lockstep Phase 3 flash — loud and fail-closed by design) 8→9: 2026-09-15 axis-silence watchdog (can-bridge FW 23) — HeartbeatT2J GROWS by can_fault_leg/can_fault_age_ms/can_fault_count (the CAN_BUS_DOWN trip latch: WHICH leg went silent, how stale it was, how many trips this boot) and gains flags bits 16-22 HB_STALE_MASK (per-axis ODrive heartbeat staleness at CAN_HEARTBEAT_STALE_US = 0.5 s, report-only); CacheDiag GROWS by hb_frames[7], the per-axis heartbeat-frame census beside enc_frames. Both structs grow, so this is an incompatible wire change: darkness against any FW ≤ 22 board is the INTENDED failure. 9→10: 2026-10-12 BB absolute release (can-bridge FW 29) — ArgBbThrow.delay_s (f32, relative, converted to absolute ON RECEIPT, so Jetson dispatch latency moved the release 1:1) is replaced by release_wall_us (u64, absolute, the bridge wall clock = Jetson CLOCK_REALTIME), the arg GROWS 16→20 B, BB_THROW gains ResultBbThrow (lead at receipt) and three named refusals ERR_RELEASE_PAST/TOO_SOON/TOO_FAR. A delay_s read as an epoch would throw at the wrong instant, so darkness against any FW ≤ 28 board is the INTENDED failure; 10→11: 2026-11-03 scheduled-lane observability (can-bridge FW 38, BUG-58) — HeartbeatT2J GROWS 126→158 B: five more cumulative scheduled-lane counters (sched_superseded, sched_stale, sched_hand_c1_stops, sched_future_drops, sched_q_overflow) and a per-heartbeat-window frame-age census measured in the net task at queue entry (rx_age_max_us + four buckets at 25/50/70 ms, age = bridge monotonic now − the frame's t_start). Two LANE_REFUSED ends on 2026-11-03 had a clean host stream, so the cover was expiring between the bridge's send and the firmware's promotion, where no uplinked number could see it. A 126 B heartbeat decoded as 158 B (or the reverse) would misread every counter, so darkness against any FW ≤ 37 board is the INTENDED failure; 11→12: 2026-11-06 downlink loss accounting (can-bridge FW 40, FEAT-41) — HeartbeatT2J GROWS 158→190 B by eight cumulative u32 counters (dn_rx_setpoints, dn_queue_dropped, dn_seq_gaps, dn_crc_errors, sched_frames, sp_seq_drops, sp_no_hand, sp_no_sched). The stream socket's one-packet receive queue was overwriting about 1.5 % of setpoints and nothing uplinked could count it. A 158 B heartbeat decoded as 190 B (or the reverse) would misread or reject the frame, so darkness against any FW ≤ 39 board is the INTENDED failure; 12→13: 2026-11-08 firmware STOP record (can-bridge FW 42, FEAT-46) — HeartbeatT2J GROWS 190→380 B by one STOP record per lane group (legs, Hand): the playing frame's t_start, the queue depth and head, the last four queued frames' stamp / mapped t_start / arrival, the next frame's, and the last wall-offset change > 1 ms, plus a count of records overwritten before uplink. 20 of 23 STOPs on 2026-11-07 had on-time frames and no counter moving, so a stamp gap, a mapping step and an unpromoted frame could not be told apart. A 190 B heartbeat decoded as 380 B (or the reverse) would reject the frame, so darkness against any FW ≤ 41 board is the INTENDED failure; 13→14: 2026-11-10 BUG-7 the 0x6E0 RobotState tilt fields are 0.1 mrad counts, not whole mrad. No frame layout changes, but a stale peer would read the offset ten times wrong, and darkness is the only enforced refusal because Platform and bridge FW skew are logged, never refused; 14→15: 2026-11-29 deep Setpoint frames (can-bridge FW 56, the stall work formerly called FW 54, BUG-89 / FEAT-40 design A) — Setpoint GROWS 240→466 B by u3..u6 and v3..v6 (f32[7] each) and two mandatory u8 depth fields, frame_knots (knots carried, [3, 7]) and committed_knots (the leading knots the planner never changes once published, [2, frame_knots]); a frame whose depth is out of range is dropped whole like a non-finite one. A 240 B frame decoded as 466 B (or the reverse) is rejected by length, so darkness against any FW ≤ 55 board is the INTENDED failure (FW 55, the Stow current limit, still speaks 14).
 BB_RELEASE_MIN_LEAD_US = 700000  # BB_THROW: refuse a release closer than this at bridge receipt (ERR_RELEASE_TOO_SOON); BB wind-up 0.6 s + schedule margin 0.1 s
+REBOOT_BRIDGE_MAGIC = 1380078640  # REBOOT_BRIDGE: ArgRebootBridge.magic must equal this ("RBT0"), else ERR_BAD_ARGS
+REBOOT_BRIDGE_DELAY_MS = 50  # REBOOT_BRIDGE: the reset fires this long after the OK reply is sent (task_net)
 BB_RELEASE_MAX_LEAD_US = 30000000  # BB_THROW: refuse a release further than this at bridge receipt (ERR_RELEASE_TOO_FAR); BB's 16-bit epoch-ms wrap is ±32.768 s
 PLATFORM_IMU_BATCH_MAX_FRAMES = 24  # IMU_DATA frames one PLATFORM_IMU_BATCH can carry (frames[] holds this many 8-byte records)
 ENCODER_AGE_NONE = 65535  # ENCODER_AGE age_us value meaning no encoder sample has arrived on that axis yet this boot
@@ -109,6 +111,7 @@ class RpcMethod(IntEnum):
     PLATFORM_IMU_CTRL = 100  # Relay: one Platform IMU control op (ENABLE/DISABLE/FREEZE/RESUME/ABORT) as an IMU_CMD frame
     PLATFORM_IMU_READ = 101  # Relay: one Platform IMU READ block as an IMU_CMD frame, frame gap clamped while Armed
     ACTIVATE_TO = 102  # ACTIVATE(AXIS_ALL) to six caller Leg targets, each within ACTIVATE_TO_BAND_REV of the constant Active pose (the Levelled Active pose)
+    REBOOT_BRIDGE = 103  # Reset the can-bridge CPU (not the drives) when every drive is Idle or absent and nothing runs; magic-checked, reply sent before the reset
 
 class RpcStatus(IntEnum):
     OK = 0  # Success
@@ -184,6 +187,14 @@ class ClockDiagFlags(IntEnum):
     STEPPED = 1  # bit0: this anchor STEPPED the offset (|err_us| > TIME_STEP_THRESHOLD_US, or the first anchor) instead of slewing the IIR. A step means the measured offset moved further in one interval than any crystal can explain (>20 ms in 30 s = >666 ppm), i.e. boot, a re-acquisition after a link gap, or a Jetson clock step — so freq_ppb over that interval is NOT a crystal reading and FREQ_VALID is cleared with it
     FIRST_ANCHOR = 2  # bit1: the FIRST anchor since boot — there was no prior offset to difference against, so err_us is reported as 0 because it does not EXIST, not because it was zero
     FREQ_VALID = 4  # bit2: freq_ppb carries a real measurement. When CLEAR, freq_ppb is 0 and that 0 means NO SAMPLE — never 'zero frequency error'. The read site must branch on this bit, which is why it is a positive assertion rather than an invalid flag
+
+class RebootRefuse(IntEnum):
+    ARMED = 1  # bit0: the robot is Armed (fault_mpc_active)
+    LADDER = 2  # bit1: an Activate / HAND_MOVE_TO, Deactivate or Homing is pending or running
+    STOW = 4  # bit2: a deferred Stow is pending or its descent is running
+    STREAM = 8  # bit3: the stream output is enabled
+    DRIVE_NOT_IDLE = 16  # bit4: a drive seen since boot last reported a state other than IDLE (fresh or silent), or was sent a non-IDLE state request or a host SDO write and has not reported IDLE in a heartbeat at least 300 ms later; axis_mask names which
+    PENDING = 32  # bit5: a REBOOT_BRIDGE is already latched
 
 class RingDiagFlags(IntEnum):
     LAG_SEEDED = 1  # bit0: the jugglebot arrival clock has been seeded (at least one frame has been folded since boot or since the last reseed), so lag_now_us / lag_hwm_us carry a real measurement. When CLEAR they are 0 because no reference exists — not because the lag is zero
@@ -1318,6 +1329,45 @@ class ArgActivateTo:
         vals = _ARG_ACTIVATE_TO_STRUCT.unpack(data[:24])
         it = iter(vals)
         return cls(tuple(next(it) for _ in range(6)))
+
+# ArgRebootBridge (REBOOT_BRIDGE)
+ARG_REBOOT_BRIDGE_FMT = '<I'
+ARG_REBOOT_BRIDGE_SIZE = 4
+_ARG_REBOOT_BRIDGE_STRUCT = struct.Struct(ARG_REBOOT_BRIDGE_FMT)
+assert _ARG_REBOOT_BRIDGE_STRUCT.size == 4
+
+@dataclass
+class ArgRebootBridge:
+    magic: int = 0
+
+    def pack(self) -> bytes:
+        return _ARG_REBOOT_BRIDGE_STRUCT.pack(self.magic)
+
+    @classmethod
+    def unpack(cls, data: bytes) -> 'ArgRebootBridge':
+        vals = _ARG_REBOOT_BRIDGE_STRUCT.unpack(data[:4])
+        it = iter(vals)
+        return cls(next(it))
+
+# ResultRebootBridge (REBOOT_BRIDGE (result))
+RESULT_REBOOT_BRIDGE_FMT = '<BB'
+RESULT_REBOOT_BRIDGE_SIZE = 2
+_RESULT_REBOOT_BRIDGE_STRUCT = struct.Struct(RESULT_REBOOT_BRIDGE_FMT)
+assert _RESULT_REBOOT_BRIDGE_STRUCT.size == 2
+
+@dataclass
+class ResultRebootBridge:
+    refuse_mask: int = 0
+    axis_mask: int = 0
+
+    def pack(self) -> bytes:
+        return _RESULT_REBOOT_BRIDGE_STRUCT.pack(self.refuse_mask, self.axis_mask)
+
+    @classmethod
+    def unpack(cls, data: bytes) -> 'ResultRebootBridge':
+        vals = _RESULT_REBOOT_BRIDGE_STRUCT.unpack(data[:2])
+        it = iter(vals)
+        return cls(next(it), next(it))
 
 # ResultHandMoveTo (HAND_MOVE_TO (result))
 RESULT_HAND_MOVE_TO_FMT = '<BBBBfffI'

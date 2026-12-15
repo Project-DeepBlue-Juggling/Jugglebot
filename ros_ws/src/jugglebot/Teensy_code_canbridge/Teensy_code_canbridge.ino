@@ -65,7 +65,9 @@ static void on_jetson_heartbeat(uint16_t /*seq*/, const uint8_t* payload, uint16
   atomic_write_u64(&g_last_jetson_hb_us, micros64());   // 64-bit monotonic; read as an interval by link_state()
   JbUdp::HeartbeatJ2TPayload p;
   memcpy(&p, payload, sizeof(p));
-  fault_set_mpc_active((p.flags & 0x1u) != 0);   // bit0 = MPC commanding (guard ENABLED)
+  // FW 58 (FEAT-81): no arming while a REBOOT_BRIDGE is latched (the reset is at
+  // most REBOOT_BRIDGE_DELAY_MS away, and it was accepted with nothing Armed).
+  fault_set_mpc_active(((p.flags & 0x1u) != 0) && !Rpc::rpc_reboot_pending());   // bit0 = MPC commanding (guard ENABLED)
 }
 
 // True iff every axis has been seen and none is heartbeat-stale. DIAGNOSTIC, and
@@ -265,6 +267,17 @@ static bool stop_event_send(JbUdp::StopEventPayload* p) {
   return udp_send_event(JbUdp::MsgType::STOP_EVENT, (const uint8_t*)p, sizeof(*p));
 }
 
+// FW 58 (FEAT-81): the REBOOT_BRIDGE reset (declared in rpc.h). SYSRESETREQ through
+// the Application Interrupt and Reset Control Register: a plain CPU reset into this
+// image. NEVER _reboot_Teensyduino_(), which enters the HalfKay bootloader and
+// leaves the board waiting for a flash. The drives are untouched (they have no
+// watchdog and REBOOT_BRIDGE was accepted only with every drive Idle or absent).
+void CanBridge::Rpc::bridge_cpu_reset() {
+  __disable_irq();
+  SCB_AIRCR = 0x05FA0004;
+  for (;;) {}
+}
+
 // UDP RX / network service (priority 4). Pumps lwIP + dispatches downlink.
 static void task_net(void*) {
   TickType_t last = xTaskGetTickCount();
@@ -274,6 +287,7 @@ static void task_net(void*) {
     s_stop_ev_tx.service(micros64(), interp_stop_event_pop, stop_event_send);
     udp_link_service();
     Rpc::rpc_service();   // deferred HAND_MOVE_TO replies (FW 26) — sent on THIS task's stack
+    Rpc::rpc_reboot_service(micros64());   // FW 58 (FEAT-81): a latched REBOOT_BRIDGE fires here
     // 1 ms cadence: well above the 40 Hz downlink + 10 Hz heartbeat rates while
     // leaving the CPU to the higher-priority CAN/interp tasks.
     vTaskDelayUntil(&last, pdMS_TO_TICKS(1));
@@ -450,8 +464,32 @@ static void console_step() {
 static void task_diag(void*) {
   TickType_t last = xTaskGetTickCount();
   bool on = false;
+  uint32_t reboot_abandoned_seen = 0;
   for (;;) {
     console_step();
+    // FW 58 (BUG-213): one line per checked Activate rise, printed here (task_diag's
+    // stack, never task_homing's 1 KB one): each Leg's peak raw |Iq| over COMMAND +
+    // MONITOR, the longest over-the-rule run, the unknown-tick count and the end.
+    {
+      ActivateIqSummary sm;
+      if (activate_iq_summary_pop(sm)) {
+        Serial.printf("[activate-iq] #%lu peak_A=%.1f,%.1f,%.1f,%.1f,%.1f,%.1f max_run_s=%.2f ticks=%lu unknown=%lu trip_leg=%d %s\n",
+                      (unsigned long)sm.seq, sm.peak_abs_a[0], sm.peak_abs_a[1], sm.peak_abs_a[2],
+                      sm.peak_abs_a[3], sm.peak_abs_a[4], sm.peak_abs_a[5], sm.max_run_s,
+                      (unsigned long)sm.ticks, (unsigned long)sm.unknown_ticks,
+                      sm.trip_leg == 0xFF ? -1 : (int)sm.trip_leg, sm.arrived ? "ARRIVED" : "ENDED");
+      }
+    }
+    // FW 58 (FEAT-81): a REBOOT_BRIDGE abandoned at fire time is said once.
+    {
+      uint8_t m = 0;
+      const uint32_t n = Rpc::rpc_reboot_abandoned(&m);
+      if (n != reboot_abandoned_seen) {
+        reboot_abandoned_seen = n;
+        Serial.printf("[reboot] REBOOT_BRIDGE abandoned at fire time: refuse=0x%02x (total %lu)\n",
+                      (unsigned)m, (unsigned long)n);
+      }
+    }
     on = !on;
     digitalWriteFast(LED_PIN, on);
     if (on) {

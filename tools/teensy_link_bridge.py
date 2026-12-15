@@ -15,6 +15,13 @@ image's identity marker and CRC-32, runs BEGIN / DATA / VERIFY / COMMIT, and
 reads the board's firmware version back as the receipt. ``--dry-run`` stops
 before touching the board; ``--verify-only`` runs everything except COMMIT.
 
+``--reboot-bridge`` (can-bridge FW >= 58, FEAT-81): reset the can-bridge CPU (never the
+drives) and CONFIRM the reset by the bridge's uptime going backwards. LAUNCH DOWN ONLY, and this
+is the ONLY place a bridge reboot is offered: owner decision, so there is deliberately no ROS
+service, topic or GUI button for it. The firmware refuses unless the robot is not Armed, no
+Activate / Deactivate / Homing / Stow is running, the stream output is off and every drive is
+Idle or absent; each refusal bit is printed by name. The request is sent ONCE and never retried.
+
 Without ``--fw-update``: a minimal link daemon with no setpoint stream and no
 ROS 2, for checking the protocol layer on real hardware:
 
@@ -30,6 +37,7 @@ Usage::
 
     python tools/teensy_link_bridge.py --fw-update firmware.hex --dry-run
     python tools/teensy_link_bridge.py --fw-update firmware.hex --target bb
+    python tools/teensy_link_bridge.py --reboot-bridge
     python tools/teensy_link_bridge.py --duration 30 --verbose
 
 Exits cleanly on Ctrl-C.
@@ -67,6 +75,7 @@ from teensy_link import (  # noqa: E402
 )
 from teensy_link import protocol as p  # noqa: E402
 from teensy_link import rpc_args  # noqa: E402
+from teensy_link.client import LinkBusyError  # noqa: E402
 from teensy_link.rpc import RpcClient, RpcError, RpcTimeout, PlatformFrameWaiter  # noqa: E402
 from config.generated import protocol_config as pc  # noqa: E402
 
@@ -932,6 +941,184 @@ def run_fw_update(teensy_ip: str, hex_path, dry_run: bool, verbose: bool,
         client.stop()
 
 
+# ── --reboot-bridge (can-bridge FW 58, FEAT-81) ─────────────────────────────────────────────
+#
+# OFFERED ONLY HERE (owner decision, 2026-12-15): no ROS service, topic or GUI button reboots the
+# bridge, because a reset in the middle of a Sitting drops the stream and the lane. The tool is
+# launch-down by construction: it binds the same fixed UDP ports as the bridge node, and the
+# client's exclusive bind (teensy_link.client.LinkBusyError, no SO_REUSEADDR) is the kernel-enforced
+# refusal beside a live launch; it is reported by name below and nothing is sent.
+
+#: How long, after an OK, the link may take to come back (reset, Ethernet link-up, first heartbeat).
+_REBOOT_RETURN_WAIT_S = 15.0
+#: After the OK, this long of CONTINUOUS heartbeats with uptime never going backwards means the
+#: reset never happened (it is due at REBOOT_BRIDGE_DELAY_MS = 50 ms; a real reset leaves a gap).
+_REBOOT_ABANDON_AFTER_S = 2.0
+
+
+class _UptimeWatch:
+    """Records (arrival time, uptime_ms) of every HEARTBEAT_T2J, and the latest BridgeIdentity."""
+
+    def __init__(self, client: TeensyLinkClient, monotonic=time.monotonic):
+        self._mono = monotonic
+        self._lock = threading.Lock()
+        self.beats: list = []
+        self.identity = None
+        self._unsub = [client.subscribe(int(MsgType.HEARTBEAT_T2J), self._on_hb),
+                       client.subscribe(int(MsgType.BRIDGE_IDENTITY), self._on_id)]
+
+    def _on_hb(self, msg_type, seq, payload, addr):
+        hb = HeartbeatT2J.unpack(payload)
+        with self._lock:
+            self.beats.append((self._mono(), int(hb.uptime_ms)))
+
+    def _on_id(self, msg_type, seq, payload, addr):
+        ident = p.BridgeIdentity.unpack(payload)
+        with self._lock:
+            self.identity = (int(ident.fw_version), int(ident.protocol_version), self._mono())
+
+    def snapshot(self):
+        with self._lock:
+            return list(self.beats), self.identity
+
+    def close(self):
+        for u in self._unsub:
+            u()
+
+
+def reboot_bridge_session(client, rpc, watch, *, monotonic=time.monotonic, sleep=time.sleep,
+                          return_wait_s: float = _REBOOT_RETURN_WAIT_S,
+                          abandon_after_s: float = _REBOOT_ABANDON_AFTER_S,
+                          out=print) -> int:
+    """Run one REBOOT_BRIDGE and confirm it. Returns the process exit code.
+
+    0 only when the reset is CONFIRMED by ``uptime_ms`` going backwards. Non-zero on: no link,
+    a refusal (every refuse bit named), an unknown method (FW < 58), bad args, no reply that
+    was followed by no reset, a link that never returned, or an ABANDONED reboot (the firmware
+    re-checks its refusals at +50 ms and drops the reset if one appeared in the window).
+    """
+    deadline = monotonic() + 3.0
+    while monotonic() < deadline and not watch.snapshot()[0]:
+        sleep(0.05)
+    beats, ident = watch.snapshot()
+    if not beats:
+        out("reboot-bridge: no HEARTBEAT_T2J from the bridge - link down? Nothing was sent.")
+        return 1
+    t_up0, uptime0 = beats[-1]
+    out(f"reboot-bridge: bridge uptime {uptime0 / 1000.0:.1f} s before the request"
+        + (f", FW {ident[0]} / protocol {ident[1]}" if ident else ""))
+
+    sent_at = monotonic()
+    reply_lost = False
+    try:
+        # Sent ONCE: REBOOT_BRIDGE is in rpc.NON_IDEMPOTENT_METHODS (retries forced to 0).
+        rpc.call(int(p.RpcMethod.REBOOT_BRIDGE), rpc_args.encode_reboot_bridge(), timeout=1.0)
+    except RpcTimeout:
+        reply_lost = True
+        out("reboot-bridge: no reply to the request (NOT retried: a retry could reset the fresh "
+            "boot). Checking the uptime to see whether the reset happened anyway.")
+    except RpcError as e:
+        st = int(e.status)
+        if st == int(p.RpcStatus.ERR_REJECTED):
+            if len(e.payload) >= p.RESULT_REBOOT_BRIDGE_SIZE:
+                res = rpc_args.decode_reboot_bridge_result(e.payload)
+                out("reboot-bridge: REFUSED by the can-bridge (nothing was reset):")
+                lines = rpc_args.describe_reboot_refusal(res.refuse_mask, res.axis_mask)
+                for line in lines or ["no refuse bit named"]:
+                    out(f"  - {line}")
+            else:
+                out("reboot-bridge: REFUSED by the can-bridge (ERR_REJECTED, no reason sent).")
+        elif st == int(p.RpcStatus.ERR_UNKNOWN_METHOD):
+            out("reboot-bridge: the bridge does not know REBOOT_BRIDGE (ERR_UNKNOWN_METHOD): "
+                "it runs can-bridge FW < 58. Flash it first.")
+        elif st == int(p.RpcStatus.ERR_BAD_ARGS):
+            out("reboot-bridge: the bridge answered ERR_BAD_ARGS (wrong magic or short argument): "
+                "host and firmware disagree about the request layout.")
+        else:
+            out(f"reboot-bridge: RPC failed: {e}")
+        return 1
+    if not reply_lost:
+        out("reboot-bridge: accepted (OK). Waiting for the link to come back "
+            f"(up to {return_wait_s:.0f} s)...")
+
+    # Confirm by uptime going backwards, i.e. below what the OLD boot's clock would read now
+    # (a reset right after a power-up can start the new boot ABOVE the old one's last reading,
+    # so "below the previous maximum" alone misses it). uptime_ms is a u32 that wraps, so the
+    # comparison is modulo 2**32 on a signed difference, 500 ms of slack for heartbeat jitter.
+    n_seen = len(beats)
+    reset_at = None
+    expected_ms = uptime0
+    while True:
+        now = monotonic()
+        beats, ident = watch.snapshot()
+        for t, up in beats[n_seen:]:
+            expected_ms = (uptime0 + int((t - t_up0) * 1000.0)) & 0xFFFFFFFF
+            behind = ((up - expected_ms + 500) & 0xFFFFFFFF)
+            if behind >= 0x80000000 and t >= sent_at:
+                reset_at = (t, up)
+                break
+        n_seen = len(beats)
+        if reset_at is not None:
+            break
+        elapsed = now - sent_at
+        fresh = bool(beats) and (now - beats[-1][0]) < 0.5
+        if elapsed >= abandon_after_s and fresh and not reply_lost:
+            out(f"reboot-bridge: ABANDONED. The bridge said OK but its uptime never went backwards "
+                f"in {elapsed:.1f} s of continuous heartbeats (now {beats[-1][1] / 1000.0:.1f} s). "
+                f"The firmware re-checks its refusals {p.REBOOT_BRIDGE_DELAY_MS} ms after the OK "
+                f"and drops the reset if one appeared in that window (Armed, a ladder, a Stow, "
+                f"the stream, a drive leaving Idle). Nothing was reset; check the drives and retry.")
+            return 1
+        if elapsed >= return_wait_s:
+            if reply_lost and fresh:
+                out(f"reboot-bridge: no reply and the uptime never went backwards in "
+                    f"{elapsed:.0f} s: the request was probably lost; nothing was reset.")
+            else:
+                out(f"reboot-bridge: the link did NOT return within {return_wait_s:.0f} s of the "
+                    f"request. Check the bridge's power and Ethernet before relaunching.")
+            return 1
+        sleep(0.05)
+
+    out(f"reboot-bridge: RESET CONFIRMED: uptime went {expected_ms / 1000.0:.1f} s -> "
+        f"{reset_at[1] / 1000.0:.1f} s, link back {reset_at[0] - sent_at:.1f} s after the request.")
+    # BridgeIdentity re-announces at 1 Hz: wait a little for the new FW / protocol numbers.
+    t_id = monotonic() + 3.0
+    ident_new = None
+    while monotonic() < t_id:
+        _, ident = watch.snapshot()
+        if ident is not None and ident[2] >= reset_at[0]:
+            ident_new = ident
+            break
+        sleep(0.05)
+    if ident_new is not None:
+        out(f"reboot-bridge: can-bridge FW {ident_new[0]} / protocol {ident_new[1]} "
+            f"(expected FW {rpc_args.EXPECTED_BRIDGE_FW_VERSION})")
+    else:
+        out("reboot-bridge: no BridgeIdentity after the reset yet (it re-announces at 1 Hz).")
+    return 0
+
+
+def run_reboot_bridge(teensy_ip: str, verbose: bool, bind_host: str = "0.0.0.0") -> int:
+    _setup_logging(verbose)
+    client = TeensyLinkClient(teensy_addr=(teensy_ip, p.PORT_STREAM), bind_host=bind_host)
+    try:
+        client.start()
+    except LinkBusyError as e:
+        # A live launch (or another tool) owns the link: the single-owner bind refused. Nothing sent.
+        print(f"reboot-bridge: REFUSED, the link is in use: {e}\n"
+              f"  Stop the launch first (this command is launch-down only). Nothing was sent.")
+        return 1
+    client.start_heartbeat(hz=float(p.HEARTBEAT_HZ), flags=0)
+    watch = _UptimeWatch(client)
+    rpc = RpcClient(client, default_timeout=0.5, default_retries=0)
+    try:
+        return reboot_bridge_session(client, rpc, watch)
+    finally:
+        watch.close()
+        rpc.close()
+        client.stop()
+
+
 def run(teensy_ip: str, duration: float, verbose: bool, bind_host: str = "0.0.0.0") -> int:
     _setup_logging(verbose)
     logging.info("teensy_link_bridge MVP — peer=%s ports stream=%d rpc=%d",
@@ -1017,10 +1204,18 @@ def main() -> int:
                              "board but never COMMIT — proves the whole path except "
                              "the one-way copy; the board discards the staged image "
                              "after 60 s")
+    parser.add_argument("--reboot-bridge", action="store_true",
+                        help="Reset the can-bridge CPU (never the drives) and confirm it by "
+                             "its uptime going backwards. Launch-down only; refused with every "
+                             "reason named if the robot is Armed, a ladder / Stow runs, the "
+                             "stream is on or a drive is not Idle. Sent once, never retried.")
     args = parser.parse_args()
 
     # Graceful Ctrl-C without a stack trace
     signal.signal(signal.SIGINT, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
+
+    if args.reboot_bridge:
+        return run_reboot_bridge(args.teensy_ip, args.verbose, args.bind_host)
 
     if args.fw_update is not None:
         return run_fw_update(args.teensy_ip, args.fw_update, args.dry_run,

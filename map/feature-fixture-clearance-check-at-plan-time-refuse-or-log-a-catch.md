@@ -15,6 +15,9 @@ area: skill-stack
 blocked_by: []
 links: []
 filed_by: claude
+night_skip: waiting-trigger
+night_skip_on: '2026-12-15'
+night_skip_note: Waits on BUG-229's Sitting measuring the pillar. The clearance and refuse-or-log choice are asked once the geometry exists.
 ---
 
 Owner ask, 2026-12-14, after a Platform pillar struck Balls in turned Columns (see the Bug filed the same day): look at a collision-avoidance check in the path planning. Preliminary look only; filed for later.

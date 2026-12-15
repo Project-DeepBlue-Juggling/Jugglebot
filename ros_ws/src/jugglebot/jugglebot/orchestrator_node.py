@@ -20,15 +20,17 @@ import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionClient
 from rclpy.logging import LoggingSeverity
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
 from jugglebot_interfaces.msg import RobotState as RobotStateMsg
 from jugglebot_interfaces.msg import TrajectoryStatus
+from jugglebot_interfaces.msg import BallButlerCalibrationResult, BallButlerHeartbeat
 from jugglebot_interfaces.srv import (
     ActivateOrDeactivate, GetTiltReadingService, LevelledActivateTargets,
     ODriveCommandService, SetString,
 )
 from jugglebot_interfaces.action import HomeMotors, Juggle
-from std_msgs.msg import Float64MultiArray, String
+from std_msgs.msg import Bool, Float64MultiArray, String
 from std_srvs.srv import SetBool, Trigger
 from diagnostic_msgs.msg import DiagnosticStatus
 
@@ -39,6 +41,8 @@ from jugglebot.state_machine import (
     ACTIVATE_CURRENT_FAULT_REMEDY, fault_holds_for_activate_current,
 )
 from jugglebot import mocap_status as mocap_st
+from jugglebot.bb_auto_calibrate import (
+    BbAutoCalibrate, FAILED, GAVE_UP, MANUAL, NO_SWEEP, REFUSED, STARTED, SUCCEEDED)
 from jugglebot.leg_reference import is_mixed_leg_states, MIXED_CASE_REMEDY
 from jugglebot.juggle_request import parse_juggle_request
 from jugglebot.platform_imu_gate import ImuGate
@@ -131,12 +135,22 @@ class OrchestratorNode(Node):
         self.ctx.auto_arm = bool(
             self.get_parameter('auto_arm_setpoint_output').value)
 
+        # ── Ball Butler auto-calibration (owner decisions 2026-12-14) ──
+        # Once per Ball Butler boot, with no click, as soon as BB is Idle, mocap
+        # is ready and no goal is running. The decision lives in the pure
+        # jugglebot.bb_auto_calibrate; this node feeds it and makes the call
+        # OUTSIDE the operation slots, so nothing it does can FAULT the robot.
+        self.declare_parameter('bb_auto_calibrate', True)
+        self._bb_auto = BbAutoCalibrate(
+            enabled=bool(self.get_parameter('bb_auto_calibrate').value))
+        self._bb_auto_future = None
+        self._bb_auto_wait_said = None
+
         # ── Async operation tracking ──────────────────────────────
         self._pending_future = None          # For service calls
         # Which request the in-flight _pending_future belongs to. Needed because
-        # a service RESULT has to be interpreted in the light of what was asked:
-        # a bb/calibrate refusal is a skip, an activate failure is a fault. See
-        # _check_pending_operations' QTM-race branch.
+        # a service RESULT has to be interpreted in the light of what was asked
+        # (the Levelled Active pose fetch returns targets, not just success).
         self._pending_kind = None
         self._pending_goal_future = None     # Phase 1: goal acceptance
         self._pending_result_future = None   # Phase 2: action result
@@ -221,20 +235,33 @@ class OrchestratorNode(Node):
         self._traj_status_mono = None
         self.create_subscription(
             TrajectoryStatus, 'trajectory/status', self._on_trajectory_status, 10)
-        # F4/Q3 — mocap_node's QTM view. HOMING's bb_calibrate step is
-        # dispatched from this node, so this node needs its OWN answer to "can
-        # a sweep produce data": asking the bridge would mean calling the
-        # service, and the bridge's refusal is a success=False that
-        # HomingHandler turns into a FAULT (state_machine.py, 'operation_result
-        # is False -> FAULT'). Reading the same topic lets HOMING SKIP instead.
-        # The predicate is shared (jugglebot.mocap_status) so the two views of
-        # "ready" cannot drift apart.
+        # F4/Q3 — mocap_node's QTM view. The Ball Butler auto-calibration is
+        # dispatched from this node, so it needs its OWN answer to "can a sweep
+        # produce data" before it calls: it waits instead of collecting a
+        # bridge refusal. The predicate is shared (jugglebot.mocap_status) so
+        # the two views of "ready" cannot drift apart.
         self._mocap_status_kv = None
         self._mocap_status_mono = 0.0
         # String literal, not mocap_st.MOCAP_STATUS_TOPIC — the choreography
         # map resolves endpoint names by AST and will not follow an attribute.
         self.create_subscription(
             DiagnosticStatus, 'mocap/status', self._on_mocap_status, 10)
+        # Ball Butler auto-calibration inputs: the BB heartbeat (boot, Idle,
+        # sweep start), every juggle goal's start and end (skills/attempt, which
+        # skill_node publishes whatever sent the goal), the accuracy-calibration
+        # session flag and the sweep's outcome (both latched).
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                             durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.create_subscription(
+            BallButlerHeartbeat, 'bb/heartbeat', self._on_bb_heartbeat, 10)
+        self.create_subscription(
+            DiagnosticStatus, 'skills/attempt', self._on_skills_attempt, 10)
+        self.create_subscription(
+            Bool, 'bb/accuracy_calibration_active',
+            self._on_bb_accuracy_active, latched)
+        self.create_subscription(
+            BallButlerCalibrationResult, 'bb/calibration_attempt',
+            self._on_bb_calibration_attempt, latched)
 
         # ── Publishers ────────────────────────────────────────────
         self._control_mode_pub = self.create_publisher(
@@ -598,8 +625,8 @@ class OrchestratorNode(Node):
         """Cache mocap_node's ``mocap/status`` KeyValues (F4/Q3).
 
         Snapshot only — decode and stamp the arrival. No decision is taken
-        here; ``_qtm_ready()`` reads the cache at the moment the HOMING step is
-        dispatched, which is what makes STALENESS (rather than "the last thing
+        here; ``_qtm_ready()`` reads the cache at the moment the Ball Butler
+        auto-calibration decides, which is what makes STALENESS (rather than "the last thing
         we heard, whenever that was") the test.
         """
         try:
@@ -621,6 +648,79 @@ class OrchestratorNode(Node):
         return mocap_st.evaluate(self._mocap_status_kv, age_s)
 
     # ═══════════════════════════════════════════════════════════════
+    # Ball Butler auto-calibration (jugglebot.bb_auto_calibrate)
+    # ═══════════════════════════════════════════════════════════════
+
+    def _bb_auto_log(self, outcome):
+        """Log one auto-calibration outcome at its level, once."""
+        if outcome is None:
+            return
+        kind, text = outcome
+        line = f'BB auto-calibration: {text}'
+        if kind in (SUCCEEDED, STARTED):
+            self.get_logger().info(line)
+        elif kind == MANUAL:
+            self.get_logger().debug(line)
+        elif kind in (FAILED, REFUSED, GAVE_UP, NO_SWEEP):
+            self.get_logger().warning(line)
+
+    def _on_bb_heartbeat(self, msg):
+        try:
+            cause, outcome = self._bb_auto.on_heartbeat(
+                bool(msg.connected), int(msg.state))
+            if cause is not None:
+                self._bb_auto_wait_said = None
+                if self._bb_auto.enabled:
+                    self.get_logger().info(
+                        f'BB auto-calibration: Ball Butler boot seen ({cause}); '
+                        'calibrating once it is Idle with mocap ready and no '
+                        'goal running')
+            self._bb_auto_log(outcome)
+        except Exception as e:  # noqa: BLE001 -- never break the subscriber
+            self.get_logger().error(f'bb/heartbeat handling error: {e}')
+
+    def _on_skills_attempt(self, msg):
+        self._bb_auto.on_attempt_event(str(msg.name))
+
+    def _on_bb_accuracy_active(self, msg):
+        self._bb_auto.accuracy_active = bool(msg.data)
+
+    def _on_bb_calibration_attempt(self, msg):
+        self._bb_auto_log(self._bb_auto.on_calibration_attempt(
+            bool(msg.success), str(msg.message)))
+
+    def _bb_auto_step(self):
+        """One tick of the auto-calibration: collect the call's answer, then
+        decide. Outside the operation slots and ctx.operation_result, so a
+        refusal or failure here can never reach the state machine."""
+        now = time.monotonic()
+        fut = self._bb_auto_future
+        if fut is not None and fut.done():
+            self._bb_auto_future = None
+            try:
+                result = fut.result()
+                ok, detail = bool(result.success), str(getattr(result, 'message', ''))
+            except Exception as e:  # noqa: BLE001
+                ok, detail = False, f'call raised {e}'
+            self._bb_auto_log(self._bb_auto.on_response(ok, detail, now))
+        qtm_ok, qtm_code, qtm_detail = self._qtm_ready()
+        action, reason, outcome = self._bb_auto.step(
+            now, mocap_ready=qtm_ok, mocap_detail=f'{qtm_code}: {qtm_detail}',
+            service_ready=self._bb_calibrate_client.service_is_ready(),
+            robot_fault=(self.sm.state == RobotState.FAULT))
+        self._bb_auto_log(outcome)
+        if action == 'wait':
+            if reason != self._bb_auto_wait_said:
+                self._bb_auto_wait_said = reason
+                self.get_logger().info(f'BB auto-calibration: waiting ({reason})')
+        elif action == 'fire':
+            self._bb_auto_wait_said = None
+            self.get_logger().info(f'BB auto-calibration: starting sweep ({reason})')
+            self._bb_auto.on_dispatched(now)
+            self._bb_auto_future = self._bb_calibrate_client.call_async(
+                Trigger.Request())
+
+    # ═══════════════════════════════════════════════════════════════
     # Main tick
     # ═══════════════════════════════════════════════════════════════
 
@@ -628,6 +728,12 @@ class OrchestratorNode(Node):
         """State machine tick: check ops, detect errors, run tick, dispatch."""
         # 1. Check if a pending async operation completed
         self._check_pending_operations()
+        # 1a. Ball Butler auto-calibration (never raises into the tick).
+        try:
+            self._bb_auto_step()
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().error(f'BB auto-calibration step error: {e}',
+                                    throttle_duration_sec=10.0)
         # 1b. Age of the cached trajectory/status (BUG-130 activate refusal).
         self.ctx.traj_status_age_s = (
             None if self._traj_status_mono is None
@@ -756,20 +862,6 @@ class OrchestratorNode(Node):
     # Async operation management
     # ═══════════════════════════════════════════════════════════════
 
-    @staticmethod
-    def _is_qtm_refusal(message):
-        """Is this bb/calibrate failure message the bridge's QTM refusal?
-
-        The bridge formats it as ``f'{code}: {detail} — calibration refused'``
-        with ``code`` one of ``jugglebot.mocap_status``' two constants, so the
-        prefix test is against those imported constants and not a copied
-        literal — a renamed code becomes a NameError at import instead of a
-        predicate that silently stops matching and starts faulting HOMING.
-        """
-        text = str(message or '')
-        return text.startswith((mocap_st.CODE_QTM_STALE,
-                                mocap_st.CODE_BB_MARKERS_NOT_VISIBLE))
-
     def _check_pending_operations(self):
         """Poll pending async service/action calls for completion."""
         # ── Tilt service call (no success field) ──────────────────
@@ -796,32 +888,7 @@ class OrchestratorNode(Node):
             try:
                 result = self._pending_future.result()
                 detail = getattr(result, 'message', 'unknown')
-                if (not result.success
-                        and self._pending_kind == 'bb_calibrate'
-                        and self._is_qtm_refusal(detail)):
-                    # THE RACE. _dispatch_request checked _qtm_ready() at
-                    # dispatch; the bridge checks its OWN cache when the handler
-                    # runs. Those are two instants, and the cached status only
-                    # has to age past MOCAP_STATUS_MAX_AGE_S in between for a
-                    # dispatch this node judged healthy to meet a bridge that
-                    # judges it stale. The bridge then refuses with
-                    # success=False — and HomingHandler turns that straight into
-                    # FAULT, which is precisely the outcome the Q3 skip exists
-                    # to prevent. Losing a race is not a reason to fault a
-                    # robot, so a REFUSAL (not a failure) is treated exactly
-                    # like the dispatch-time skip: WARN, mark, carry on.
-                    #
-                    # Matched on the shared code constants, never on prose: the
-                    # bridge builds this message from the same
-                    # jugglebot.mocap_status codes, so the two cannot drift into
-                    # a silent non-match the way a copied string would.
-                    self.get_logger().warning(
-                        f'bb/calibrate refused by the bridge ({detail}) '
-                        '— skipping, not faulting. BB will be uncalibrated '
-                        'this session.')
-                    self.ctx.bb_calibration_skipped = True
-                    self.ctx.operation_result = True
-                elif self._pending_kind == 'activate_targets':
+                if self._pending_kind == 'activate_targets':
                     # BUG-130: IdleHandler reads the targets and, on a refusal,
                     # logs the one WARN itself (with the remedy).
                     targets = [float(t) for t in
@@ -925,35 +992,6 @@ class OrchestratorNode(Node):
 
         elif req == 'home':
             self._start_home_action()
-
-        elif req == 'bb_calibrate':
-            qtm_ok, qtm_code, qtm_detail = self._qtm_ready()
-            if not self._bb_calibrate_client.service_is_ready():
-                # Ball Butler not available — skip calibration (BB is optional)
-                self.get_logger().warning(
-                    'Ball Butler not available — skipping calibration. '
-                    'BB will be uncalibrated this session.')
-                self.ctx.bb_calibration_skipped = True
-                self.ctx.operation_result = True
-            elif not qtm_ok:
-                # F4/Q3 — SKIP, never fail. The bridge would refuse this same
-                # call with success=False, and HomingHandler.execute turns
-                # `operation_result is False` straight into FAULT
-                # (state_machine.py) — so gating by *calling and catching* the
-                # refusal would convert "the mocap PC is off" into a faulted
-                # robot the operator has to clear before homing. Mirrors the
-                # service-not-ready branch above exactly: WARN, mark skipped,
-                # operation_result True so HOMING advances to IDLE.
-                self.get_logger().warning(
-                    f'QTM not delivering BB markers ({qtm_code}: {qtm_detail}) '
-                    '— skipping calibration. BB will be uncalibrated this '
-                    'session.')
-                self.ctx.bb_calibration_skipped = True
-                self.ctx.operation_result = True
-            else:
-                self._start_service_call(
-                    self._bb_calibrate_client, Trigger.Request(),
-                    kind='bb_calibrate')
 
         elif req == 'fetch_activate_targets':
             # BUG-130: IdleHandler's fetch of the Levelled Active pose, still in
@@ -1112,7 +1150,7 @@ class OrchestratorNode(Node):
 
         ``kind`` records WHICH request this future belongs to, so
         ``_check_pending_operations`` can interpret the result in context (only
-        bb_calibrate uses it today). Left None by callers that need no such
+        the Levelled Active pose fetch uses it today). Left None by callers that need no such
         interpretation — a None kind matches nothing.
         """
         if not client.service_is_ready():

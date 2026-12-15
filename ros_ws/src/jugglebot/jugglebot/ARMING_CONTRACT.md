@@ -325,15 +325,29 @@ unknown: never read as healthy, never a trip by itself (the persistence run
 holds; the success message names the unknown time, as an ERROR "BLIND" note
 past 0.5 s). **The host cannot abort
 the firmware ladder** (DEACTIVATE is refused while it runs and no RPC raises a
-Soft E-stop), so a trip during the rise waits for the ladder to end: if the
-Legs arrive, the bridge fails the activate at once and the FAULT exit stow
-(choreography step 6) lowers the Platform; if the tripped Leg never arrives
-(2026-12-11: 60 mrev short at its 20 A clamp), the can-bridge's own 10 s ladder
-timeout returns the Platform to Stow (FW 53 RETURN, at the 8 A Stow current
-limit) and the bridge fails the activate with the check's reason. Either way
-the return is the existing profiled one; the MAX_DEVIATION Guard is not in the
-loop (it acts only while armed). Shortening the 10 s at the clamp needs a
-firmware Activate abort and is an owner decision, not part of I-ACT-1.
+Soft E-stop), and the host saw Leg current only in the Diagnostic frame, about
+once a second, which is why this check was blind on 2026-12-12. So since
+can-bridge FW 58 (owner decision 2026-12-15, BUG-213 option B) the firmware
+runs the same rule itself, inside the Activate ladder: the can-bridge receives
+every Leg's Iq about every 9 ms and the firmware is the safety authority on the
+Leg path, so it needs no host round trip. The same numbers (`LEG_IQ_RATIO` 3,
+`LEG_IQ_FLOOR_A` 8 A, `LEG_IQ_HOLD_US` 2.0 s in `canbridge_config.h`, twinned
+by `IQ_RATIO`, `IQ_FLOOR_A`, `IQ_HOLD_S` here and pinned together by
+`tests/firmware/test_leg_iq_check_xref.py`), measured Iq, with a reading older
+than 50 ms, non-finite, or from a Leg whose heartbeat is silent counted as
+unknown. It runs only in a six-Leg ACTIVATE, only during the rise (COMMAND and
+MONITOR), and watches a rise only: the firmware has no at-rest window, the host
+check keeps it. A trip ends the ladder through the same abort the 10 s timeout
+uses (RETURN to Stow at the 8 A Stow current limit), sets the sticky Diagnostic
+flag `DIAG_FLAG_LEG_IQ_TRIP` (0x40) on the Leg, and the bridge node reports it
+as `LEG_CURRENT_IMBALANCE` with the firmware named as the detector, so the
+FAULT hold above applies unchanged. The time at the cap falls from about 10 s
+to about 2 s. The host check stays as the reporter and the at-rest guard. Its
+margin is a measurement: healthy rises peaked at 5.6 A for about 1.1 s in
+Diagnostic-rate data, and the raw per-Leg peaks of every checked rise are
+printed on the can-bridge USB console as `[activate-iq]`. A real trip needs a
+wrong commutation reference and is covered by native tests, not provoked on the
+robot.
 
 ## Enforcement points
 
@@ -341,7 +355,7 @@ firmware Activate abort and is an owner decision, not part of I-ACT-1.
 |---|---|---|
 | A1 | `teensy_bridge_node.py` `_arm_setpoint_output` (sole 0→1 path); `__init__` boot-arm removed; `_park_hand_disarmed` + `_published_fault_state` (the recovery-park precondition) | `tests/ros/test_teensy_bridge_node_read.py` (boot-arm inert); `tests/ros/test_teensy_bridge_node_recover.py::test_arm_is_refused_while_the_recovery_park_runs`, `::test_fault_state_reads_recovering_only_while_the_park_runs` |
 | A2 | `state_machine.py` `ActiveHandler` arm phase; `FaultHandler.on_enter` disarm; `FaultHandler` real-fault exit stow and Homing hold (`fault_holds_for_homing`, BUG-209; choreography step 6); `orchestrator_node.py` `arm_setpoints`/`disarm_setpoints` dispatch and the `legs_closed_loop` derivation in `_on_robot_state` | `tests/ros/test_state_machine.py` arm-phase / retry / FAULT cases, `TestHomingFaultHold`, `TestFaultExitStow` and `TestFaultExitStowFromLevelling`; `tests/ros/test_orchestrator_node.py::TestLegsClosedLoop`, `TestFaultExitStowThroughTick` and `TestFaultExitStowFromLevellingThroughTick` and `TestHomingFaultHoldReplay` |
-| I-ACT-1 | the rule and its persistence timer: `activate_current_check.py` (`ActivateCurrentCheck`, `leg_over`, the three constants, and the reading rule `reading_iq_abs` with `DIAG_FRESH_S` and `TELEMETRY_LIVE_S`); the one enforcement point: `teensy_bridge_node.py` `_run_activate` (with `_activate_leg_iq_abs`); the hold: `state_machine.py` `note_activate_failure` + `FaultHandler` (`fault_holds_for_activate_current`), the remedy on the `orchestrator_node.py` FAULT cause line | `tests/ros/test_activate_current_check.py` (rule, persistence, unknown samples, the freshness bound against `telemetry.cpp`, the replay of seven real Activates by Diagnostic arrival time, `tests/fixtures/activate_current/arrivals.csv`); `tests/ros/test_teensy_bridge_node_activate_current.py` (bridge abort and message; the real reader at the firmware's Diagnostic cadence); `tests/ros/test_state_machine.py::TestActivateCurrentHold` |
+| I-ACT-1 | the rule and its persistence timer: `activate_current_check.py` (`ActivateCurrentCheck`, `leg_over`, the three constants, and the reading rule `reading_iq_abs` with `DIAG_FRESH_S` and `TELEMETRY_LIVE_S`); the one enforcement point: `teensy_bridge_node.py` `_run_activate` (with `_activate_leg_iq_abs`); the firmware enforcement (FW 58): `leg_activate.cpp` `leg_iq_check` inside `activate_step_ladder`, constants in `canbridge_config.h` `LEG_IQ_*`, reported by `teensy_link/activate.py` (`DIAG_FLAG_LEG_IQ_TRIP`) and `activate_current_check.firmware_trip_message`; the hold: `state_machine.py` `note_activate_failure` + `FaultHandler` (`fault_holds_for_activate_current`), the remedy on the `orchestrator_node.py` FAULT cause line | `tests/ros/test_activate_current_check.py` (rule, persistence, unknown samples, the freshness bound against `telemetry.cpp`, the replay of seven real Activates by Diagnostic arrival time, `tests/fixtures/activate_current/arrivals.csv`); `tests/ros/test_teensy_bridge_node_activate_current.py` (bridge abort and message; the real reader at the firmware's Diagnostic cadence); `tests/ros/test_state_machine.py::TestActivateCurrentHold`; `tests/firmware/native/test_leg_activate.cpp` (the firmware trip, its abort path equal to the timeout's, the unknown rules) and `tests/firmware/test_leg_iq_check_xref.py` |
 | A3 | `teensy_bridge_node.py` `_run_deactivate` head | disarm-before-DEACTIVATE order test |
 | A4 | `state_machine.py` `ActiveHandler.on_exit` (no blank) + `IdleHandler` deferred blank | mode-survives-deactivate ordering test |
 | A5 | `trajectory_node.py` wire-state WARN + response suffix + `is_homed` seed gate; `teensy_bridge_node.py` `teensy_mpc_active` KeyValue; `state_machine.py` `BootHandler` latch pre-flight | disarmed-accept, seed-gate, pre-flight tests |
@@ -371,8 +385,8 @@ firmware Activate abort and is an owner decision, not part of I-ACT-1.
    Levelled Active pose — `mpc_active=0`, the stream is irrelevant to a profiled
    move). An `activate` request with no fetched targets is failed by the
    dispatch, never sent as the constant pose. `level`'s `level_activate` is the
-   one ACTIVATE that still goes to the constant pose. Through the rise and a
-   hold at rest the bridge runs the Leg current check (I-ACT-1); a trip fails
+   one ACTIVATE that still goes to the constant pose. Through the rise the can-bridge firmware and the bridge node, and through
+   a hold at rest the bridge node, run the Leg current check (I-ACT-1); a trip fails
    the ACTIVATE (step 6 takes it from there, and FAULT holds until
    clear_errors).
 2. ACTIVATE completes → ActiveHandler publishes the streaming mode (STANDBY).

@@ -18,6 +18,9 @@ links:
 - logbook/2026-12-12-sitting-debrief-2.md
 - logbook/2026-12-13-sitting-debrief.md
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-15'
+night_skip_note: 2026-12-14 data reads as a yaw (the miss turns with the bearing). The correction needs more stands from its Sitting section.
 ---
 
 Sitting 2026-12-12 (IDEA-16), 14 Throws back: across error +35 mm mean (+9 to +56) to the left, Ball bearing 3.6 deg anticlockwise of plan, and the Platform's measured Tilt azimuth rotated the same way. Apex 1.08 m against 1.00 m; the Ball leaves the Cup about 50 ms after the release Knot. Returns were catchable. Cause not found; probe the commanded against measured Tilt azimuth first.

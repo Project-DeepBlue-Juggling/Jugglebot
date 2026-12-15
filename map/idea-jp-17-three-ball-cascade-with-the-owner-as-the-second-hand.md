@@ -30,8 +30,8 @@ links:
 - logbook/2026-12-13-sitting-debrief.md
 filed_by: claude (jugglebot-f5, pattern exploration 2026-10-30)
 night_skip: sitting
-night_skip_on: '2026-12-12'
-night_skip_note: The human Catch gate passed again 2026-12-11 (13 of 19 caught). The cascade steps that come next need a Sitting.
+night_skip_on: '2026-12-15'
+night_skip_note: The stand-still exchange passed 2026-12-13. The joined Throw (FEAT-82), then two Balls (FEAT-84), are the next Sitting steps.
 ---
 
 Owner 2026-10-30: a plain three-ball cascade, every throw at an equal Apex and timing, the Platform held tilted toward the owner the whole Attempt, catch and throw sites free.

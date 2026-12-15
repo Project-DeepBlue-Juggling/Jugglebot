@@ -2,9 +2,9 @@
 id: TKT-131
 kind: ticket
 title: 'IDEA-36: add the glossary term Partner point (with hand point on its Avoid line), choose another name, or drop it?'
-status: open
+status: complete
 created: '2026-12-15'
-updated: '2026-12-14T15:52:19Z'
+updated: '2026-12-14T22:18:38Z'
 owners: []
 priority: low
 effort: xs
@@ -27,3 +27,7 @@ Options (detail in IDEA-36's `## Options (2026-12-15)`):
 - C. Drop it. Unblocks: the idea is closed.
 
 Recommendation: A. The Night Shift cannot edit the glossary, so a yes here is carried out in a day Session.
+
+## Answer
+
+Agreed. Go with A
