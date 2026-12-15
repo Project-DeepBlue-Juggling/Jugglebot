@@ -506,6 +506,11 @@ static_assert(STOW_WINDOW_MIN_REV <= STOW_OFF_POSE_REV - JBOp::TARGET_REACHED_PO
 // SETUP settle (leg_activate/leg_deactivate SETTLE_SETUP_US). The ODrive's CL
 // engage latency is assumed, not measured (fw53_design.md section 9).
 constexpr uint64_t CL_ENGAGE_SETTLE_US = 10000ull;   // 10 ms
+// FW 58 (pre-flash audit F1): REBOOT_BRIDGE trusts a drive's IDLE heartbeat only if it
+// arrived at least this long after the drive's last non-IDLE state request: a Leg
+// heartbeat is 99 ms apart and an engaging drive can still report IDLE for ~190 ms
+// (the CL_CONFIRM_WAIT_US budget), so "newer than the request" alone is not enough.
+constexpr uint64_t REBOOT_STATE_REQ_SETTLE_US = 300000ull;   // 300 ms
 // The one-Leg bench is exempt from the Stow gate (owner, 2026-11-25): rig_is_bench()
 // in leg_stow_gate.h. It reads "bench" only after exactly one ODrive axis and no
 // Platform Teensy frame have been heard for this long, counted from the LATER of the

@@ -523,7 +523,7 @@ ENUMS = {
         ("LADDER",       0x02, "bit1: an Activate / HAND_MOVE_TO, Deactivate or Homing is pending or running"),
         ("STOW",         0x04, "bit2: a deferred Stow is pending or its descent is running"),
         ("STREAM",       0x08, "bit3: the stream output is enabled"),
-        ("DRIVE_NOT_IDLE", 0x10, "bit4: a drive seen since boot last reported a state other than IDLE (fresh or silent); axis_mask names which"),
+        ("DRIVE_NOT_IDLE", 0x10, "bit4: a drive seen since boot last reported a state other than IDLE (fresh or silent), or was sent a non-IDLE state request or a host SDO write and has not reported IDLE in a heartbeat at least 300 ms later; axis_mask names which"),
         ("PENDING",      0x20, "bit5: a REBOOT_BRIDGE is already latched"),
     ],
     "RingDiagFlags": [

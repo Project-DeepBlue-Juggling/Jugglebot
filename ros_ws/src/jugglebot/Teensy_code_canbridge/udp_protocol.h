@@ -193,7 +193,7 @@ namespace RebootRefuse {
   constexpr uint8_t LADDER = 2u;  // bit1: an Activate / HAND_MOVE_TO, Deactivate or Homing is pending or running
   constexpr uint8_t STOW = 4u;  // bit2: a deferred Stow is pending or its descent is running
   constexpr uint8_t STREAM = 8u;  // bit3: the stream output is enabled
-  constexpr uint8_t DRIVE_NOT_IDLE = 16u;  // bit4: a drive seen since boot last reported a state other than IDLE (fresh or silent); axis_mask names which
+  constexpr uint8_t DRIVE_NOT_IDLE = 16u;  // bit4: a drive seen since boot last reported a state other than IDLE (fresh or silent), or was sent a non-IDLE state request or a host SDO write and has not reported IDLE in a heartbeat at least 300 ms later; axis_mask names which
   constexpr uint8_t PENDING = 32u;  // bit5: a REBOOT_BRIDGE is already latched
 }
 namespace RingDiagFlags {

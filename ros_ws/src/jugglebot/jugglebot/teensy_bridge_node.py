@@ -11062,9 +11062,11 @@ class TeensyBridgeNode(Node):
         # bench activate has nothing to compare with. The host cannot abort the
         # firmware ladder (DEACTIVATE is refused while it runs, and no RPC raises
         # a Soft E-stop), so a trip during the rise is held until the ladder
-        # ends: by arrival, after which the check fails the activate and the
-        # orchestrator's FAULT exit lowers the Platform; or by the ladder's own
-        # 10 s timeout, which returns the Platform to Stow (FW 53 RETURN).
+        # ends. From FW 58 the firmware ends a rise itself on a trip (the same
+        # IQ check, 2.0 s of imbalance) and returns the Platform to Stow (FW 53
+        # RETURN), flagging DIAG_FLAG_LEG_IQ_TRIP; the host check is the
+        # backstop (an FW < 58 board, where a trip waits for arrival, after
+        # which the FAULT exit lowers the Platform, or the ladder's 10 s timeout).
         iq_check = (_iq_check.ActivateCurrentCheck()
                     if sorted(axes) == list(range(p.NUM_LEGS)) else None)
         t_arrived = None

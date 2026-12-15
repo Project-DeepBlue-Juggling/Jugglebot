@@ -386,14 +386,27 @@ static uint8_t       s_reboot_abandon_mask = 0;   // the last one's RebootRefuse
 // went silent in Closed-loop (or any non-IDLE state) refuses: during a BUS_OFF
 // storm such a Leg may still be holding the Platform. Deliberately NOT
 // all_present_legs_idle(), which also refuses a seen-but-silent Idle Leg (the
-// bench-swap case this method exists for) and does not cover the Hand.
+// bench-swap case this method exists for) and does not cover the Hand. A drive that
+// has been sent a non-IDLE state request since boot is a fourth class (audit F1): it
+// needs a heartbeat newer than that request (by REBOOT_STATE_REQ_SETTLE_US) saying IDLE.
 uint8_t reboot_bridge_refusals(uint8_t& axis_mask) {
   using namespace JbUdp;
   uint8_t r = 0;
   axis_mask = 0;
-  for (uint8_t i = 0; i < NUM_AXES; ++i)
-    if (axes[i].heartbeat_seen && axes[i].axis_state != (uint8_t)ODriveState::IDLE)
-      axis_mask = (uint8_t)(axis_mask | (1u << i));
+  for (uint8_t i = 0; i < NUM_AXES; ++i) {
+    // Pre-flash audit F1: a heartbeat is up to ~100 ms old, so a state request sent since
+    // would not show in it. A drive with a stamped non-IDLE request (leg_stow_gate.cpp)
+    // passes only on a heartbeat at least REBOOT_STATE_REQ_SETTLE_US after the stamp that
+    // says IDLE; a stamped drive never seen since boot refuses. Read the heartbeat time
+    // BEFORE the state (the RX decode writes state first, then the time).
+    const uint64_t req = atomic_read_u64(&axes[i].last_state_req_us);
+    const uint64_t hb  = atomic_read_u64(&axes[i].last_heartbeat_us);
+    const bool seen    = axes[i].heartbeat_seen;
+    const bool idle    = axes[i].axis_state == (uint8_t)ODriveState::IDLE;
+    const bool bad = req != 0 ? !(seen && hb >= req + REBOOT_STATE_REQ_SETTLE_US && idle)
+                              : (seen && !idle);
+    if (bad) axis_mask = (uint8_t)(axis_mask | (1u << i));
+  }
   if (axis_mask) r |= RebootRefuse::DRIVE_NOT_IDLE;
   if (fault_mpc_active()) r |= RebootRefuse::ARMED;
   if (activate_active() || deactivate_active() || homing_active()) r |= RebootRefuse::LADDER;

@@ -321,7 +321,11 @@ reflashing the same image. `ArgRebootBridge.magic` must be `REBOOT_BRIDGE_MAGIC`
 (0x52425430, "RBT0"), else ERR_BAD_ARGS. Refused (ERR_REJECTED, with
 `ResultRebootBridge.refuse_mask` naming every reason and `axis_mask` the drives
 behind DRIVE_NOT_IDLE) unless every drive, the Hand included, was never seen since
-boot or last reported IDLE (a drive gone silent in Closed-loop refuses), nothing is
+boot or last reported IDLE (a drive gone silent in Closed-loop refuses), and a drive
+sent a non-IDLE state request or a host SDO write since boot (stamped in
+`leg_stow_gate.cpp`, `AxisState::last_state_req_us`) also has a heartbeat at least
+`REBOOT_STATE_REQ_SETTLE_US` (300 ms) after that request saying IDLE (a Leg heartbeat is
+up to 99 ms old, so the last one alone cannot show a request just sent), nothing is
 Armed, no Activate / Deactivate / Homing or deferred Stow runs and the stream
 output is off. Once accepted, every other RPC is refused and the Jetson heartbeat
 cannot arm until the reset; the refusals are asked again at the reset and any

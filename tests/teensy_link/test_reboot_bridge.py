@@ -124,6 +124,41 @@ def test_ok_and_reset_confirmed_by_uptime_going_backwards():
     assert rpc.calls == [(int(p.RpcMethod.REBOOT_BRIDGE), rpc_args.encode_reboot_bridge())]
 
 
+def test_reset_right_after_a_power_up_is_confirmed_although_new_uptime_exceeds_the_old():
+    # Pre-flash audit F2: old boot at 800 ms when the request goes out, the new boot's FIRST
+    # heartbeat reads 1500 ms three seconds later: above the old reading, below what the old
+    # clock would read by then (3.8 s). "below the previous maximum" missed this.
+    import tools.teensy_link_bridge as tlb
+    c = _Clock()
+    t_req = c.t + 0.3
+    watch = _Watch(c, lambda k: 800 + int((k - 100.0) * 1000) if k < t_req + 0.05
+                   else (None if k < t_req + 2.5 else 1500 + int((k - t_req - 2.5) * 1000)))
+    _ident_after(watch, c, t_req + 2.5)
+    code, out = _run(tlb, _Rpc(), watch, c)
+    assert code == 0 and 'RESET CONFIRMED' in out, out
+
+
+def test_a_u32_uptime_wrap_without_a_reset_is_not_read_as_one():
+    import tools.teensy_link_bridge as tlb
+    c = _Clock()
+    start = 2 ** 32 - 1000                       # the old clock wraps about 0.9 s into the session
+    watch = _Watch(c, lambda k: (start + int((k - 100.0) * 1000)) % 2 ** 32)
+    code, out = _run(tlb, _Rpc(), watch, c)
+    assert code != 0 and 'ABANDONED' in out and 'RESET CONFIRMED' not in out
+
+
+def test_a_reset_is_still_confirmed_across_the_u32_wrap():
+    import tools.teensy_link_bridge as tlb
+    c = _Clock()
+    t_req = c.t + 0.3
+    start = 2 ** 32 - 1000
+    watch = _Watch(c, lambda k: (start + int((k - 100.0) * 1000)) % 2 ** 32 if k < t_req + 0.05
+                   else (None if k < t_req + 2.0 else int((k - t_req - 2.0) * 1000) + 500))
+    _ident_after(watch, c, t_req + 2.0)
+    code, out = _run(tlb, _Rpc(), watch, c)
+    assert code == 0 and 'RESET CONFIRMED' in out, out
+
+
 @pytest.mark.parametrize('mask,axes,expect', [
     (0x01 | 0x08, 0, ['ARMED', 'STREAM']),
     (0x10, 0b1000010, ['DRIVE_NOT_IDLE', 'Leg 1', 'Hand']),

@@ -1004,7 +1004,7 @@ def reboot_bridge_session(client, rpc, watch, *, monotonic=time.monotonic, sleep
     if not beats:
         out("reboot-bridge: no HEARTBEAT_T2J from the bridge - link down? Nothing was sent.")
         return 1
-    uptime0 = beats[-1][1]
+    t_up0, uptime0 = beats[-1]
     out(f"reboot-bridge: bridge uptime {uptime0 / 1000.0:.1f} s before the request"
         + (f", FW {ident[0]} / protocol {ident[1]}" if ident else ""))
 
@@ -1041,18 +1041,22 @@ def reboot_bridge_session(client, rpc, watch, *, monotonic=time.monotonic, sleep
         out("reboot-bridge: accepted (OK). Waiting for the link to come back "
             f"(up to {return_wait_s:.0f} s)...")
 
-    # Confirm by uptime going backwards.
-    prev_max = uptime0
+    # Confirm by uptime going backwards, i.e. below what the OLD boot's clock would read now
+    # (a reset right after a power-up can start the new boot ABOVE the old one's last reading,
+    # so "below the previous maximum" alone misses it). uptime_ms is a u32 that wraps, so the
+    # comparison is modulo 2**32 on a signed difference, 500 ms of slack for heartbeat jitter.
     n_seen = len(beats)
     reset_at = None
+    expected_ms = uptime0
     while True:
         now = monotonic()
         beats, ident = watch.snapshot()
         for t, up in beats[n_seen:]:
-            if up < prev_max and t >= sent_at:
+            expected_ms = (uptime0 + int((t - t_up0) * 1000.0)) & 0xFFFFFFFF
+            behind = ((up - expected_ms + 500) & 0xFFFFFFFF)
+            if behind >= 0x80000000 and t >= sent_at:
                 reset_at = (t, up)
                 break
-            prev_max = max(prev_max, up)
         n_seen = len(beats)
         if reset_at is not None:
             break
@@ -1075,7 +1079,7 @@ def reboot_bridge_session(client, rpc, watch, *, monotonic=time.monotonic, sleep
             return 1
         sleep(0.05)
 
-    out(f"reboot-bridge: RESET CONFIRMED: uptime went {prev_max / 1000.0:.1f} s -> "
+    out(f"reboot-bridge: RESET CONFIRMED: uptime went {expected_ms / 1000.0:.1f} s -> "
         f"{reset_at[1] / 1000.0:.1f} s, link back {reset_at[0] - sent_at:.1f} s after the request.")
     # BridgeIdentity re-announces at 1 Hz: wait a little for the new FW / protocol numbers.
     t_id = monotonic() + 3.0

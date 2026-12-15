@@ -18,6 +18,8 @@ files_changed:
   - ros_ws/src/jugglebot/Teensy_code_canbridge/leg_activate.h
   - ros_ws/src/jugglebot/Teensy_code_canbridge/rpc.cpp
   - ros_ws/src/jugglebot/Teensy_code_canbridge/rpc.h
+  - ros_ws/src/jugglebot/Teensy_code_canbridge/axis_state.h
+  - ros_ws/src/jugglebot/Teensy_code_canbridge/leg_stow_gate.cpp
   - ros_ws/src/jugglebot/Teensy_code_canbridge/telemetry.cpp
   - ros_ws/src/jugglebot/Teensy_code_canbridge/udp_protocol.h
   - ros_ws/src/jugglebot/jugglebot/ARMING_CONTRACT.md
@@ -71,7 +73,7 @@ Two firmware changes, built as one image (can-bridge FW 58, protocol stays 15), 
 
 **FEAT-81, why a reboot (option A) and not FORGET_DRIVES (option B).** The bridge remembers every drive heard since boot (`heartbeat_seen`, latched once). After a loom swap it counts six silent Legs, latches CAN_BUS_DOWN and refuses every Hand move. A reboot restores the exact boot state every reader of `heartbeat_seen` was written against. FORGET_DRIVES would have to be safe against every reader of a flag that is latched-once today (Homing, the Stow gate, the bus-health count). Option C (keep flashing the same image) costs a flash per swap.
 
-**Refusal rule.** The reset is refused unless nothing is Armed, no Activate, Deactivate, Homing or HAND_MOVE_TO is running, no Stow is pending or descending, the stream output is off, and every drive (the Hand included) was either never seen since boot or last reported Idle. A drive gone silent while last reported in Closed-loop refuses too: in a BUG-193-style bus storm the silent Legs may still be holding the Platform, and a reset that forgets them is the wrong moment. The reply names every reason at once (`refuse_mask`, with `axis_mask` for the drives). Closed-loop Legs holding a posed Platform are exactly the case a reboot must not touch.
+**Refusal rule.** The reset is refused unless nothing is Armed, no Activate, Deactivate, Homing or HAND_MOVE_TO is running, no Stow is pending or descending, the stream output is off, and every drive (the Hand included) was either never seen since boot or last reported Idle, and a drive that has been sent a non-Idle state request or a host SDO write since boot (stamped at the send wrappers in `leg_stow_gate.cpp`) additionally has a heartbeat at least 300 ms after that request saying Idle (pre-flash audit: a Leg heartbeat is up to 99 ms old, so the last heartbeat alone accepted a reset a few tens of ms after a Closed-loop request). A drive gone silent while last reported in Closed-loop refuses too: in a BUG-193-style bus storm the silent Legs may still be holding the Platform, and a reset that forgets them is the wrong moment. The reply names every reason at once (`refuse_mask`, with `axis_mask` for the drives). Closed-loop Legs holding a posed Platform are exactly the case a reboot must not touch.
 
 **Launch down only.** The CLI is the only caller. A reboot under a running launch reads as link loss, which raises a false Fault and a pending Stow, and the UDP link is single-owner anyway, so the CLI's exclusive bind refuses while the launch is up.
 
@@ -81,7 +83,7 @@ Two firmware changes, built as one image (can-bridge FW 58, protocol stays 15), 
 
 **Base and numbering.** Built on main as FW 58. FW 57 is skipped: it is the held, unflown branch `offline/fw57-ladder-lane` (protocol 16), which must be renumbered and should take a port of this check as a ladder reason when it lands. Both changes are additive (a new RPC, a new Diagnostic flag bit, a new u8 enum), so the protocol stays 15 by the long precedent of ACTIVATE_TO and the stall flag.
 
-**What is unproven.** The SCB_AIRCR reset on this board and that the reply leaves before the reset; the CLI's abandoned-versus-reset timing (it assumes a real reset leaves a heartbeat gap over 0.5 s); and a real trip on hardware. A real trip would need a deliberately wrong commutation reference, so it is covered by native tests and not provoked.
+**What is unproven.** The SCB_AIRCR reset on this board and that the reply leaves before the reset; the CLI's abandoned-versus-reset timing (it reads a reset as an uptime below what the old boot's clock would read now, and ABANDONED needs 0.5 s-fresh heartbeats with no such drop); and a real trip on hardware. A real trip would need a deliberately wrong commutation reference, so it is covered by native tests and not provoked.
 
 ## Fix
 
@@ -94,6 +96,11 @@ Firmware (`ros_ws/src/jugglebot/Teensy_code_canbridge/`):
 Host:
 - `teensy_link/rpc_args.py` (`EXPECTED_BRIDGE_FW_VERSION` 58, packer and result decoder, refusal text), `rpc.py` (REBOOT_BRIDGE is non-idempotent, never retried; `RpcError.payload`), `protocol.py` re-exports, `tools/teensy_link_bridge.py --reboot-bridge`.
 - `teensy_link/activate.py`, `activate_current_check.firmware_trip_message`, `teensy_bridge_node.py`: bit6 fails the Leg as `LEG_CURRENT_IMBALANCE` with the firmware named, before the HELD reading (the firmware holds the Legs in the same abort, and HELD would mask the cause). When both detectors trip, one headline is returned and the host verdict is a trailing clause, so `note_activate_failure` still arms the FAULT hold exactly once.
+- Pre-flash audit fixes (the same branch, found by the audit before any flash):
+  - F1, `axis_state.h` (`last_state_req_us`), `leg_stow_gate.cpp` (`odrive_set_state_tx` stamps every non-IDLE request, `odrive_sdo_write_tx` every SDO write except the Hand ball-sensor poller), `rpc.cpp` `reboot_bridge_refusals`, `canbridge_config.h` `REBOOT_STATE_REQ_SETTLE_US` (300 ms, a little over the 190 ms engage latency plus a heartbeat period): the refusal rule above. The check reads the stamp and the heartbeat with `atomic_read_u64`, heartbeat time before state. The +50 ms re-check uses the same predicate. Command-side only, no uptime argument.
+  - F2, `tools/teensy_link_bridge.py` `reboot_bridge_session`: a reset is an uptime below what the OLD boot's clock reads now (modulo 2**32, 500 ms slack), no longer "below the previous maximum", which missed a reset within seconds of a power-up and printed ABANDONED falsely.
+  - F3, REBOOT_BRIDGE refused while a PLATFORM_FW or BB_FW relay session is open: NOT built. The bridge relays those ops one frame per RPC with no session state (`platform_relay.cpp` has no open/closed flag), so there is nothing to read; inventing one is a design decision left open.
+  - F4, `teensy_bridge_node.py`: the Activate comment now says the firmware ends a rise itself from FW 58.
 - Docs: `ARMING_CONTRACT.md` I-ACT-1 and its enforcement row, `INVARIANTS.md` I-FW-24, the can-bridge README, `docs/teensy-udp-protocol.md` (generated), and the Sitting sections of BUG-213 and FEAT-81.
 
 Control walk-through of one ladder tick (six-Leg ACTIVATE in MONITOR): the 100 Hz `activate_step_ladder` runs the bus-down, dropped-Leg, Soft E-stop and timeout checks, then the Hand stall guard, then `leg_iq_check`, then the phase work. ABORT_WAIT and RETURN return before the check, so a return to Stow is never re-judged; SETUP, HAND_MOVE_TO and a bench fail the applicability test. A trip lands in practice in MONITOR (COMMAND lasts about 0.41 s, under the 2.0 s hold). The Platform's motion on a trip is the existing profiled RETURN, so no step command and no new feedforward path.
@@ -107,7 +114,8 @@ Dates are 2026-12-15 unless stated.
 - `pytest -q tests/teensy_link/test_reboot_bridge.py tests/firmware/test_leg_iq_check_xref.py`: 20 passed.
 - `pytest -q tests/firmware/ tests/teensy_link/ tests/ros/ -m "not nightly" -n 4 --dist loadfile` on the host commit: 6708 passed, 6 skipped, 560 s.
 - Rebased onto `origin/main` (five commits ahead, no conflicts) before the docs commit.
-- Full gate (`flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`, run 2026-12-15 on the rebased branch at the docs commit): **RESULT: PASS**, parallel phase 13687 passed, 64 skipped, 1 xfailed in 1076 s; serial phase 18 passed in 66 s; total 1162 s.
+- Pre-flash audit fixes (F1-F4): see the results line below the pre-audit gate.
+- Pre-audit full gate (`flock /tmp/jugglebot-tests.lock ./run_tests.sh --full`, run 2026-12-15 on the rebased branch at the docs commit): **RESULT: PASS**, parallel phase 13687 passed, 64 skipped, 1 xfailed in 1076 s; serial phase 18 passed in 66 s; total 1162 s.
 
 ## Hardware validation (to be filled by the orchestrator after the flash)
 

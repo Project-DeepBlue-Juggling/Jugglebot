@@ -49,7 +49,8 @@ Recommendation: A. A reboot restores the exact boot state every reader was writt
 Option A, built as can-bridge FW 58 (logbook `2026-12-15-fw58-activate-current-check-and-reboot`; branch `offline/fw58-iq-check-reboot`, not on `main`, not flashed). A reboot restores the boot state every reader of `heartbeat_seen` was written against; FORGET_DRIVES would touch every reader.
 
 - The command is launch-down only. A reboot under a running launch reads as link loss (a false Fault and a pending Stow), and the UDP link is single-owner.
-- Refused unless nothing is Armed, no Activate, Deactivate, Homing or Hand move runs, no Stow is pending, the stream output is off, and every drive is Idle or was never seen. A drive silent while last in Closed-loop refuses too, because in a bus storm the silent Legs may be holding the Platform. All reasons are named at once.
+- Refused unless nothing is Armed, no Activate, Deactivate, Homing or Hand move runs, no Stow is pending, the stream output is off, and every drive is Idle or was never seen. A drive silent while last in Closed-loop refuses too, because in a bus storm the silent Legs may be holding the Platform.
+- A drive sent a non-Idle state request (or a host SDO write) since boot also needs an Idle heartbeat at least 300 ms after that request, since a Leg heartbeat is up to 99 ms old (pre-flash audit). All reasons are named at once.
 - A magic number guards it and it is never retried. The owner declined an uptime floor: no reason to limit based on uptime.
 - The firmware refuses every other RPC during its 50 ms latch, and re-checks the refusals at the reset instant (the CLI reports ABANDONED if it did not reset).
 
