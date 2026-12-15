@@ -1907,15 +1907,16 @@ def walk_joined_exchange(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
 #: and swept over the observed range (min / p50 / p90 of the 65 upgrade lines
 #: of 2026-12-14: 0.081 / 0.115 / 0.150; max 0.176).
 CHAINED_RADII_MM = (60.0, 120.0)
-#: The service's Delta grid spans the chained band (0.59-1.10 s): the
-#: minimum, the kink where the plain Catch's span cap takes over (0.70: the
-#: Splice moves from 0.15 s after B's release to Delta - 0.55), the Splice
+#: The service's Delta grid spans the chained band (0.515-1.10 s): the
+#: minimum, the kink where the plain Catch's span cap takes over (0.625: the
+#: Splice moves from 0.075 s after B's release to Delta - 0.55), the Splice
 #: reaching B's record end (about 0.955) and the maximum.  The 0.01-0.02 s
 #: grid around each boundary is :data:`CHAINED_DELTAS_FINE_S` (a test and
 #: the logbook's probe run it; the service keeps this one for its runtime).
-CHAINED_DELTAS_S = (0.59, 0.65, 0.70, 0.80, 0.90, 1.00, 1.10)
-CHAINED_DELTAS_FINE_S = (0.59, 0.60, 0.62, 0.65, 0.69, 0.70, 0.71, 0.75,
-                         0.80, 0.85, 0.90, 0.94, 0.96, 1.00, 1.09, 1.10)
+CHAINED_DELTAS_S = (0.515, 0.57, 0.625, 0.70, 0.80, 0.90, 1.00, 1.10)
+CHAINED_DELTAS_FINE_S = (0.515, 0.52, 0.53, 0.55, 0.57, 0.60, 0.62, 0.625,
+                         0.63, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.94,
+                         0.96, 1.00, 1.09, 1.10)
 CHAINED_LATENCIES_S = (0.08, 0.115, 0.15)
 #: One 40 Hz poll period (s): the claim lands in ``(L* - tick, L*]``.
 CHAIN_POLL_TICK_S = 0.025
@@ -2150,7 +2151,7 @@ def chained_reply_lines(hx: xc.ExchangeConfig, wait_xy_mm, limits, geom,
     """What ``skills/nominate`` appends for ``chained=1``: the summary line
     (:func:`chained_summary`, the grid size and the solve count), then EVERY
     refused (cell, Delta, latency) with its code and margin.  The full grid
-    service grid runs (:data:`CHAINED_DELTAS_S`, 189 verdicts, up to two
+    service grid runs (:data:`CHAINED_DELTAS_S`, 216 verdicts, up to two
     claim leads each; the finer :data:`CHAINED_DELTAS_FINE_S` is the probe's
     and a test's, kept off the service for its runtime)."""
     key = (hx, limits_key(limits), tuple(np.asarray(wait_xy_mm, float)[:2]),

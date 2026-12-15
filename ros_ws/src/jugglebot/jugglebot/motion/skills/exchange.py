@@ -519,13 +519,14 @@ class ExchangeConfig:
     chained: bool = False
     #: Shortest C touch-down after B's scheduled release (s) a chained Catch
     #: is planned for; earlier is declined ``EXCHANGE_CHAIN_TOO_EARLY``.
-    #: 0.59: the smallest Delta whose claim window (lead from
+    #: 0.515: the smallest Delta whose claim window (lead from
     #: :func:`chain_plan_lead_s` down to ``chain_min_plan_lead_s``) is two
-    #: 40 Hz ticks wide (0.59 + 0.075 - 0.615 = 0.05 s), so one late tick
-    #: still plans (lead-rule re-derivation 2026-12-15, logbook
-    #: ``2026-12-14-chained-exchange``).  Under it no plan instant satisfies
-    #: both the Splice offset and the minimum lead at latency 0.15 s.
-    chain_delta_min_s: float = 0.59
+    #: 40 Hz ticks wide (0.515 + 0.15 - 0.615 = 0.05 s), so one late tick
+    #: still plans (same rule as the earlier 0.59, re-derived for the 0.075 s
+    #: Splice offset 2026-12-15, logbook ``2026-12-14-chained-exchange``).
+    #: Under it no plan instant satisfies both the Splice offset and the
+    #: minimum lead at latency 0.15 s.
+    chain_delta_min_s: float = 0.515
     #: Longest Delta (s) planned as a CHAINED Catch; a later lob stays held
     #: and is planned as an ordinary lob once WAITING.  1.10: the ordinary
     #: WAITING plan (lead 0.62 s, after B's record end at its release +
@@ -537,20 +538,23 @@ class ExchangeConfig:
     #: The plan instant, stated where it acts: C's plain Catch is asked at
     #: the first poll at which its Splice (the first Knot at or after the ask
     #: + ``schedule.LEAD_S``, 0.225 s) lands at least this long after B's
-    #: scheduled release, i.e. the claim waits until 0.075 s before B's
+    #: scheduled release, i.e. the claim waits until 0.150 s before B's
     #: release whatever Delta is (until the span cap below takes over).
-    #: 0.15 s: a plain Splice on B's record up to 0.135 s after the release
-    #: (B's Hand coming off its post-release peak at 0.08 s, its deceleration
-    #: and jerk still large, Tilt 8.2 -> 7.1 deg) is refused HAND_LIMIT_C2
-    #: (the BUG-146 seam class) for every Delta >= 0.50 s, and one within
-    #: 0.055 s of it is QP-infeasible; every Knot from 0.140 s on planned at
-    #: every Delta 0.44-0.80 s at five Knot phases (real planner, W,
-    #: 2026-12-15); 0.15 keeps one 5-10 ms step of margin to that edge.
-    chain_splice_after_release_s: float = 0.15
+    #: 0.075 s: the release Knot and the two Knots after it are protected
+    #: (I-PLAN-11, not spliceable), and B's release Knot is the nearest Knot
+    #: to the scheduled release (within +-0.0125 s, Dwell 0.41-0.46, five
+    #: phases), so the first Knot at or after release + s is spliceable at
+    #: every phase iff s > 0.0625 s; 0.075 adds half a Knot (three Knots).
+    #: The HAND_LIMIT_C2 refusal of Splices 0.08-0.135 s after the release
+    #: that set the earlier 0.15 s was a seam artefact (the seam Knot's
+    #: stored Hand rate, BUG-223 class), closed by I-PLAN-20 on 2026-12-15:
+    #: every Splice 0.07 s or more after the release plans at every cell
+    #: and latency 0.08 / 0.115 / 0.15 s (real planner, 2026-12-15).
+    chain_splice_after_release_s: float = 0.075
     #: For a late lob the Splice moves later: the plain Catch spans at most
     #: this long from its Splice to C's touch-down (s), so L* never exceeds
     #: ``schedule.LEAD_S`` + this (0.775 s; the Splice lands ``Delta -
-    #: 0.55`` s after B's release from Delta 0.70 s up).  0.55: a plain
+    #: 0.55`` s after B's release from Delta 0.625 s up).  0.55: a plain
     #: Catch spanning 0.60 s or more from a Splice in B's un-tilt (0.20-0.25 s
     #: after the release) is refused LIMIT_JERK (Delta 0.80 at 120 mm toward
     #: the Partner; Delta >= 0.90 at W), while Splices 0.30-0.40 s after the
@@ -838,11 +842,11 @@ def chain_plan_lead_s(delta_s: float, cfg: 'ExchangeConfig'
     ``delta_s`` after B's scheduled release: ``schedule.LEAD_S`` + the
     time from C's plain Splice to its touch-down, with the Splice at
     ``chain_splice_after_release_s`` after B's release (the plan instant
-    0.075 s before B's release at the defaults, whatever Delta is) unless
+    0.150 s before B's release at the defaults, whatever Delta is) unless
     that would make the plain Catch longer than
     ``chain_max_splice_to_catch_s`` (then the Splice lands that long before
     C's touch-down): ``LEAD_S + min(delta - s_after, max_span)``, continuous
-    in Delta (0.665 s at Delta 0.59 rising to 0.775 s at 0.70 and flat
+    in Delta (0.665 s at Delta 0.515 rising to 0.775 s at 0.625 and flat
     after).  The claim is made at the
     first poll with lead <= L*, and only while lead >=
     ``cfg.chain_min_plan_lead_s``.  None when ``delta_s`` is outside

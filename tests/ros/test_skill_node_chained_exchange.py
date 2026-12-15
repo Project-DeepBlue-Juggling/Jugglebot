@@ -15,7 +15,7 @@ once (`_jx_aside_retire`); a C that moves nothing gives B back JOINED
 chained splice at W is pinned in `tests/motion/test_chained_exchange.py`.
 
 Every number below is the node's own (B's scheduled release from its frozen
-PointThrow, the plan lead 0.725 s at Delta 0.65 s (the plan instant 0.075 s
+PointThrow, the plan lead 0.775 s at Delta 0.65 s (the plan instant 0.150 s
 before B's release, 2026-12-15 rule), the 0.10 s window open after the
 release), read back from the objects, not re-derived. Confirmed by a throwaway
 probe test run 2026-12-14 on this flow (removed after; then Delta 0.50 s
@@ -70,7 +70,7 @@ def _b_joined(node, client, clock, *, seated=True):
     return b, hx
 
 
-def _c_event(node, clock, hx, *, delta=DELTA, lead=0.75, track=9):
+def _c_event(node, clock, hx, *, delta=DELTA, lead=0.85, track=9):
     """C's first event: touch-down ``delta`` after B's release, seen when
     its lead is ``lead`` (the clock is moved there first)."""
     t_land_c = hx.t_rel + delta
@@ -111,15 +111,15 @@ def test_a_chained_pair_flies_end_to_end(tmp_path):
     B's verdict, C's plain Catch and upgrade installed by C's executor (the
     one writer), B's verdict booked once by the set-aside observer, then C
     caught and thrown, WAITING at C's record end. Numbers from the node: B's
-    release ``hx.t_rel``; Delta 0.65 s -> L* 0.725 s, claim lead in (0.700,
-    0.725] (the first 40 Hz poll at or after 0.075 s before B's release);
+    release ``hx.t_rel``; Delta 0.65 s -> L* 0.775 s, claim lead in (0.750,
+    0.775] (the first 40 Hz poll at or after 0.150 s before B's release);
     C's window opens at B's release + 0.10 s (I-CATCH-10)."""
     node, client, clock, log, b, hx, t_land_c = _claimed_pair(tmp_path)
     pol = node._reload_ctx.policy
     n_claim = len(client.calls)
     _to_claim(node, clock, b)
     lead = t_land_c - clock.t
-    assert 0.725 - 0.025 - 1e-9 <= lead <= 0.725 + 1e-9
+    assert 0.775 - 0.025 - 1e-9 <= lead <= 0.775 + 1e-9
     assert clock.t < hx.t_rel            # B has not released yet
     aside = node._jx_aside
     assert aside is not None and aside.executor is b
@@ -331,11 +331,11 @@ def test_the_goal_start_line_states_the_chain_parameters(tmp_path):
     _start(node, clock)
     lines = [t for t in _texts(log) if t.startswith('HUMAN-EXCHANGE-CHAINED')]
     assert len(lines) == 1, _texts(log)
-    for part in ('planned at the first poll 0.075 s before that release',
-                 'the plain Splice lands >= 0.150 s after it',
+    for part in ('planned at the first poll 0.150 s before that release',
+                 'the plain Splice lands >= 0.075 s after it',
                  'at most 0.550 s before the touch-down',
                  'while the lead is >= 0.615 s',
-                 'touch-down 0.590-1.100 s after',
+                 'touch-down 0.515-1.100 s after',
                  'release lateral +0 mm, aim lateral +0 mm',
                  xc.CHAIN_TOO_EARLY, xc.CHAIN_MISSED_INSTANT,
                  xc.CHAIN_NOT_OPEN):
@@ -430,7 +430,7 @@ def test_a_stand_still_throw_back_after_a_chain_scores_b_once(tmp_path):
     _start(node, clock)
     b, hx = _b_joined(node, client, clock)
     t_land_c = _c_event(node, clock, hx)
-    # Since the 2026-12-15 rule (Delta >= 0.59 s), B's planned 0.83 s flight
+    # Since the 2026-12-15 rule (Delta >= 0.515 s), B's planned 0.83 s flight
     # has ended before C's stand-still Throw back installs; a higher Throw
     # back (Apex cap 1.2 m) still flies past it, which is the case pinned
     # here: B's scoring instant is moved 1 s later so it is still in the air.
@@ -529,4 +529,4 @@ def test_the_plain_and_the_upgrade_are_asked_in_the_claim_tick(tmp_path):
     assert [a[0] for a in asks] == ['CATCH', 'CATCH']
     assert all(abs(a[1] - t_claim) < 1e-6 for a in asks), (asks, t_claim)
     lead = t_land_c - t_claim
-    assert 0.725 - 0.025 - 1e-9 <= lead <= 0.725 + 1e-9
+    assert 0.775 - 0.025 - 1e-9 <= lead <= 0.775 + 1e-9

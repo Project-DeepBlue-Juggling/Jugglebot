@@ -7,17 +7,20 @@ spliced after B's release, then C's joined upgrade, every solve charged the
 latency), asking each install AT the claim instant as the node does (the
 executors dispatch with the compile look-ahead; 2026-12-15).  Reduced grids
 here (one radius, two Deltas, two latencies) keep the test to a few seconds;
-the service grid (9 cells x 7 Deltas x 3 latencies) is run by
+the service grid (9 cells x 8 Deltas x 3 latencies) is run by
 ``skills/nominate`` and the fine grid (``CHAINED_DELTAS_FINE_S``) at three
 Dwells is recorded in ``logbook/2026-12-14-chained-exchange.md``.
 
 Confirmed by the probe of 2026-12-15 (fine grid, Dwell 0.70 / 0.45 / 0.40 s,
 Partner point (448, 440, 1100), launch release shape, scratchpad
-``deb9/lead/wf_*.txt``): W at Delta 0.59 is OK at latency 0.115 (margin 0.346,
+``deb9/lead/wf_*.txt``): W at Delta 0.59 (the earlier floor) is OK at latency 0.115 (margin 0.346,
 worst claim lead 0.615 s) and 0.150 (0.349); at Delta 0.94 latency 0.150 the
 late-tick claim (lead 0.725 s) puts C's Splice after B's record end, a Catch
 from rest, refused ORIGIN_TOO_LATE by the fresh-origin solve budget (0.150 s,
-the fence that refuses B's own plain Catch at that latency).
+the fence that refuses B's own plain Catch at that latency).  Re-measured
+2026-12-15 for the lowered floor (Delta 0.515, Splice offset 0.075 s): W at
+Delta 0.515 is OK at latency 0.115 (margin 0.474, claim lead 0.615 s, upgrade
+lead 0.500 s) and at 0.150 (margin 0.474).
 """
 from __future__ import annotations
 
@@ -51,22 +54,22 @@ def _walk(**kw):
 
 @pytest.fixture(scope='module')
 def rows():
-    return _walk(radii=(60.0,), deltas=(0.59, 0.94),
+    return _walk(radii=(60.0,), deltas=(0.515, 0.94),
                  latencies_s=(0.115, 0.15))
 
 
 def test_the_default_grid_is_the_briefed_one():
     assert nom.CHAINED_RADII_MM == (60.0, 120.0)
-    assert nom.CHAINED_DELTAS_S == (0.59, 0.65, 0.70, 0.80, 0.90, 1.00,
-                                    1.10)
+    assert nom.CHAINED_DELTAS_S == (0.515, 0.57, 0.625, 0.70, 0.80, 0.90,
+                                    1.00, 1.10)
     assert nom.CHAINED_LATENCIES_S == (0.08, 0.115, 0.15)
 
 
 def test_a_known_ok_cell_plans_both_catches(rows):
-    r = [v for v in rows if v.cell == 'W' and v.delta_s == 0.59
+    r = [v for v in rows if v.cell == 'W' and v.delta_s == 0.515
          and v.latency_s == 0.115]
     assert len(r) == 1 and r[0].ok and r[0].code == 'OK'
-    assert r[0].margin == pytest.approx(0.346, abs=0.02)
+    assert r[0].margin == pytest.approx(0.474, abs=0.02)
     assert r[0].stage == 'C upgrade'
     # the worst claim lead: L* 0.665 less two ticks, raised to the minimum
     assert r[0].lead_s in (pytest.approx(0.615), pytest.approx(0.665))
@@ -92,7 +95,7 @@ def test_b_refused_at_the_slow_latency_is_reported_once_not_hidden(rows):
 
 def test_the_latency_is_swept_never_one_value(rows):
     assert {v.latency_s for v in rows} == {0.115, 0.15}
-    assert {v.delta_s for v in rows if v.stage != 'B'} == {0.59, 0.94}
+    assert {v.delta_s for v in rows if v.stage != 'B'} == {0.515, 0.94}
     # one verdict per (cell, Delta, latency) plus B's single row
     assert len([v for v in rows if v.stage != 'B']) == 5 * 2 * 2
 
@@ -135,19 +138,19 @@ def test_the_reply_lines_list_every_refusal_after_the_summary(monkeypatch):
 
 
 def test_the_fine_grid_brackets_every_boundary_of_the_rule():
-    """The minimum (0.59), the span-cap kink (0.70: L* 0.765 at 0.69, flat
-    0.775 from 0.70), the Splice reaching B's record end (about 0.955) and
+    """The minimum (0.515), the span-cap kink (0.625: L* 0.770 at 0.62, flat
+    0.775 from 0.625), the Splice reaching B's record end (about 0.955) and
     the maximum (1.10) each have a grid point on both sides or at the edge."""
     hx = _hx()
     fine = nom.CHAINED_DELTAS_FINE_S
     assert fine[0] == hx.chain_delta_min_s and fine[-1] == hx.chain_delta_max_s
-    assert {0.69, 0.70, 0.71, 0.94, 0.96, 1.09} <= set(fine)
+    assert {0.62, 0.625, 0.63, 0.94, 0.96, 1.09} <= set(fine)
     assert set(nom.CHAINED_DELTAS_S) <= set(fine)
-    assert [round(xc.chain_plan_lead_s(d, hx), 3) for d in (0.69, 0.70, 0.71)
-            ] == [0.765, 0.775, 0.775]
+    assert [round(xc.chain_plan_lead_s(d, hx), 3) for d in (0.62, 0.625, 0.63)
+            ] == [0.77, 0.775, 0.775]
 
 
-@pytest.mark.parametrize('delta, leads', [(0.59, [0.665, 0.615]),
+@pytest.mark.parametrize('delta, leads', [(0.515, [0.665, 0.615]),
                                           (0.80, [0.775, 0.725])])
 def test_the_walk_plans_the_plan_instant_and_a_late_tick(delta, leads):
     got = nom.chain_claim_leads_s(xc.chain_plan_lead_s(delta, _hx()), _hx())
