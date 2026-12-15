@@ -41,7 +41,7 @@ Build: branch `offline/3b2h-chained-catch`, switch `human_exchange_chained` (def
 - why: the chained Catch has never flown, and no lob has ever been thrown before a robot release.
 - do:
   - Rehearse with `/skills/nominate` (the chained walk) at Dwell 0.45 on the loaded Jetson; every cell inside the landing mark must be admissible.
-  - Rung 1, two Balls, robot empty: lob one, and lob the second so it lands at least 0.52 s after the robot's release (throw as the robot releases, not before). 5 pairs.
+  - Rung 1, two Balls, robot empty: lob one, and lob the second so it lands at least 0.52 s after the robot's release (throw no earlier than about 0.3 s before the release). 5 pairs.
   - Rung 2, two Balls kept going in that rhythm: aim for 10 chained Catches in a row.
   - Rung 3, three Balls, robot empty at the start.
 - pass: rung 1: in at least 3 of 5 pairs the second lob is caught after the first Ball's release and the two Balls do not touch.
