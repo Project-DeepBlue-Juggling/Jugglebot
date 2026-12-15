@@ -15,6 +15,9 @@ area: ball-butler
 blocked_by: []
 links: []
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-16'
+night_skip_note: Landed on main 2026-12-15 behind bb_auto_calibrate (default on); unflown, its Sitting section is ready.
 ---
 
 Ball Butler calibrates itself once per BB boot with no click (owner decisions 2026-12-14). The orchestrator fires bb/calibrate as soon as BB is Idle after a boot, mocap is ready, no juggle goal, Throw, Feed or BB accuracy-calibration session runs and the robot is not in FAULT. Homing no longer calibrates BB. Landed on main 2026-12-15, switch `bb_auto_calibrate` (launch argument and orchestrator parameter) default on; unflown. Logbook: 2026-12-15-bb-auto-calibrate-on-boot.

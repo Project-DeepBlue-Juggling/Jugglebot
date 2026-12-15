@@ -17,9 +17,9 @@ links:
 - logbook/2026-12-14-sitting-debrief.md
 parent: human-partner-juggling
 filed_by: claude
-night_skip: owner-session
-night_skip_on: '2026-12-15'
-night_skip_note: Built on offline/3b2h-chained-catch behind human_exchange_chained; the executor hand-off is the next unit, in a day Session.
+night_skip: sitting
+night_skip_on: '2026-12-16'
+night_skip_note: Built and gated offline (fly offline/3b2h-seam per its 2026-12-15 Progress); unflown, its Sitting section is ready.
 ---
 
 Owner goal, 2026-12-14: a 3-Ball exchange between the owner's one hand and the robot's Hand.

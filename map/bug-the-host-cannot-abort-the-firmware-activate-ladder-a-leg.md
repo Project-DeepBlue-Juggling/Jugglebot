@@ -18,6 +18,9 @@ links:
 - logbook/2026-12-12-activate-current-check.md
 - logbook/2026-12-15-fw58-activate-current-check-and-reboot.md
 filed_by: claude
+night_skip: sitting
+night_skip_on: '2026-12-16'
+night_skip_note: Option B built as FW 58, on main and flashed 2026-12-15; its Sitting section (one watched six-Leg Activate, read the activate-iq line) is ready.
 ---
 
 The host cannot abort the firmware Activate ladder. A Leg with a wrong commutation reference therefore sits at its current cap until the ladder's own 10 s timeout, even though the host's current check (BUG-174) names the fault after about 2.1 s.
