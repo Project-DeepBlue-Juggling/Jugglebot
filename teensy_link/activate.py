@@ -75,6 +75,19 @@ DIAG_FLAG_LANE_STALL = 0x8
 DIAG_FLAG_LEG_HELD = 0x10
 DIAG_FLAG_RIG_BENCH = 0x20
 
+# DIAGNOSTIC.flags bit6 (can-bridge FW 58, BUG-213): the FIRMWARE's own Activate Leg current
+# check ended the ladder on this Leg (|Iq| above 3 x the median of the other five AND above
+# 8 A for 2.0 s while all six Legs are rising or settling). Sticky, cleared when the next
+# ACTIVATE targeting this Leg starts (the bit2 lifecycle). Mirrors leg_activate.h
+# DIAG_FLAG_LEG_IQ_TRIP (pinned by tests/firmware/test_leg_iq_check_xref.py).
+DIAG_FLAG_LEG_IQ_TRIP = 0x40
+
+# The end name of a Leg current check trip, from whichever side tripped. The host's own check
+# (ros_ws .../activate_current_check.TRIP_TAG) is the reporter, with its at-rest window; the
+# firmware ends the ladder itself. teensy_link is pure Python and cannot import the ROS package,
+# so the tag is mirrored here and pinned equal to TRIP_TAG by tests/firmware/test_leg_iq_check_xref.py.
+REASON_LEG_CURRENT_IMBALANCE = "LEG_CURRENT_IMBALANCE"
+
 # The FW 48 lane stall guard's thresholds (canbridge_config.h HAND_LANE_STALL_*,
 # owner decision 2026-11-20), mirrored for the operator's reason line only; the
 # firmware is the authority and the xref test pins the two together.
@@ -149,6 +162,8 @@ class AxisStatus:
             False against an older board).
         held: ``DIAGNOSTIC.flags & DIAG_FLAG_LEG_HELD`` (FW 53; always False
             against an older board).
+        iq_trip: ``DIAGNOSTIC.flags & DIAG_FLAG_LEG_IQ_TRIP`` (FW 58; always
+            False against an older board).
     """
     axis_state: int
     pos_rev: float
@@ -156,6 +171,7 @@ class AxisStatus:
     active_errors: int = 0
     stalled: bool = False
     held: bool = False
+    iq_trip: bool = False
 
 
 class Phase(str, Enum):
@@ -178,6 +194,7 @@ class _Prog:
     reason: str = ""
     saw_unstalled: bool = False   # the stall bit is honoured only after a clear one
     saw_unheld: bool = False      # the HELD bit likewise (FW 53, sticky per Leg)
+    saw_untripped: bool = False   # the IQ-trip bit likewise (FW 58, sticky per Leg)
     seen_cl: bool = False         # observed Closed-loop in this run
     max_cl_pos: float = float("-inf")   # highest Closed-loop position this run
     last_cl_pos: float = float("nan")   # latest Closed-loop position
@@ -264,6 +281,20 @@ class ActivateMonitor:
 
             st = status.get(axis)
             if st is not None:
+                # FW 58 IQ trip FIRST: the firmware sets bit6 and HOLDS or Idles the Legs in the
+                # same ladder abort, so the HELD / IDLE reasons below would otherwise name the
+                # collateral on this very Leg and the cause would be lost. Honoured only after
+                # a clear bit was seen this run (the bit is sticky from a previous trip).
+                if not st.iq_trip:
+                    pr.saw_untripped = True
+                elif pr.saw_untripped:
+                    pr.phase = Phase.FAILED
+                    pr.reason = (f"{REASON_LEG_CURRENT_IMBALANCE}: the can-bridge FIRMWARE "
+                                 f"ended the activate (this Leg's |Iq| above 3x the median "
+                                 f"of the other five and above 8 A for 2.0 s) at pos "
+                                 f"{st.pos_rev:+.3f} rev, target "
+                                 f"{self.targets_rev[axis]:+.3f} rev")
+                    continue
                 if not st.held:
                     pr.saw_unheld = True
                 elif pr.saw_unheld:

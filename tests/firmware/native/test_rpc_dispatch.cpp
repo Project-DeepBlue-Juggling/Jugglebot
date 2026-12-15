@@ -220,6 +220,17 @@ bool udp_send_rpc(uint8_t t, const uint8_t* p, uint16_t n) {
 }
 void udp_on_rpc_request(FrameHandler) {}
 
+// ── leg_interp.h (FW 58, FEAT-81: the REBOOT_BRIDGE refusals read the stream
+//    output gate and the deferred-Stow descent) ──
+static bool g_interp_output = false, g_interp_stow = false;
+bool interp_output_enabled() { return g_interp_output; }
+bool interp_stow_active()    { return g_interp_stow; }
+
+// ── the REBOOT_BRIDGE reset (FW 58): the board's is SCB_AIRCR in the .ino; here
+//    it only counts, so a test can see whether (and when) it would have fired. ──
+static int g_cpu_resets = 0;
+namespace Rpc { void bridge_cpu_reset() { ++g_cpu_resets; } }
+
 
 }  // namespace CanBridge
 
@@ -244,6 +255,10 @@ static void reset_all() {
   g_axis_clear_calls = 0; g_axis_clear_axis = 0xFF;
   g_cone_sent = 0; g_cone_last = ODrive::CanFrame{}; g_cone_last_cls = 0xFF;
   g_cone_result = TxResult::MAILBOX;
+  // FW 58 (FEAT-81): the REBOOT_BRIDGE latch and its inputs start clear.
+  g_interp_output = false; g_interp_stow = false; g_cpu_resets = 0;
+  Rpc::s_reboot_latched = false; Rpc::s_reboot_at_us = 0;
+  Rpc::s_reboot_abandoned = 0; Rpc::s_reboot_abandon_mask = 0;
 }
 
 using namespace JbUdp;
@@ -1385,4 +1400,225 @@ TEST_CASE("FW 53 one-Leg bench (rig_note_* staged): a Leg IDLE, reboot and SDO w
   fake_clear_sent();
   CHECK(set_state(0, ST_IDLE) == RpcStatus::ERR_REJECTED);
   CHECK(fake_sent_count() == 0);
+}
+
+// ── REBOOT_BRIDGE (FW 58, FEAT-81) ────────────────────────────────────────────
+//  The refusal predicate's truth table, the magic, the latch that refuses
+//  everything else, the reply before the reset, the 50 ms delay and the
+//  fire-time re-check. The reset itself is the counting stub above.
+using JbUdp::RpcArgs::ArgRebootBridge;
+using JbUdp::RpcArgs::ResultRebootBridge;
+
+// Every axis absent (never seen since boot), fresh caches.
+static void axes_absent() {
+  for (uint8_t i = 0; i < CanBridge::NUM_AXES; ++i) {
+    axes[i].heartbeat_seen = false;
+    axes[i].axis_state = 0;
+    axes[i].last_heartbeat_us = 0;
+    axes[i].last_state_req_us = 0;   // pre-flash audit F1: no state request since boot
+  }
+}
+// Axis i seen, its last heartbeat `age_us` old reporting `state`.
+static void axis_hb(uint8_t i, uint8_t state, uint64_t age_us) {
+  axes[i].heartbeat_seen = true;
+  axes[i].axis_state = state;
+  axes[i].last_heartbeat_us = micros64() - age_us;
+}
+static void all_axes(uint8_t state, uint64_t age_us) {
+  for (uint8_t i = 0; i < CanBridge::NUM_AXES; ++i) axis_hb(i, state, age_us);
+}
+static constexpr uint64_t HB_FRESH  = 50000;      // 50 ms
+static constexpr uint64_t HB_SILENT = 5000000;    // 5 s: past CAN_AXIS_SILENCE_TIMEOUT_US
+static constexpr uint8_t  RS_IDLE = (uint8_t)ODriveState::IDLE;
+static constexpr uint8_t  RS_CL   = (uint8_t)ODriveState::CLOSED_LOOP;
+
+static void reboot_reset() {
+  reset_all();
+  fake_set_clock(1000000000ull, 100000000ull);   // 100 s of uptime: every staged age fits
+  axes_absent();
+}
+// Dispatch a REBOOT_BRIDGE with `magic`; the result (if any) into `r`.
+static uint16_t reboot_call(uint32_t magic, ResultRebootBridge& r, uint16_t& res_len) {
+  ArgRebootBridge a{}; a.magic = magic;
+  uint8_t result[64]; res_len = 0;
+  const uint16_t st = Rpc::dispatch(RpcMethod::REBOOT_BRIDGE, reinterpret_cast<const uint8_t*>(&a),
+                                    sizeof(a), result, res_len);
+  memset(&r, 0xEE, sizeof(r));
+  if (res_len == sizeof(r)) memcpy(&r, result, sizeof(r));
+  return st;
+}
+static uint8_t refuse_of(uint8_t* axis_mask = nullptr) {
+  ResultRebootBridge r; uint16_t n;
+  const uint16_t st = reboot_call(REBOOT_BRIDGE_MAGIC, r, n);
+  REQUIRE(n == sizeof(r));
+  if (axis_mask) *axis_mask = r.axis_mask;
+  CHECK((st == RpcStatus::OK) == (r.refuse_mask == 0));
+  if (st == RpcStatus::OK) { Rpc::s_reboot_latched = false; }   // the table asks the predicate only
+  return r.refuse_mask;
+}
+
+TEST_CASE("REBOOT_BRIDGE: the drive classes (never seen / fresh Idle / silent last-Idle pass; any last non-IDLE refuses)") {
+  uint8_t m = 0;
+  reboot_reset();                                   // every drive never seen since boot
+  CHECK(refuse_of(&m) == 0); CHECK(m == 0);
+  reboot_reset(); all_axes(RS_IDLE, HB_FRESH);      // all seven fresh and Idle
+  CHECK(refuse_of(&m) == 0);
+  reboot_reset(); all_axes(RS_IDLE, HB_SILENT);     // all seven silent, last Idle (the bench swap)
+  CHECK(refuse_of(&m) == 0);
+  reboot_reset(); all_axes(RS_IDLE, HB_FRESH); axis_hb(2, RS_CL, HB_FRESH);    // fresh Closed-loop Leg
+  CHECK(refuse_of(&m) == RebootRefuse::DRIVE_NOT_IDLE); CHECK(m == 0x04);
+  reboot_reset(); all_axes(RS_IDLE, HB_SILENT); axis_hb(4, RS_CL, HB_SILENT);  // silent, last Closed-loop
+  CHECK(refuse_of(&m) == RebootRefuse::DRIVE_NOT_IDLE); CHECK(m == 0x10);
+  reboot_reset(); axis_hb(CanBridge::HAND_AXIS, RS_CL, HB_FRESH);                          // the Hand counts too
+  CHECK(refuse_of(&m) == RebootRefuse::DRIVE_NOT_IDLE); CHECK(m == 0x40);
+  reboot_reset(); axis_hb(0, 0 /*UNDEFINED*/, HB_FRESH);                        // anything but IDLE refuses
+  CHECK(refuse_of(&m) == RebootRefuse::DRIVE_NOT_IDLE); CHECK(m == 0x01);
+}
+
+// Pre-flash audit F1: a heartbeat is up to ~100 ms old, so the predicate also reads the
+// per-axis stamp of the last non-IDLE state request (leg_stow_gate.cpp). It trusts an IDLE
+// heartbeat only if that heartbeat is at least REBOOT_STATE_REQ_SETTLE_US after the stamp.
+TEST_CASE("REBOOT_BRIDGE: a state request newer than the last heartbeat refuses until a newer IDLE heartbeat") {
+  uint8_t m = 0;
+  const uint64_t SETTLE = CanBridge::REBOOT_STATE_REQ_SETTLE_US;
+  // Request, then REBOOT within ~100 ms: the heartbeat still says IDLE, the stamp is newer.
+  reboot_reset(); all_axes(RS_IDLE, HB_FRESH);
+  axes[2].last_state_req_us = micros64() - 1000;
+  CHECK(refuse_of(&m) == RebootRefuse::DRIVE_NOT_IDLE); CHECK(m == 0x04);
+  // A heartbeat after the stamp but inside the settle margin (a drive still engaging) refuses.
+  reboot_reset(); all_axes(RS_IDLE, 0);
+  axes[2].last_state_req_us = micros64() - SETTLE / 2;
+  axes[2].last_heartbeat_us = micros64();
+  CHECK(refuse_of(&m) == RebootRefuse::DRIVE_NOT_IDLE);
+  // Request, then a newer IDLE heartbeat past the margin: accepted.
+  reboot_reset(); all_axes(RS_IDLE, HB_FRESH);
+  axes[2].last_state_req_us = micros64() - SETTLE - 100000;
+  axes[2].last_heartbeat_us = micros64() - 1000;
+  CHECK(refuse_of(&m) == 0); CHECK(m == 0);
+  // Request, then a newer CLOSED_LOOP heartbeat: refused.
+  reboot_reset(); all_axes(RS_IDLE, HB_FRESH);
+  axes[2].last_state_req_us = micros64() - SETTLE - 100000;
+  axis_hb(2, RS_CL, 1000);
+  CHECK(refuse_of(&m) == RebootRefuse::DRIVE_NOT_IDLE); CHECK(m == 0x04);
+  // Never seen but stamped (a request to a drive that has not answered): refused; the Hand too.
+  reboot_reset();
+  axes[3].last_state_req_us = micros64() - 1000;
+  axes[CanBridge::HAND_AXIS].last_state_req_us = micros64() - 1000;
+  CHECK(refuse_of(&m) == RebootRefuse::DRIVE_NOT_IDLE); CHECK(m == 0x48);
+  // No stamp, never seen: still allowed (the bench-swap case).
+  reboot_reset();
+  CHECK(refuse_of(&m) == 0);
+}
+
+TEST_CASE("REBOOT_BRIDGE: the send wrappers stamp a non-IDLE request and an SDO write, not an IDLE or the poller") {
+  using namespace CanBridge;
+  reboot_reset(); all_axes(RS_IDLE, HB_FRESH);
+  CHECK(axes[HAND_AXIS].last_state_req_us == 0);
+  (void)odrive_set_state_tx(HAND_AXIS, ODriveState::IDLE, TxCls::OTHER, Who::RPC);
+  CHECK(axes[HAND_AXIS].last_state_req_us == 0);
+  (void)odrive_sdo_write_tx(HAND_AXIS, 1, 0.0f, TxCls::POLLER, Who::RPC);
+  CHECK(axes[HAND_AXIS].last_state_req_us == 0);
+  CHECK(refuse_of() == 0);
+  (void)odrive_set_state_tx(HAND_AXIS, ODriveState::CLOSED_LOOP, TxCls::OTHER, Who::RPC);
+  CHECK(axes[HAND_AXIS].last_state_req_us != 0);
+  uint8_t m = 0;
+  CHECK(refuse_of(&m) == RebootRefuse::DRIVE_NOT_IDLE); CHECK(m == 0x40);
+  reboot_reset(); all_axes(RS_IDLE, HB_FRESH);
+  (void)odrive_sdo_write_tx(1, 1, 0.0f, TxCls::RPC, Who::RPC);
+  CHECK(axes[1].last_state_req_us != 0);
+  CHECK(refuse_of(&m) == RebootRefuse::DRIVE_NOT_IDLE); CHECK(m == 0x02);
+}
+
+TEST_CASE("REBOOT_BRIDGE: the +50 ms re-check uses the same stamp predicate") {
+  reboot_reset(); all_axes(RS_IDLE, HB_FRESH);
+  ResultRebootBridge r; uint16_t n;
+  const uint64_t t0 = micros64();
+  REQUIRE(reboot_call(REBOOT_BRIDGE_MAGIC, r, n) == RpcStatus::OK);
+  axes[1].last_state_req_us = t0 + 10000ull;        // a state request lands in the window
+  Rpc::rpc_reboot_service(t0 + 60000ull);
+  CHECK(g_cpu_resets == 0);
+  CHECK_FALSE(Rpc::rpc_reboot_pending());
+  uint8_t m = 0;
+  CHECK(Rpc::rpc_reboot_abandoned(&m) == 1u);
+  CHECK(m == RebootRefuse::DRIVE_NOT_IDLE);
+}
+
+TEST_CASE("REBOOT_BRIDGE: Armed, a ladder, a deferred Stow and the stream output each refuse, all named at once") {
+  reboot_reset(); g_mpc_active = true;     CHECK(refuse_of() == RebootRefuse::ARMED);
+  reboot_reset(); fake_set_activate(true); CHECK(refuse_of() == RebootRefuse::LADDER);
+  reboot_reset(); fake_set_deactivate(true); CHECK(refuse_of() == RebootRefuse::LADDER);
+  reboot_reset(); fake_set_homing(true);   CHECK(refuse_of() == RebootRefuse::LADDER);
+  reboot_reset(); g_stow_pending = true;   CHECK(refuse_of() == RebootRefuse::STOW);
+  reboot_reset(); g_interp_stow = true;    CHECK(refuse_of() == RebootRefuse::STOW);
+  reboot_reset(); g_interp_output = true;  CHECK(refuse_of() == RebootRefuse::STREAM);
+  reboot_reset();
+  g_mpc_active = true; fake_set_activate(true); g_stow_pending = true; g_interp_output = true;
+  axis_hb(1, RS_CL, HB_FRESH);
+  uint8_t m = 0;
+  CHECK(refuse_of(&m) == (RebootRefuse::ARMED | RebootRefuse::LADDER | RebootRefuse::STOW |
+                          RebootRefuse::STREAM | RebootRefuse::DRIVE_NOT_IDLE));
+  CHECK(m == 0x02);
+  CHECK_FALSE(Rpc::rpc_reboot_pending());
+}
+
+TEST_CASE("REBOOT_BRIDGE: wrong magic or a short arg is ERR_BAD_ARGS with no result and no latch") {
+  reboot_reset();
+  ResultRebootBridge r; uint16_t n = 99;
+  CHECK(reboot_call(REBOOT_BRIDGE_MAGIC ^ 1u, r, n) == RpcStatus::ERR_BAD_ARGS);
+  CHECK(n == 0);
+  CHECK(reboot_call(0u, r, n) == RpcStatus::ERR_BAD_ARGS);
+  CHECK(call_noarg(RpcMethod::REBOOT_BRIDGE) == RpcStatus::ERR_BAD_ARGS);
+  CHECK_FALSE(Rpc::rpc_reboot_pending());
+  Rpc::rpc_reboot_service(micros64() + 1000000ull);
+  CHECK(g_cpu_resets == 0);
+}
+
+TEST_CASE("REBOOT_BRIDGE: accepted -> reply sent first, every other RPC refused, the reset fires at +50 ms") {
+  reboot_reset();
+  all_axes(RS_IDLE, HB_SILENT);
+  g_udp_sends = 0;
+  ArgRebootBridge a{}; a.magic = REBOOT_BRIDGE_MAGIC;
+  const uint64_t t0 = micros64();
+  send_request(RpcMethod::REBOOT_BRIDGE, 77, &a, sizeof(a));
+  CHECK(g_udp_sends == 1);                          // the OK reply went out inside on_request
+  CHECK(g_cpu_resets == 0);                         // ... and nothing reset yet
+  uint16_t method = 0, req_id = 0, status = 0xFFFF, res_len = 0; const uint8_t* res = nullptr;
+  REQUIRE(Rpc::parse_response(g_udp_last, g_udp_last_len, &method, &req_id, &status, &res, &res_len));
+  CHECK(method == RpcMethod::REBOOT_BRIDGE);
+  CHECK(req_id == 77);
+  CHECK(status == RpcStatus::OK);
+  REQUIRE(res_len == sizeof(ResultRebootBridge));
+  CHECK(res[0] == 0);
+  CHECK(Rpc::rpc_reboot_pending());
+  // Latched: nothing else may start.
+  CHECK(call(RpcMethod::ACTIVATE, ArgAxisOnly{AXIS_ALL}) == RpcStatus::ERR_REJECTED);
+  CHECK(g_activate_axis == 0xFF);
+  CHECK(call(RpcMethod::HOME, ArgAxisOnly{0}) == RpcStatus::ERR_REJECTED);
+  CHECK(g_homing_axis == 0xFF);
+  CHECK(call(RpcMethod::SET_AXIS_STATE, ArgAxisState{0, ODriveState::CLOSED_LOOP}) == RpcStatus::ERR_REJECTED);
+  CHECK(fake_sent_count() == 0);
+  ResultRebootBridge r; uint16_t n;
+  CHECK(reboot_call(REBOOT_BRIDGE_MAGIC, r, n) == RpcStatus::ERR_REJECTED);   // a repeat names PENDING
+  CHECK(r.refuse_mask == RebootRefuse::PENDING);
+  // The delay.
+  Rpc::rpc_reboot_service(t0 + (uint64_t)REBOOT_BRIDGE_DELAY_MS * 1000ull - 1);
+  CHECK(g_cpu_resets == 0);
+  Rpc::rpc_reboot_service(t0 + (uint64_t)REBOOT_BRIDGE_DELAY_MS * 1000ull);
+  CHECK(g_cpu_resets == 1);
+}
+
+TEST_CASE("REBOOT_BRIDGE: a refusal that appears inside the window abandons the reset and clears the latch") {
+  reboot_reset();
+  all_axes(RS_IDLE, HB_FRESH);
+  ResultRebootBridge r; uint16_t n;
+  const uint64_t t0 = micros64();
+  REQUIRE(reboot_call(REBOOT_BRIDGE_MAGIC, r, n) == RpcStatus::OK);
+  axis_hb(3, RS_CL, 0);                             // a Leg leaves IDLE in the window
+  Rpc::rpc_reboot_service(t0 + 60000ull);
+  CHECK(g_cpu_resets == 0);
+  CHECK_FALSE(Rpc::rpc_reboot_pending());
+  uint8_t m = 0;
+  CHECK(Rpc::rpc_reboot_abandoned(&m) == 1u);
+  CHECK(m == RebootRefuse::DRIVE_NOT_IDLE);
+  CHECK(call(RpcMethod::ACTIVATE, ArgAxisOnly{AXIS_ALL}) == RpcStatus::OK);   // the bridge runs on
 }

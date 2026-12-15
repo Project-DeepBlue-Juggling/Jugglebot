@@ -147,6 +147,44 @@ bool     activate_stalled(uint8_t axis);
 constexpr uint8_t DIAG_FLAG_LANE_STALL = 0x08u;
 bool     hand_lane_stalled(uint8_t axis);
 
+// ── Activate Leg current check (FW 58, BUG-213) ──────────────────────────────
+//  While a six-Leg ACTIVATE / ACTIVATE_TO is in COMMAND or MONITOR (never SETUP,
+//  ABORT_WAIT, RETURN, never a HAND_MOVE_TO, never with fewer than six Legs
+//  targeted), every activate_step() tick reads each Leg's measured Iq. A Leg whose
+//  |Iq| is above LEG_IQ_RATIO x the median of the other five AND above
+//  LEG_IQ_FLOOR_A on every known tick for LEG_IQ_HOLD_US ends the ladder through
+//  abort_ladder, the same call and arguments as the overall timeout: mid-rise the
+//  Legs RETURN to Stow, before the rise they take ABORT_WAIT. A tick on which any
+//  Leg's reading is unknown (no sample, older than LEG_IQ_FRESH_US, non-finite,
+//  or its heartbeat older than CAN_AXIS_SILENCE_TIMEOUT_US) neither starts nor
+//  breaks any run (the host twin activate_current_check.py). Constants:
+//  canbridge_config.h.
+//
+//  activate_iq_tripped(axis): sticky "the current check ended the ladder on this
+//  Leg", Diagnostic flags bit6. Cleared when the next ACTIVATE that targets the
+//  Leg starts (the bit2 lifecycle).
+constexpr uint8_t DIAG_FLAG_LEG_IQ_TRIP = 0x40u;
+bool     activate_iq_tripped(uint8_t axis);
+
+//  The rise's raw-Iq record. activate_iq_sample is called by the CAN RX decode
+//  (can_buses.cpp, task_can_rx) for every Leg Get_Iq frame; while a checked rise
+//  is in COMMAND/MONITOR it folds |iq_measured| into that Leg's peak, so the peak
+//  sees every 9 ms frame, not only the ones a 10 ms tick happens to read. When the
+//  rise ends (arrival or any abort) the activate task latches one summary, which
+//  task_diag prints as a single [activate-iq] USB console line (no wire change:
+//  the summary never leaves the board).
+void     activate_iq_sample(uint8_t axis, float iq_measured);
+struct ActivateIqSummary {
+  uint32_t seq;                 // bumped per latched summary
+  float    peak_abs_a[6];       // per Leg, A (the raw 9 ms frames, COMMAND + MONITOR)
+  float    max_run_s;           // longest over-the-rule run seen, s
+  uint32_t ticks;               // ticks the check evaluated
+  uint32_t unknown_ticks;       // of those, ticks with at least one Leg unknown
+  uint8_t  trip_leg;            // 0xFF = no trip
+  uint8_t  arrived;             // 1 = the rise reached the Active pose
+};
+bool     activate_iq_summary_pop(ActivateIqSummary& out);
+
 // ── HAND_MOVE_TO (FW 26, additive RPC 0x61) ──────────────────────────────────
 //  ACTIVATE's axis-6 ladder with a CALLER target and cruise: SETUP (error gate,
 //  seed input_pos at the measured position, traj vel = the caller's cruise, traj

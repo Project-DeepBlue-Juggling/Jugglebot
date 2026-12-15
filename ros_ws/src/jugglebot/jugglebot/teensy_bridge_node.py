@@ -159,7 +159,7 @@ from teensy_link.homing import (
 )
 from teensy_link.activate import (
     ActivateMonitor, AxisStatus as ActivateAxisStatus,
-    DIAG_FLAG_LEG_HELD, DIAG_FLAG_RIG_BENCH,
+    DIAG_FLAG_LEG_HELD, DIAG_FLAG_RIG_BENCH, DIAG_FLAG_LEG_IQ_TRIP,
     REASON_HELD as ACTIVATE_REASON_HELD, REASON_RETURNED as ACTIVATE_REASON_RETURNED,
 )
 from teensy_link.deactivate import (
@@ -10935,7 +10935,8 @@ class TeensyBridgeNode(Node):
                 vel_rps=float(telem.vel_rps[int(axis)]),
                 active_errors=int(d.active_errors),
                 stalled=bool(int(d.flags) & _DIAG_FLAG_ACTIVATE_STALL),
-                held=bool(int(d.flags) & DIAG_FLAG_LEG_HELD))
+                held=bool(int(d.flags) & DIAG_FLAG_LEG_HELD),
+                iq_trip=bool(int(d.flags) & DIAG_FLAG_LEG_IQ_TRIP))
         return out
 
     def _activate_leg_iq_abs(self, now_mono):
@@ -11061,9 +11062,11 @@ class TeensyBridgeNode(Node):
         # bench activate has nothing to compare with. The host cannot abort the
         # firmware ladder (DEACTIVATE is refused while it runs, and no RPC raises
         # a Soft E-stop), so a trip during the rise is held until the ladder
-        # ends: by arrival, after which the check fails the activate and the
-        # orchestrator's FAULT exit lowers the Platform; or by the ladder's own
-        # 10 s timeout, which returns the Platform to Stow (FW 53 RETURN).
+        # ends. From FW 58 the firmware ends a rise itself on a trip (the same
+        # IQ check, 2.0 s of imbalance) and returns the Platform to Stow (FW 53
+        # RETURN), flagging DIAG_FLAG_LEG_IQ_TRIP; the host check is the
+        # backstop (an FW < 58 board, where a trip waits for arrival, after
+        # which the FAULT exit lowers the Platform, or the ladder's 10 s timeout).
         iq_check = (_iq_check.ActivateCurrentCheck()
                     if sorted(axes) == list(range(p.NUM_LEGS)) else None)
         t_arrived = None
@@ -11098,6 +11101,16 @@ class TeensyBridgeNode(Node):
         hand_stall = (hand_mon.failed.get(_HAND_AXIS, '') if hand_mon is not None else '')
         if not hand_stall.startswith('STALL'):
             hand_stall = ''          # only the named stall fails the leg activate
+        fw_trip_msg = _iq_check.firmware_trip_message(
+            mon.failed,
+            iq_check.reason if (iq_check is not None and iq_check.tripped) else None,
+            iq_check.trip_after_s if (iq_check is not None and iq_check.tripped) else None)
+        if fw_trip_msg is not None:
+            # FW 58 (BUG-213): the firmware's own check ended the ladder (Diagnostic bit6).
+            # ONE end name even when the host check tripped at the same moment: the
+            # firmware's verdict is the headline, the host's is a clause of the same line.
+            self.get_logger().error(fw_trip_msg)
+            return False, fw_trip_msg
         if iq_check is not None and iq_check.tripped:
             # I-ACT-1: fail by name. The Platform is either back at Stow (the
             # ladder's own return) or held at the Active pose with all six Legs

@@ -97,6 +97,22 @@ void rpc_service();
 // FW 22 hand torque-scale readback cache (GET_HAND_TORQUE_SCALE). record: the
 // CAN3 TxSdo decode seam, for a reply whose endpoint id is the qualified
 // can.input_torque_scale. reset: native test isolation.
+// ── REBOOT_BRIDGE (FW 58, FEAT-81) ──
+// The refusal predicate (a RebootRefuse bitset; axis_mask = the drives behind
+// DRIVE_NOT_IDLE). See rpc.cpp for the owner's three drive classes.
+uint8_t  reboot_bridge_refusals(uint8_t& axis_mask);
+// True from an accepted REBOOT_BRIDGE until the reset (or a fire-time abandon):
+// every other RPC is refused and the Jetson heartbeat cannot arm.
+bool     rpc_reboot_pending();
+// task_net, after udp_link_service(): fires the latched reset when due.
+void     rpc_reboot_service(uint64_t now);
+// Fire-time abandons since boot (and the last one's RebootRefuse bits), console only.
+uint32_t rpc_reboot_abandoned(uint8_t* last_mask);
+// The CPU reset itself: SCB_AIRCR = 0x05FA0004 (SYSRESETREQ), never
+// _reboot_Teensyduino_() (that enters the HalfKay bootloader and waits for a
+// flash). Defined in Teensy_code_canbridge.ino; a native test supplies a stub.
+void     bridge_cpu_reset();
+
 void hand_torque_scale_record(uint32_t value, uint64_t mono_us);
 void hand_torque_scale_reset();
 

@@ -155,6 +155,12 @@ from udp_protocol import (  # noqa: E402, F401
     ArgPlatformFwData,  # PLATFORM_FW_DATA
     ArgPlatformFwVerify,  # PLATFORM_FW_VERIFY
     ArgWaveCmd,  # WAVE_CMD — Wave camera intent frame (FW 33, additive)
+    ArgRebootBridge,  # REBOOT_BRIDGE argument: the magic (FW 58, FEAT-81)
+    ResultRebootBridge,  # REBOOT_BRIDGE result: refuse_mask, axis_mask (FW 58)
+    RebootRefuse,  # REBOOT_BRIDGE refuse bits (FW 58)
+    REBOOT_BRIDGE_MAGIC,
+    REBOOT_BRIDGE_DELAY_MS,
+    RESULT_REBOOT_BRIDGE_SIZE,
     # Hand axis-6 allow-table
     HAND_AXIS6_PERMITTED,
     hand_axis6_permitted,

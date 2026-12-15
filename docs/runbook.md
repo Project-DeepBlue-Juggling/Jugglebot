@@ -6,7 +6,7 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (29 Items, 775 min)
+## Robot  (29 Items, 760 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
@@ -18,14 +18,14 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | FEAT-32 Pre-release hold rung: release from a moving Platform (hold 0.100 → 0) | 45 | armed, bb-fed, bridge-cycled | - | - |
 | FEAT-39 P4 ramp Sitting: Columns canary at 600 / 8000 and 20 A, then the one-ball oval dwell ladder 0.40 / 0.35 / 0.30 | 50 | level, armed, bb-fed, bridge-cycled | - | - |
 | FEAT-79 Fly the emitter tick instruments and the catch-up rule A/B (emit_catch_up off against on) | 55 | level, armed, bb-fed | `offline/emit-catch-up` | - |
-| FEAT-87 Chained exchange: the robot claims the next lob while it still holds the previous Ball, for a 3-Ball exchange with one human hand | 25 | level, armed | `offline/3b2h-chained-catch` | - |
+| FEAT-87 Chained exchange: the robot claims the next lob while it still holds the previous Ball, for a 3-Ball exchange with one human hand | 25 | level, armed | `offline/3b2h-seam` | - |
 | BUG-140 Fresh REST rebases outside the band are uncapped (up to 1.0 s logged) and land off the knot grid | 10 | level, armed, bb-fed | `night-shift/2026-11-27-BUG-140` | - |
 | BUG-144 Juggle action feedback and status topics are in the bag record list but have never been recorded | 5 | level, armed, bridge-cycled | `night-shift/2026-11-26-BUG-144` | - |
 | BUG-173 A Hand SPINOUT_DETECTED leaves the Hand homed, so nothing forces a re-home after it strikes the top stop | 5 | level, armed | `night-shift/2026-12-04-BUG-173` | - |
 | BUG-178 Columns Attempts with a Holding start complete far less often than those with an Empty start | 5 | level, armed, bb-fed | - | - |
 | BUG-179 The Robot frame moved 146 mm and 10.6 deg through two Columns launches: the base may be creeping on the floor | 2 | level, armed, bb-fed | - | 2026-12-04-robot |
 | BUG-187 Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand | 2 | level | - | - |
-| BUG-213 The host cannot abort the firmware Activate ladder: a Leg with a wrong commutation reference sits at its current cap until the 10 s timeout | 30 | bridge-cycled | - | - |
+| BUG-213 The host cannot abort the firmware Activate ladder: a Leg with a wrong commutation reference sits at its current cap until the 10 s timeout | 15 | level, armed | - | - |
 | BUG-219 The Throw back flies 3.6 deg anticlockwise of its plan and 80 mm high | 8 | level, armed | - | - |
 | BUG-228 Joined Segments end in an empty stroke more often than plain Catches | 10 | level, armed | - | - |
 | BUG-230 Columns ends ABORTED_NO_RELEASE when the Ball was lost at the Catch before: the Catch verdict abstains on SEATED samples left by the previous Ball | 20 | level, armed, bb-fed | `night-shift/2026-12-15-BUG-230` | - |
