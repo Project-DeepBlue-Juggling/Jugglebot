@@ -6,7 +6,7 @@ waiting Items: the order a Sitting flies in, and every step, is on its Sitting s
 
 Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 
-## Robot  (29 Items, 775 min)
+## Robot  (29 Items, 760 min)
 
 | Item | Minutes | Setup | Branch | On a sheet |
 | --- | ---: | --- | --- | --- |
@@ -25,7 +25,7 @@ Fly from a Sitting sheet: /sitting-sheet robot|bench-leg|bench-hand
 | BUG-178 Columns Attempts with a Holding start complete far less often than those with an Empty start | 5 | level, armed, bb-fed | - | - |
 | BUG-179 The Robot frame moved 146 mm and 10.6 deg through two Columns launches: the base may be creeping on the floor | 2 | level, armed, bb-fed | - | 2026-12-04-robot |
 | BUG-187 Host Hand jam recovery is reported as a Teensy guard latch, and a wild release refused by the tracker identity bound as never left the Hand | 2 | level | - | - |
-| BUG-213 The host cannot abort the firmware Activate ladder: a Leg with a wrong commutation reference sits at its current cap until the 10 s timeout | 30 | bridge-cycled | - | - |
+| BUG-213 The host cannot abort the firmware Activate ladder: a Leg with a wrong commutation reference sits at its current cap until the 10 s timeout | 15 | level, armed | - | - |
 | BUG-219 The Throw back flies 3.6 deg anticlockwise of its plan and 80 mm high | 8 | level, armed | - | - |
 | BUG-228 Joined Segments end in an empty stroke more often than plain Catches | 10 | level, armed | - | - |
 | BUG-230 Columns ends ABORTED_NO_RELEASE when the Ball was lost at the Catch before: the Catch verdict abstains on SEATED samples left by the previous Ball | 20 | level, armed, bb-fed | `night-shift/2026-12-15-BUG-230` | - |
