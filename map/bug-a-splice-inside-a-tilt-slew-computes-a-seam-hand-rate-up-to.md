@@ -4,7 +4,7 @@ kind: bug
 title: A Splice inside a Tilt slew computes a seam Hand rate up to 0.021 rev/s off the spline
 status: in_progress
 created: '2026-12-12'
-updated: '2026-12-14T18:42:54Z'
+updated: '2026-12-15T16:22:18Z'
 owners:
 - night-shift
 priority: low
@@ -41,3 +41,4 @@ Found porting BUG-146 (2026-12-12): _seam_velocity uses a 3-Knot window and diff
 ## Progress
 
 - 2026-12-15: Night Shift 2026-12-15: held on night-shift/2026-12-15-BUG-223: (b) 1 audit finding open (exemption tests), (c) robot; unblocked by your call in its ticket and a Sitting pass
+- 2026-12-16: Night Shift 2026-12-16: resumed per TKT-132 (A), exemption tests added on night-shift/2026-12-15-BUG-223, suite green, held only at (c); unblocked by a Sitting pass, then /sitting-debrief merges
