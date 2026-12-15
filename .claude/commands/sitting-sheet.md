@@ -9,8 +9,8 @@ bottom by someone who has **not read ahead**. Anything a step needs must come be
 
 **The sheet is short, and `sheet check` enforces it** (owner, 2026-12-15: the sheet of 2026-12-14
 was 13,800 words, 38% of them stop conditions the operator had never read, and its commands were
-lost among read-backs never run). The standing rules and the one stand-down sequence are pinned
-above every card, so no step repeats them. A step holds only what the operator does, what they
+lost among read-backs never run). The one stand-down sequence (ABORT) is stated once, so no step repeats it, and
+safety rules the operator already knows are not written at all. A step holds only what the operator does, what they
 should see, and what only their eyes and ears can record. Write every sheet from the Items and
 this file; never start from the previous sheet (that is how setup lines piled up).
 
@@ -43,31 +43,25 @@ An Item's `## Sitting` section was written when it was filed. Before copying fro
 
 ## 2a. What goes on the sheet, and what does not
 
-- **`rules:` and `abort:`** open every sheet. Copy the robot block below and change it only for a
-  reason this Sitting has (a new open hazard gets a rule; a closed one loses its rule). At most 10
-  rules of 35 words. A bench rig keeps the rules that apply to it.
+- **`abort:` opens every sheet; standing safety rules are not written at all.** The operator
+  knows them (owner, 2026-12-15: a pinned rules panel was built and removed at the owner's first look), so the
+  sheet carries no `rules:` block and the check refuses one. A hazard particular to THIS Sitting
+  (an open Bug live on the flashed firmware, an unflown branch) goes in the `stop_if` of the step
+  it bears on. The app shows `abort:` only when the operator opens an ABORT chip in a step.
 
   ```yaml
-  rules:
-  - Stand clear, with the E-stop button in reach, before Enter on the launch, the Level hold and the Activate hold.
-  - 'LEG DROP (one Leg out, the others holding): support the Platform and press the E-stop button. No Ctrl-C, no Clear Errors. Then re-home from Stow, Level, Activate and carry on. A second drop: ABORT.'
-  - Never Home with the Platform up at the Active pose. Re-home from Stow after any E-stop button press, Hand SPINOUT or Hand MISSING_ESTIMATE.
-  - 'Core-bus Fault, LEG_CURRENT_IMBALANCE, or the Platform comes down by itself: stay clear, do not clear it, do not Activate again. ABORT.'
-  - Ctrl-C a goal only in Terminal 2. Hands off the Hand, the Cup and the Platform while Armed.
-  - Before Activate the GUI Hand position reads between -0.12 and 0.02 rev; stay clear for 15 s after (BUG-194).
   abort: 'ABORT = Ctrl-C the goal (Terminal 2) > GUI hold IDLE until the Platform is down > Ctrl-C the launch (Terminal 1) > Ball Butler off, Cup empty > step N (back to main and rebuild) > tell a Session.'
   ```
 
-  In `abort:` write the teardown step's real number for "step N" (drop that part when no branch
-  was checked out).
-
-  The Leg drop rule is the owner's decision of 2026-12-15 (recover in the launch; a second drop
-  ends the Sitting). The BUG-194 rule goes when BUG-194 closes.
+  Write the teardown step's real number for "step N" (drop that part when no branch was checked
+  out). A Leg drop is recovered in the launch (owner, 2026-12-15: E-stop button, re-home from
+  Stow, Level, Activate, carry on; a second drop is ABORT), so no step tells the operator to end
+  the Sitting for a first one.
 - **`stop_if` is optional.** Write one only when it changes the operator's next physical action or
   the step order ("count above 0: no more Columns, go to step 5"), in at most 40 words, and say
   ABORT for the stand-down. It always names where to go next: "go to step N" or ABORT, never
-  "end this step". Anything the rules already cover is not repeated, in a `stop_if` or in an
-  action's text (the start-up card's Activate line does not restate the Hand window). A held branch's
+  "end this step". What the operator already knows (stand clear, the E-stop button, never Home from the Active
+  pose, Ctrl-C only in Terminal 2) is never written, in a `stop_if` or in an action's text. A held branch's
   first flight, or an Item with an unflown safety path, always gets a `stop_if` naming what ends it. "Tell a Session" and
   "do steps N and M" live in `abort:` only; the check refuses them in a step.
 - **Fly from the GUI.** A goal the Juggle panel can send is a `where: GUI` action whose `text` gives
@@ -77,8 +71,8 @@ An Item's `## Sitting` section was written when it was filed. Before copying fro
 - **No read-backs.** No `ros2 param get`, whether confirming a launch default or following a set;
   no `/link_status` dump, `live_session` or `systemctl` check; no greps of the launch log for
   lines the launch itself would refuse on. The checks that stay: the `HAND_LIMIT_C2` count after
-  Columns Attempts (one line, while the Hand change is unflown at volume), the Hand position
-  glance in the rules, and the build grep only when `jugglebot_interfaces` changed on the branch.
+  Columns Attempts (one line, while the Hand change is unflown at volume), a Hand position
+  glance before Activate while BUG-194 is open (one GUI line on the start-up card), and the build grep only when `jugglebot_interfaces` changed on the branch.
   Add another only with the failure it once caught named in this file.
 - **`after:` holds every `do:` step an agent can do once the Sitting is over**: a count, a grep, a
   read of a value the launch log or the bag already holds, a comparison between Attempts. Such a
@@ -151,7 +145,6 @@ The operator does not read ahead, so no step may need a state a later step creat
 schema: 1
 date: "2026-11-10"
 rig: robot
-rules: [...]             # section 2a; shown once, pinned above the cards
 abort: 'ABORT = ...'     # section 2a
 omitted:                 # an Item, or some of its do steps, deliberately left off (one short reason)
   - {item: BUG-1, do: [2], reason: why}   # leave out do: to omit the whole Item
@@ -202,7 +195,7 @@ steps:
 2. One fresh `model: sonnet` agent reads the sheet cold, given only the sheet and the
    `sheet scope` output: walk it tracking parameters, ball, Ball Butler, launch and checkout, and
    name any step needing something not established before it, any value changed from its Item,
-   anything misreadable, any safety-relevant stop the rules and the step both miss, and any line
+   anything misreadable, any stop particular to this Sitting that no step carries, and any line
    the operator would skip (it is cut, not kept). Fix what it finds and re-run the check.
 3. Run `python -m mapkit gen` (a new sheet changes the "On a sheet" column of `docs/runbook.md`), then commit
    `map/sheets/<name>.yaml` and the regenerated `docs/runbook.md` as `map: Sitting sheet <name>`, no trailer, push `HEAD:main`,

@@ -14,8 +14,8 @@ needs something a free-text ``do:`` never states) is the command's read-through.
 - every ``do:`` step of every in-scope Item is on the sheet, ``omitted`` with a reason, or listed
   under ``after`` (a step the debrief does from the logs and the bag once the Sitting is over, so
   the operator never sees it: a read-back, a count, a grep);
-- the sheet is short: the standing ``rules`` and the one ``abort`` sequence are stated once at the
-  top, a step's ``stop_if`` is optional, and each field keeps to ``WORD_CAPS``;
+- the sheet is short: the one ``abort`` sequence is stated once at the top (standing safety rules
+  are not written at all: the operator knows them, owner 2026-12-15), a step's ``stop_if`` is optional, and each field keeps to ``WORD_CAPS``;
 - every command an Item's ``do:`` quotes appears on the sheet, placeholders aside, so a
   ``ros2 param set`` cannot be retyped wrongly;
 - an Item's ``do:`` steps keep their order;
@@ -79,12 +79,10 @@ _TICKED = re.compile(r"`([^`]+)`")
 _PLACEHOLDER = re.compile(r"<[^<>]+>")
 _STEP_KEYS = ("n", "kind", "title", "from", "to", "actions", "see", "serves")
 #: Word caps the author's check holds a sheet to (2026-12-15: the sheet of 2026-12-14 was 13,800
-#: words, 38% of them ``stop_if`` text the operator never read; the standing ``rules`` and the
-#: named ``abort`` sequence are stated once, so a step repeats neither).
+#: words, 38% of them ``stop_if`` text the operator never read; the named ``abort``
+#: sequence is stated once, so no step repeats it).
 WORD_CAPS = {"title": 16, "see": 30, "stop_if": 40, "record": 25}
 ACTION_TEXT_CAP = 50
-RULE_CAP = 35
-MAX_RULES = 10
 #: Phrases that belong to the sheet's one ``abort`` line, never to a step.
 _ABORT_BOILERPLATE = re.compile(r"tell a session|do steps? \d+ and \d+", re.I)
 #: The firmware the Jetson tree expects; a sheet that names another can-bridge version is stale
@@ -213,11 +211,6 @@ def validate_shape(sheet: Dict[str, Any]) -> List[str]:
     for om in sheet.get("omitted") or []:
         if not isinstance(om, dict) or not om.get("item") or not str(om.get("reason") or "").strip():
             errs.append("omitted: each entry needs 'item' and a 'reason'")
-    if "rules" in sheet:
-        rules = sheet.get("rules")
-        if not isinstance(rules, list) or not rules or not all(
-                isinstance(r, str) and r.strip() for r in rules):
-            errs.append("rules: must be a non-empty list of sentences")
     if "abort" in sheet and not (isinstance(sheet.get("abort"), str) and sheet["abort"].strip()):
         errs.append("abort: must be one non-empty line")
     for af in sheet.get("after") or []:
@@ -236,20 +229,14 @@ def _words(text: Any) -> int:
 def _check_lean(sheet: Dict[str, Any]) -> List[str]:
     """The author's rules that keep a sheet short (never run on a flown sheet).
 
-    The standing ``rules`` and the ``abort`` sequence are stated once at the top; a step holds
+    The ``abort`` sequence is stated once at the top; a step holds
     only what is particular to it, within ``WORD_CAPS``. A step's ``stop_if`` is optional and
     says only what changes the next physical action or the step order.
     """
     errs: List[str] = []
-    rules = sheet.get("rules")
-    if not isinstance(rules, list) or not rules:
-        errs.append("rules: a sheet states its standing rules once, at the top")
-    else:
-        if len(rules) > MAX_RULES:
-            errs.append("rules: %d rules, at most %d" % (len(rules), MAX_RULES))
-        for i, rule in enumerate(rules, 1):
-            if _words(rule) > RULE_CAP:
-                errs.append("rules: rule %d is %d words, at most %d" % (i, _words(rule), RULE_CAP))
+    if "rules" in sheet:
+        errs.append("rules: standing rules are not written on a sheet; the operator knows them "
+                    "(owner, 2026-12-15). A hazard particular to this Sitting goes in its step's stop_if")
     if not str(sheet.get("abort") or "").strip():
         errs.append("abort: a sheet names its one stand-down sequence (ABORT = ...)")
     for st in sheet.get("steps") or []:

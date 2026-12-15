@@ -50,3 +50,13 @@ Tier 2 (tooling; readers by `grep -rn "sheet" mapkit tests tools .claude docs/ag
 2026-12-15, `pytest tests/sim/test_mapkit_sheet.py tests/sim/test_sitting_debrief_protocol.py
 tests/sim/test_sitting_sections.py tests/sim/test_logbook_index.py tests/sim/test_logbook_front_matter.py
 tests/sim/test_docs_links.py tests/ros/test_skill_node_nominate_launch_parity.py tests/sim/test_sitting_times.py -q`: **240 passed in 34.80 s**.
+
+## Follow-up (2026-12-15): no standing rules block
+
+The owner's first look at the page: "I don't like the Safety panel, either when expanded or
+contracted. I already know these things." The pinned panel is removed from the app, the sheet
+carries no `rules:` block (the author's check refuses one), and `abort:` stays, shown only when
+the operator opens an ABORT chip. A hazard particular to one Sitting goes in its step's
+`stop_if`. Run 2026-12-15, `pytest tests/sim/test_mapkit_sheet.py
+tests/sim/test_sitting_debrief_protocol.py tests/sim/test_sitting_sections.py
+tests/sim/test_docs_links.py -q`: **179 passed in 7.81 s**.

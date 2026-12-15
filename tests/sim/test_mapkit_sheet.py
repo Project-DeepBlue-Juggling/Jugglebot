@@ -47,7 +47,7 @@ def _step(n, kind, frm, to, text, serves, **kw):
 @pytest.fixture()
 def good():
     return {"schema": 1, "date": "2026-11-10", "rig": "robot", "omitted": [],
-            "rules": ["Stand clear before the launch."], "abort": "ABORT = Ctrl-C, then tell a Session.",
+            "abort": "ABORT = Ctrl-C, then tell a Session.",
             "steps": [
         _step(1, "setup", [], ["launched"], "run ros2 launch jugglebot jugglebot_launch.py",
               [{"item": "BUG-1", "do": [0]}], new_launch=True),
@@ -195,31 +195,22 @@ def test_stop_if_is_optional(good, repo):
     assert sh.check_sheet(good, str(repo)) == []
 
 
-def test_author_check_needs_rules_and_abort_but_a_flown_sheet_does_not(good, repo):
-    del good["rules"], good["abort"]
+def test_author_check_needs_abort_and_refuses_rules_but_a_flown_sheet_does_not(good, repo):
+    del good["abort"]
+    good["rules"] = ["Stand clear."]
     assert sh.validate_shape(good) == []
     errs = sh.check_sheet(good, str(repo))
-    _has(errs, "rules: a sheet states its standing rules once")
+    _has(errs, "rules: standing rules are not written on a sheet")
     _has(errs, "abort: a sheet names its one stand-down sequence")
     assert sh.check_sheet(good, str(repo), live=True) == []
-
-
-def test_rules_and_abort_shape(good):
-    good["rules"] = ["ok", " "]
-    good["abort"] = ""
-    errs = sh.validate_shape(good)
-    _has(errs, "rules: must be a non-empty list of sentences")
-    _has(errs, "abort: must be one non-empty line")
 
 
 def test_word_caps_hold_the_author_not_a_flown_sheet(good, repo):
     good["steps"][1]["stop_if"] = " ".join(["word"] * (sh.WORD_CAPS["stop_if"] + 1))
     good["steps"][2]["actions"][0]["text"] += " " + " ".join(["w"] * sh.ACTION_TEXT_CAP)
-    good["rules"] = ["r"] * (sh.MAX_RULES + 1)
     errs = sh.check_sheet(good, str(repo))
     _has(errs, "step 2: 'stop_if' is %d words" % (sh.WORD_CAPS["stop_if"] + 1))
     _has(errs, "step 3: an action's text is")
-    _has(errs, "rules: %d rules" % (sh.MAX_RULES + 1))
     assert sh.check_sheet(good, str(repo), live=True) == []
 
 
@@ -254,11 +245,6 @@ def test_after_on_a_whole_omitted_item_is_an_error(good, repo):
     good["omitted"] = [{"item": "BUG-2", "reason": "no time"}]
     good["after"] = [{"item": "BUG-2", "do": [1], "how": "x"}]
     _has(sh.check_sheet(good, str(repo)), "after: BUG-2 is omitted whole")
-
-
-def test_a_rule_keeps_to_its_word_cap(good, repo):
-    good["rules"] = [" ".join(["w"] * (sh.RULE_CAP + 1))]
-    _has(sh.check_sheet(good, str(repo)), "rules: rule 1 is %d words" % (sh.RULE_CAP + 1))
 
 
 def test_a_gui_action_carries_its_terminal_fallback(good, repo):
