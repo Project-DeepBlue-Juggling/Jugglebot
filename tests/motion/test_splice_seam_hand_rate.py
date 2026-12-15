@@ -211,7 +211,12 @@ def test_a_declared_release_step_seam_gets_no_hand_nbrs(limits, geom,
         spliced, new_meta = uc.splice_at(plan, meta, k_s, tail.plan, tail.meta,
                                          limits, geom)
     except uc.CycleInfeasible:
-        spliced = None   # the gate may refuse a forged step; the spy saw it
+        # Deliberately tolerated: the step is forged, so the gate may refuse
+        # it, and that refusal is not what this test pins.  The spy assertion
+        # below is the guard pin and runs either way; the rate equality is a
+        # second check that runs whenever the Splice is accepted (it is, as
+        # of 2026-12-16).
+        spliced = None
     assert seen == [None]
     if spliced is not None:
         _pv, window_hv = real_sv(new_meta.cup_plan, new_meta.tilts, k_s,
