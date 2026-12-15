@@ -1,0 +1,301 @@
+schema: 1
+date: "2026-12-15"
+rig: robot
+rules:
+- Stand clear, with the E-stop button in reach, before Enter on the launch, the Level hold and the Activate hold.
+- 'LEG DROP (one Leg out, the others holding): support the Platform and press the E-stop button. No Ctrl-C, no Clear Errors. Then re-home from Stow, Level, Activate and carry on. A second drop: ABORT.'
+- Never Home with the Platform up at the Active pose. Re-home from Stow after any E-stop button press, Hand SPINOUT or Hand MISSING_ESTIMATE.
+- 'Core-bus Fault, LEG_CURRENT_IMBALANCE, or the Platform comes down by itself: stay clear, do not clear it, do not Activate again. ABORT.'
+- Ctrl-C a goal only in Terminal 2. Hands off the Hand, the Cup and the Platform while Armed.
+- Before Activate the GUI Hand position reads between -0.12 and 0.02 rev; stay clear for 15 s after (BUG-194).
+- 'Two Balls may be in the air at once (steps 3 to 5): lob from the robot''s +x side so each Ball lands on the Cup''s +y side (the pillar is on -y).'
+abort: 'ABORT = Ctrl-C the goal (Terminal 2) > GUI hold IDLE until the Platform is down > Ctrl-C the launch (Terminal 1) > Ball Butler off, Cup empty > step 13 (back to main and rebuild) > tell a Session.'
+omitted:
+  - {item: BUG-111, reason: 'Needs two arms on two branches (sitting/emit-lead-1 against main) and 150 minutes.'}
+  - {item: BUG-174, do: [0, 1, 2, 6], reason: 'The hands-on encoder and cable inspection is not on this Sitting; the index offset readback decides whether it is needed. A drop is covered by the Leg drop rule.'}
+  - {item: BUG-194, reason: 'Bench first, on a flashed build, before any robot Activate; the bench rig is not this Sitting.'}
+  - {item: BUG-58, reason: 'Needs two launches (gc_freeze on and off) and 40 minutes of ovals.'}
+  - {item: FEAT-32, reason: 'Own launch (gc_freeze, bridge power-cycle), an oval A/B, and its rows name can-bridge v43, which is stale.'}
+  - {item: FEAT-39, reason: 'Own launch on a power-cycled bridge, 50 minutes of canary and oval ladder, and its rows name FW 40, which is stale.'}
+  - {item: FEAT-79, reason: 'Needs branch offline/emit-catch-up and two launches (emit_catch_up off and on).'}
+  - {item: BUG-140, reason: 'Held on night-shift/2026-11-27-BUG-140, not this branch.'}
+  - {item: BUG-144, reason: 'Held on night-shift/2026-11-26-BUG-144, not this branch.'}
+  - {item: BUG-173, reason: 'Held on night-shift/2026-12-04-BUG-173, not this branch.'}
+  - {item: BUG-178, reason: 'Needs at least 8 Empty and 8 Holding starts after failures; this Sitting flies too few fed Columns Attempts.'}
+  - {item: BUG-179, reason: 'Only once the owner''s base fix is in place; not confirmed.'}
+  - {item: BUG-219, reason: 'Needs joined mode off and two floor stands; this Sitting flies the joined Throw back with lateral offsets.'}
+  - {item: BUG-230, reason: 'Held on night-shift/2026-12-15-BUG-230, not this branch.'}
+  - {item: BUG-95, reason: 'Own launch (auto_arm:=false), a Hand move to 4.5 rev and 35 minutes of fed Attempts.'}
+  - {item: FEAT-49, reason: 'Waits for FEAT-45 rungs B and C; a power capture on the Hand.'}
+  - {item: FEAT-50, reason: 'The WARN is built on a held branch, not this one.'}
+  - {item: IDEA-16, reason: 'Needs held branch offline/joined-exchange and a stand-still Throw back; this branch flies the joined one.'}
+  - {item: IDEA-34, reason: 'Eighteen minutes of human_catch blocks, a different Pattern from this Sitting; not scheduled.'}
+  - {item: BUG-212, reason: 'Low priority; needs the Platform Level and unarmed with the Hand still, which the one start-up card does not leave.'}
+  - {item: BUG-223, reason: 'Its fix flies inside this branch (the seam fix), but its own row (stand-still goals on its night-shift branch) is not flown here.'}
+  - {item: IDEA-27, reason: 'Low priority; oval at Dwell 0.40 on its own plant, 15 minutes.'}
+  - {item: IDEA-32, reason: 'Low priority; needs FEAT-74''s level goal first as its first arm.'}
+after:
+  - {item: BUG-213, do: [1], how: 'Read the [activate-iq] line in the console capture file named on step 1: six per-Leg peaks, max_run_s, whether it ends ARRIVED.'}
+  - {item: BUG-174, do: [5], how: 'grep LEG_CURRENT_IMBALANCE and "draws" in launch_2026-12-15_1.log; read the Activate duration from its log lines.'}
+  - {item: BUG-187, do: [0], how: 'grep RECOVERING, "left the hand wild" and "never left the hand" in the launch log; no event means no verdict.'}
+steps:
+  - n: 1
+    kind: setup
+    title: 'Start up: checkout, build, launch, Level, rehearse, Activate'
+    new_launch: true
+    from: []
+    to: [launched, level, armed]
+    actions:
+      - label: Before
+        where: Hands
+        text: "Unpowered: measure the pillar on the Platform's -y side: its x and y from the Cup axis, its width, and its height above the Cup rim with the Hand at the top of its stroke and at rest. Say what the part is."
+      - where: Hands
+        text: "Launch down, over USB: read Leg 0's commutation index offset (axis0.commutation_mapper.config.index_offset) and compare it with 2.9308 (the readback of 2026-12-11). Write the value down."
+      - where: Hands
+        text: "Platform down on its stops, Cup empty, Ball Butler OFF, drive power ON, E-stop button released. Mocap tracking the robot base markers AND Ball Butler's Base markers."
+      - label: Build
+        where: Terminal 1
+        command: cd ~/Desktop/Jugglebot && git fetch && git checkout offline/flight-2026-12-15 && git log --oneline -1
+      - where: Terminal 1
+        command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && colcon build --packages-select jugglebot_interfaces jugglebot
+      - label: Launch
+        where: Terminal 1
+        command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && source install/setup.zsh && ros2 launch jugglebot jugglebot_launch.py stall_watchdog_timeout_s:=0.03 2>&1 | tee -ia ~/Desktop/Jugglebot/temp/logs/launch_2026-12-15_1.log
+        text: "The bridge is can-bridge v58 (nothing to flash). Homing starts by itself: wait in the GUI for 7 axes homed with no Fault. No 'BB auto-calibration' line appears (Ball Butler is off)."
+      - label: Level
+        where: GUI
+        text: 'State minimap: hold LEVELLING. The Platform rises, levels and comes back down.'
+      - label: Rehearse
+        where: Terminal 2
+        command: 'source /opt/ros/foxy/setup.zsh && source ~/Desktop/Jugglebot/ros_ws/install/setup.zsh && ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: ''human_exchange,joined=1''}"'
+        text: 'Terminal 2 stays the command terminal for the whole Sitting. This is the joined exchange at its default Dwell 0.45.'
+      - where: Terminal 2
+        command: ros2 param set /skill_node human_exchange_own_throw_window false
+        text: 'Needed only for the chained walk below; restored right after it.'
+      - where: Terminal 2
+        command: ros2 param set /skill_node human_exchange_aim_lateral_mm -200.0
+      - where: Terminal 2
+        command: 'ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: ''human_exchange,joined=1,chained=1''}"'
+        text: 'The chained walk takes 35 to 45 s. Write down its first line and every refused cell.'
+      - where: Terminal 2
+        command: ros2 param set /skill_node human_exchange_own_throw_window true
+      - where: Terminal 2
+        command: ros2 param set /skill_node human_exchange_aim_lateral_mm 0.0
+      - where: Terminal 2
+        command: 'ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: ''columns,apex_m=0.95,separation_mm=125,dwell_s=0.27''}"'
+      - where: Terminal 2
+        command: 'ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: ''columns_turned,apex_m=0.95,separation_mm=125,dwell_s=0.27,columns_angle_deg=270''}"'
+        text: "A reply \"Ball Butler's position is unknown\" means bring mocap up on both marker sets and call again; never skip it."
+      - where: Terminal 2
+        command: 'ros2 service call /skills/nominate jugglebot_interfaces/srv/SetString "{data: ''columns_turned,apex_m=0.95,separation_mm=125,dwell_s=0.27,columns_angle_deg=90''}"'
+      - label: Activate
+        where: Hands
+        text: "Start capturing the can-bridge USB console to a file (the Item gives no command: README says /dev/ttyACM0 at 115200) BEFORE the Activate, and note the file's path."
+      - where: GUI
+        text: 'Hold ACTIVE:TRAJECTORY to Activate. The Platform rises; the Activate takes about 2 s longer than before.'
+    see: 'Log line starts 6012fb04. Every reply success: True. Chained walk: "chained OK 198 of 216 cells", refusals only at latency 0.150 s (Delta 1.00, 1.10) and B itself.'
+    stop_if: 'Any reply success: False, or a chained refusal not named in see: do not Activate; ABORT. Nothing has flown.'
+    record: 'Pillar x, y, width, height at rim and at rest, and what it is; Leg 0 index offset; console capture file path.'
+    serves:
+      - {item: BUG-229, do: [0]}
+      - {item: BUG-174, do: [3]}
+      - {item: FEAT-88, do: [0]}
+      - {item: BUG-213, do: [0]}
+      - {item: FEAT-87, do: [0]}
+  - n: 2
+    kind: run
+    title: 'Joined exchange warm-up at the default Dwell 0.45, one Ball'
+    from: [launched, level, armed]
+    to: [launched, level, armed]
+    actions:
+      - where: Terminal 2
+        command: ros2 param set /ball_tracker_node detect_human_throws true
+      - where: Terminal 2
+        command: ros2 param set /skill_node human_exchange_joined true
+      - where: Hands
+        text: "Platform at rest, Cup empty, one Ball. Release about 600 mm from the Cup's waiting spot from your usual stand on the +x side. HANDS AWAY from the Cup once you release. Lob again no sooner than 1.5 s after the robot's release."
+      - where: Terminal 2
+        command: 'ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_exchange, num_cycles: 10}" --feedback'
+        text: 'At least 10 Throws: send it again if the goal ends sooner. Holds Terminal 2 until it ends.'
+    see: 'Each lob is caught and thrown back, with no pause on a joined lob. The goal ends by itself with no Fault.'
+    record: 'Where you stood; how many returned Balls you caught.'
+    serves:
+      - {item: BUG-228, do: [0], pass: true}
+      - {item: BUG-213, do: [], pass: true}
+  - n: 3
+    kind: run
+    title: 'Chained exchange rung 1: two Balls, robot empty, five pairs'
+    from: [launched, level, armed]
+    to: [launched, level, armed]
+    actions:
+      - where: Terminal 2
+        command: ros2 param set /skill_node human_exchange_own_throw_window false
+      - where: Terminal 2
+        command: ros2 param set /skill_node human_exchange_aim_lateral_mm -200.0
+      - where: Terminal 2
+        command: ros2 param set /skill_node human_exchange_chained true
+      - where: Hands
+        text: "Two Balls, Cup empty. Lob Ball 1 to the Cup's +y side. As the robot's Throw back leaves the Cup, lob Ball 2 the same way, never earlier than about 0.3 s before that release (earlier is declined and the Ball falls). Catch or let the returns drop clear."
+      - where: Terminal 2
+        command: 'ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_exchange, num_cycles: 12}" --feedback'
+        text: 'At least 5 pairs: send it again if short. Holds Terminal 2 until it ends.'
+    see: 'Log HUMAN-EXCHANGE-CHAINED at the goal start. The first Throw back goes toward -y (your left facing the robot). A refused pair logs HUMAN-EXCHANGE-CHAIN-REFUSED, nothing moves.'
+    stop_if: 'Two Balls touch in 2 pairs, or the first Throw back goes toward the +y side: no more chained pairs, go to step 6.'
+    record: 'Per pair: did the Balls touch, where you stood and lobbed.'
+    serves:
+      - {item: FEAT-87, do: [1], pass: true}
+  - n: 4
+    kind: run
+    title: 'Chained exchange rung 2: two Balls kept going, ten chained Catches'
+    from: [launched, level, armed]
+    to: [launched, level, armed]
+    actions:
+      - where: Hands
+        text: "Two Balls, in the same rhythm: as each Throw back leaves the Cup, lob the Ball in your hand to the Cup's +y side, never earlier than about 0.3 s before that release. Aim for 10 chained Catches in a row."
+      - where: Terminal 2
+        command: 'ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_exchange, num_cycles: 20}" --feedback'
+        text: 'Holds Terminal 2 until the goal ends. Send it again if the run broke early.'
+    see: 'Chained Catches follow one another; a broken run ends with a named decline, not a Fault.'
+    record: 'The longest run you saw, and what a dropped Ball hit.'
+    serves:
+      - {item: FEAT-87, do: [2]}
+  - n: 5
+    kind: run
+    title: 'Chained exchange rung 3: three Balls, robot empty at the start'
+    from: [launched, level, armed]
+    to: [launched, level, armed]
+    actions:
+      - where: Hands
+        text: "Three Balls, Cup empty at the start. Lob Ball 1, then lob each next Ball as the previous Throw back leaves the Cup (never earlier than about 0.3 s before it), to the Cup's +y side. Let any Ball you cannot reach drop clear."
+      - where: Terminal 2
+        command: 'ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: human_exchange, num_cycles: 12}" --feedback'
+        text: 'Holds Terminal 2 until the goal ends.'
+    see: 'Three Balls in play without contact; any decline is named in the log.'
+    record: 'How many Balls stayed in play, and any contact.'
+    serves:
+      - {item: FEAT-87, do: [3]}
+      - {item: BUG-187, do: [], pass: true}
+  - n: 6
+    kind: restore
+    title: 'Restore the chained exchange parameters'
+    from: [launched, level, armed]
+    to: [launched, level, armed]
+    actions:
+      - where: Terminal 2
+        command: ros2 param set /skill_node human_exchange_chained false
+      - where: Terminal 2
+        command: ros2 param set /skill_node human_exchange_own_throw_window true
+      - where: Terminal 2
+        command: ros2 param set /skill_node human_exchange_aim_lateral_mm 0.0
+      - where: Terminal 2
+        command: ros2 param set /skill_node human_exchange_joined false
+      - where: Terminal 2
+        command: ros2 param set /ball_tracker_node detect_human_throws false
+    see: 'Five prints of Set parameter successful.'
+    serves: []
+  - n: 7
+    kind: run
+    title: 'Power Ball Butler on, then reboot it: one sweep each'
+    from: [launched, level, armed]
+    to: [launched, level, armed, bb-fed]
+    actions:
+      - where: Hands
+        text: 'Platform at rest, Cup empty. Power Ball Butler on and load it. Stand clear of Ball Butler: it sweeps by itself once it reaches Idle. Wait for the sweep to finish.'
+      - where: Hands
+        text: 'Power-cycle Ball Butler once, load it again, and wait for its second sweep to finish.'
+    see: "GUI log: 'BB auto-calibration: starting sweep (BB booted, mocap ready)', then 'done'; exactly one sweep per boot."
+    stop_if: 'A second sweep without a reboot, or a Fault from a calibration: ABORT.'
+    serves:
+      - {item: FEAT-88, do: [1, 2]}
+  - n: 8
+    kind: run
+    title: 'Turned Columns at 270 degrees, three Attempts'
+    from: [launched, level, armed, bb-fed]
+    to: [launched, level, armed, bb-fed]
+    actions:
+      - where: Hands
+        text: 'Ball Butler loaded, Cup empty before each Attempt. Watch where each Ball goes at its first Catch and what it hits.'
+      - where: GUI
+        text: 'Juggle panel: Columns - turned, Angle 270, Sep. 125, Apex 0.95, Dwell 0.27, Throws 21. Three Attempts.'
+        fallback: 'ros2 param set /skill_node columns_angle_deg 270.0 && ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: columns_turned, apex_m: 0.95, separation_mm: 125.0, dwell_s: 0.27, num_cycles: 21}" --feedback'
+      - where: Terminal 2
+        command: grep -c HAND_LIMIT_C2 ~/Desktop/Jugglebot/temp/logs/launch_2026-12-15_1.log
+        text: 'After the Attempts.'
+    see: 'Each Attempt ends by itself; the count prints 0.'
+    stop_if: 'The count above 0, a Hand Fault or a Hand knock: no more Columns, go to step 13.'
+    record: 'Per Attempt: Balls caught, and what the Ball hit.'
+    serves:
+      - {item: BUG-229, do: [1]}
+  - n: 9
+    kind: run
+    title: 'Turned Columns at 90 degrees, three Attempts'
+    from: [launched, level, armed, bb-fed]
+    to: [launched, level, armed, bb-fed]
+    actions:
+      - where: GUI
+        text: 'Juggle panel: Columns - turned, Angle 90, Sep. 125, Apex 0.95, Dwell 0.27, Throws 21. Three Attempts; Cup empty before each.'
+        fallback: 'ros2 param set /skill_node columns_angle_deg 90.0 && ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: columns_turned, apex_m: 0.95, separation_mm: 125.0, dwell_s: 0.27, num_cycles: 21}" --feedback'
+      - where: Terminal 2
+        command: ros2 param set /skill_node columns_angle_deg 0.0
+        text: 'After the third Attempt: back to plain Columns.'
+    see: 'Each Attempt ends by itself.'
+    record: 'Per Attempt: Balls caught, and what the Ball hit.'
+    serves:
+      - {item: BUG-229, do: [2], pass: true}
+  - n: 10
+    kind: run
+    title: 'Fed Columns, watching Leg 0'
+    from: [launched, level, armed, bb-fed]
+    to: [launched, level, armed, bb-fed]
+    actions:
+      - where: GUI
+        text: 'Juggle panel: Columns, Sep. 125, Apex 0.95, Dwell 0.27, Throws 21. At least two Attempts; Ball Butler loaded, Cup empty before each. Watch Leg 0.'
+        fallback: 'ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: columns, apex_m: 0.95, separation_mm: 125.0, dwell_s: 0.27, num_cycles: 21}" --feedback'
+    see: 'Each Attempt ends by itself with no drive Fault on Leg 0.'
+    record: 'Anything you saw or heard from Leg 0.'
+    serves:
+      - {item: BUG-174, do: [4], pass: true}
+  - n: 11
+    kind: run
+    title: 'Power-cycle Ball Butler while a Columns goal runs'
+    from: [launched, level, armed, bb-fed]
+    to: [launched, level, armed, bb-fed]
+    actions:
+      - where: GUI
+        text: 'Start Juggle panel: Columns, Sep. 125, Apex 0.95, Dwell 0.27, Throws 21. A few seconds into the Attempt, power-cycle Ball Butler; load it again once it is back.'
+        fallback: 'ros2 action send_goal /jugglebot/juggle jugglebot_interfaces/action/Juggle "{pattern: columns, apex_m: 0.95, separation_mm: 125.0, dwell_s: 0.27, num_cycles: 21}" --feedback'
+      - where: Hands
+        text: 'After the goal ends: Cup empty. Wait for Ball Butler to sweep once by itself.'
+    see: "Log: 'BB auto-calibration: waiting (a juggle goal is running)'; no sweep until the goal's end line, then one sweep."
+    stop_if: 'A sweep while the goal is running: ABORT.'
+    serves:
+      - {item: FEAT-88, do: [3]}
+  - n: 12
+    kind: run
+    title: 'Press Calibrate once in the GUI'
+    from: [launched, level, armed, bb-fed]
+    to: [launched, level, armed, bb-fed]
+    actions:
+      - where: GUI
+        text: 'Ball Butler idle, nothing running: press Calibrate once. Stand clear of Ball Butler.'
+    see: 'One manual sweep runs and finishes with no Fault.'
+    serves:
+      - {item: FEAT-88, do: [4], pass: true}
+  - n: 13
+    kind: restore
+    title: 'Teardown: IDLE, stop the launch, back to main and rebuild'
+    from: [launched, level, armed, bb-fed]
+    to: []
+    actions:
+      - where: GUI
+        text: 'Hold IDLE until the Platform is down on its stops.'
+      - where: Terminal 1
+        text: 'Ctrl-C the launch.'
+      - where: Hands
+        text: 'Ball Butler off. Cup empty. Stop the console capture.'
+      - where: Terminal 1
+        command: cd ~/Desktop/Jugglebot && git checkout main && git pull --ff-only && git log --oneline -1
+      - where: Terminal 1
+        command: cd ~/Desktop/Jugglebot/ros_ws && source /opt/ros/foxy/setup.zsh && colcon build --packages-select jugglebot_interfaces jugglebot
+    see: 'The checkout prints Switched to branch main (or Already on main); the build finishes.'
+    serves: []
